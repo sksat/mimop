@@ -28,6 +28,14 @@ const ODSWEN: u32 = 1 << 17;
 const OD: u32 = ODEN | ODSWEN;
 
 impl F4Chip for Stm32f446 {
+    const TIMER_COUNT: usize = 14;
+    const TIMERS: [TimId; 14] = {
+        let mut ids = TimId::BANK;
+        ids[1] = TimId::Two446;
+        ids[3] = TimId::Four446;
+        ids[4] = TimId::Five446;
+        ids
+    };
     const ZERO_RESET_RELOAD: bool = true;
     const OTG_FS: crate::chip::Instance = crate::chip::Instance::F446Fs;
     const RTC_AF2: bool = true;
@@ -172,6 +180,13 @@ impl F4Chip for Stm32f446 {
         match (port, pin, af) {
             (PortId::B, 2 | 11, 1) => Some((TimId::Two, 3)),
             (PortId::B, 8 | 9, 1) => Some((TimId::Two, pin - 8)),
+            (PortId::C, 6..=9, 3) => Some((TimId::Eight, pin - 6)),
+            (PortId::A, 5 | 7, 3) => Some((TimId::Eight, 4)),
+            (PortId::B, 0 | 14, 3) => Some((TimId::Eight, 5)),
+            (PortId::B, 1 | 15, 3) => Some((TimId::Eight, 6)),
+            (PortId::B, 14 | 15, 9) => Some((TimId::Twelve, pin - 14)),
+            (PortId::A, 6, 9) => Some((TimId::Thirteen, 0)),
+            (PortId::A, 7, 9) => Some((TimId::Fourteen, 0)),
             _ => af::timer_route(port, pin, af),
         }
     }

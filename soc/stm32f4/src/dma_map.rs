@@ -68,6 +68,7 @@ pub fn dma_request_spi_i2c(
 // RM0383 Tables 27–28, RM0390 Tables 28–29. Grouped by stream and CHSEL
 // from stm32f4xx-hal src/dma/traits/f4.rs (gpio-f411 and gpio-f446).
 pub(crate) fn timer(
+    has_tim8: bool,
     controller: usize,
     stream: usize,
     channel: u32,
@@ -75,6 +76,15 @@ pub(crate) fn timer(
     use crate::tim::TimId::*;
     use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, COM, TRIG, UP};
     Some(match (controller, stream, channel) {
+        // RM0390 tables 28 and 29.
+        (0, 1, 7) if has_tim8 => (Six, UP),
+        (0, 2 | 4, 1) if has_tim8 => (Seven, UP),
+        (1, 2, 0) if has_tim8 => (Eight, CC1 | CC2 | CC3),
+        (1, 1, 7) if has_tim8 => (Eight, UP),
+        (1, 2, 7) if has_tim8 => (Eight, CC1),
+        (1, 3, 7) if has_tim8 => (Eight, CC2),
+        (1, 4, 7) if has_tim8 => (Eight, CC3),
+        (1, 7, 7) if has_tim8 => (Eight, CC4 | TRIG | COM),
         (0, 0, 2) => (Four, CC1),
         (0, 0, 6) => (Five, CC3 | UP),
         (0, 1, 3) => (Two, CC3 | UP),

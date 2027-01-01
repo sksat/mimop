@@ -61,6 +61,8 @@ pub trait F4Chip:
     /// CR, APB1FZ and APB2FZ write masks, in offset order.
     const DBGMCU_WRITABLE: [u32; 3];
 
+    const TIMER_COUNT: usize = 8;
+    const TIMERS: [TimId; 14] = TimId::BANK;
     const USART_IRQS: &'static [usize] = &[37, 38, 71];
     const SPI: &'static [crate::spi::SpiId];
     fn spi_capabilities(id: crate::spi::SpiId) -> crate::spi::SpiV1Capabilities;

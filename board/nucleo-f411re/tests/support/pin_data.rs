@@ -63,7 +63,7 @@ fn alternate_functions_match_die_and_package() {
                         "TX" | "RX"
                     ))
                     | Some((
-                        "TIM1" | "TIM2" | "TIM3" | "TIM4" | "TIM5" | "TIM9" | "TIM10" | "TIM11",
+                        "TIM1" | "TIM2" | "TIM3" | "TIM4" | "TIM5" | "TIM9" | "TIM10" | "TIM11" | "TIM8" | "TIM12" | "TIM13" | "TIM14",
                         "CH1" | "CH2" | "CH3" | "CH4" | "CH1N" | "CH2N" | "CH3N"
                     ))
             ) {
@@ -115,7 +115,7 @@ fn alternate_functions_match_die_and_package() {
             }
             for af in 0..16 {
                 if let Some((id, ch)) = Chip::timer_route(port, pin, af) {
-                    let n = [1, 2, 3, 4, 5, 9, 10, 11][id.index()];
+                    let n = [1, 2, 3, 4, 5, 9, 10, 11, 6, 7, 8, 12, 13, 14][id.index()];
                     model.insert((gpio.clone(), timer_signal(n, ch), af));
                 }
             }

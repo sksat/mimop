@@ -116,7 +116,7 @@ pub struct Stm32f4Snapshot<C: F4Chip> {
     pub exti: [u32; 6],
     pub pwr: crate::pwr::F4Pwr<C>,
     pub flash_acr: u32,
-    pub tim: [crate::tim::Tim; 8],
+    pub tim: Vec<crate::tim::Tim>,
     pub dma: [crate::dma::Dma; 2],
     pub adc: crate::adc::Adc,
 }
@@ -237,10 +237,10 @@ impl<C: F4Chip> Stm32f4Snapshot<C> {
                 .bus()
                 .flash_interface()
                 .read(crate::flash_interface::reg::ACR),
-            tim: std::array::from_fn(|index| {
-                sys.bus()
-                    .tim_at(crate::tim::TimId::ALL[index], sys.current_tick())
-            }),
+            tim: C::TIMERS[..C::TIMER_COUNT]
+                .iter()
+                .map(|&id| sys.bus().tim_at(id, sys.current_tick()))
+                .collect(),
             dma: std::array::from_fn(|index| sys.bus().dma(index).clone()),
             adc: sys.bus().adc().clone(),
         }

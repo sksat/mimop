@@ -44,11 +44,15 @@ fn high(s: &mut System) {
 }
 
 #[test]
-fn unsupported_tim8_and_injected() {
+fn unsupported_adc_selectors() {
     for value in [1 << 20, 13 << 24 | 1 << 28, 14 << 24 | 1 << 28] {
         let mut s = machine();
         write(&mut s, 0x40023844, 256);
         write(&mut s, ADC + 8, value);
+        if super::HAS_TIM8 && value >> 24 != 0 {
+            assert_eq!(s.bus_mut().take_unsupported(), None);
+            continue;
+        }
         assert!(
             s.bus_mut()
                 .take_unsupported()

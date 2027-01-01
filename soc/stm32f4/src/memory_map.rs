@@ -72,3 +72,21 @@ pub const DBGMCU_BASE: u32 = 0xe004_2000;
 pub const ADC1_BASE: u32 = 0x4001_2000;
 /// ADC common register bank.
 pub const ADC_COMMON_BASE: u32 = 0x4001_2300;
+
+/// TIM6 base (RM0390 Table 1).
+pub const TIM6_BASE: u32 = 0x40001000;
+
+/// TIM7 base (RM0390 Table 1).
+pub const TIM7_BASE: u32 = 0x40001400;
+
+/// TIM8 base (RM0390 Table 1).
+pub const TIM8_BASE: u32 = 0x40010400;
+
+/// TIM12 base (RM0390 Table 1).
+pub const TIM12_BASE: u32 = 0x40001800;
+
+/// TIM13 base (RM0390 Table 1).
+pub const TIM13_BASE: u32 = 0x40001c00;
+
+/// TIM14 base (RM0390 Table 1).
+pub const TIM14_BASE: u32 = 0x40002000;

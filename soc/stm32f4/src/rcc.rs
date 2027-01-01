@@ -135,10 +135,31 @@ pub enum PeripheralId {
     Tim10,
     /// Tim11 peripheral clock and reset line.
     Tim11,
+    /// TIM6 reset and gate.
+    Tim6,
+    /// TIM7 reset and gate.
+    Tim7,
+    /// TIM8 reset and gate.
+    Tim8,
+    /// TIM12 reset and gate.
+    Tim12,
+    /// TIM13 reset and gate.
+    Tim13,
+    /// TIM14 reset and gate.
+    Tim14,
 }
 
 impl PeripheralId {
     /// Bus order of modelled reset and gate lines.
+    pub(crate) const ADDITIONAL_TIMERS: [Self; 6] = [
+        Self::Tim6,
+        Self::Tim7,
+        Self::Tim8,
+        Self::Tim12,
+        Self::Tim13,
+        Self::Tim14,
+    ];
+    /// Peripheral gates shared with F411.
     pub const ALL: [Self; 33] = [
         Self::GpioA,
         Self::GpioB,
@@ -211,6 +232,12 @@ impl PeripheralId {
             Self::Tim5 => PeripheralBlock::Tim(crate::tim::TimId::Five),
             Self::Tim9 => PeripheralBlock::Tim(crate::tim::TimId::Nine),
             Self::Tim10 => PeripheralBlock::Tim(crate::tim::TimId::Ten),
+            Self::Tim6 => PeripheralBlock::Tim(crate::tim::TimId::Six),
+            Self::Tim7 => PeripheralBlock::Tim(crate::tim::TimId::Seven),
+            Self::Tim8 => PeripheralBlock::Tim(crate::tim::TimId::Eight),
+            Self::Tim12 => PeripheralBlock::Tim(crate::tim::TimId::Twelve),
+            Self::Tim13 => PeripheralBlock::Tim(crate::tim::TimId::Thirteen),
+            Self::Tim14 => PeripheralBlock::Tim(crate::tim::TimId::Fourteen),
             Self::Tim11 => PeripheralBlock::Tim(crate::tim::TimId::Eleven),
         }
     }
@@ -664,7 +691,7 @@ impl<C: F4Chip> F4Rcc<C> {
         }
     }
 
-    fn gate_bit(id: PeripheralId) -> (usize, u32) {
+    pub(crate) fn gate_bit(id: PeripheralId) -> (usize, u32) {
         match id {
             PeripheralId::GpioA => (0x30 / 4, 0),
             PeripheralId::GpioB => (0x30 / 4, 1),
@@ -698,6 +725,12 @@ impl<C: F4Chip> F4Rcc<C> {
             PeripheralId::Tim5 => (0x40 / 4, 3),
             PeripheralId::Tim9 => (0x44 / 4, 16),
             PeripheralId::Tim10 => (0x44 / 4, 17),
+            PeripheralId::Tim6 => (64 / 4, 4),
+            PeripheralId::Tim7 => (64 / 4, 5),
+            PeripheralId::Tim8 => (68 / 4, 1),
+            PeripheralId::Tim12 => (64 / 4, 6),
+            PeripheralId::Tim13 => (64 / 4, 7),
+            PeripheralId::Tim14 => (64 / 4, 8),
             PeripheralId::Tim11 => (0x44 / 4, 18),
         }
     }

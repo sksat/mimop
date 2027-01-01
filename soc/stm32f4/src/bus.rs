@@ -262,9 +262,9 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     timer_pin_masks: [u16; 6],
     #[serde(skip)]
-    timer_channel_masks: [u8; 8],
+    timer_channel_masks: [u8; 14],
     #[serde(skip)]
-    timer_routed_mask: u8,
+    timer_routed_mask: u16,
     #[serde(skip)]
     capture_pin_masks: [u16; 6],
     usart: [Usart; 6],
@@ -275,8 +275,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     exti: Exti,
     pub(crate) stopped: bool,
     pwr: F4Pwr<C>,
-    tim: [Tim; 8],
-    timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<8>,
+    tim: [Tim; 14],
+    timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<14>,
     dma: [Dma; 2],
     adc: Adc,
     #[serde(skip)]
@@ -298,7 +298,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     request_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip)]
-    tim_events: Deadlines<8>,
+    tim_events: Deadlines<14>,
     #[serde(skip)]
     next_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip, default = "default_events_dirty")]
@@ -306,9 +306,9 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)] // performance-only boundary cache generation
     boundary_generation: u64,
     #[serde(skip)]
-    tim_irq_dirty: u8,
+    tim_irq_dirty: u16,
     #[serde(skip)]
-    tim_irq_active: u8,
+    tim_irq_active: u16,
     #[serde(skip)]
     serial_irq_dirty: u8,
     #[serde(skip)]
@@ -475,7 +475,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn valid_saved_state(&self) -> bool {
         self.flash.len() == C::FLASH_SIZE as usize
             && self.sram.len() == C::SRAM_SIZE as usize
-            && self.timer_requests.valid_for(TimId::ALL)
+            && self.timer_requests.valid_for(C::TIMERS)
             && !self.dma_servicing
             && self
                 .gpio
@@ -485,7 +485,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             && self
                 .tim
                 .iter()
-                .zip(TimId::ALL)
+                .zip(C::TIMERS)
                 .all(|(timer, id)| timer.valid_saved_state(id))
             && self.usart.iter().all(Usart::valid_saved_state)
             && self.dma.iter().all(Dma::valid_saved_state)
@@ -517,7 +517,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_irq_active = 0;
         self.dma_irq_dirty = u16::MAX;
         self.tim_irq_active = 0;
-        self.tim_irq_dirty = u8::MAX;
+        self.tim_irq_dirty = (1 << C::TIMER_COUNT) - 1;
         self.serial_irq_active = 0;
         self.serial_irq_dirty = (1 << C::USART_IRQS.len()) - 1;
         self.exti_sample_dirty = true;
@@ -679,7 +679,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             || (self.dbg.read(crate::dbgmcu::reg::CR) & (if self.standby() { 4 } else { 2 }) != 0)
     }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
-        self.debug_hold = hold;
+        if self.debug_hold != hold {
+            self.debug_hold = hold;
+            self.refresh_timer_clocks();
+            self.invalidate_all_tim_deadlines();
+        }
         self.sync_watchdogs(at);
     }
     fn sync_watchdogs(&mut self, at: Tick) {
@@ -777,7 +781,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             ],
             timer_routes: [[None; 16]; 6],
             timer_pin_masks: [0; 6],
-            timer_channel_masks: [0; 8],
+            timer_channel_masks: [0; 14],
             timer_routed_mask: 0,
             capture_pin_masks: [0; 6],
             ports: Box::new(spi_i2c::SerialPorts::new::<C>()),
@@ -789,7 +793,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             stopped: false,
             pwr: F4Pwr::new(),
             timer_requests: Default::default(),
-            tim: TimId::ALL.map(|id| {
+            tim: C::TIMERS.map(|id| {
                 let mut t = Tim::new(id);
                 if C::ZERO_RESET_RELOAD {
                     t.zero_reset_reload();
@@ -811,7 +815,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             next_event: std::cell::Cell::new(None),
             events_dirty: std::cell::Cell::new(true),
             boundary_generation: 0,
-            tim_irq_dirty: u8::MAX,
+            tim_irq_dirty: (1 << C::TIMER_COUNT) - 1,
             tim_irq_active: 0,
             serial_irq_dirty: (1 << C::USART_IRQS.len()) - 1,
             serial_irq_active: 0,
@@ -958,7 +962,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.tim_events.invalidate(1 << index);
         self.events_dirty.set(true);
         // TIM1 shares its first three vectors with TIM9 through TIM11.
-        self.tim_irq_dirty |= [15, 16, 32, 64, 128, 1, 2, 4][index];
+        self.tim_irq_dirty |= [
+            15, 16, 32, 64, 128, 1, 2, 4, 256, 512, 0x3c00, 1024, 2048, 4096,
+        ][index];
         self.irq_sample_mask |= IRQ_TIM;
     }
 
@@ -966,7 +972,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.bump_boundary_generation();
         self.tim_events.invalidate_all();
         self.events_dirty.set(true);
-        self.tim_irq_dirty = u8::MAX;
+        self.tim_irq_dirty = (1 << C::TIMER_COUNT) - 1;
         self.irq_sample_mask |= IRQ_TIM;
     }
 
@@ -990,6 +996,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.usart_events.refresh(|i| self.usart[i].next_event());
         if self.tim_events.refresh(|index| {
+            if index >= C::TIMER_COUNT {
+                return None;
+            }
             let trigger = self
                 .adc_timer(index)
                 .and_then(|ch| self.tim[index].trigger_deadline(ch));
@@ -1092,9 +1101,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
             // at the end of SMP, so a simultaneous timer edge is visible.
-            let mut due_mask = 0u8;
+            let mut due_mask = 0u16;
             if self.tim_events.next() == Some(due) {
-                for index in 0..self.tim.len() {
+                for index in 0..C::TIMER_COUNT {
                     if self.tim_events.at(index) == Some(due) {
                         if self.adc_timer(index).is_some() {
                             let (_, edges) =
@@ -1110,7 +1119,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 if self.timer_requests.propagate(&mut self.tim, due) {
                     self.invalidate_all_tim_deadlines();
-                    due_mask = u8::MAX;
+                    due_mask = u16::MAX;
                 }
                 timer_serviced = true;
             }
@@ -1166,7 +1175,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.now = now;
         if timer_serviced && self.timer_routed_mask == 0 {
-            for index in 0..self.tim.len() {
+            for index in 0..C::TIMER_COUNT {
                 if self.tim[index].sync(now) {
                     self.invalidate_tim_deadline(index);
                 }
@@ -1354,7 +1363,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let previous_routes = self.timer_routes;
         self.timer_routes = [[None; 16]; 6];
         self.timer_pin_masks = [0; 6];
-        self.timer_channel_masks = [0; 8];
+        self.timer_channel_masks = [0; 14];
         self.timer_routed_mask = 0;
         for port in PortId::ALL {
             let i = port.index();
@@ -1407,6 +1416,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return;
         }
         for (port, pin, af, id, signal) in [
+            (PortId::A, 0, 3, TimId::Eight, 0),
+            (PortId::A, 6, 3, TimId::Eight, 1),
             (PortId::A, 12, 1, TimId::One, 0),
             (PortId::A, 6, 1, TimId::One, 1),
             (PortId::B, 12, 1, TimId::One, 1),
@@ -1455,12 +1466,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         if self.timer_requests.propagate(&mut self.tim, self.now) {
             self.invalidate_all_tim_deadlines();
-            self.refresh_timer_outputs(self.now, u8::MAX);
+            self.refresh_timer_outputs(self.now, u16::MAX);
         }
     }
 
     fn timer_output_deadline_for_port(&self, index: usize) -> Option<Tick> {
-        let mut masks = [0u8; 8];
+        let mut masks = [0u8; 14];
         for route in self.timer_routes[index].iter().flatten() {
             masks[route.0] |= 1 << (route.1 % 4);
         }
@@ -1517,7 +1528,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
     }
 
-    fn refresh_timer_outputs(&mut self, tick: Tick, timers: u8) -> u8 {
+    fn refresh_timer_outputs(&mut self, tick: Tick, timers: u16) -> u8 {
         let mut changed_ports = 0u8;
         for port in PortId::ALL {
             let i = port.index();
@@ -1737,16 +1748,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.pwr
     }
     pub(crate) fn sample_irq_group(&mut self, source: u16, set: impl FnMut(usize, bool)) -> bool {
-        const TIM: [usize; 8] = [24, 25, 26, 27, 28, 29, 30, 50];
+        const TIM: [usize; 14] = [24, 25, 26, 27, 28, 29, 30, 50, 54, 55, 43, 44, 45, 46];
         match source {
             IRQ_TIM => {
                 self.tim_irq_active = sample_lines(
                     &TIM,
-                    std::mem::take(&mut self.tim_irq_dirty).into(),
-                    self.tim_irq_active.into(),
+                    std::mem::take(&mut self.tim_irq_dirty),
+                    self.tim_irq_active,
                     |i| self.tim_irq(TIM[i]),
                     set,
-                ) as u8;
+                );
                 self.tim_irq_active != 0
             }
             IRQ_SERIAL => {
@@ -1786,6 +1797,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             29 => t(TimId::Three),
             30 => t(TimId::Four),
             50 => t(TimId::Five),
+            54 => t(TimId::Six),
+            55 => t(TimId::Seven),
+            43 => self.tim[10].break_irq() || t(TimId::Twelve),
+            44 => self.tim[10].update_irq() || t(TimId::Thirteen),
+            45 => self.tim[10].trigger_commutation_irq() || t(TimId::Fourteen),
+            46 => self.tim[10].compare_irq(),
             _ => false,
         }
     }
@@ -1975,7 +1992,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Usart(index, address - base));
             }
         }
-        for (index, tim) in TimId::ALL.iter().enumerate() {
+        for (index, tim) in C::TIMERS[..C::TIMER_COUNT].iter().enumerate() {
             let base = tim.base();
             if (base..base + 0x400).contains(&address) {
                 return Some(Target::Tim(index, address - base));
@@ -2047,7 +2064,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Usart(index, _) => Some(UsartId::ALL[index].peripheral_id()),
             Target::Syscfg(_) => Some(PeripheralId::Syscfg),
             Target::Pwr(_) => Some(PeripheralId::Pwr),
-            Target::Tim(index, _) => Some(match TimId::ALL[index] {
+            Target::Tim(index, _) => Some(match TimId::BANK[index] {
                 TimId::One => PeripheralId::Tim1,
                 TimId::Two => PeripheralId::Tim2,
                 TimId::Three => PeripheralId::Tim3,
@@ -2056,6 +2073,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 TimId::Nine => PeripheralId::Tim9,
                 TimId::Ten => PeripheralId::Tim10,
                 TimId::Eleven => PeripheralId::Tim11,
+                TimId::Six => PeripheralId::Tim6,
+                TimId::Seven => PeripheralId::Tim7,
+                TimId::Eight => PeripheralId::Tim8,
+                TimId::Twelve => PeripheralId::Tim12,
+                TimId::Thirteen => PeripheralId::Tim13,
+                TimId::Fourteen => PeripheralId::Tim14,
+                _ => unreachable!(),
             }),
             Target::Adc(_) => Some(PeripheralId::Adc1),
             Target::Dma(0, _) => Some(PeripheralId::Dma1),
@@ -2070,13 +2094,48 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     fn refresh_gates(&mut self) {
         self.enabled_mask = 0;
-        for id in PeripheralId::ALL {
+        for id in PeripheralId::ALL.into_iter().chain(
+            PeripheralId::ADDITIONAL_TIMERS
+                .into_iter()
+                .take(C::TIMER_COUNT - 8),
+        ) {
             if self.rcc.clock_enabled(id) && !self.rcc.in_reset(id) {
                 self.enabled_mask |= 1 << id as u32;
             }
         }
     }
 
+    fn refresh_timer_clocks(&mut self) {
+        let clocks = self.rcc.clocks();
+        for (index, tim) in self.tim[..C::TIMER_COUNT].iter_mut().enumerate() {
+            let id = Self::id(Target::Tim(index, 0)).unwrap();
+            let apb = if TimId::BANK[index].apb2() {
+                clocks.apb2_div
+            } else {
+                clocks.apb1_div
+            };
+            let timpre = self.rcc.read(crate::rcc::reg::DCKCFGR) & (1 << 24) != 0;
+            let divider = if timpre {
+                if apb <= 4 { 1 } else { apb / 4 }
+            } else if apb == 1 {
+                1
+            } else {
+                apb / 2
+            };
+            let (_, bit) = F4Rcc::<C>::gate_bit(id);
+            let freeze = if TimId::BANK[index].apb2() {
+                crate::dbgmcu::reg::APB2FZ
+            } else {
+                crate::dbgmcu::reg::APB1FZ
+            };
+            let frozen = self.debug_hold && self.dbg.read(freeze) & (1 << bit) != 0;
+            tim.set_clock(
+                !frozen && self.rcc.clock_enabled(id) && !self.rcc.in_reset(id),
+                divider as u64,
+                self.now,
+            );
+        }
+    }
     fn refresh_rcc(&mut self) {
         self.refresh_gates();
         // Clock and reset writes can change GPIO and SYSCFG routing state.
@@ -2086,7 +2145,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
         self.ports.sync(self.now, self.enabled_mask);
-        for id in PeripheralId::ALL {
+        for id in PeripheralId::ALL.into_iter().chain(
+            PeripheralId::ADDITIONAL_TIMERS
+                .into_iter()
+                .take(C::TIMER_COUNT - 8),
+        ) {
             let on = self.rcc.in_reset(id);
             if on && !self.reset.contains(&id) {
                 match id.block() {
@@ -2137,27 +2200,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 usart.set_clock_enabled(false, self.now);
             }
         }
-        for (index, tim) in self.tim.iter_mut().enumerate() {
-            let id = Self::id(Target::Tim(index, 0)).unwrap();
-            let apb = if TimId::ALL[index].apb2() {
-                clocks.apb2_div
-            } else {
-                clocks.apb1_div
-            };
-            let timpre = self.rcc.read(crate::rcc::reg::DCKCFGR) & (1 << 24) != 0;
-            let divider = if timpre {
-                if apb <= 4 { 1 } else { apb / 4 }
-            } else if apb == 1 {
-                1
-            } else {
-                apb / 2
-            };
-            tim.set_clock(
-                self.rcc.clock_enabled(id) && !self.rcc.in_reset(id),
-                divider as u64,
-                self.now,
-            );
-        }
+        self.refresh_timer_clocks();
         self.rebuild_capture_routes(self.timer_routes);
         let volts = self.analog_voltages();
         self.adc.advance(
@@ -2504,7 +2547,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     |_| {},
                 );
                 let old = self.adc.trigger();
-                if let Some(reason) = self.adc.write(offset & !3, value, lanes, self.now) {
+                if let Some(reason) = self.adc.write_with_tim8(
+                    offset & !3,
+                    value,
+                    lanes,
+                    self.now,
+                    C::TIMER_COUNT > 8,
+                ) {
                     self.attention.set_unsupported(reason.into());
                 }
                 if old != self.adc.trigger() {
@@ -2564,6 +2613,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Dbg(offset) => {
                 self.dbg.write(offset & !3, value, lanes);
                 if self.debug_hold {
+                    self.refresh_timer_clocks();
+                    self.invalidate_all_tim_deadlines();
                     self.auxiliary.clock_initialized = false;
                 }
             }
@@ -2649,12 +2700,14 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     }
 
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
-        let (id, mask) = crate::dma_map::timer(c, s, self.dma[c].streams[s].channel())?;
+        let (id, mask) =
+            crate::dma_map::timer(C::TIMER_COUNT > 8, c, s, self.dma[c].streams[s].channel())?;
         Some(self.timer_requests.is_requested(id.index(), mask))
     }
     fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
-        crate::tim::TimId::ALL
+        C::TIMERS
             .into_iter()
+            .take(C::TIMER_COUNT)
             .zip(&self.tim)
             .find(|(id, _)| id.base() + 0x4c == address)
             .map(|(id, t)| t.dma_window(id.base()))
@@ -3054,6 +3107,32 @@ mod exti_edge_tests {
 
 #[cfg(test)]
 mod poll_tests {
+    // RM0390 DBGMCU_APB1_FZ and DBGMCU_APB2_FZ. Freeze is per timer.
+    #[test]
+    fn freeze_basic_and_advanced_timers() {
+        let mut bus = crate::f446::Stm32f446Bus::new(None);
+        for (a, v) in [
+            (m::RCC_BASE + 64, 48),
+            (m::RCC_BASE + 68, 2),
+            (m::DBGMCU_BASE + 8, 16),
+            (m::DBGMCU_BASE + 12, 2),
+        ] {
+            bus.write32(&(), a, v).unwrap();
+        }
+        for base in [m::TIM6_BASE, m::TIM7_BASE, m::TIM8_BASE] {
+            bus.write32(&(), base + 44, 99).unwrap();
+            bus.write32(&(), base, 1).unwrap();
+        }
+        bus.set_now(Tick(5));
+        bus.debug_watchdogs(Tick(5), true);
+        bus.set_now(Tick(17));
+        bus.debug_watchdogs(Tick(17), false);
+        bus.set_now(Tick(19));
+        for (base, cnt) in [(m::TIM6_BASE, 7), (m::TIM7_BASE, 19), (m::TIM8_BASE, 7)] {
+            assert_eq!(bus.read32(&(), base + 36), Ok(cnt));
+        }
+    }
+
     use super::*;
     use mimop_cortex_m::v7m::bus::PollBus;
 

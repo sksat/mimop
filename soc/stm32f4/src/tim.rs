@@ -1,10 +1,10 @@
-//! Timer IP engine lives in `mimop_stm32_common::ip::tim`; this module holds F411 instance data.
+//! Timer IP engine lives in `mimop_stm32_common::ip::tim`; this module holds F4 instance data.
 use crate::memory_map as map;
 pub use mimop_stm32_common::ip::tim::*;
 
 pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 
-// F411 instance data.
+// F4 instance data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// STM32 timer instance.
 pub enum TimId {
@@ -24,6 +24,24 @@ pub enum TimId {
     Ten,
     /// TIM11.
     Eleven,
+    /// TIM6.
+    Six,
+    /// TIM7.
+    Seven,
+    /// TIM8.
+    Eight,
+    /// TIM12.
+    Twelve,
+    /// TIM13.
+    Thirteen,
+    /// TIM14.
+    Fourteen,
+    /// TIM2 with TIM8 on ITR1.
+    Two446,
+    /// TIM4 with TIM8 on ITR3.
+    Four446,
+    /// TIM5 with TIM8 on ITR3.
+    Five446,
 }
 impl TimId {
     /// All supported timer instances.
@@ -37,37 +55,68 @@ impl TimId {
         Self::Ten,
         Self::Eleven,
     ];
+    pub(crate) const BANK: [Self; 14] = [
+        Self::One,
+        Self::Two,
+        Self::Three,
+        Self::Four,
+        Self::Five,
+        Self::Nine,
+        Self::Ten,
+        Self::Eleven,
+        Self::Six,
+        Self::Seven,
+        Self::Eight,
+        Self::Twelve,
+        Self::Thirteen,
+        Self::Fourteen,
+    ];
     /// Index in the SoC timer array.
     pub const fn index(self) -> usize {
         match self {
             Self::One => 0,
-            Self::Two => 1,
+            Self::Two | Self::Two446 => 1,
             Self::Three => 2,
-            Self::Four => 3,
-            Self::Five => 4,
+            Self::Four | Self::Four446 => 3,
+            Self::Five | Self::Five446 => 4,
             Self::Nine => 5,
             Self::Ten => 6,
             Self::Eleven => 7,
+            Self::Six => 8,
+            Self::Seven => 9,
+            Self::Eight => 10,
+            Self::Twelve => 11,
+            Self::Thirteen => 12,
+            Self::Fourteen => 13,
         }
     }
     /// Peripheral MMIO base address.
     pub const fn base(self) -> u32 {
         match self {
             Self::One => map::TIM1_BASE,
-            Self::Two => map::TIM2_BASE,
+            Self::Two | Self::Two446 => map::TIM2_BASE,
             Self::Three => map::TIM3_BASE,
-            Self::Four => map::TIM4_BASE,
-            Self::Five => map::TIM5_BASE,
+            Self::Four | Self::Four446 => map::TIM4_BASE,
+            Self::Five | Self::Five446 => map::TIM5_BASE,
             Self::Nine => map::TIM9_BASE,
             Self::Ten => map::TIM10_BASE,
             Self::Eleven => map::TIM11_BASE,
+            Self::Six => map::TIM6_BASE,
+            Self::Seven => map::TIM7_BASE,
+            Self::Eight => map::TIM8_BASE,
+            Self::Twelve => map::TIM12_BASE,
+            Self::Thirteen => map::TIM13_BASE,
+            Self::Fourteen => map::TIM14_BASE,
         }
     }
     /// Whether the timer uses APB2.
     pub const fn apb2(self) -> bool {
-        matches!(self, Self::One | Self::Nine | Self::Ten | Self::Eleven)
+        matches!(
+            self,
+            Self::One | Self::Eight | Self::Nine | Self::Ten | Self::Eleven
+        )
     }
-    /// Hardware capabilities of this F411 instance.
+    /// Hardware capabilities of this timer instance.
     pub const fn capabilities(self) -> TimCapabilities {
         const GENERAL: TimCapabilities = TimCapabilities {
             counter_bits: 16,
@@ -106,7 +155,7 @@ impl TimId {
             ..GENERAL
         };
         match self {
-            Self::One => TimCapabilities {
+            Self::One | Self::Eight => TimCapabilities {
                 advanced: true,
                 cr2: 0x7ffd,
                 dier: 0x7fff,
@@ -117,19 +166,34 @@ impl TimId {
                 bdtr: 0xffff,
                 ..GENERAL
             },
-            Self::Two => TimCapabilities {
+            Self::Two | Self::Two446 => TimCapabilities {
                 counter_bits: 32,
                 or: 0xc00,
                 ..GENERAL
             },
-            Self::Three | Self::Four => GENERAL,
-            Self::Five => TimCapabilities {
+            Self::Three | Self::Four | Self::Four446 => GENERAL,
+            Self::Six | Self::Seven => TimCapabilities {
+                channels: 0,
+                cr1: 0x8f,
+                cr2: 0x70,
+                smcr: 0,
+                dier: 0x101,
+                sr: 1,
+                egr: 1,
+                ccmr1: 0,
+                ccmr2: 0,
+                ccer: 0,
+                dcr: 0,
+                dmar: 0,
+                ..GENERAL
+            },
+            Self::Five | Self::Five446 => TimCapabilities {
                 counter_bits: 32,
                 or: 0xc0,
                 ti_remap: Some((0xc0, 3)),
                 ..GENERAL
             },
-            Self::Nine => TimCapabilities {
+            Self::Nine | Self::Twelve => TimCapabilities {
                 channels: 2,
                 cr1: 0x38f,
                 cr2: 0x70,
@@ -144,7 +208,7 @@ impl TimId {
                 dmar: 0,
                 ..GENERAL
             },
-            Self::Ten => ONE_CHANNEL,
+            Self::Ten | Self::Thirteen | Self::Fourteen => ONE_CHANNEL,
             Self::Eleven => TimCapabilities {
                 or: 3,
                 ti_remap: Some((3, 0)),
@@ -156,14 +220,33 @@ impl TimId {
 
 impl TimInstance for TimId {
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
+        // RM0390 tables 108, 112 and 115.
+        if matches!(
+            (self, ts),
+            (Self::Two446, 1) | (Self::Four446 | Self::Five446, 3)
+        ) {
+            return Some((Self::Eight.index(), false));
+        }
         let row = match self {
+            Self::Eight => [
+                Some((0, false)),
+                Some((1, false)),
+                Some((3, false)),
+                Some((4, false)),
+            ],
+            Self::Twelve => [
+                Some((3, false)),
+                Some((4, false)),
+                Some((12, true)),
+                Some((13, true)),
+            ],
             Self::One => [
                 Some((Self::Five as usize, false)),
                 Some((Self::Two as usize, false)),
                 Some((Self::Three as usize, false)),
                 Some((Self::Four as usize, false)),
             ],
-            Self::Two => [
+            Self::Two | Self::Two446 => [
                 Some((Self::One as usize, false)),
                 None,
                 Some((Self::Three as usize, false)),
@@ -175,13 +258,13 @@ impl TimInstance for TimId {
                 Some((Self::Five as usize, false)),
                 Some((Self::Four as usize, false)),
             ],
-            Self::Four => [
+            Self::Four | Self::Four446 => [
                 Some((Self::One as usize, false)),
                 Some((Self::Two as usize, false)),
                 Some((Self::Three as usize, false)),
                 None,
             ],
-            Self::Five => [
+            Self::Five | Self::Five446 => [
                 Some((Self::Two as usize, false)),
                 Some((Self::Three as usize, false)),
                 Some((Self::Four as usize, false)),
@@ -200,7 +283,17 @@ impl TimInstance for TimId {
     fn dma_supported(self) -> bool {
         matches!(
             self,
-            Self::One | Self::Two | Self::Three | Self::Four | Self::Five
+            Self::One
+                | Self::Two
+                | Self::Three
+                | Self::Four
+                | Self::Five
+                | Self::Two446
+                | Self::Four446
+                | Self::Five446
+                | Self::Six
+                | Self::Seven
+                | Self::Eight
         )
     }
     fn capabilities(self) -> TimCapabilities {

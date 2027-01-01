@@ -414,3 +414,73 @@ fn fs_core_and_fifo_gate() {
     s.cpu_write32(0x5000_6000, 42).unwrap();
     assert_eq!(s.cpu_read32(0x5000_09b8), Ok(15));
 }
+
+// RM0390 §§16.4, 18.4–5, 19.4 and interrupt vector table.
+#[test]
+fn additional_timer_update_irqs_and_reset_lines() {
+    for (base, gate, bit, irq) in [
+        (0x40001000, 0x40, 4, 54),
+        (0x40001400, 0x40, 5, 55),
+        (0x40010400, 0x44, 1, 44),
+        (0x40001800, 0x40, 6, 43),
+        (0x40001c00, 0x40, 7, 44),
+        (0x40002000, 0x40, 8, 45),
+    ] {
+        let mut s = boot(None, 0xe7fe);
+        for (a, v) in [
+            (RCC + gate, 1 << bit),
+            (base + 44, 9),
+            (base + 12, 1),
+            (base, 1),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(9));
+        assert!(!s.bus().tim_irq(irq));
+        s.run_until(Tick(10));
+        assert!(s.bus().tim_irq(irq), "{base:#x} {:?}", s.halt_reason());
+        s.cpu_write32(RCC + gate - 32, 1 << bit).unwrap();
+        assert!(!s.bus().tim_irq(irq));
+        s.cpu_write32(RCC + gate - 32, 0).unwrap();
+        assert_eq!(s.cpu_read32(base), Ok(0));
+    }
+}
+
+// RM0390 tables 108 and 112. ITR1 on TIM2 and ITR3 on TIM4/5 consume TIM8.
+#[test]
+fn tim8_update_clocks_three_slaves() {
+    let mut s = boot(None, 0xe7fe);
+    s.cpu_write32(RCC + 0x40, 13).unwrap();
+    s.cpu_write32(RCC + 0x44, 2).unwrap();
+    for (base, ts) in [(0x40000000, 1), (0x40000800, 3), (0x40000c00, 3)] {
+        s.cpu_write32(base + 44, 99).unwrap();
+        s.cpu_write32(base + 8, ts << 4 | 7).unwrap();
+        s.cpu_write32(base, 1).unwrap();
+    }
+    s.cpu_write32(0x40010404, 32).unwrap();
+    s.cpu_write32(0x40010414, 1).unwrap();
+    for base in [0x40000000, 0x40000800, 0x40000c00] {
+        assert_eq!(s.cpu_read32(base + 36), Ok(1));
+    }
+}
+
+// RM0390 ADC_CR2.EXTSEL 1110 selects TIM8_TRGO.
+#[test]
+fn tim8_trgo_starts_adc() {
+    let mut s = boot(None, 0xe7fe);
+    for (a, v) in [
+        (RCC + 0x44, 258),
+        (0x40010404, 32),
+        (0x40012008, 0x1e000001),
+        (0x40010414, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert_eq!(
+        s.cpu_read32(0x40012000).unwrap() & 2,
+        2,
+        "{:?}",
+        s.halt_reason()
+    );
+}

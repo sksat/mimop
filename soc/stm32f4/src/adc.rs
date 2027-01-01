@@ -5,7 +5,7 @@ use crate::merge;
 use mimop::time::Tick;
 use mimop_stm32_common::ip::tim::trgo::Source;
 
-// RM0383 §11.12.3 and RM0390 ADC_CR2. TIM8 is absent from the shared F4 bus.
+// RM0383 §11.12.3 and RM0390 ADC_CR2.
 fn source(cr: u32) -> Option<Source> {
     use Source::*;
     Some(match cr >> 24 & 15 {
@@ -16,8 +16,9 @@ fn source(cr: u32) -> Option<Source> {
         8 => Trgo(2),
         9 => Cc(3, 3),
         n @ 10..=12 => Cc(4, n as usize - 10),
-        15 => Exti11,
-        _ => return None,
+        13 => Cc(crate::tim::TimId::Eight.index(), 0),
+        14 => Trgo(crate::tim::TimId::Eight.index()),
+        _ => Exti11,
     })
 }
 
@@ -263,6 +264,16 @@ impl Adc {
         lanes: u32,
         now: Tick,
     ) -> Option<&'static str> {
+        self.write_with_tim8(offset, value, lanes, now, false)
+    }
+    pub(crate) fn write_with_tim8(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+        now: Tick,
+        has_tim8: bool,
+    ) -> Option<&'static str> {
         if offset == reg::CSR || offset == reg::DR || (0x3c..=0x48).contains(&offset) {
             return None;
         }
@@ -285,7 +296,7 @@ impl Adc {
         if i == 2 && (new & (1 << 22 | 3 << 20) != 0) {
             return Some("unsupported: ADC injected trigger");
         }
-        if i == 2 && new & (3 << 28) != 0 && source(new).is_none() {
+        if i == 2 && new & (3 << 28) != 0 && !has_tim8 && matches!(new >> 24 & 15, 13 | 14) {
             return Some("unsupported: ADC TIM8 or reserved EXTSEL");
         }
         if (i == 1 && new & (1 << 11) != 0 && self.regs[2] & bit::CONT != 0)
