@@ -199,7 +199,6 @@ fn unsupported_modes_and_overclock() {
         (4, 10 << 16),
         (4, (1 << 11) | (1 << 12)),
         (4, (1 << 10) | (1 << 12)),
-        (8, 0x8001),
         (8, SW),
     ] {
         let mut s = common::program(&[0xe7fe]);
@@ -490,5 +489,25 @@ fn paired_injected_routing() {
         write(&mut b, A + 8, JSW);
         b.set_now(Tick(56));
         assert_eq!(read(&mut b, B + 60), 4095);
+    }
+}
+
+// RM0008 §11.7 Table 68. TIM1/2/4 TRGO drive either injected group.
+#[test]
+fn injected_timer_updates() {
+    for base in [A, B] {
+        for (sel, timer) in [(0, TIM1_BASE), (2, TIM2_BASE), (5, TIM4_BASE)] {
+            let mut b = Bus::new(None);
+            setup(&mut b);
+            write(&mut b, RCC_BASE + 24, 0xe0d);
+            write(&mut b, RCC_BASE + 28, 7);
+            write(&mut b, base + 8, 0x8001 | sel << 12);
+            write(&mut b, timer + 4, 2 << 4);
+            write(&mut b, timer + 20, 1);
+            b.set_now(Tick(27));
+            assert_eq!(read(&mut b, base + 60), 0);
+            b.set_now(Tick(28));
+            assert_eq!(read(&mut b, base + 60), 2048);
+        }
     }
 }

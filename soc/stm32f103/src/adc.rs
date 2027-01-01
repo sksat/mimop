@@ -57,7 +57,6 @@ pub(crate) enum Trigger {
     Exti(u8),
     Software,
     Timer(mimop_stm32_common::ip::tim::trgo::Source),
-    UnsupportedInjectedTrgo,
 }
 use Trigger::*;
 
@@ -199,6 +198,7 @@ impl Adc {
 
     pub(crate) fn trigger(&self, injected: bool) -> Option<Trigger> {
         let cr = self.peek(CR2);
+        use mimop_stm32_common::ip::tim::trgo::Source::{Cc, Trgo};
         if injected && cr & JEXTTRIG != 0 {
             Some(match cr >> 12 & 7 {
                 1 => Compare(0, 3),
@@ -206,10 +206,12 @@ impl Adc {
                 4 => Compare(2, 3),
                 6 => Exti(15),
                 7 => Software,
-                _ => UnsupportedInjectedTrgo,
+                0 => Timer(Trgo(0)),
+                2 => Timer(Trgo(1)),
+                5 => Timer(Trgo(3)),
+                _ => unreachable!(),
             })
         } else if !injected && cr & EXTTRIG != 0 {
-            use mimop_stm32_common::ip::tim::trgo::Source::*;
             Some(match cr >> 17 & 7 {
                 ch @ 0..=2 => Timer(Cc(0, ch as usize)),
                 3 => Timer(Cc(1, 1)),
@@ -231,12 +233,8 @@ impl Adc {
     pub(crate) fn check_triggers(&self, mapr: u32) -> Status {
         for injected in [false, true] {
             let remap = 1 << (17 + 2 * self.second as u32 + (!injected) as u32);
-            match self.trigger(injected) {
-                Some(UnsupportedInjectedTrgo) => return Err("unsupported: ADC injected TIM TRGO"),
-                Some(Exti(_)) if mapr & remap != 0 => {
-                    return Err("unsupported: ADC TIM8 TRGO remap");
-                }
-                _ => {}
+            if matches!(self.trigger(injected), Some(Exti(_))) && mapr & remap != 0 {
+                return Err("unsupported: ADC TIM8 TRGO remap");
             }
         }
         if self.peek(CR1) & JAUTO != 0 && self.peek(CR2) & JEXTTRIG != 0 {

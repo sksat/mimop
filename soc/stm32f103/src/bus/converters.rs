@@ -100,8 +100,10 @@ impl Stm32f103Bus {
     pub(super) fn watches(&self, i: usize) -> bool {
         self.adc.iter().any(|adc| {
             adc.armed()
-                && matches!(adc.trigger(false), Some(Trigger::Timer(src))
+                && [false, true].into_iter().any(|injected| {
+                    matches!(adc.trigger(injected), Some(Trigger::Timer(src))
                 if src.timer().is_some_and(|(t, _)| t == i))
+                })
         })
     }
     pub(super) fn timer_edges(&mut self, i: usize, e: mimop_stm32_common::ip::tim::trgo::Edges) {
