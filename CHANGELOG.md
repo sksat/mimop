@@ -42,9 +42,6 @@ All crates in the workspace share one version and are released together.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   I2S exposes timestamped samples through the Rust audio port and PSEL-routed board components.
-  SPDIFRX receives recovered biphase data with channel status, DMAMUX and IRQ 97.
-  SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
-  SAI1 and SAI4 can sample PDM microphone pairs through the Rust input API.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
   OFF with RAM retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB,
@@ -123,14 +120,16 @@ All crates in the workspace share one version and are released together.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
   L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
   G071 honors the IWDG Stop and Standby option bits.
+  F103, F411, F446, G071 and L476 sample external SPI slave clocks and NSS.
+  Wired Motorola transfers on those parts preserve the bit position on restore.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
-  F411 and F446 support I2S master samples with PLLI2S and the SPI DMA and IRQ paths.
+  F411 and F446 add I2S master and slave transfers, PLLI2S, DMA and interrupts.
   F411 adds I2S2ext and I2S3ext. F446 can link the clocks of two I2S instances.
   F446 accepts recovered SPDIFRX signals with parity checks, channel status, DMA and interrupts.
   Both F446 SAI instances support timed slots, DMA2 and interrupts.
   G071 preserves the transfer width for SPI data packing and CRC input.
-  G071 clocks SPI1 I2S master samples from SYSCLK, PLLP or HSI16.
+  G071 adds SPI1 I2S slave transfers and master clocks from SYSCLK, PLLP or HSI16.
   G071 and L476 report a split SPI CRC16 mismatch after the second byte.
   L476 adds both SAI instances, with PLL P clocks and DMA channel selection.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
