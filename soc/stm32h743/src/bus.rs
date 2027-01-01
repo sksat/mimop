@@ -8,6 +8,7 @@ mod decode;
 mod usb;
 use decode::Block;
 pub(crate) mod dma;
+mod dma2d;
 pub mod eth;
 pub mod fmc;
 mod mdma;
@@ -72,6 +73,7 @@ enum Target {
     Mux,
     Bdma,
     Mdma,
+    Dma2d,
     Mux2,
     Fmc,
     Rng,
@@ -149,6 +151,7 @@ pub struct Stm32h743Bus {
     #[serde(with = "memory_state")]
     memory: CacheAligned<[Box<[u8]>; m::WINDOWS.len()]>,
     pub(crate) dma: [Dma; 2],
+    dma2d: Option<Box<dma2d::Engine>>,
     pub(crate) mdma: mdma::Mdma,
     pub(crate) bdma: bdma::Bdma,
     pub(crate) mux2: Dmamux<8, 8>,
@@ -328,6 +331,7 @@ impl Stm32h743Bus {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             })),
             dma: Default::default(),
+            dma2d: None,
             mdma: Default::default(),
             bdma: Default::default(),
             mux2: Default::default(),
@@ -525,6 +529,9 @@ impl Stm32h743Bus {
             if let Some(t) = self.adc_deadline() {
                 due = due.min(t)
             }
+            if let Some(t) = self.dma2d_due() {
+                due = due.min(t);
+            }
             if self.adc.lp_mask != 0
                 && let Some(t) = self.lptim.deadline()
             {
@@ -611,6 +618,9 @@ impl Stm32h743Bus {
 
     fn sync_run_step(&mut self, at: Tick, eth_due: bool, service: bool, serial: bool) {
         self.now = at;
+        if self.dma2d_due() == Some(at) {
+            self.step_dma2d();
+        }
         if self.usb[1].due == Some(at) {
             if self.usb[1].step_with_sof() && self.timer_requests.usb_sof(&mut self.tim, at) {
                 self.invalidate_linked_timers();
@@ -699,6 +709,7 @@ impl Stm32h743Bus {
                 .position(|n| n == irq)
                 .is_some_and(|i| self.lptim.irq(i))
             || (matches!(irq, 79 | 80) && self.security_line(irq))
+            || (irq == 90 && self.dma2d_irq())
             || (irq == 92 && self.qspi.line())
             || (irq == 61 && self.eth_line())
             || (irq == 77 && self.usb_irq(0))
@@ -1067,6 +1078,14 @@ impl Stm32h743Bus {
                 v
             }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => self.dma[i].read(offset),
+            Target::Dma2d if self.rcc.link_enabled(dma2d::GATE) => {
+                if address & 0xc00 != 0 {
+                    self.lines_dirty = true;
+                }
+                self.dma2d
+                    .as_mut()
+                    .map_or(0, |d| d.access(address & 0xffc, None, self.now))
+            }
             Target::Mdma if self.rcc.mdma_enabled() => self.mdma.read(address & 0xffc),
             Target::Bdma if self.rcc.bdma_enabled() => self.bdma.read(offset),
             Target::Mux2 if self.rcc.bdma_enabled() => self.mux2.read(offset),
@@ -1250,6 +1269,16 @@ impl Stm32h743Bus {
             }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => {
                 self.write_dma(i, offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Dma2d if self.rcc.link_enabled(dma2d::GATE) => {
+                self.dma2d.get_or_insert_with(Default::default).access(
+                    address & 0xffc,
+                    Some((shifted, lanes)),
+                    self.now,
+                );
+                self.lines_dirty = true;
+                self.deadline.set(None);
                 Ok(())
             }
             Target::Mdma if self.rcc.mdma_enabled() => {
@@ -1495,6 +1524,9 @@ impl Stm32h743Bus {
                     self.mux.write(channel as u32 * 4, 0, u32::MAX);
                 }
             }
+        }
+        if self.rcc.link_reset(dma2d::GATE) {
+            self.dma2d = None;
         }
         if self.rcc.mdma_reset() {
             self.mdma = Default::default();

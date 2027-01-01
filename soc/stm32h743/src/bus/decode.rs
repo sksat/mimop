@@ -22,6 +22,7 @@ pub(super) enum Block {
     Bdma,
     Mux2,
     Mdma,
+    Dma2d,
     Flash,
     Fmc,
     QuadSpi,
@@ -58,6 +59,7 @@ impl Block {
             0x4802_3000 => Ramecc(1),
             0x5802_7000 => Ramecc(2),
             0x5800_0000..=0x5803_ffff => D3[slot],
+            0x5200_1000 | 0x5200_1400 | 0x5200_1800 => Dma2d,
             0x5200_0000 | 0x5200_0400 => Mdma,
             m::FLASH_INTERFACE_BASE => Flash,
             m::FMC_BASE => Fmc,
@@ -181,6 +183,7 @@ impl Stm32h743Bus {
             Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
             Block::I2c(id) if offset <= crate::i2c::reg::TXDR => Target::I2c(id),
             Block::Usart(id) if offset <= usart::reg::PRESC => Target::Usart(id),
+            Block::Dma2d if address & 0xffc <= 0x4c || address & 0xc00 != 0 => Target::Dma2d,
             Block::Mdma if mdma::implemented(address & 0xffc) => Target::Mdma,
             Block::Bdma if offset <= 0xa4 => Target::Bdma,
             Block::Mux2 if matches!(offset, 0..=0x1c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
@@ -275,7 +278,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, CRC, DAC, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, CRC, DAC, DMA2D, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     // RM0433 §§2.1.3, 16.4.6, 46.3.8: narrow requests to the DAC
@@ -318,8 +321,8 @@ fn peripheral_decode_sweep() {
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
-            15560633511522575131,
-            9399804228798231852,
+            8424855848800501790,
+            10373802766406660322,
             5475700978508926192
         ]
     );

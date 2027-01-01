@@ -53,6 +53,7 @@ impl Stm32h743Bus {
         self.axi = Default::default();
         self.exticr = [0; 4];
         self.dma = Default::default();
+        self.dma2d = None;
         self.mdma = Default::default();
         self.bdma = Default::default();
         self.mux2 = Default::default();
@@ -173,6 +174,7 @@ impl Stm32h743Bus {
             .chain(self.rtc.next)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.usb[1].due)
+            .chain(self.dma2d_due())
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
             .min()
@@ -220,6 +222,7 @@ impl Stm32h743Bus {
                 .any(|(t, id)| !t.valid_saved_state(id))
             || !self.timer_requests.valid_for(TimId::ALL)
             || !self.valid_dma()
+            || self.dma2d.as_ref().is_some_and(|d| !d.valid())
             || !self.mdma.valid()
             || !self.valid_bdma()
             || !self.rcc.valid_saved_state()

@@ -151,6 +151,10 @@ impl Stm32h743Bus {
     fn mdma_level(&self, source: u32) -> bool {
         match source {
             0..=15 => self.dma[source as usize / 8].stream_flags(source as usize % 8) & 32 != 0,
+            24..=26 => self
+                .dma2d
+                .as_ref()
+                .is_some_and(|d| d.flags() & [16, 2, 4][source as usize - 24] != 0),
             22 | 23 => self.qspi.mdma_flags() & (1 << (24 - source)) != 0,
             _ => false,
         }

@@ -798,6 +798,7 @@ impl Stm32h743System {
             self.scs
                 .nvic
                 .set_line(128, self.bus.mux2.irq() && self.bus.rcc().bdma_enabled());
+            self.scs.nvic.set_line(90, self.bus.dma2d_irq());
             self.scs.nvic.set_line(122, self.bus.mdma_line());
             if std::mem::take(&mut self.bus.bdma_lines_dirty) {
                 for i in 0..8 {
