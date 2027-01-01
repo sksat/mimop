@@ -7637,7 +7637,7 @@ impl<'a> SystemBus<'a> {
 
     fn write_narrow(&mut self, address: u32, value: u32, width: u32) -> Result<(), BusError> {
         if address >= 0xe000_0000 {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Unmapped { address });
         }
         let word = address & !3;
         let data = if usb::DPRAM.contains(&address) {
