@@ -1,5 +1,5 @@
 use super::*;
-use mimop_rp_common::pio::link;
+use mimop_rp_common::pio::{execute::StallReason, link};
 
 /// Properties of the three blocks that change only on register writes, resets
 /// and restores, kept together so that an unused PIO costs one test.
@@ -10,6 +10,7 @@ impl PioConfig {
     const RELOCATED: u8 = 1;
     const IRQ_ENABLED: u8 = 2;
     const SAMPLE: u8 = 4;
+    const LATCH: u8 = 8;
 }
 
 // §11.5.6.3. Timestamp transitions so an idle or divided SM needs no per-tick work.
@@ -99,13 +100,20 @@ impl Peripherals {
             .any(|b| b.input_sync_bypass != u32::MAX && b.instr_mem.iter().copied().any(reads_pins))
         {
             self.pio_config.0 |= PioConfig::SAMPLE;
+        } else if self.blocks().iter().any(|b| {
+            b.input_sync_bypass != u32::MAX
+                && b.sm.iter().any(
+                    |sm| matches!(sm.stall, Some(StallReason::ExecStall(raw)) if reads_pins(raw)),
+                )
+        }) {
+            self.pio_config.0 |= PioConfig::LATCH;
         }
     }
 
     #[inline(always)]
     fn pio_config(&self, mask: u8) -> bool {
         debug_assert_eq!(
-            self.pio_config.0 & !PioConfig::SAMPLE,
+            self.pio_config.0 & !(PioConfig::SAMPLE | PioConfig::LATCH),
             self.derive_pio_config().0
         );
         self.pio_config.0 & mask != 0
@@ -113,7 +121,7 @@ impl Peripherals {
 
     #[inline(always)]
     pub(super) fn relocated(&self) -> bool {
-        self.pio_config(PioConfig::RELOCATED | PioConfig::SAMPLE)
+        self.pio_config(PioConfig::RELOCATED | PioConfig::SAMPLE | PioConfig::LATCH)
     }
 
     #[inline(always)]
@@ -141,7 +149,7 @@ impl Peripherals {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
         let pins = self.io_bank0.inputs(pins);
         let sync = self.pio_inputs.sample(tick.0, pins);
-        let sync = if self.pio_config(PioConfig::SAMPLE) {
+        let sync = if self.pio_config(PioConfig::SAMPLE | PioConfig::LATCH) {
             sync
         } else {
             pins
@@ -155,6 +163,9 @@ impl Peripherals {
         };
         // A divided SM can miss many system clocks between output and sample.
         self.record_pio_inputs(tick.0.saturating_add(1));
+        if self.pio_config(PioConfig::LATCH) {
+            self.refresh_pio_config();
+        }
         wake
     }
 

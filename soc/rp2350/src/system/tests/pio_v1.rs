@@ -392,3 +392,44 @@ fn synchronised_and_bypassed_inputs_survive_restore() {
         }
     }
 }
+
+// §§11.5.6.3, 11.5.7. Forced WAIT uses the input synchroniser even without IMEM.
+#[test]
+fn forced_wait_retries_with_synchronised_input_after_restore() {
+    let mut s = parked();
+    enable_pads(&mut s, &[3]);
+    sysbus_write32(&mut s, PIO0_BASE + 0xd8, 0x2083);
+    s.set_external_gpio_input(8);
+    s.step_one();
+    s.restore_state(&s.save_state().unwrap()).unwrap();
+    s.run_until(Tick(2));
+    assert_eq!(s.periph.pio0.read_reg(0xcc) >> 31, 1);
+    s.step_one();
+    assert_eq!(s.periph.pio0.read_reg(0xcc) >> 31, 0);
+    assert_eq!(s.periph.pio0.next_due(), None);
+}
+
+// §§10.6.1, 11.1.1, 11.4.2–4. All pin selectors share the filtered window.
+#[test]
+fn hidden_pin_is_low_for_every_instruction_source() {
+    for base in [0, 16] {
+        let mut s = parked();
+        enable_pads(&mut s, &[base + 3]);
+        s.set_external_gpio_input(8 << base);
+        sysbus_write32(&mut s, PIO0_BASE + 0x168, base);
+        sysbus_write32(&mut s, PIO0_BASE + 0x38, u32::MAX);
+        sysbus_write32(&mut s, PIO0_BASE + 0xcc, 3 << 24);
+        sysbus_write32(&mut s, PIO0_BASE + 0xdc, 3 << 15);
+        sysbus_write32(&mut s, 0x4006004c, 0xacce00ff);
+        for instr in [0x2083, 0x20a0, 0x20e0] {
+            sysbus_write32(&mut s, PIO0_BASE + 0xd8, instr);
+            assert_eq!(s.periph.pio0.read_reg(0xcc) >> 31, 1);
+            sysbus_write32(&mut s, PIO0_BASE + 0xd8, 0xa042);
+        }
+        for instr in [0x4001, 0x00c5, 0xa020] {
+            sysbus_write32(&mut s, PIO0_BASE + 0xd8, instr);
+        }
+        let sm = &s.periph.pio0.sm[0];
+        assert_eq!((sm.isr, sm.pc, sm.x), (0, 0, 0));
+    }
+}
