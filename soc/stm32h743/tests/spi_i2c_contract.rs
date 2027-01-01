@@ -913,3 +913,28 @@ fn spi6_ti_clock_and_sync() {
     }
     assert_eq!(r(&mut b, SPI6_BASE + 48), 255);
 }
+
+// RM0433 §§52.3,52.5, RCC_D2CCIP1R.SPDIFSEL, Table 124, IRQ 97.
+#[test]
+fn spdifrx_sync_and_interrupt() {
+    let mut b = bus();
+    let a = 0x40004000;
+    w(&mut b, R + 0xe8, 1 << 16);
+    w(&mut b, R + 0x50, 3 << 20);
+    w(&mut b, a, 3);
+    w(&mut b, a + 4, 32);
+    for j in (0..8).rev() {
+        b.spdif_symbol(0, 0xe2 & (1 << j) != 0, 8);
+    }
+    for j in 0..28 {
+        b.spdif_symbol(0, j % 2 == 0, 8);
+        b.spdif_symbol(0, j % 2 == 0, 8);
+    }
+    assert_eq!(r(&mut b, a + 8) & 32, 32);
+    assert!(b.irq_line(97));
+    w(&mut b, a + 12, 32);
+    assert!(!b.irq_line(97));
+    w(&mut b, R + 0x90, 1 << 16);
+    w(&mut b, R + 0x90, 0);
+    assert_eq!(r(&mut b, a), 0);
+}

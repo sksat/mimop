@@ -98,6 +98,19 @@ impl Stm32h743Bus {
         d3: bool,
         width: usize,
     ) -> Option<(u32, bool)> {
+        if matches!(request, 93 | 94) && !d3 && !tx && width == 4 {
+            let control = request == 94;
+            return Some((
+                if control { 0x40004014 } else { 0x40004010 },
+                self.spdif().is_some_and(|r| {
+                    if control {
+                        r.control_dma()
+                    } else {
+                        r.data_dma()
+                    }
+                }),
+            ));
+        }
         let rx = request.checked_sub(u8::from(tx))?;
         if (9..=13).contains(&rx) != d3 {
             return None;

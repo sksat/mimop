@@ -1,5 +1,7 @@
 //! Instance connections bypass the alternate-function mux. CS observes pad levels.
 use super::*;
+use mimop_stm32_common::ip::spdifrx::Receiver;
+const SPDIF_GATE: (u32, u32) = (crate::rcc::registers::APB1LENR, 16);
 use crate::nvic::Nvic;
 use crate::{
     gpio::{Pad, pad_key},
@@ -11,6 +13,7 @@ use mimop::state::{RestoreState, StateError};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {
+    spdif: Option<Box<Receiver>>,
     pub(super) spi: [Spi; 6],
     pub(super) i2c: [I2c; 4],
     #[serde(skip)]
@@ -31,6 +34,7 @@ pub(super) struct Links {
 impl Links {
     pub(super) fn new() -> Self {
         Self {
+            spdif: None,
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
@@ -660,7 +664,48 @@ impl Stm32h743Bus {
             self.sample_ports();
         }
     }
+    pub(super) fn spdif(&self) -> Option<&Receiver> {
+        if self.rcc.link_enabled(SPDIF_GATE) {
+            self.links.spdif.as_deref()
+        } else {
+            None
+        }
+    }
+    pub(super) fn spdif_irq(&self) -> bool {
+        self.spdif().is_some_and(Receiver::irq)
+    }
+    pub(super) fn access_spdif(&mut self, o: u32, lanes: u32, value: Option<u32>) -> u32 {
+        if !self.rcc.link_enabled(SPDIF_GATE) {
+            return 0;
+        }
+        let rx = self.links.spdif.get_or_insert_with(Default::default);
+        self.links_dirty = true;
+        if let Some(v) = value {
+            if let Err(e) = rx.write(o, v, lanes) {
+                self.attention
+                    .set_unsupported_if_absent(|| format!("unsupported STM32H743 {e}"));
+            }
+            0
+        } else {
+            rx.read(o)
+        }
+    }
+    /// Feed a recovered unit interval measured in SPDIFRX kernel clocks.
+    pub fn spdif_symbol(&mut self, input: u8, level: bool, clocks: u16) {
+        if self.rcc.link_enabled(SPDIF_GATE)
+            && self.rcc.spdif_clocked()
+            && let Some(rx) = &mut self.links.spdif
+        {
+            rx.symbol(input, level, clocks);
+            self.links_dirty = true;
+            self.service_dma();
+        }
+    }
     pub(super) fn bind_links(&mut self) {
+        if self.rcc.link_reset(SPDIF_GATE) {
+            self.links.spdif = None;
+        }
+
         self.links_dirty = true;
         for id in SpiId::ALL {
             let spi = &mut self.links.spi[id.index()];
@@ -707,6 +752,7 @@ impl Stm32h743Bus {
         if std::mem::take(&mut self.qspi.lines_dirty) {
             nvic.set_line(92, self.qspi.line());
         }
+        nvic.set_line(97, self.spdif_irq());
         let dirty = std::mem::take(&mut self.links.dirty);
         for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             if i < 6 {
@@ -815,6 +861,9 @@ impl Stm32h743Bus {
         result
     }
     pub(super) fn validate_links(&self) -> Result<(), StateError> {
+        if self.links.spdif.as_ref().is_some_and(|r| !r.valid()) {
+            return Err(StateError::InvalidState("SPDIFRX".into()));
+        }
         for id in SpiId::ALL {
             let i = id.index();
             self.links.spi[i].validate_restored()?;

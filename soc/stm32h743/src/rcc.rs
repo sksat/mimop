@@ -693,6 +693,14 @@ impl Rcc {
         };
         Ok(rate.map(|r| self.kernel_ratio(r)))
     }
+    pub(crate) fn spdif_clocked(&self) -> bool {
+        match self.reg(D2CCIP1R) >> 20 & 3 {
+            0 => self.pll_output(1, Output::Q),
+            sel @ 1..=2 => self.pll_output(sel as usize + 1, Output::R),
+            _ => self.oscillator(3),
+        }
+        .is_some()
+    }
     pub fn spi_ratio(&self, id: SpiId) -> Result<Option<(u64, u64)>, &'static str> {
         if !self.link_enabled(id.gate()) {
             return Ok(None);

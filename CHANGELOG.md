@@ -42,6 +42,7 @@ All crates in the workspace share one version and are released together.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   I2S exposes timestamped samples through the Rust audio port and PSEL-routed board components.
+  SPDIFRX receives recovered biphase data with channel status, DMAMUX and IRQ 97.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
   OFF with RAM retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB,
@@ -139,6 +140,7 @@ All crates in the workspace share one version and are released together.
   TI transfers use fixed bit order and a synchronization pulse before each word.
   SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and
   timestamped samples through the Rust audio port.
+  SPDIFRX receives recovered biphase data with channel status, DMAMUX and IRQ 97.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 
