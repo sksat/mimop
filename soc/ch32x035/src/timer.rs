@@ -56,6 +56,7 @@ pub struct Timer {
     flags: u32,
     enable: u32,
     requests: u8,
+    pub(crate) dma_config: u32,
     signals: u8,
 }
 
@@ -90,6 +91,7 @@ impl Default for Timer {
             flags: 0,
             enable: 0,
             requests: 0,
+            dma_config: 0,
             signals: 0,
         }
     }
@@ -589,6 +591,7 @@ impl Timer {
                 }
                 return Ok(self.ctl);
             }
+            0x48 if !general && v & !0x1f1f == 0 => &mut self.dma_config,
             DMAINTENR if v & !mask == 0 => &mut self.enable,
             INTFR => {
                 if w.is_some() {
@@ -660,6 +663,7 @@ impl Timer {
             && self.repeat <= 255
             && self.flags & !(BIF | TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
             && self.enable & !(if general { 0x47 } else { 0x5fdf }) == 0
+            && self.dma_config & !0x1f1f == 0
             && self.requests & !0x5f == 0
             && self.count <= self.arr
             && self.arr <= 65535

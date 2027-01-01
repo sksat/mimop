@@ -1004,12 +1004,12 @@ CPU cycle when the divider changes.
 | probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection or flash algorithm support |
 | QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
-| TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
+| TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and divided ETR gating |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
-| DMA1 | 🟡 | Address increments on serial and ADC data registers, timer DMA bursts |
+| DMA1 | 🟡 | Address increments on serial and ADC data registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
@@ -1031,7 +1031,9 @@ cycle of divided ETR is unspecified, so gating on that signal is unsupported. TI
 complementary PWM with dead time, BKIN, automatic recovery and register locks. The
 transition to the idle level on break is immediate. Update, compare, capture and
 trigger events can request DMA transfers for timer registers, GPIO, memory or mapped
-serial and ADC data registers. TIM3 has no PD2 pad for the ETR route in the RM.
+serial and ADC data registers. TIM1 and TIM2 DMAADR bursts use DBL + 1 halfword
+transfers starting at register index DBA. The RM does not state the DBA unit
+explicitly. The model uses the four-byte register spacing. TIM3 has no PD2 pad for the ETR route in the RM.
 
 USART1–4 support CTS/RTS, break, mute, synchronous CK, single-wire half duplex and
 all four stop lengths. Half cycles round up to an HCLK boundary. The board UART

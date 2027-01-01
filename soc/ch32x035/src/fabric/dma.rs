@@ -59,6 +59,7 @@ pub(super) struct Channel {
     memory: u32,
     flags: u32,
     requested: bool,
+    burst_index: u8,
 }
 
 impl Channel {
@@ -71,6 +72,7 @@ impl Channel {
             && self.cfg & PSIZE != PSIZE
             && self.cfg & MSIZE != MSIZE
             && self.cfg & (MEM2MEM | CIRC) != MEM2MEM | CIRC
+            && self.burst_index < 32
             && self.count <= self.initial
             && self.initial <= 65535
             && self.flags & !FLAGS == 0
@@ -132,6 +134,7 @@ impl Channel {
         self.flags |= TEIF;
         self.cfg &= !EN;
         self.requested = false;
+        self.burst_index = 0;
     }
     fn complete_transfer(&mut self) {
         self.count -= 1;
@@ -192,6 +195,7 @@ impl Fabric {
                     updated.cfg = v;
                     if !updated.enabled() {
                         updated.requested = false;
+                        updated.burst_index = 0;
                     }
                     if !updated.valid(i) {
                         return Err(format!(
@@ -311,7 +315,23 @@ impl Fabric {
                             {
                                 return Err(format!("unsupported DMA timer offset {a:#x}"));
                             }
-                            self.tim[t].access(t, a & 1023, w)?
+                            let mut offset = a & 1023;
+                            if offset == 0x4c {
+                                let config = self.tim[t].dma_config;
+                                let index = u32::from(c.burst_index);
+                                offset = ((config & 31) + index) * 4;
+                                if c.cfg & PINC != 0 || offset >= 0x48 || index > config >> 8 {
+                                    return Err(format!(
+                                        "unsupported TIM{} DMA burst at {offset:#x}",
+                                        t + 1
+                                    ));
+                                }
+                                // Arbitrate each halfword separately, even across a checkpoint.
+                                c.requested =
+                                    index < config >> 8 && (c.count > 1 || c.cfg & CIRC != 0);
+                                c.burst_index = if c.requested { c.burst_index + 1 } else { 0 };
+                            }
+                            self.tim[t].access(t, offset, w)?
                         }
                         ADC_DR => self.adc.read_data(),
                         SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,

@@ -2043,3 +2043,45 @@ fn inverted_external_clock() {
         assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), count);
     }
 }
+
+// RM §§9.2.3, 12.4.19–20. One update supplies four successive compare values.
+#[test]
+fn timer_dma_burst() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.ram[..8].copy_from_slice(&[11, 0, 23, 0, 35, 0, 47, 0]);
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x40021018, 2048),
+        (0x4002005c, 4),
+        (0x40020060, 0x40012c4c),
+        (0x40020064, elf::SRAM),
+        (0x40020058, 0x591),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for (a, v) in [(72, 0x30d), (44, 31), (12, 256), (0, 1)] {
+        s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+    }
+    for _ in 0..34 {
+        s.step_one().unwrap();
+    }
+    assert!((1..4).contains(&s.bus.access(0x4002005c, 4, None).unwrap()));
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 123u32;
+    for _ in 0..5 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 5 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    for i in 0..4 {
+        assert_eq!(
+            s.bus.access(0x40012c34 + 4 * i, 2, None).unwrap(),
+            11 + 12 * i
+        );
+    }
+}
