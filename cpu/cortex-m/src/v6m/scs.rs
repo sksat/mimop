@@ -92,6 +92,7 @@ impl Exception {
 /// ARMv6-M B3.4 SCB pending, active, and programmable priority state.
 pub struct Scb {
     pending: u32,
+    event: bool,
     active: u32,
     scr: u32,
     svc_priority: u8,
@@ -108,6 +109,9 @@ impl Scb {
 
     /// Latch a system exception pending bit until entry or explicit clear.
     pub fn set_pending(&mut self, exception: Exception) {
+        if self.scr & 16 != 0 && !self.is_pending(exception) {
+            self.event = true;
+        }
         self.pending |= 1 << exception.number();
     }
 
@@ -280,6 +284,15 @@ impl<const N: usize, M: MpuBank> Scs<N, M> {
         best
     }
 
+    /// A pending edge sends an event even if the exception is masked.
+    pub fn pending_event(&self) -> bool {
+        self.nvic.event || self.scb.event
+    }
+
+    pub fn take_pending_event(&mut self) -> bool {
+        std::mem::take(&mut self.nvic.event) | std::mem::take(&mut self.scb.event)
+    }
+
     /// Select a pending exception that can preempt under PRIMASK (ARMv6-M B1.5.5).
     pub fn highest_pending(&self, primask: bool) -> Option<Exception> {
         self.pending_candidate()
@@ -405,8 +418,10 @@ impl<const N: usize, M: MpuBank> Scs<N, M> {
                     self.scb.reset_request = true;
                 }
             }
-            // SEVONPEND and SLEEPONEXIT are stored but inert until the SoC window contract models them.
-            0xE000_ED10 => self.scb.scr = value & 0x16,
+            0xE000_ED10 => {
+                self.scb.scr = value & 0x16;
+                self.nvic.sevonpend = value & 16 != 0;
+            }
             // ARM DDI0419 B3.2.8 fixes CCR.STKALIGN and UNALIGN_TRP at one.
             0xE000_ED14 => {}
             0xE000_ED1C => self.scb.svc_priority = (value >> 24) as u8 & 0xC0,

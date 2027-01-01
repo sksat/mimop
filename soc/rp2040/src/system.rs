@@ -4946,9 +4946,7 @@ impl Rp2040System {
     /// - no peripheral IRQ line is asserted (the settle functions would
     ///   re-pend it) and no NVIC that `check_pending_irqs` looks at has an
     ///   IRQ both pending and enabled (so it does nothing: no exception
-    ///   entry or interrupt wake). Disabled pending IRQs are inert even
-    ///   with SCR.SEVONPEND because pending transitions are not modelled;
-    ///   modelling them requires refusing the window on any new pending bit.
+    ///   entry or interrupt wake). A pending edge must reach WFE first.
     ///   Shared lines can stay latched on a core that never enables them;
     /// - `t` is before the next timer alarm, UART RX arrival, ADC conversion
     ///   and IRQ-enabled RTC alarm boundary; with PIO IRQ routing, also before either
@@ -5013,11 +5011,13 @@ impl Rp2040System {
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
         if self.debug_halted[0]
             || self.pending_exception_entry[0]
+            || self.core0.scs.pending_event()
             || nvic_busy(&self.core0.scs.nvic)
             || self.core0.scs.scb.pending() != 0
             || (self.core1.is_running()
                 && (self.debug_halted[1]
                     || self.pending_exception_entry[1]
+                    || self.core1.scs.pending_event()
                     || nvic_busy(&self.core1.scs.nvic)
                     || self.core1.scs.scb.pending() != 0))
             || self.effects.gpio_dirty
@@ -5443,7 +5443,13 @@ impl Rp2040System {
             return;
         }
         if self.fault_policy == FaultPolicy::Deliver
-            && execute::classify(&e) == execute::FaultClass::HardFault
+            && (execute::classify(&e) == execute::FaultClass::HardFault
+                || matches!(
+                    e,
+                    execute::CpuError::BusError(
+                        BusError::Unmapped { .. } | BusError::ReadOnly { .. }
+                    )
+                ))
         {
             let scs = if core_id == 0 {
                 &self.core0.scs
@@ -5769,6 +5775,11 @@ impl Rp2040System {
                 &mut self.core1
             };
             core.signal_event();
+            if core.cpu.ipsr == 0 && core.scs.scb.scr() & 2 != 0 && pending_fault.is_none() {
+                core.sleep_on_exit();
+                self.select_sleep();
+                self.effects.batch_break = true;
+            }
         }
 
         if let Some((outcome, cause, active)) = pending_fault {
@@ -5931,18 +5942,23 @@ impl Rp2040System {
     }
 
     fn check_pending_irqs_for_core(&mut self, core_id: usize) {
-        let scs = if core_id == 0 {
-            &mut self.core0.scs
+        let core = if core_id == 0 {
+            &mut self.core0
         } else {
-            &mut self.core1.scs
+            &mut self.core1
         };
-        // A pending-but-disabled IRQ can neither be taken nor wake the core
-        // even with SEVONPEND. Shared lines stay latched on a core that
-        // never enables them, and the boot ROM's power-on 0 keeps SIO line
-        // 15 latched on firmware that never drains it, so the exit tests
-        // only actionable state first. A deferred entry whose IRQ is still
-        // pending (even disabled) takes the slow path, which clears its
-        // stall flag.
+        if core.scs.pending_event() {
+            core.scs.take_pending_event();
+            if core.is_wfe_sleeping() {
+                core.wake();
+                core.cpu.pc = core.cpu.pc.wrapping_add(2);
+            } else {
+                core.set_event();
+            }
+            self.service_pending_irqs(core_id);
+            return;
+        }
+        let scs = &core.scs;
         let pending = scs.nvic.pending();
         let system_pending = scs.scb.pending();
         if (pending & scs.nvic.enabled()) | system_pending == 0
@@ -5980,16 +5996,15 @@ impl Rp2040System {
         let sleep = core.sleep_kind();
         let (cpu, scs) = (&mut core.cpu, &mut core.scs);
         let pending_irq = scs.highest_pending(cpu.primask);
-        // DDI 0419E B1.5.18–19. Without SEVONPEND transition tracking,
-        // Zephyr's atomic idle needs enabled pending IRQs to wake masked WFE.
         let wakes = match sleep {
-            Some(SleepKind::Wfe) if scs.scb.scr() & (1 << 4) == 0 => pending_irq.is_some(),
+            Some(SleepKind::Wfe) => pending_irq.is_some(),
             Some(_) => scs.highest_pending_for_wake().is_some(),
             None => false,
         };
 
         // ReturnAddress() points past the completed WFE or WFI on interrupt wake.
-        if wakes {
+        let advance_pc = wakes && sleep != Some(SleepKind::ExceptionReturn);
+        if advance_pc {
             cpu.pc = cpu.pc.wrapping_add(2);
         }
 
@@ -6003,7 +6018,7 @@ impl Rp2040System {
             let frame_new_sp = crate::cpu::exception::exception_frame_sp(cpu.sp());
             if !self.bus.exception_stack_available(frame_new_sp, &master_id) {
                 // A deferred entry must retry with the PC still at the sleep instruction.
-                if wakes {
+                if advance_pc {
                     cpu.pc = cpu.pc.wrapping_sub(2);
                 }
                 // P2: model the Cortex-M0+ behavior where a core
@@ -9056,6 +9071,58 @@ mod tests {
         assert_eq!(sys.periph.watchdog.read(8, 125), 1);
     }
 
+    // RP2040 §§2.4.2.8.2, 2.4.4 (SCR). Disabled IRQs send one event per transition.
+    #[test]
+    fn scr_contract_disabled_pending() {
+        let mut sys = hardfault_system(&[0xbf20, 0x3401, 0xe7fc], &[0xe7fe]);
+        sys.settle_sio_fifo_irqs();
+        sys.write_ppb(0, 0xe000_ed10, 16);
+        sys.core0.clear_event();
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        let mut batch = sys.fork().unwrap();
+        let mut seed = 73u32;
+        for i in 1..40 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for m in [&mut sys, &mut batch] {
+                m.write_ppb(0, 0xe000_e280, 1 << 30);
+                m.write_ppb(0, 0xe000_e200, 1 << 30);
+            }
+            let end = Tick(sys.current_tick.0 + 7 + u64::from(seed % 31));
+            while sys.current_tick < end && !sys.is_halted() {
+                sys.step_one();
+            }
+            batch.run_until(end);
+            assert_eq!(sys.core0.cpu.r[4], i);
+            assert_eq!(batch.core0.cpu.r[4], i);
+            assert!(batch.core0.is_sleeping() && sys.core0.is_sleeping());
+            batch = batch.fork().unwrap();
+        }
+    }
+
+    // RP2040 §§2.4.2.6, 2.4.4. Sleep on exception return preserves the stacked PC.
+    #[test]
+    fn scr_contract_bus_fault_return() {
+        let mut sys = hardfault_system(&[0x6808, 0x3401, 0xe7fe], &[0x4770]);
+        sys.core0.cpu.r[1] = 0x6000_0000;
+        sys.write_ppb(0, 0xe000_ed10, 2);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+        sys.bus
+            .sram_mut()
+            .load(sys.core0.cpu.sp_main + 24, &0x2000_0102u32.to_le_bytes());
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        sys.core0.cpu.primask = true;
+        sys.write_ppb(0, 0xe000_e100, 1 << 30);
+        sys.write_ppb(0, 0xe000_e200, 1 << 30);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0102);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.r[4], 1);
+    }
+
+    // RP2040 §2.4.2.9
     #[test]
     fn sysresetreq_restarts_only_requesting_processor() {
         let mut sys = hardfault_system(&[0x6008], &[0xe7fe]);
