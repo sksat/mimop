@@ -147,7 +147,9 @@ All crates in the workspace share one version and are released together.
   SPI masters can extend transfers through TSER and signal each reload with TSERF.
   SPI slaves follow external SCK with the kernel clock stopped. Half-duplex pairs share one data wire.
   Changing half-duplex direction while SPI stays enabled raises a diagnostic.
-  Suspending before the CRC preserves the checksum and transfer count.
+  Automatic SPI suspension preserves CSTART and resumes on SUSPC. Software suspension requires an SPE cycle.
+  TI transfers restart with a sync pulse after starvation. Clearing UDR at idle sends one more underrun pattern.
+  SPI diagnoses CPU, DMA and BDMA accesses narrower than the configured frame.
   Active NSS inputs trigger a mode fault in multimaster SPI. An overrun blocks
   further reception until firmware clears OVR. SPI slaves can shift Motorola
   frames on external clock edges with hardware or software slave selection.

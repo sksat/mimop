@@ -52,23 +52,37 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   trigger TXP, DMA and IRQ as soon as the remaining data fits. With SPE
   clear, TXDR writes are discarded and transmit DMA waits (RM0433
   §§50.4.11, 50.4.14 and 50.11.6). SPI4–6 mask reserved high bits of
-  DSIZE, CRCSIZE, CRCPOLY and UDRDR.
+  DSIZE, CRCSIZE, CRCPOLY and UDRDR. The bus diagnoses TXDR writes and
+  RXDR reads narrower than a frame without altering FIFO contents.
+  DMA1 and BDMA tests start byte streams before enabling 16-bit SPI.
 - H7 slaves shift on external SCK even with the kernel stopped (RM0433
   §50.6). Paired half-duplex controllers use only master MOSI and slave
   MISO, switching direction with SPE cleared (Fig. 613). The H7 bus
   diagnoses HDDIR changes with SPE held high in half-duplex mode. The model checks
-  polynomial degree against DSIZE. A suspend before the CRC preserves the
-  pending checksum and the zero transfer count. In-flight TXCRC and RXCRC
+  polynomial degree against DSIZE and rejects a CRC reload that would set
+  TSIZE to 0xffff (RM0433 §§50.5.3 and 50.11.2). In-flight TXCRC and RXCRC
   reads show the last completed word. RM0433 §§50.11.11–12 warn that these
   reads may be incorrect during communication.
+- RM0433 §50.11.1 distinguishes automatic suspension from CSUSP. With
+  MASRX the model stops at a frame boundary, preserves CSTART and resumes
+  when firmware frees FIFO space and clears SUSP. An automatic stop at
+  TSER reload preserves the CRC calculation. The model omits possible
+  extra clocks from SCK feedback latency on short frames or loaded pads.
+  CSUSP clears CSTART. Clearing SUSP alone cannot resume an interrupted
+  transaction, even when only its CRC remains. Disabling SPI cancels that
+  pending frame. The next enable initializes a fresh transaction.
 - H7 adds observed master pad edges and slave TI synchronization. For the
   unpredictable start-of-frame underrun the frame API returns no response.
   The pad path uses the configured underrun pattern. UDRDET captures at
   frame start, frame end or NSS. The model exposes the flag on capture.
   RM0433 §50.5 Fig. 625 gives no exact cycle count for propagation or
-  clearing. Overrun inhibits reception until cleared. Queued Motorola words
-  use SSOM and MIDI for the NSS pulse (Fig. 620). Some SUSP and CRC interactions and delays
-  after transmitter starvation need further work. TI slave MISO release
+  clearing. Clearing UDR between words sends one more underrun pattern
+  before consuming queued data. The cutoff for a clear near the last bit
+  is unspecified. Overrun inhibits reception until cleared. Queued Motorola
+  words use SSOM and MIDI for the NSS pulse (Fig. 620). NSS pulse timing
+  after a late Motorola refill remains unverified. TI sends a fresh sync
+  clock after starvation or MASRX, including a refill at the same tick
+  after the last edge has settled. TI slave MISO release
   uses half a baud period plus three kernel clocks from the final falling
   edge. RM0433 §50.5.1 permits two to four. The model uses the midpoint
   even when several edges are processed together.
@@ -171,7 +185,7 @@ can use the public GPIO output levels and enables to supply their own wires.
   H743. H7 also checks fractional kernel timing, batched edges, another
   sync pulse, snapshot replay and external clock stalls. SPI1–3 resume
   after seven PC9 pulses and finish on pulse sixteen at MBR=0. H743 and
-  MB1364 use snapshot schema 34 for the compact FIFO encoding.
+  MB1364 use snapshot schema 36 for the software stop and pending underrun pattern.
 - External clock contracts cover all four I2S parts and all three SAI
   families. H743 replay restores SPI1 and SAI1 mid-transfer with different
   dividers on PC9 and compares step and batch state. Both PDM instances
