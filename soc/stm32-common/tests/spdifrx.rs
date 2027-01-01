@@ -79,3 +79,89 @@ fn restore_in_payload_and_timeout() {
     r.write(0, 0, !0).unwrap();
     assert_eq!(r.read(8) & 256, 0);
 }
+
+// RM0433 §§52.3.4–5, Table 444 and Figure 676. RM0390 §§27.3.3–4.
+#[test]
+fn recover_edges_and_track_thresholds() {
+    use mimop::time::Tick;
+    let mut r = Receiver::default();
+    r.write(0, 0x4007, !0).unwrap();
+    r.kernel(Tick(0), (3, 2));
+    assert_eq!(r.next_event(), None);
+    let mut time = 30000;
+    let mut level = false;
+    for i in 0..12 {
+        let pre = if i == 10 {
+            0xe8
+        } else if i % 2 == 0 {
+            0xe2
+        } else {
+            0xe4
+        };
+        let data = if i == 10 { 0x12345u32 } else { 0 };
+        let mut stream = Vec::new();
+        for j in (0..8).rev() {
+            stream.push(pre & (1 << j) != 0);
+        }
+        for j in 0..28 {
+            let next = !stream.last().unwrap();
+            stream.push(next);
+            stream.push(next ^ (data & (1 << j) != 0));
+        }
+        let invert = level;
+        for bit in stream {
+            if level != bit ^ invert {
+                level = bit ^ invert;
+                r.transition(0, level, Tick(time));
+            }
+            time += 12;
+        }
+        if i == 2 {
+            assert_eq!(r.read(8) & 32, 0);
+            r = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+            assert!(r.valid());
+        }
+        if i == 8 {
+            assert_eq!(r.read(8) >> 16, 80);
+            assert_eq!(r.read(24), 12 << 16 | 20);
+            assert_eq!(r.read(8) & 32, 32);
+        }
+    }
+    assert!(r.data_dma());
+    assert_eq!(r.read(16) & 0xffffff, 0x12345);
+}
+
+// RM0433 §§52.3.5, 52.3.9 and RM0390 §27.3. No activity timeout in WFA.
+#[test]
+fn activity_timeout_and_retries() {
+    use mimop::time::Tick;
+    let mut r = Receiver::default();
+    r.write(0, 0x14001, !0).unwrap();
+    r.write(4, 64, !0).unwrap();
+    r.kernel(Tick(0), (3, 2));
+    for n in 1..=4 {
+        r.transition(0, n % 2 == 1, Tick(n * 12));
+        r.transition(1, n % 2 == 1, Tick(n * 12));
+        if n < 4 {
+            assert_eq!(r.next_event(), None);
+        }
+    }
+    let due = Tick(48 + 12288);
+    assert_eq!(r.next_event(), Some(due));
+    r.sync(Tick(due.0 - 1));
+    assert!(!r.irq());
+    r.sync(due);
+    assert!(r.irq());
+    assert_eq!(r.read(8) & 256, 256);
+    assert_eq!(r.next_event(), None);
+    r.write(0, 0, !0).unwrap();
+    r.write(0, 0x1001, !0).unwrap();
+    r.kernel(due, (1, 1));
+    for n in 1..=570 {
+        r.transition(0, n % 2 == 1, Tick(due.0 + n * 8));
+        if n == 150 {
+            assert!(!r.irq());
+        }
+    }
+    assert_eq!(r.read(8) & 128, 128);
+}

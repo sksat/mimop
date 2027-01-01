@@ -1,4 +1,6 @@
-//! RM0390 §27 and RM0433 §52. The input is sampled once per recovered unit interval.
+//! RM0390 §27 and RM0433 §52. Accept raw transitions or recovered unit intervals.
+use mimop::time::Tick;
+mod recovery;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -22,6 +24,7 @@ pub struct Receiver {
     ui: u32,
     quiet: u32,
     retries: u8,
+    recovery: Option<Box<recovery::Recovery>>,
 }
 impl Receiver {
     pub fn valid(&self) -> bool {
@@ -37,6 +40,7 @@ impl Receiver {
             && self.dr.is_some() == (self.flags & 1 != 0)
             && self.csr.is_some() == (self.flags & 2 != 0)
             && self.retries <= 63
+            && self.recovery.as_ref().is_none_or(|r| r.valid())
     }
     pub fn irq(&self) -> bool {
         self.flags & self.imr & 63 != 0 || self.imr & 64 != 0 && self.flags & 0x1c0 != 0
@@ -84,7 +88,7 @@ impl Receiver {
         match off {
             0 => self.cr,
             4 => self.imr,
-            8 => self.flags | (((5 * self.ui) & 32767) << 16),
+            8 => self.flags | ((self.width5() & 32767) << 16),
             16 => {
                 let v = self.dr.take().unwrap_or_default();
                 self.dr = self.buffered.take();
@@ -97,7 +101,7 @@ impl Receiver {
                 self.flags &= !2;
                 self.csr.take().unwrap_or_default()
             }
-            24 => (((3 * self.ui / 2) & 8191) << 16) | ((5 * self.ui / 2) & 8191),
+            24 => self.thresholds(),
             _ => 0,
         }
     }
