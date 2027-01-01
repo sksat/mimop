@@ -6038,38 +6038,38 @@ impl Rp2040System {
     }
 
     fn check_pending_irqs_for_core(&mut self, core_id: usize) {
-        let core = if core_id == 0 {
-            &mut self.core0
+        let scs = if core_id == 0 {
+            &self.core0.scs
         } else {
-            &mut self.core1
+            &self.core1.scs
         };
-        if core.scs.pending_event() {
-            core.scs.take_pending_event();
-            if core.is_wfe_sleeping() {
-                core.wake();
-                core.cpu.pc = core.cpu.pc.wrapping_add(2);
-            } else {
-                core.set_event();
-            }
-            self.service_pending_irqs(core_id);
-            return;
-        }
-        let scs = &core.scs;
         let pending = scs.nvic.pending();
         let system_pending = scs.scb.pending();
-        if (pending & scs.nvic.enabled()) | system_pending == 0
+        if !scs.pending_event()
+            && (pending & scs.nvic.enabled()) | system_pending == 0
             && (pending | system_pending == 0 || !self.pending_exception_entry[core_id])
         {
             return;
         }
-        // Pending IRQs exist — delegate to cold path for exception entry.
-        // Reborrow `self` so the compiler doesn't complain about the split borrow above.
         self.service_pending_irqs(core_id);
     }
 
     #[cold]
     #[inline(never)]
     fn service_pending_irqs(&mut self, core_id: usize) {
+        let core = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        if core.scs.take_pending_event() {
+            if core.is_wfe_sleeping() {
+                core.wake();
+                core.cpu.pc = core.cpu.pc.wrapping_add(2);
+            } else {
+                core.set_event();
+            }
+        }
         self.enter_pending_exception(core_id);
         if self.periph.clocks.asleep {
             self.select_sleep();

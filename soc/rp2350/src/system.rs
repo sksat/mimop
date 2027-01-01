@@ -4218,9 +4218,9 @@ impl Rp2350System {
         }
 
         // Arbitrate pending IRQs after peripherals settle.
-        self.check_pending_irqs(0);
+        self.check_pending_irqs::<0>();
         if self.core1_running {
-            self.check_pending_irqs(1);
+            self.check_pending_irqs::<1>();
         }
     }
 
@@ -5594,7 +5594,8 @@ impl Rp2350System {
     ///
     /// Without an event (ARMv8-M B2.1.1 RNNDK), WFE needs exception
     /// entry to resume. WFI can wake before dispatch despite PRIMASK.
-    fn check_pending_irqs(&mut self, core_id: u32) {
+    fn check_pending_irqs<const CORE: u32>(&mut self) {
+        let core_id = CORE;
         // Profile: count every per-core IRQ-arbitration probe, even when
         // it returns early (RISC-V core or no pending IRQ). Mirrors RP2040.
         self.profile.inc_irq_checks();
@@ -15324,7 +15325,7 @@ mod tests {
                 [!ready, false]
             );
             if ready {
-                sys.check_pending_irqs(0);
+                sys.check_pending_irqs::<0>();
                 assert_eq!(sys.scs0.vectactive(), if enabled { 6 } else { 0 });
                 assert_eq!(
                     [sys.event_register(0), sys.event_register(1)],
