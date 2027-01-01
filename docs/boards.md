@@ -257,6 +257,8 @@ Pins are numbered as on the XIAO nRF52840.
 
 ## nRF52840 Dongle (PCA10059)
 
+<img src="../assets/boards/nrf52840-dongle.png" alt="Pinout of the nRF52840 Dongle" width="420">
+
 The USB-A plug is at the top of the board. The antenna is at the opposite end.
 The board exposes the following pads along its long edges.
 
