@@ -751,3 +751,76 @@ fn external_spi6_edges_and_midword_deselect() {
         }
     }
 }
+
+// RM0433 §50.4.8. At BR=0 each half-period spans one kernel clock.
+#[test]
+fn spi6_observed_master_edges() {
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
+    for mode in [0, CFG2_CPHA, CFG2_CPOL, CFG2_CPOL | CFG2_CPHA] {
+        let mut b = bus();
+        let a = SPI6_BASE;
+        route_nss(&mut b, SpiId::Spi6, G, 8, 5, mode);
+        w(&mut b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+        w(&mut b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+        b.gpio_mut(G).set_external(12, Some(false));
+        frame_with_mode(&mut b, a, mode);
+        if mode & CFG2_CPHA == 0 {
+            assert_ne!(b.gpio(G).pad_levels() & (1 << 14), 0);
+        }
+        for edge in 1..=16 {
+            let bit = 7 - (edge - 1) / 2;
+            let leading = edge % 2 != 0;
+            let sample = leading == (mode & CFG2_CPHA == 0);
+            b.gpio_mut(G)
+                .set_external(12, Some(sample && 0x97 & (1 << bit) != 0));
+            assert_eq!(b.next_event(), Some(Tick(edge)));
+            b.sync(Tick(edge));
+            let levels = b.gpio(G).pad_levels();
+            assert_eq!(levels & (1 << 13) != 0, leading != (mode & CFG2_CPOL != 0));
+            if leading {
+                assert_eq!(levels & (1 << 14) != 0, 0xa6 & (1 << bit) != 0);
+            }
+            assert_eq!(r(&mut b, a + 20) & SR_EOT != 0, edge == 16);
+        }
+        assert_eq!(r(&mut b, a + 48), 0x97);
+    }
+}
+
+fn frame_with_mode(b: &mut Bus, a: u32, mode: u32) {
+    use mimop_stm32h743::spi::bit::*;
+    w(b, a + 12, CFG2_MASTER | CFG2_SSOE | mode);
+    w(b, a + 4, 1);
+    w(b, a, CR1_SPE);
+    w(b, a + 32, 0xa6);
+    w(b, a, CR1_SPE | CR1_CSTART);
+}
+
+// RM0433 §50.4.4 and §50.4.8. Loop back the two alternate-function routes.
+#[test]
+fn spi6_and_spi4_share_clock_and_data() {
+    use mimop_stm32h743::{
+        gpio::PortId::{E, G},
+        spi::bit::*,
+    };
+    let mut b = bus();
+    route_nss(&mut b, SpiId::Spi6, G, 8, 5, 0);
+    w(&mut b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+    w(&mut b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+    let (en, bit) = SpiId::Spi4.gate();
+    w(&mut b, R + en, 1 << bit);
+    w(&mut b, R + 0xe0, 0x50);
+    w(&mut b, GPIOA_BASE + 4 * 1024 + 0x20, 0x05500500);
+    w(&mut b, GPIOA_BASE + 4 * 1024, 0x2820);
+    b.wire_spi((6, [109, 110, 108]), (4, [66, 70, 69])).unwrap();
+    w(&mut b, SPI4_BASE + 12, CFG2_SSM);
+    w(&mut b, SPI4_BASE, CR1_SPE);
+    w(&mut b, SPI4_BASE + 32, 0x39);
+    frame_with_mode(&mut b, SPI6_BASE, 0);
+    for edge in 1..=16 {
+        b.sync(Tick(edge));
+        assert_eq!(b.gpio(G).pad_levels() & (1 << 13) != 0, edge % 2 != 0);
+        assert_eq!(b.gpio(E).pad_levels() & (1 << 2) != 0, edge % 2 != 0);
+    }
+    assert_eq!(r(&mut b, SPI4_BASE + 48), 0xa6);
+    assert_eq!(r(&mut b, SPI6_BASE + 48), 0x39);
+}

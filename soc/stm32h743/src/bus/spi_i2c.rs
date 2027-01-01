@@ -351,6 +351,14 @@ impl Stm32h743Bus {
         use crate::spi::{bit::*, reg};
         for (i, pads) in self.routes.nss.iter().enumerate() {
             let route = &self.routes.spi[i];
+            if self
+                .links
+                .wire
+                .as_ref()
+                .is_some_and(|w| w.connected_slave() == Some(i))
+            {
+                continue;
+            }
             let spi = &mut self.links.spi[i];
             let cfg = spi.peek(reg::CFG2).unwrap();
             let level =
@@ -401,11 +409,95 @@ impl Stm32h743Bus {
         }
         true
     }
+    fn observe_spi(&mut self, i: usize) {
+        let route = &self.routes.spi[i];
+        let Some((port, pin)) = route.clock else {
+            return;
+        };
+        let peer = self
+            .links
+            .wire
+            .as_ref()
+            .and_then(|w| w.pair(&mut self.links.spi, i));
+        let wired = peer.is_some();
+        use crate::spi::{bit::*, reg};
+        let cfg = self.links.spi[i].peek(reg::CFG2).unwrap();
+        let half = cfg & CFG2_COMM_MASK == CFG2_COMM_MASK;
+        let input = (if half { route.mosi } else { route.miso })
+            .is_some_and(|(p, n)| self.gpio[p].external_inputs()[n].is_some());
+        if !(wired || input) || !self.links.spi[i].observe_edges() {
+            return;
+        }
+        let idle = cfg & CFG2_CPOL != 0;
+        if let Some((p, n)) = route.mosi {
+            self.gpio[p].set_af_output(n, self.links.spi[i].initial_mosi());
+            self.dirty_ports |= 1 << p;
+        }
+        self.gpio[port].set_af_output(pin, Some(idle));
+        self.dirty_ports |= 1 << port;
+        if let Some((_, slave, _)) = self
+            .links
+            .wire
+            .as_ref()
+            .and_then(|w| w.pair(&mut self.links.spi, i))
+        {
+            let high = cfg & CFG2_SSIOP != 0;
+            slave.slave_pads(!high, idle, false);
+            slave.slave_pads(high, idle, false);
+        }
+    }
+
+    fn sync_spi_edges(&mut self, i: usize) {
+        use crate::spi::{bit::*, reg};
+        let route = &self.routes.spi[i];
+        let half = self.links.spi[i].peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK;
+        let input = if half { route.mosi } else { route.miso };
+        let level = input.is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
+        let gpio = &mut self.gpio;
+        let mut dirty = 0;
+        let mut drive = |pad: Option<(usize, usize)>, value| {
+            if let Some((port, pin)) = pad {
+                gpio[port].set_af_output(pin, value);
+                dirty |= 1 << port;
+            }
+        };
+        if let Some((master, slave, j)) = self
+            .links
+            .wire
+            .as_ref()
+            .and_then(|w| w.pair(&mut self.links.spi, i))
+        {
+            let other = &self.routes.spi[j];
+            let high = master.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
+            master.sync_edges(self.now, |clock, data| {
+                drive(route.clock, Some(clock));
+                drive(route.mosi, data);
+                drive(other.clock, Some(clock));
+                drive(other.mosi, data);
+                let reply = slave.slave_pads(high, clock, data.unwrap_or(false));
+                drive(other.miso, reply);
+                drive(route.miso, reply);
+                reply.unwrap_or(false)
+            });
+            self.links.dirty |= 1 << j;
+        } else {
+            let master = &mut self.links.spi[i];
+            master.sync_edges(self.now, |clock, data| {
+                drive(route.clock, Some(clock));
+                drive(route.mosi, data);
+                level
+            });
+        }
+        self.dirty_ports |= dirty;
+    }
+
     pub(super) fn sync_spi(&mut self, i: usize) {
         let now = self.now;
         self.links.events.invalidate(1 << i);
         self.links.dirty |= 1 << i;
-        if let Some((master, slave, j)) = self
+        if self.links.spi[i].observing_edges() {
+            self.sync_spi_edges(i);
+        } else if let Some((master, slave, j)) = self
             .links
             .wire
             .as_ref()
@@ -557,6 +649,18 @@ impl Stm32h743Bus {
         } else {
             spi.read_lanes(off, lanes, now)
         };
+        if value.is_some() && self.routes.spi[id.index()].clock.is_some() {
+            let i = id.index();
+            let route = &self.routes.spi[i];
+            if off == crate::spi::reg::CR1 && spi.peek(off).unwrap() & crate::spi::bit::CR1_SPE == 0
+            {
+                for (p, n) in [route.clock, route.mosi].into_iter().flatten() {
+                    self.gpio[p].set_af_output(n, None);
+                    self.dirty_ports |= 1 << p;
+                }
+            }
+            self.observe_spi(i);
+        }
         self.refresh_link_deadline();
         if value.is_some()
             && matches!(off, crate::spi::reg::CR1 | crate::spi::reg::CFG2)

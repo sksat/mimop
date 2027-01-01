@@ -74,7 +74,7 @@ impl Stm32h743Bus {
         }
         self.routes.spi_ports = 0;
         for route in &mut self.routes.spi {
-            if let Some((port, pin)) = route.miso {
+            for (port, pin) in [route.miso, route.mosi, route.clock].into_iter().flatten() {
                 self.gpio[port].set_af_output(pin, None);
                 self.dirty_ports |= 1 << port;
             }

@@ -169,6 +169,16 @@ impl SpiV3Instance for SpiV3Capabilities {
 struct Frame {
     end: Tick,
     word: u32,
+    edges: Option<MasterShift>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct MasterShift {
+    count: u8,
+    received: u32,
+    num: u64,
+    den: u64,
+    rounding: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -612,7 +622,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if !self.clock_enabled {
             return self.external.as_ref().and_then(|x| x.due());
         }
-        let active = self.active.as_ref().map(|f| f.end);
+        let active = self.active.as_ref().map(|f| self.edge_deadline(f));
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
         } else {
@@ -890,7 +900,96 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.active = Some(Frame {
             end,
             word: self.outgoing(),
+            edges: None,
         });
+    }
+
+    // Work back from the exact frame end to keep MSSI, MIDI and fractional clocks
+    // identical to the frame path, including across a gated interval.
+    fn edge_deadline(&self, frame: &Frame) -> Tick {
+        let Some(edges) = &frame.edges else {
+            return frame.end;
+        };
+        let left = 2 * self.frame_bits() - edges.count - 1;
+        let br = self.cfg1 >> CFG1_MBR_SHIFT;
+        let back = (((u128::from(left) * u128::from(edges.num)) << br)
+            + u128::from(edges.rounding))
+            / u128::from(edges.den);
+        Tick(
+            frame
+                .end
+                .0
+                .saturating_sub(u64::try_from(back).unwrap_or(u64::MAX)),
+        )
+    }
+
+    pub fn observing_edges(&self) -> bool {
+        self.active.as_ref().is_some_and(|f| f.edges.is_some())
+    }
+
+    pub fn initial_mosi(&self) -> Option<bool> {
+        let frame = self.active.as_ref()?;
+        if !self.transmit() || self.cfg2 & CFG2_CPHA != 0 {
+            return None;
+        }
+        let bits = self.frame_bits();
+        let wire = engine::wire_order(frame.word, bits, self.cfg2 & CFG2_LSBFRST != 0);
+        Some(wire & (1 << (bits - 1)) != 0)
+    }
+
+    /// Begin observing when a frame enters the shifter.
+    pub fn observe_edges(&mut self) -> bool {
+        let Some(frame) = &mut self.active else {
+            return false;
+        };
+        if frame.edges.is_some() || self.cfg2 & CFG2_SP_MASK != 0 {
+            return false;
+        }
+        frame.edges = Some(MasterShift {
+            count: 0,
+            received: 0,
+            num: self.num,
+            den: self.den,
+            rounding: self.rounding,
+        });
+        true
+    }
+
+    /// The callback settles clock and data together before returning the input level.
+    pub fn sync_edges(&mut self, now: Tick, mut exchange: impl FnMut(bool, Option<bool>) -> bool) {
+        let idle = self.cfg2 & CFG2_CPOL != 0;
+        let second = self.cfg2 & CFG2_CPHA != 0;
+        let lsb = self.cfg2 & CFG2_LSBFRST != 0;
+        while self.clock_enabled
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|f| self.edge_deadline(f) <= now)
+        {
+            let bits = self.frame_bits();
+            let transmit = self.transmit();
+            let frame = self.active.as_mut().unwrap();
+            let Some(edges) = &mut frame.edges else { break };
+            let leading = edges.count % 2 == 0;
+            let index = (edges.count + u8::from(!second && !leading)) / 2;
+            let wire = engine::wire_order(frame.word, bits, lsb);
+            let data = transmit.then(|| wire & (1 << (bits - 1 - index.min(bits - 1))) != 0);
+            let input = exchange(idle != leading, data);
+            if leading != second {
+                edges.received = (edges.received << 1) | u32::from(input);
+            }
+            edges.count += 1;
+            if edges.count == bits * 2 {
+                let reply = engine::wire_order(edges.received, bits, lsb);
+                let frame = self.active.take().unwrap();
+                self.finish(frame.word, reply);
+                if frame.end.0 == u64::MAX {
+                    break;
+                }
+                self.start(frame.end);
+                self.observe_edges();
+            }
+        }
     }
 
     pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
@@ -1053,6 +1152,9 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
                 && (self.remaining != 0 || self.cr1 & (CR1_CSTART | CR1_CSUSP) != 0)
             || self.active.as_ref().is_some_and(|f| {
                 self.end != Some(f.end)
+                    || f.edges.as_ref().is_some_and(|e| {
+                        e.count >= 2 * self.frame_bits() || e.num == 0 || e.rounding >= e.den
+                    })
                     || self.cr1 & CR1_CSTART == 0
                     || self.unsupported().is_some()
                     || self.size() != 0 && self.remaining == 0 && !self.crc_phase

@@ -129,6 +129,7 @@ All crates in the workspace share one version and are released together.
   Active NSS inputs trigger a mode fault in multimaster SPI. An overrun blocks
   further reception until firmware clears OVR. SPI slaves can shift Motorola
   frames on external clock edges with hardware or software slave selection.
+  Wired SPI masters drive SCK and MOSI and sample MISO on clock edges.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

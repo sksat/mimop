@@ -782,3 +782,35 @@ fn slave_shift_register_restores_after_three_samples() {
     }
     assert_eq!(s.read(RXDR, Tick(20)), 0x37);
 }
+
+// RM0433 §50.4.8 and SPI_CFG1.MBR. Multiple edges can share a CPU tick.
+#[test]
+fn fractional_master_edges_match_frame_path_after_restore() {
+    for (num, den) in [(1, 3), (5, 3), (3, 1)] {
+        let mut s = setup(Caps::FULL, 7, CFG2_SSM | CFG2_LSBFRST, 3);
+        s.set_kernel_ratio(num, den, Tick(0));
+        s.write(TXDR, 0x346a1c, !0, Tick(0));
+        s.write(CR1, GO, !0, Tick(0));
+        let mut frames = s.clone();
+        assert!(s.observe_edges());
+        let mut count = 0;
+        let mut edges = |clock, data: Option<bool>| {
+            count += 1;
+            assert_eq!(clock, count % 2 == 1);
+            data.unwrap()
+        };
+        let split = Tick((7 * num).div_ceil(den));
+        s.sync_edges(split, &mut edges);
+        let mut restored: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        restored.validate_restored().unwrap();
+        while let Some(tick) = restored.next_event() {
+            restored.sync_edges(tick, &mut edges);
+        }
+        assert_eq!(count, 48);
+        frames.sync(Tick(200), &mut Trace::default());
+        assert_eq!(
+            serde_json::to_vec(&restored).unwrap(),
+            serde_json::to_vec(&frames).unwrap()
+        );
+    }
+}
