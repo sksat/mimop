@@ -21,11 +21,27 @@ fn pulse_and_acknowledge() {
     assert!(t.is_halted(0));
 }
 
+// RP2350 §3.7.4.12, tables 346 and 347. CTIGATE controls propagation.
+#[test]
+fn gate_masks_channel_outputs() {
+    let mut t = Target::new(Rp2350System::new(), u64::MAX);
+    assert_eq!(t.word(0, BASE + 0x140), 15);
+    t.write_word(0, BASE, 1);
+    t.write_word(0, BASE + 0x14, 7);
+    t.write_word(0, BASE + 0x140, 0x12);
+    assert_eq!(t.word(0, BASE + 0x138), 2);
+    assert_eq!(t.word(0, BASE + 0x14), 7);
+    assert_eq!(t.word(1, BASE + 0x140), 15);
+    t.write_word(0, BASE + 0x18, 2);
+    assert_eq!(t.word(0, BASE + 0x138), 0);
+}
+
 const BASE: u32 = 0xe0042000;
 #[derive(Default)]
 pub(super) struct Cti {
     enable: bool,
     app: u32,
+    gated: u32,
     input: [u32; 8],
     output: [u32; 8],
     pending: u32,
@@ -41,8 +57,8 @@ impl Cti {
             0x20..=0x3c => self.input[(addr as usize >> 2) & 7],
             0xa0..=0xbc => self.output[(addr as usize >> 2) & 7],
             0x134 => self.pending,
-            0x138 if self.enable => self.app,
-            0x140 => 15,
+            0x138 if self.enable => self.app & !self.gated,
+            0x140 => 15 & !self.gated,
             _ => 0,
         }
     }
@@ -75,6 +91,7 @@ impl Target {
             0x14 => c.app |= v & 15,
             0x18 => c.app &= !v,
             0x1c => pulse = v & 15,
+            0x140 => c.gated = !v & 15,
             0x20..=0x30 => c.input[(addr as usize >> 2) & 7] = v & 15,
             0xa0..=0xac => c.output[(addr as usize >> 2) & 7] = v & 15,
             _ => eprintln!("warning: unsupported CTI write at {addr:#x}"),
