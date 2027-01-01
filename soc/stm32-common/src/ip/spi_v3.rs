@@ -1083,24 +1083,31 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return;
         }
         let width = self.width();
-        if self.cr1 & CR1_MASRX != 0 && !self.crc_phase && self.receive() {
-            // RM0433 §50.11.1. Keep CSTART, NSS and the inter-frame clock phase
-            // until firmware makes space and acknowledges SUSP through IFCR.
-            if self.rx.len() + width > self.capacity() {
-                self.flags |= SR_SUSP;
-            }
-            if self.flags & SR_SUSP != 0 {
-                return;
-            }
+        // RM0433 §50.11.1. Keep CSTART until firmware drains the FIFO and clears SUSP.
+        if self.cr1 & CR1_MASRX != 0
+            && !self.crc_phase
+            && self.receive()
+            && self.rx.len() + width > self.capacity()
+        {
+            self.flags |= SR_SUSP;
         }
-        if !self.crc_phase && self.transmit() && self.tx.len() < width {
+        if !self.crc_phase
+            && (self.transmit() && self.tx.len() < width
+                || self.cr1 & CR1_MASRX != 0 && self.flags & SR_SUSP != 0)
+        {
+            // A TI word can overlap its sync pulse with the preceding LSB
+            // only if the next word was ready at that edge.
+            if self.ti() {
+                self.end = None;
+                self.rounding = 0;
+            }
             return;
         }
         let br = self.cfg1 >> CFG1_MBR_SHIFT;
         // HAL assertion_delay is a hardware SS setup delay. MIDI is a
         // minimum gap: time already spent waiting for TX data counts.
         let idle = if self.ti() {
-            u32::from(self.end.is_none() || self.end.is_some_and(|end| end < now))
+            u32::from(self.end.is_none())
         } else if self.end.is_some() {
             (self.cfg2 & CFG2_MIDI_MASK) >> CFG2_MIDI_SHIFT
         } else if self.cfg2 & CFG2_SSOE != 0 {
@@ -1261,7 +1268,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 && (if self.remaining == 1 && self.extension() == 0 {
                     self.cfg1 & CFG1_CRCEN != 0
                 } else {
-                    !transmit || self.tx.len() >= self.width()
+                    (!transmit || self.tx.len() >= self.width())
+                        && (self.cr1 & CR1_MASRX == 0
+                            || !self.receive()
+                            || self.rx.len() + 2 * self.width() <= self.capacity())
                 });
             let frame = self.active.as_mut().unwrap();
             let Some(edges) = &mut frame.edges else { break };

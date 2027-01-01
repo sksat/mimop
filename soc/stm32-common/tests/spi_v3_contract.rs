@@ -1290,3 +1290,81 @@ fn idle_underrun_clear_retains_one_pattern() {
         }
     }
 }
+
+// RM0433 §50.5.1 Fig. 624. An unannounced word needs a complete sync clock,
+// even when TXDR is refilled on the same tick as the preceding falling edge.
+#[test]
+fn ti_starved_master_restarts_with_a_sync_clock() {
+    for delay in [0, 1, 13] {
+        for observed in [false, true] {
+            let mut s = setup(Caps::FULL, 7, 1 << CFG2_SP_SHIFT, 2);
+            s.write(TXDR, 0x32, 255, Tick(0));
+            s.write(CR1, GO, !0, Tick(0));
+            let mut p = Trace::default();
+            if observed {
+                s.observe_edges();
+                s.sync_timed_edges(Tick(18), |t, _, _, fs| {
+                    assert_eq!(fs, t.0 <= 2);
+                    false
+                });
+            } else {
+                s.sync(Tick(18), &mut p);
+            }
+            assert_eq!(s.next_event(), None);
+            let now = 18 + delay;
+            s.write(TXDR, 0x53, 255, Tick(now));
+            if observed {
+                s.observe_edges();
+                assert_eq!(s.next_event(), Some(Tick(now + 1)));
+                let mut s2: SpiV3 =
+                    serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+                s2.validate_restored().unwrap();
+                let mut expected = now;
+                s2.sync_timed_edges(Tick(now + 18), |t, _, _, fs| {
+                    expected += 1;
+                    assert_eq!(t, Tick(expected));
+                    assert_eq!(fs, expected <= now + 2);
+                    false
+                });
+                assert_eq!(expected, now + 18);
+                s = s2;
+            } else {
+                assert_eq!(s.next_event(), Some(Tick(now + 18)));
+                s.sync(Tick(now + 18), &mut p);
+                assert_eq!(p.0, [(0x32, 8), (0x53, 8)]);
+            }
+            assert_ne!(sr(&s) & SR_EOT, 0);
+        }
+    }
+}
+
+// RM0433 §§50.5.1, 50.11.1. A stopped receiver cannot announce a continuous frame.
+#[test]
+fn ti_auto_suspend_does_not_announce_a_missing_word() {
+    let mut s = setup(
+        Caps::BASIC,
+        7,
+        (1 << CFG2_SP_SHIFT) | (2 << CFG2_COMM_SHIFT),
+        9,
+    );
+    s.write(CR1, GO | CR1_MASRX, !0, Tick(0));
+    s.observe_edges();
+    let mut pulses = Vec::new();
+    s.sync_timed_edges(Tick(130), |t, ck, _, fs| {
+        if fs && !ck {
+            pulses.push(t.0);
+        }
+        false
+    });
+    assert_eq!(pulses, [2, 18, 34, 50, 66, 82, 98, 114]);
+    assert_ne!(sr(&s) & SR_SUSP, 0);
+    s.read(RXDR, Tick(131));
+    s.write(IFCR, IFCR_SUSPC, !0, Tick(132));
+    s.observe_edges();
+    assert_eq!(s.next_event(), Some(Tick(133)));
+    s.sync_timed_edges(Tick(150), |t, _, _, fs| {
+        assert_eq!(fs, t.0 <= 134);
+        false
+    });
+    assert_ne!(sr(&s) & SR_EOT, 0);
+}
