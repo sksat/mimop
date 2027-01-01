@@ -89,7 +89,8 @@ pub enum EthernetInput {
     Cable(bool),
     Frame(Vec<u8>),
 }
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UsbInput {
     Event(crate::usb::BusEvent),
     Transfer(crate::usb::Transfer),

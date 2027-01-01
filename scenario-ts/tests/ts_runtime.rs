@@ -555,3 +555,17 @@ fn components_runtime_line() {
     );
     assert_eq!(outcome.failure.unwrap().site.unwrap().line, 5);
 }
+
+#[test]
+fn usb_scenario_records_cable_and_rejects_invalid_endpoint() {
+    let outcome = run("export default s => {s.usb({cable:true});s.usb({cable:false})}");
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.inputs.len(), 2);
+    let bad = run("export default s => s.usb({transfer:{in:{endpoint:0,size:64,length:8}}})");
+    assert!(
+        bad.failure
+            .unwrap()
+            .message
+            .contains("invalid USB transfer")
+    );
+}

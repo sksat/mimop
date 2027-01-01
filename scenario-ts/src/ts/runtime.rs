@@ -312,6 +312,18 @@ impl Host {
         let caps = self.shared.capabilities();
         let fault_caps = self.shared.fault_capabilities();
         let action = match str_field(v, "kind")? {
+            "usb" => {
+                use mimop::record::input::UsbInput;
+                if !caps.usb {
+                    return Err("unsupported USB".into());
+                }
+                let action =
+                    UsbInput::deserialize(field(v, "action")?).map_err(|e| e.to_string())?;
+                if matches!(&action,UsbInput::Transfer(t) if !t.valid()) {
+                    return Err("invalid USB transfer".into());
+                }
+                Action::Usb(action)
+            }
             "spi" => {
                 let x = mimop::board_io::SpiTransfer::deserialize(field(v, "transfer")?)
                     .map_err(|e| e.to_string())?;

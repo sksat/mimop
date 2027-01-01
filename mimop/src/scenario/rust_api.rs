@@ -194,6 +194,20 @@ impl Scenario {
         })
     }
     #[track_caller]
+    pub fn usb(&self, input: crate::record::input::UsbInput) -> Result<(), Failure> {
+        if !self.shared.borrow().caps.usb {
+            return Err(self.error("unsupported USB"));
+        }
+        if matches!(&input,crate::record::input::UsbInput::Transfer(t) if !t.valid()) {
+            return Err(self.error("invalid USB transfer"));
+        }
+        self.shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Usb(input));
+        Ok(())
+    }
+    #[track_caller]
     pub fn spi(&self, transfer: crate::board_io::SpiTransfer) -> Result<(), Failure> {
         transfer.validate().map_err(|e| self.error(e.to_string()))?;
         self.shared

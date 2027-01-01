@@ -578,6 +578,13 @@ declare module "mimop-scenario" {
     fault: FaultMap[B];
     /** Drives RUN/RESET before the next instruction on boards with a reset contract. */
     reset(): void;
+    usb(action: {cable: boolean} | {event: "suspend" | "resume" | "reset" | "crc" | "bit_stuff" | "timeout" | "sequence"} | {expect: number[]} | {transfer:
+      {control: {setup: number[], data: number[]}} |
+      {in: {endpoint: number, size: number, length: number}} |
+      {out: {endpoint: number, size: number, data: number[]}} |
+      {iso: {endpoint: number, data: number[]}} |
+      {sector: {input: number, output: number, lba: number, write?: number[]}}
+    }): void;
     spi(transfer: {bus: number, words: number[], hz: number}): void;
     i2c(transfer: {bus: number, address: number, write?: number[], read?: number, restart?: boolean, hz: number}): void;
     gpio(pin: PinOf<B> | number): Gpio;
