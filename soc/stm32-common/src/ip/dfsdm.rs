@@ -90,7 +90,9 @@ impl Filter {
             return;
         }
         if cmd & 2 != 0 && self.r[2] & INJ == 0 {
-            self.injected = self.r[4] as u8;
+            if self.injected == 0 || self.r[0] & 16 != 0 {
+                self.injected = self.r[4] as u8;
+            }
             if self.injected != 0 {
                 self.r[2] |= INJ;
                 self.cic = Cic::default();
@@ -98,7 +100,7 @@ impl Filter {
         }
         if cmd & 0x20000 != 0 && self.r[2] & REG == 0 {
             self.r[2] |= REG;
-            if self.injected == 0 {
+            if self.r[2] & INJ == 0 {
                 self.cic = Cic::default();
             }
         }
@@ -118,7 +120,7 @@ impl Filter {
         }
     }
     fn input(&mut self, ch: usize, x: i64, offset: u32) {
-        let reg = usize::from(self.injected == 0);
+        let reg = usize::from(self.r[2] & INJ == 0);
         let channel = if reg == 1 {
             self.r[0] >> 24 & 7
         } else {
@@ -158,10 +160,7 @@ impl Filter {
         self.r[2] |= 1 << reg;
         if reg == 0 {
             self.injected &= self.injected - 1;
-            if self.r[0] & 16 == 0 {
-                self.injected = 0;
-            }
-            if self.injected == 0 {
+            if self.r[0] & 16 == 0 || self.injected == 0 {
                 self.r[2] &= !INJ;
             }
         } else if self.r[0] & (1 << 18) == 0 {
@@ -357,7 +356,12 @@ impl Dfsdm {
             }
             1 => f.r[1] = super::merge(f.r[1], v, lanes, 0xffff7f),
             3 => f.r[2] &= !(v & lanes & 0xffff000c),
-            4 => f.r[4] = super::merge(f.r[4], v, lanes, 255),
+            4 => {
+                f.r[4] = super::merge(f.r[4], v, lanes, 255);
+                if f.r[0] & 16 == 0 && lanes & 255 != 0 && f.r[2] & INJ == 0 {
+                    f.injected = 0;
+                }
+            }
             5 if f.r[0] & 1 == 0 => {
                 let fcr = super::merge(f.r[5], v, lanes, 0xe3ff00ff);
                 if fcr >> 29 > 5 {

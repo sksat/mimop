@@ -74,3 +74,25 @@ fn serial_short_circuit_and_injected_watchdog() {
     d.write(0x12c, 256, !0, false).unwrap();
     assert!(!d.irq(0));
 }
+
+// RM0351 §24.8.1 and RM0433 §30.8.1. JSCAN controls how many channels a start consumes.
+#[test]
+fn injected_group_wraps_after_the_highest_selected_channel() {
+    for scan in [0, 16] {
+        let mut d = Dfsdm::default();
+        for (off, value) in [(0, 0x80002080), (64, 0x2080), (0x110, 5)] {
+            d.write(off, value, !0, false).unwrap();
+        }
+        for ch in [0, 2, 0, 2] {
+            if ch == 0 || scan == 0 {
+                d.write(0x100, 3 | scan, !0, false).unwrap();
+            }
+            d.parallel(2 - ch, 42);
+            assert_eq!(d.read(0x108) & 1, 0);
+            d.parallel(ch, 9);
+            assert_eq!(d.read(0x108) & 1, 1);
+            assert_eq!(d.read(0x118), 9 << 8 | ch as u32);
+            assert_eq!(d.read(0x108) & (1 << 13) != 0, scan != 0 && ch == 0);
+        }
+    }
+}
