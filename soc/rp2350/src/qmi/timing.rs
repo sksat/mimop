@@ -31,6 +31,7 @@ pub(super) struct Timing {
     release: u64,
     deselect: u64,
     pub resume: [u64; 3],
+    pub port: [u8; 3],
     pub direct: Option<Direct>,
 }
 

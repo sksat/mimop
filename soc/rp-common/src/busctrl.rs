@@ -11,6 +11,9 @@ pub struct BusCtrl<const NEW: bool> {
     selectors: [u8; 4],
     tick: u64,
     owner: [u8; 17],
+    next: [u8; 17],
+    upstream: u32,
+    downstream: u32,
     stall: [u64; 3],
 }
 impl<const NEW: bool> Default for BusCtrl<NEW> {
@@ -23,6 +26,9 @@ impl<const NEW: bool> Default for BusCtrl<NEW> {
             selectors: [31; 4],
             tick: 0,
             owner: [255; 17],
+            next: [0; 17],
+            upstream: 0,
+            downstream: 0,
             stall: [0; 3],
         }
     }
@@ -93,7 +99,7 @@ impl<const NEW: bool> BusCtrl<NEW> {
             }
             1 => {
                 if NEW {
-                    15 - master.min(1)
+                    15 - ((address >> 3) as u8 & 1)
                 } else {
                     8
                 }
@@ -121,29 +127,76 @@ impl<const NEW: bool> BusCtrl<NEW> {
             13 if NEW && master < 2 => 1 - master,
             _ => return,
         };
-        if self.tick != now {
-            self.owner.fill(255);
-            self.tick = now;
-        }
-        let owner = &mut self.owner[port as usize];
-        let contested = *owner < 4 && *owner != master;
-        let high = |m: u8| self.priority & (1 << (4 * m)) != 0;
-        // Side effects retire in issue order. Charge the losing port on the next tick.
-        if contested && high(master) != high(*owner) {
-            let loser = if high(master) { *owner } else { master };
+        self.advance(now);
+        let index = port as usize;
+        let owner = self.owner[index];
+        let contested = owner < 4 && owner != master;
+        let rank = |m: u8| {
+            (
+                self.priority & (1 << (4 * m)) == 0,
+                m.wrapping_sub(self.next[index]) & 3,
+            )
+        };
+        let win = owner >= 4 || rank(master) < rank(owner);
+        if contested {
+            // Side effects retire in issue order. Charge the loser on the following tick.
+            let loser = if win { owner } else { master };
             self.stall[loser.min(2) as usize] = now.saturating_add(1);
         }
-        if *owner >= 4 || high(master) && !high(*owner) {
-            *owner = master;
+        if win {
+            self.owner[index] = master;
         }
-        if !self.enabled {
-            return;
+        if self.enabled {
+            let access = if NEW { 4 * port + 3 } else { 2 * port + 1 };
+            self.event(access);
+            if contested {
+                self.event(access - 1);
+                if NEW {
+                    self.wait(port, false);
+                }
+            }
         }
-        let access = if NEW { 4 * port + 3 } else { 2 * port + 1 };
+    }
+
+    fn advance(&mut self, now: u64) {
+        if self.tick != now {
+            for (next, owner) in self.next.iter_mut().zip(&mut self.owner) {
+                if *owner < 4 {
+                    *next = (*owner + 1) & 3;
+                    *owner = 255;
+                }
+            }
+            self.tick = now;
+            self.upstream = 0;
+            self.downstream = 0;
+        }
+    }
+
+    fn event(&mut self, selector: u8) {
         for (&event, count) in self.selectors.iter().zip(&mut self.counts) {
-            if event == access || contested && (event == access - 1 || NEW && event == access - 3) {
+            if event == selector {
                 *count = count.saturating_add(1).min(0xffffff);
             }
+        }
+    }
+    fn wait(&mut self, port: u8, downstream: bool) {
+        let bit = 1 << port;
+        if self.upstream & bit == 0 {
+            self.upstream |= bit;
+            self.event(4 * port);
+        }
+        if downstream && self.downstream & bit == 0 {
+            self.downstream |= bit;
+            self.event(4 * port + 1);
+        }
+    }
+}
+
+impl BusCtrl<true> {
+    pub fn xip_wait(&mut self, now: u64, bank: u8) {
+        if self.enabled {
+            self.advance(now);
+            self.wait(15 - (bank & 1), true);
         }
     }
 }
@@ -182,4 +235,24 @@ mod tests {
         b.write(12, 0, WriteKind::Clr);
         assert_eq!(b.read(12), 0);
     }
+}
+
+#[test]
+fn arbitration_rotates_and_stalls_count_once_per_port_cycle() {
+    // RP2350 §§2.1.1, 12.15.4, Table 1443. RP2040 §2.1.1.1.
+    let mut b = BusCtrl::<true>::default();
+    for (off, v) in [(8, 1), (16, 52), (24, 54), (32, 56), (40, 57)] {
+        b.write(off, v, WriteKind::Normal);
+    }
+    for tick in 0..4 {
+        for master in 0..3 {
+            b.access(tick, master, 0x20000000);
+        }
+        assert_eq!(b.owner[13], (tick % 3) as u8);
+        b.xip_wait(tick, 1);
+        b.xip_wait(tick, 1);
+    }
+    assert_eq!(b.counts, [4, 8, 4, 4]);
+    b.access(5, 0, 0x10000008);
+    assert_eq!(b.owner[14], 0);
 }

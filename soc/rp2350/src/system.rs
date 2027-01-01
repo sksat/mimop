@@ -4003,7 +4003,14 @@ impl Rp2350System {
         if core == 0 {
             q.advance_direct(&mut self.bus, self.current_tick.0);
         }
-        q.stalled(core, self.current_tick.0)
+        let waiting = q.stalled(core, self.current_tick.0);
+        if waiting {
+            self.periph
+                .sysctrl
+                .busctrl
+                .xip_wait(self.current_tick.0, q.waiting_bank(core));
+        }
+        waiting
     }
 
     #[inline(always)]

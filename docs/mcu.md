@@ -600,9 +600,11 @@ internal TPIU output are missing. See the [debug audit](debugging.md#rp2350-debu
 RP2350 §4.4.6 describes the TX FIFO write only. A read returns zero like
 the QMI register, with no FIFO side effect. The chip read value is unspecified.
 
-BUSCTRL counts routed transactions and same-tick conflicts. A lower
-priority master waits on the next tick. ACK is immediate. Cached fetches,
-equal-priority grant rotation and downstream stall cycles are missing.
+BUSCTRL counts routed transactions and same-tick conflicts. Equal priorities
+rotate on monitored ports. RP2350 counts exact QMI wait cycles on the
+two striped XIP ports. ACK is immediate. Transfers retire in issue order
+and losers wait on the following tick. Cached fetches and downstream
+wait states outside the QMI timing model are missing.
 RP2040 FC0 integrates nominal input rates over the programmed interval
 after mux delay. It tracks GPIN start, rate changes and loss. External
 edge phase is unspecified. The result rounds down to 1/32 kHz.

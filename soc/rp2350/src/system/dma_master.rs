@@ -52,6 +52,11 @@ impl Rp2350System {
         if address >> 28 == 1
             && let Some(q) = self.periph.qmi.as_mut()
         {
+            self.periph.sysctrl.busctrl.access(
+                self.current_tick.0,
+                if write.is_some() { 3 } else { 2 },
+                address,
+            );
             q.begin_access(self.current_tick.0, 2);
             return match width {
                 1 => q.transfer_xip::<1>(&mut self.bus, address, write, level < 2),
@@ -152,12 +157,13 @@ impl Rp2350System {
         if self.periph.sysctrl.busctrl.stalled(2, self.current_tick.0) {
             return Default::default();
         }
-        if self
-            .periph
-            .qmi
-            .as_ref()
-            .is_some_and(|q| q.stalled(2, self.current_tick.0))
+        if let Some(q) = &self.periph.qmi
+            && q.stalled(2, self.current_tick.0)
         {
+            self.periph
+                .sysctrl
+                .busctrl
+                .xip_wait(self.current_tick.0, q.waiting_bank(2));
             return Default::default();
         }
         // Use the same round-robin cursor as the inline loop for ordinary SP channels.

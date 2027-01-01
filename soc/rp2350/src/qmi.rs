@@ -790,6 +790,9 @@ impl Qmi {
     pub(crate) fn begin_access(&mut self, now: u64, master: usize) {
         self.request = (now, master);
     }
+    pub(crate) fn waiting_bank(&self, master: usize) -> u8 {
+        self.timing.port[master]
+    }
     pub(crate) fn stalled(&self, master: usize, now: u64) -> bool {
         self.timing.resume[master] > now
     }
@@ -819,6 +822,7 @@ impl Qmi {
             self.registers[i],
             fmt,
         );
+        self.timing.port[master] = (address >> 3) as u8 & 1;
         self.timing.resume[master] = self.timing.done;
     }
     fn start_direct(&mut self, now: u64) {
