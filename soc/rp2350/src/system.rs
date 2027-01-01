@@ -1421,7 +1421,7 @@ impl mimop::state::RestoreState for Peripherals {
             pwm, timer0, timer1, pio0, pio1, pio2, hstx
         );
         self.refresh_spi_due();
-        self.refresh_pio_config();
+        self.refresh_isolation();
     }
 }
 
@@ -8083,7 +8083,7 @@ impl<'a, L> SystemBus<'a, L> {
                     return false;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
-                if (0x4003_8004..=0x4003_80c0).contains(&addr) {
+                if addr & !0xfff == 0x40060000 || (0x4003_8004..=0x4003_80c0).contains(&addr) {
                     self.effects.gpio_dirty = true;
                     if self.periph.i2c_bus.wired() {
                         self.periph.sync_i2c(self.tick.0);

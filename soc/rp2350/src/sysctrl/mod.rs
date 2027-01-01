@@ -376,6 +376,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             sha.write_at(now, off, kind.apply(sha.read(off), value));
         } else {
             periph.sysctrl.rom.write(addr, value, kind);
+            if addr & !0xfff == 0x40060000 {
+                periph.refresh_isolation();
+            }
             if addr & !0xfff == 0x40100000 {
                 let s = &mut periph.sysctrl;
                 let pulse = kind.apply(0, value);

@@ -217,8 +217,8 @@ impl Rp2350System {
             );
         }
         // RP2350 §9.4. SPI samples pads using the post-reset PIO mapping.
-        if peripherals & (0b111 << 11) != 0 {
-            p.refresh_pio_config();
+        if domains & (1 << 22) != 0 || peripherals & (0b111 << 11) != 0 {
+            p.refresh_isolation();
         }
         p.sync_spi(now.0);
         p.reset_qspi(peripherals);

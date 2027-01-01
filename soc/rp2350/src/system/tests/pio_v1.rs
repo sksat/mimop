@@ -256,3 +256,69 @@ fn gpiobase_and_irq_force_follow_independent_block_resets_and_restore() {
     assert!(s.periph.relocated());
     assert!(s.periph.pio_irq_enabled());
 }
+
+// RP2350 §§10.6.1, 11.1.1, 11.7 CTRL. A disconnected peer drives zero.
+#[test]
+fn accessctrl_severs_both_directions() {
+    let mut s = parked();
+    sysbus_write32(&mut s, 0x4006004c, 0xacce00fe);
+    for (from, to, idx) in [
+        (PIO0_BASE, PIO1_BASE, 24),
+        (PIO1_BASE, PIO0_BASE, 8),
+        (PIO0_BASE, PIO2_BASE, 8),
+        (PIO2_BASE, PIO0_BASE, 24),
+    ] {
+        sysbus_write32(&mut s, from, if idx == 8 { 0x05010000 } else { 0x05100000 });
+        sysbus_write32(&mut s, from + 0xd8, 0xc000 | idx);
+        assert_eq!(sysbus_read32(&mut s, to + 0x30), 0);
+        sysbus_write32(&mut s, to + 0x34, 1);
+        sysbus_write32(&mut s, from + 0xd8, 0xc040 | idx);
+        assert_eq!(sysbus_read32(&mut s, to + 0x30), 1);
+        sysbus_write32(&mut s, from + 0xcc, if idx == 8 { 0x48 } else { 0x50 });
+        sysbus_write32(&mut s, from + 0xd8, 0xa025);
+        let b = if from == PIO0_BASE {
+            &s.periph.pio0
+        } else if from == PIO1_BASE {
+            &s.periph.pio1
+        } else {
+            &s.periph.pio2
+        };
+        assert_eq!(b.sm[0].x, 0);
+        assert_eq!(sysbus_read32(&mut s, to), 0);
+        sysbus_write32(&mut s, to + 0x30, 1);
+    }
+    sysbus_write32(&mut s, PIO0_BASE + 0xcc, 31 << 12);
+    s.periph.pio0.instr_mem[..3].copy_from_slice(&[0xc038, 0x2058, 0x20d8]);
+    s.periph.pio1.irq_flags = 1;
+    s.periph.pio0.set_ctrl(1, Tick(0));
+    assert!(s.step_one());
+    s.restore_state(&s.save_state().unwrap()).unwrap();
+    s.run_until(Tick(8));
+    assert_eq!(s.periph.pio0.sm[0].pc, 2);
+    sysbus_write32(&mut s, 0x40060008, 0xacce0001);
+    assert!(s.step_one());
+    assert_eq!(s.periph.pio0.sm[0].pc, 3);
+}
+
+// RP2350 §§10.6.1, 11.1.1. Mask physical pins before any SM mapping.
+#[test]
+fn accessctrl_filters_each_window() {
+    for (base, off, mask) in [(0, 12, 1 << 31), (16, 16, 1 << 15)] {
+        let mut s = parked();
+        enable_pads(&mut s, &[31, 47]);
+        s.set_external_gpio_input((1 << 31) | (1 << 47));
+        sysbus_write32(&mut s, PIO0_BASE + 0x168, base);
+        sysbus_write32(&mut s, 0x4006004c, 0xacce00ff);
+        sysbus_write32(&mut s, PIO0_BASE + 0xd8, 0xa020);
+        assert_eq!(s.periph.pio0.sm[0].x, 0);
+        sysbus_write32(&mut s, 0x40060000 + off, mask);
+        sysbus_write32(&mut s, PIO0_BASE + 0xd8, 0xa020);
+        assert_eq!(s.periph.pio0.sm[0].x, 1 << 31);
+        sysbus_write32(&mut s, 0x40060000 + off, 0);
+        assert_eq!(s.periph.pio0.last_gpio_in(), 0);
+        s.periph.pio0.instr_mem[0] = 0x209f;
+        s.periph.pio0.set_ctrl(1, Tick(0));
+        s.run_until(Tick(8));
+        assert_eq!(s.periph.pio0.sm[0].pc, 0);
+    }
+}

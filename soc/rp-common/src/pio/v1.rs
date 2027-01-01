@@ -3,6 +3,10 @@ use super::{execute::PioFifo, instruction::*};
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// Saved V1 block configuration.
 pub struct Extension {
+    #[serde(skip)]
+    pub(super) hidden: u64,
+    #[serde(skip)]
+    pub(super) disconnected: [u8; 2],
     /// First system GPIO visible to this block.
     pub(super) gpiobase: u8,
     /// Configuration indexed by state machine.

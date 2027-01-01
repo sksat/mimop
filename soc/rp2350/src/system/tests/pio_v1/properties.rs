@@ -101,8 +101,10 @@ proptest! {
         dual in any::<bool>(),
         irq in any::<bool>(),
         rx in any::<bool>(),
+        ns in any::<u8>(),
+        grants in any::<u32>(),
     ) {
-        let make = || traffic(programs, bases, div, dual, irq, rx);
+        let make = || { let mut s=traffic(programs, bases, div, dual, irq, rx); for i in 0..3 {sysbus_write32(&mut s,0x4006004c+4*i,0xacce00fc | u32::from((ns>>i)&1)*2);} sysbus_write32(&mut s,0x4006000c,grants); sysbus_write32(&mut s,0x40060010,!grants); s };
         let mut reference = make();
         for tick in 1..=24 {
             assert!(reference.step_one());

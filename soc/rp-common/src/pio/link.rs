@@ -20,7 +20,7 @@ fn neighbours(i: usize) -> [usize; 3] {
 fn sample_neighbours(blocks: &mut [&mut Block; 3], i: usize) {
     let [_, prev, next] = neighbours(i);
     debug_assert_eq!(blocks[i].cycle, Default::default());
-    blocks[i].cycle.neighbours = [blocks[prev].irq_flags, blocks[next].irq_flags];
+    blocks[i].sample_links(blocks[prev].irq_flags, blocks[next].irq_flags);
 }
 
 #[cold]
@@ -29,7 +29,10 @@ fn commit(blocks: [&mut Block; 3], effects: [u64; 3]) {
     // Each 24-bit field contains three bytes in own, previous, next order.
     for (i, b) in blocks.into_iter().enumerate() {
         let [own, prev, next] = neighbours(i);
-        let merged = effects[own] | (effects[next] >> 8) | (effects[prev] >> 16);
+        let [p, n] = b.ext.disconnected;
+        let merged = effects[own]
+            | ((effects[next] >> 8) & !u64::from_ne_bytes([n; 8]))
+            | ((effects[prev] >> 16) & !u64::from_ne_bytes([p; 8]));
         b.irq_flags = (b.irq_flags & !((merged >> 24) as u8)) | merged as u8;
     }
 }
@@ -104,7 +107,7 @@ impl Block {
             return false;
         }
         let before = if WATCH_DMA { self.dreq_mask() } else { 0 };
-        self.cycle.neighbours = [prev.irq_flags, next.irq_flags];
+        self.sample_links(prev.irq_flags, next.irq_flags);
         *effects = match sole {
             Some(i) => self.run_sole(i, pins),
             None => self.step_several(tick, pins),
@@ -120,6 +123,22 @@ pub fn is_sm_instr(offset: u32) -> bool {
 }
 
 impl Block {
+    /// Cache the fabric isolation gates outside the SM clock path.
+    pub fn set_isolation(&mut self, hidden: u64, disconnected: [bool; 2]) {
+        self.ext.hidden = hidden;
+        self.ext.disconnected = disconnected.map(|off| 0u8.wrapping_sub(off as u8));
+        self.last_gpio_in &= !(hidden >> self.gpiobase()) as u32;
+    }
+    pub fn filtered_inputs(&self) -> bool {
+        self.ext.hidden != 0
+    }
+    pub fn pin_window(&self, pins: u64) -> u32 {
+        ((pins & !self.ext.hidden) >> self.gpiobase()) as u32
+    }
+    fn sample_links(&mut self, prev: u8, next: u8) {
+        let [p, n] = self.ext.disconnected;
+        self.cycle.neighbours = [prev & !p, next & !n];
+    }
     /// Supply the current GPIO window for a forced instruction.
     pub fn sample_forced_pins(&mut self, pins: u32) {
         self.last_gpio_in = pins;
@@ -140,7 +159,7 @@ pub fn write_linked(
         let [_, prev, next] = neighbours(index);
         for (i, shift) in [(prev, PREV_PIO_MASK_LSB), (next, NEXT_PIO_MASK_LSB)] {
             let mask = (ctrl >> shift) & 15;
-            if mask == 0 {
+            if mask == 0 || blocks[index].ext.disconnected[usize::from(i == next)] != 0 {
                 continue;
             }
             let mut enable = blocks[i].ctrl();

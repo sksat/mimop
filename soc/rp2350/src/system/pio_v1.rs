@@ -12,10 +12,23 @@ impl PioConfig {
 }
 
 impl Peripherals {
+    pub(crate) fn refresh_isolation(&mut self) {
+        let a = &self.sysctrl.rom.accessctrl;
+        let ns = [0x4c, 0x50, 0x54].map(|off| a.read(off) & 2 != 0);
+        let hidden = !self.gpio_ns_mask() & ((1 << 48) - 1);
+        for (i, b) in self.pio_blocks_mut().into_iter().enumerate() {
+            b.set_isolation(
+                if ns[i] { hidden } else { 0 },
+                [ns[i] != ns[(i + 2) % 3], ns[i] != ns[(i + 1) % 3]],
+            );
+        }
+        self.refresh_pio_config();
+    }
+
     fn derive_pio_config(&self) -> PioConfig {
         let mut flags = 0;
         for b in self.blocks() {
-            if b.gpiobase() != 0 {
+            if b.gpiobase() != 0 || b.filtered_inputs() {
                 flags |= PioConfig::RELOCATED;
             }
             if b.has_irq_enabled() {
@@ -55,7 +68,7 @@ impl Peripherals {
     pub(super) fn sample_forced_pins(&mut self, index: usize) {
         let pins = pad_levels(self);
         let block = &mut self.pio_blocks_mut()[index];
-        block.sample_forced_pins((pins >> block.gpiobase()) as u32);
+        block.sample_forced_pins(block.pin_window(pins));
     }
 
     #[cold]
@@ -63,7 +76,7 @@ impl Peripherals {
     fn step_shifted(&mut self, tick: Tick, lo: u32, hi: &GpioState, idle_dma: bool) -> bool {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
         let pins = self.io_bank0.inputs(pins);
-        let pins = self.blocks().map(|b| (pins >> b.gpiobase()) as u32);
+        let pins = self.blocks().map(|b| b.pin_window(pins));
         if idle_dma {
             link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)
         } else {
