@@ -2067,3 +2067,30 @@ fn ram_on_sections() {
         assert_eq!(b.read32(&(), a).unwrap(), 0);
     }
 }
+
+// PS §6.13 table 58. Inclusive regions and peripheral subregions report two HCLKs later.
+#[test]
+fn mwu_latency_and_substatus() {
+    let mut b = Bus::default();
+    let m = 0x40020000;
+    writes(
+        &mut b,
+        m,
+        &[
+            (0x600, 0x20000001),
+            (0x604, 0x20000003),
+            (0x6c8, 1 << 8),
+            (0x514, 3 | 1 << 25),
+        ],
+    );
+    b.write8(&(), 0x20000003, 42).unwrap();
+    b.read32(&(), TIMER + 0x510).unwrap();
+    b.set_now(Tick(1));
+    assert_eq!(b.read32(&(), m + 0x100).unwrap(), 0);
+    b.set_now(Tick(2));
+    for (o, v) in [(0x100, 1), (0x104, 0), (0x164, 1), (0x404, 256)] {
+        assert_eq!(b.read32(&(), m + o).unwrap(), v);
+    }
+    b.write32(&(), m + 0x404, 256).unwrap();
+    assert_eq!(b.read32(&(), m + 0x404).unwrap(), 0);
+}

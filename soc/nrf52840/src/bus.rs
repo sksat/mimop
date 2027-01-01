@@ -1,3 +1,4 @@
+mod mwu;
 mod temp;
 const TEMP: u32 = 0x4000c000;
 mod power;
@@ -116,6 +117,7 @@ pub struct Bus {
     pofcon: u32,
     low_supply: [bool; 2],
     pub(crate) identity: [u32; 5],
+    mwu: mwu::Watch,
     power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
     pwm_output: (u64, u64),
@@ -189,6 +191,7 @@ impl Default for Bus {
                 0x52840,
                 0xffffc001,
             ],
+            mwu: Default::default(),
             power: Default::default(),
             pwm: Default::default(),
             pwm_output: (0, 0),
@@ -227,6 +230,7 @@ impl Default for Bus {
 impl Bus {
     fn earliest_device(&self) -> Option<u64> {
         [
+            self.mwu.due(),
             self.nvmc.due,
             self.ppi_due,
             self.usb_due,
@@ -316,6 +320,7 @@ impl Bus {
     }
     pub fn sample(&mut self, nvic: &mut Nvic<Chip>) -> Action {
         let mut changed = Action::None;
+        nvic.set_line(32, self.mwu.events.irq());
         nvic.set_line(0, self.clock.events.irq());
         nvic.set_line(6, self.gpiote.events.irq());
         for (i, irq) in [11, 17, 36].into_iter().enumerate() {
@@ -403,6 +408,7 @@ impl Bus {
             CLOCK_POWER if o == 0x640 && w.is_none() => {
                 return Some(self.supply.1.is_some().into());
             }
+            0x40020000 => return self.mwu.access(o, w),
             CLOCK_POWER if o == 0x400 => {
                 if let Some(v) = w {
                     self.resetreas &= !v;
@@ -573,7 +579,7 @@ impl V7mBus for Bus {
         false
     }
     fn sram_bank_mut(&mut self, _: usize) -> Option<&mut [u8]> {
-        (self.power.gated == 0).then_some(&mut self.ram)
+        (self.power.gated == 0 && !self.watching()).then_some(&mut self.ram)
     }
 }
 impl ElfTarget for Bus {
@@ -586,27 +592,45 @@ impl ElfTarget for Bus {
 }
 impl BusAccessor<()> for Bus {
     fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
+        if self.watching() {
+            self.watch_access(address, 1, true)
+        }
         self.peek(address, 1)
             .map(|v| v as u8)
             .ok_or(BusError::Unmapped { address })
     }
     fn read16(&mut self, _: &(), address: u32) -> Result<u16, BusError> {
+        if self.watching() {
+            self.watch_access(address, 2, true)
+        }
         self.peek(address, 2)
             .map(|v| v as u16)
             .ok_or(BusError::Unmapped { address })
     }
     fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
+        if self.watching() {
+            self.watch_access(address, 4, true)
+        }
         self.peek(address, 4)
             .or_else(|| self.access(address, None))
             .ok_or(BusError::Unmapped { address })
     }
     fn write8(&mut self, _: &(), a: u32, v: u8) -> Result<(), BusError> {
+        if self.watching() {
+            self.watch_access(a, 1, false)
+        }
         self.store(a, &[v])
     }
     fn write16(&mut self, _: &(), a: u32, v: u16) -> Result<(), BusError> {
+        if self.watching() {
+            self.watch_access(a, 2, false)
+        }
         self.store(a, &v.to_le_bytes())
     }
     fn write32(&mut self, _: &(), address: u32, v: u32) -> Result<(), BusError> {
+        if self.watching() {
+            self.watch_access(address, 4, false)
+        }
         if Self::sram_offset(address, 4).is_some() {
             return self.store(address, &v.to_le_bytes());
         }

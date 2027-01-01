@@ -67,6 +67,7 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
     }
     match base {
         devices::USBD => crate::usbd::endpoint(o, task),
+        0x40020000 => !task && matches!(o,0x100..=0x11c|0x160..=0x16c),
         CLOCK_POWER => {
             if task {
                 o <= 12
@@ -224,6 +225,9 @@ impl Bus {
         }
         if self.next_due == Some(now) {
             if self.device_due == Some(now) {
+                if self.mwu.due() == Some(now) {
+                    self.watch_advance();
+                }
                 self.devices_advance(now);
                 if self.usb_due == Some(now) {
                     self.advance_usb(now);

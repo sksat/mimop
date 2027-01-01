@@ -84,6 +84,9 @@ impl System {
                 self.boot()
             }
         }
+        if self.bus.watch_nmi() {
+            self.scs.write(0xe000ed04, 1 << 31).unwrap();
+        }
         self.sleep.observe_pending(&self.scs);
     }
     pub fn idle_deadline(&self) -> Option<u64> {
@@ -164,6 +167,11 @@ impl System {
             InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
         } else {
             InsnFlags::EXIT
+        };
+        let until = if self.bus.watching() {
+            until.min(Tick(self.tick.0 + 1))
+        } else {
+            until
         };
         let context = AccessContext::current::<true, _>(&self.cpu, &self.scs);
         let mut view = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);

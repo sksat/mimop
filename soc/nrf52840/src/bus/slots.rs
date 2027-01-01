@@ -70,6 +70,7 @@ pub(crate) fn name(a: u32) -> &'static str {
         0x4001d => "PDM",
         0x4001e => "NVMC",
         0x4001f => "PPI",
+        0x40020 => "MWU",
         0x40021 => "PWM1",
         0x40022 => "PWM2",
         0x40023 => "SPIM2/SPIS2",
