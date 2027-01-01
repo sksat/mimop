@@ -127,10 +127,10 @@ impl<const WATCH: bool> ScsBus<'_, WATCH> {
 }
 
 #[inline(never)]
-pub(super) fn step(
+pub(super) fn step<const WATCH: bool>(
     cache: &mut DecodeCache,
     cpu: &mut CpuState,
-    bus: SystemBus<'_>,
+    bus: CpuBus<'_, WATCH>,
     master: &MasterId,
 ) -> Result<(), CpuError> {
     let mut bus = ScsBus(bus).protected(cpu);

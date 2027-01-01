@@ -5209,14 +5209,12 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
-        if self.periph.clocks.bus_until > self.current_tick.0 && self.fetch_blocked(core_id) {
-            return;
-        }
         debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
-        if self.bus.attention() != 0 && self.step_attention(core_id) {
-            return;
+        if self.bus.attention() != 0 || self.periph.clocks.bus_until > self.current_tick.0 {
+            self.step_attention(core_id);
+        } else {
+            self.step_inner::<false, false>(core_id);
         }
-        self.step_inner::<false>(core_id)
     }
 
     #[cold]
@@ -5252,13 +5250,16 @@ impl Rp2040System {
         false
     }
 
-    // Keeping the flags out of line lets the ordinary step compare the byte in memory.
     #[cold]
     #[inline(never)]
-    fn step_attention(&mut self, core_id: usize) -> bool {
+    fn step_attention(&mut self, core_id: usize) {
+        let watch = self.periph.clocks.bus_until > self.current_tick.0;
+        if watch && self.fetch_blocked(core_id) {
+            return;
+        }
         if self.bus.attention() & 32 != 0 {
             if self.periph.qspi.resume[core_id] > self.current_tick.0 {
-                return true;
+                return;
             }
             self.bus.set_xip_wait(
                 self.periph
@@ -5271,15 +5272,16 @@ impl Rp2040System {
         if self.bus.is_code_dirty() {
             self.flush_dirty();
         }
-        if !self.bus.protected(core_id) {
-            return false;
+        match (self.bus.protected(core_id), watch) {
+            (true, true) => self.step_inner::<true, true>(core_id),
+            (true, false) => self.step_inner::<true, false>(core_id),
+            (false, true) => self.step_inner::<false, true>(core_id),
+            (false, false) => self.step_inner::<false, false>(core_id),
         }
-        self.step_inner::<true>(core_id);
-        true
     }
 
     #[inline(always)]
-    fn step_inner<const CHECKED: bool>(&mut self, core_id: usize) {
+    fn step_inner<const CHECKED: bool, const WATCH: bool>(&mut self, core_id: usize) {
         self.profile.inc_cpu_steps();
         let master_id = if core_id == 0 {
             MasterId::Cpu0
@@ -5308,7 +5310,7 @@ impl Rp2040System {
         // NOTE: effects.cpu_flags is NOT reset here — the tail (or the
         // rollback path) consumes and clears it, so it is 0 on entry.
         let result = {
-            let mut sys_bus = SystemBus {
+            let mut sys_bus = CpuBus::<WATCH> {
                 bus: &mut self.bus,
                 nvic,
                 ipsr: [cpu.ipsr; 2],
