@@ -62,16 +62,24 @@ fn gpiote() {
     led(&mut b, 7_000_000, true);
 }
 #[test]
-fn radio_stop() {
+// PS v1.1 §§6.16, 6.20. TIMER0 COMPARE0 drives RADIO DISABLE over PPI.
+fn radio_disabled_irq() {
     let Some(mut b) = boot("firmware-hal", "ppi-demo") else {
         return;
     };
-    b.run_until(Tick(100_000));
-    assert!(
-        b.halt_reason().is_some_and(|s| s.contains("RADIO")),
-        "{}",
-        b.debug_summary()
-    );
+    let message = b"We hit the RADIO disabled interrupt";
+    for (tick, expected) in [(4_000_000, false), (4_400_000, true)] {
+        b.run_until(Tick(tick));
+        assert!(!b.is_halted(), "{}", b.debug_summary());
+        assert_eq!(
+            b.soc_mut()
+                .bus
+                .ram
+                .windows(message.len())
+                .any(|w| w == message),
+            expected
+        );
+    }
 }
 #[test]
 fn polling() {
