@@ -39,6 +39,7 @@ pub mod bus;
 pub mod bus_component;
 pub mod can;
 pub mod debug;
+pub mod definition;
 pub mod defmt_bridge;
 pub mod errata;
 pub mod ethernet;

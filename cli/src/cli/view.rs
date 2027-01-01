@@ -1,56 +1,16 @@
 use crate::web_json::WebBoard;
 use mimop::board_view::BoardView;
 
-// Collect locations only on the error path, including inline arrays of tables.
-fn location(source: &str, section: &str, index: usize, field: &str) -> (usize, String) {
-    type Fields = std::collections::HashMap<String, toml::Spanned<toml::Value>>;
-    #[derive(serde::Deserialize, Default)]
-    #[serde(default)]
-    struct Tables {
-        pins: Vec<Fields>,
-        leds: Vec<Fields>,
-        buttons: Vec<Fields>,
-        connectors: Vec<Fields>,
-        uarts: Vec<Fields>,
-    }
-    let root = toml::from_str::<Fields>(source).unwrap_or_default();
-    let tables = toml::from_str::<Tables>(source).unwrap_or_default();
-    let entries = match section {
-        "pins" => &tables.pins,
-        "leds" => &tables.leds,
-        "buttons" => &tables.buttons,
-        "connectors" => &tables.connectors,
-        "uarts" => &tables.uarts,
-        _ => &Vec::new(),
-    };
-    let (span, path) = if section.is_empty() {
-        (root.get(field), field.to_owned())
-    } else {
-        let value = entries
-            .get(index)
-            .and_then(|row| row.get(field).or_else(|| row.get("kind")));
-        (
-            value.or_else(|| root.get(section)),
-            format!("{section}[{index}].{field}"),
-        )
-    };
-    let line = span.map_or(1, |v| 1 + source[..v.span().start].matches('\n').count());
-    (line, path)
-}
-
 pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView, String> {
     use mimop::{board::LedStates, board_view::*};
-    if source.len() > 512 * 1024 {
-        return Err("line 1: view exceeds 512 KiB".into());
-    }
-    let v: BoardView = toml::from_str(source).map_err(|e| e.to_string())?;
+    let v = mimop::definition::BoardConfig::parse("board.toml", source)?.into_view()?;
     let caps = board.input_capabilities();
     let check = |ok: bool, section: &str, index: usize, field: &str| {
         if ok {
             return Ok(());
         }
-        let (line, path) = location(source, section, index, field);
-        Err(format!("line {line}: invalid {path}"))
+        let path = format!("{section}[{index}].{field}");
+        Err(format!("board.toml: invalid {path}"))
     };
     let label = |s: &str| !s.trim().is_empty() && s.len() <= 64 && !s.chars().any(char::is_control);
     let color = |s: &str| {
@@ -200,21 +160,27 @@ mod tests {
         let bad = source
             .replace("[[pins]]", "[[pins]] # header")
             .replace("gpio = 1\n", "gpio = 88\n");
-        assert_eq!(parse(&bad).unwrap_err(), "line 16: invalid pins[1].gpio");
+        assert_eq!(parse(&bad).unwrap_err(), "board.toml: invalid pins[1].gpio");
         let bad = source.replace(
             r##"kind = "outline", color = "#176b50""##,
             r#"kind = "image", data = "data:image/png;base64,AA=A""#,
         );
-        assert_eq!(parse(&bad).unwrap_err(), "line 4: invalid background");
+        assert_eq!(
+            parse(&bad).unwrap_err(),
+            "board.toml: invalid [0].background"
+        );
         let bad = source.replace("version = 1", "version = 2");
-        assert_eq!(parse(&bad).unwrap_err(), "line 1: invalid version");
+        assert_eq!(
+            parse(&bad).unwrap_err(),
+            "board.toml: line 1: invalid version"
+        );
         for bad in [
             source.replace("version = 1", "version = 2"),
             source.replace("PA1", "PA0"),
             source.replace("gpio = 0", "gpio = 77"),
             source.replace("x = 2.5", "x = -1"),
         ] {
-            assert!(parse(&bad).unwrap_err().contains("line"));
+            assert!(parse(&bad).unwrap_err().contains("board.toml"));
         }
     }
 }

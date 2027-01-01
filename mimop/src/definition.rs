@@ -1,0 +1,234 @@
+//! Board wiring. GPIO numbers use the selected MCU's snapshot numbering.
+use crate::board_view::{Background, BoardView, Button, Connector, Led, Pin, Point, Size, Uart};
+use serde::Deserialize;
+use std::collections::HashSet;
+
+macro_rules! record {
+    ($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }) => {
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name { $($(#[$attr])* pub $field: $ty,)* }
+    }
+}
+record!(BoardConfig {
+    version: u8,
+    identity: Identity,
+    electrical: Option<Electrical>,
+    #[serde(default)] connectors: Vec<Header>,
+    look: Option<Look>,
+});
+record!(Identity { name: String, id: Option<String>, mcu: Option<String>, package: Option<String>, state_id: Option<String> });
+record!(Electrical {
+    signals: Vec<Signal>,
+    #[serde(default)] leds: Vec<Channel>,
+    #[serde(default)] buttons: Vec<Switch>,
+    clocks: Option<Clocks>, usb: Option<Usb>, serial_bridge: Option<Bridge>, flash: Option<Flash>,
+    pixel: Option<Pixel>,
+});
+record!(Signal { gpio: u8, label: String, #[serde(default)] aliases: Vec<String> });
+record!(Channel { signal: String, active_low: bool, color: Option<String> });
+record!(Switch {
+    name: String,
+    signal: String,
+    pressed_low: bool,
+    pull: String
+});
+record!(Clocks { external_hz: u32 });
+record!(Usb { vbus: Option<String> });
+record!(Bridge {
+    peripheral: String,
+    tx: String,
+    rx: String
+});
+record!(Flash { bytes: u32, jedec: Option<[u8;3]> });
+record!(Pixel {
+    power: String,
+    data: String
+});
+record!(Header { id: String, side: Option<String>, at: Option<Point>, pads: Vec<Pad> });
+record!(Pad {
+    position: u16, signal: Option<String>, rail: Option<String>, label: Option<String>,
+    color: Option<String>, number: Option<u16>, at: Option<Point>, gpio: Option<u8>,
+    sense: Option<Sense>,
+});
+record!(Sense {
+    signal: String,
+    divider: u8
+});
+record!(Look {
+    art: Option<String>, size: Option<Size>, background: Option<Background>,
+    first: Option<f64>, pitch: Option<f64>,
+    #[serde(default)] leds: Vec<Led>,
+    #[serde(default)] buttons: Vec<Button>,
+    #[serde(default)] connectors: Vec<Connector>,
+    #[serde(default)] uarts: Vec<Uart>,
+});
+
+impl BoardConfig {
+    pub fn parse(file: &str, source: &str) -> Result<Self, String> {
+        if source.len() > 512 * 1024 {
+            return Err(format!("{file}: board exceeds 512 KiB"));
+        }
+        let board: Self = toml::from_str(source).map_err(|e| format!("{file}: {e}"))?;
+        board.validate().map_err(|e| format!("{file}: {e}"))?;
+        Ok(board)
+    }
+    pub fn pin(&self, name: &str) -> Option<u8> {
+        self.electrical
+            .as_ref()?
+            .signals
+            .iter()
+            .find(|s| {
+                std::iter::once(&s.label)
+                    .chain(&s.aliases)
+                    .any(|n| n.eq_ignore_ascii_case(name.trim()))
+            })
+            .map(|s| s.gpio)
+    }
+    fn validate(&self) -> Result<(), String> {
+        let valid = |s: &str| {
+            !s.is_empty() && s.trim() == s && s.len() <= 64 && !s.chars().any(char::is_control)
+        };
+        if self.version != 1 {
+            return Err("line 1: invalid version".into());
+        }
+        if !valid(&self.identity.name) {
+            return Err("identity.name: invalid label".into());
+        }
+        let mut labels = HashSet::new();
+        let mut names = HashSet::new();
+        let mut gpios = HashSet::new();
+        let check = |key: &str, signal: &str| {
+            if self
+                .electrical
+                .as_ref()
+                .is_some_and(|e| !e.signals.iter().any(|s| s.label == signal))
+            {
+                return Err(format!("{key}: unknown signal {signal}"));
+            }
+            Ok(())
+        };
+        if let Some(e) = &self.electrical {
+            for (key, value) in [("id", &self.identity.id), ("mcu", &self.identity.mcu)] {
+                if !value.as_deref().is_some_and(valid) {
+                    return Err(format!("identity.{key}: missing or invalid"));
+                }
+            }
+            for s in &e.signals {
+                if !gpios.insert(s.gpio) {
+                    return Err(format!("signals.{}: duplicate GPIO {}", s.label, s.gpio));
+                }
+                labels.insert(&s.label);
+                for n in std::iter::once(&s.label).chain(&s.aliases) {
+                    if !valid(n) || !names.insert(n.to_ascii_lowercase()) {
+                        return Err(format!("signals.{n}: invalid or duplicate name"));
+                    }
+                }
+            }
+            for l in &e.leds {
+                check("leds", &l.signal)?;
+            }
+            let mut buttons = HashSet::new();
+            for b in &e.buttons {
+                check("buttons", &b.signal)?;
+                if !matches!(b.pull.as_str(), "up" | "down" | "none")
+                    || !valid(&b.name)
+                    || !buttons.insert(&b.name)
+                {
+                    return Err(format!(
+                        "buttons.{}: invalid pull or duplicate name",
+                        b.name
+                    ));
+                }
+            }
+            if let Some(p) = &e.pixel {
+                check("pixel.power", &p.power)?;
+                check("pixel.data", &p.data)?;
+            }
+            if let Some(b) = &e.serial_bridge {
+                check("serial_bridge.tx", &b.tx)?;
+                check("serial_bridge.rx", &b.rx)?;
+            }
+            if let Some(v) = e.usb.as_ref().and_then(|u| u.vbus.as_ref()) {
+                check("usb.vbus", v)?;
+            }
+            if e.flash.as_ref().is_some_and(|f| f.bytes == 0) {
+                return Err("flash.bytes: must be positive".into());
+            }
+            if e.clocks.as_ref().is_some_and(|c| c.external_hz == 0) {
+                return Err("clocks.external_hz: must be positive".into());
+            }
+        }
+        let mut headers = HashSet::new();
+        for h in &self.connectors {
+            if !valid(&h.id) || !headers.insert(&h.id) {
+                return Err(format!("connectors.{}: invalid or duplicate id", h.id));
+            }
+            let mut positions = HashSet::new();
+            for p in &h.pads {
+                let key = format!("{}:{}", h.id, p.position);
+                if p.position == 0 || !positions.insert(p.position) {
+                    return Err(format!("{key}: invalid or duplicate position"));
+                }
+                match (&p.signal, &p.rail) {
+                    (Some(s), None) if valid(s) => check(&key, s)?,
+                    (None, Some(r)) if valid(r) && !labels.contains(r) => (),
+                    _ => return Err(format!("{key}: expected one signal or rail")),
+                }
+                if p.gpio.is_some() && self.electrical.is_some() {
+                    return Err(format!("{key}: set gpio on the signal"));
+                }
+                if let Some(s) = &p.sense {
+                    check(&key, &s.signal)?;
+                    if s.divider == 0 {
+                        return Err(format!("{key}: divider must be positive"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn into_view(self) -> Result<BoardView, String> {
+        let look = self.look.ok_or("missing look")?;
+        let mut pins = vec![];
+        for h in self.connectors {
+            for p in h.pads {
+                let gpio = p.gpio.or_else(|| {
+                    self.electrical
+                        .as_ref()?
+                        .signals
+                        .iter()
+                        .find(|s| Some(&s.label) == p.signal.as_ref())
+                        .map(|s| s.gpio)
+                });
+                let kind = if p.signal.is_some() {
+                    "gpio"
+                } else if p.rail.as_deref() == Some("GND") {
+                    "ground"
+                } else {
+                    "power"
+                };
+                pins.push(Pin {
+                    name: p.label.or(p.signal).or(p.rail).unwrap(),
+                    gpio,
+                    kind: kind.into(),
+                    at: p.at.ok_or("missing pad.at")?,
+                    number: p.number.unwrap_or(p.position).to_string(),
+                    side: h.side.clone().ok_or("missing connector.side")?,
+                });
+            }
+        }
+        Ok(BoardView {
+            version: self.version,
+            name: self.identity.name,
+            size: look.size.ok_or("missing look.size")?,
+            background: look.background.ok_or("missing look.background")?,
+            pins,
+            leds: look.leds,
+            buttons: look.buttons,
+            connectors: look.connectors,
+            uarts: look.uarts,
+        })
+    }
+}
