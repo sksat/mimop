@@ -54,6 +54,9 @@ pub struct Stm32l476Bus {
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
+    comp: mimop_stm32_common::ip::comp::Pair,
+    dfsdm: Box<mimop_stm32_common::ip::dfsdm::Dfsdm>,
+    dac: mimop_stm32_common::ip::dac::Dac,
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
@@ -152,6 +155,34 @@ fn gpio_mux(port: &GpioPort) -> [u32; 3] {
 }
 
 impl Stm32l476Bus {
+    pub(crate) fn dfsdm_parallel(&mut self, ch: u8, samples: &[i16]) -> Result<(), &'static str> {
+        if ch >= 8 {
+            return Err("invalid DFSDM channel");
+        }
+        if self.rcc.gate(0x60, 24) {
+            for &x in samples {
+                self.dfsdm.parallel(ch as usize, x);
+                self.analog_breaks();
+                self.deadline.set(None);
+            }
+            self.dirty.adc = true;
+        }
+        Ok(())
+    }
+    pub(crate) fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
+        if ch >= 8 {
+            return Err("invalid DFSDM channel");
+        }
+        if self.rcc.gate(0x60, 24) {
+            for &x in samples {
+                self.dfsdm.serial(ch as usize, x);
+                self.analog_breaks();
+                self.deadline.set(None);
+            }
+            self.dirty.adc = true;
+        }
+        Ok(())
+    }
     fn serial_flow(&mut self, restore: bool) {
         let changed = mimop_stm32_common::ip::usart_v2::route_flow(
             &mut self.usart,
@@ -220,6 +251,9 @@ impl Stm32l476Bus {
             syscfg: Syscfg::default(),
             exti: Exti::default(),
             power: PowerState::Run,
+            comp: Default::default(),
+            dfsdm: Default::default(),
+            dac: Default::default(),
             adc: Default::default(),
             tim: TimId::ALL.map(Tim::new),
             timer_cache: TimerCache::default(),
@@ -249,6 +283,8 @@ impl Stm32l476Bus {
         let mut bus = Self::with_oscillators(lse_present, self.rcc.hse_hz);
         bus.watchdog_options = self.watchdog_options;
         bus.adc.reset(now);
+        bus.adc.internal = self.adc.internal;
+        bus.comp.pads = self.comp.pads;
         bus.adc.inputs = self.adc.inputs;
         bus.inherit_usb(self);
         bus.rcc.inherit(&self.rcc, cause);
@@ -315,10 +351,22 @@ impl Stm32l476Bus {
         }
         bus
     }
+    pub fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
+        match pin {
+            4 | 5 => self.dac.voltage(usize::from(pin - 4), false, 3300),
+            _ => None,
+        }
+    }
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
-        if let 1..=16 = channel {
+        self.adc.sync(self.now);
+        if (200..205).contains(&channel) {
+            self.comp.pads[(channel - 200) as usize] = millivolts.map(|v| v.min(3300));
+        } else if channel >= 250 {
+            self.adc.internal.set(channel, millivolts);
+        } else if let 1..=16 = channel {
             self.adc.inputs[channel as usize - 1] = millivolts.map(|mv| mv.min(3300));
         }
+        self.update_comp();
     }
     fn adc_enabled(&self) -> bool {
         self.rcc.gate(AHB2ENR, 13)
@@ -413,6 +461,8 @@ impl Stm32l476Bus {
             .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
+            .chain(self.blanking().1)
+            .chain(self.dac.deadline())
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
@@ -455,11 +505,19 @@ impl Stm32l476Bus {
                 self.dirty.flash = true;
             }
             self.sync_timers();
+            if (self.comp.csr[0] | self.comp.csr[1]) & 0x1c0000 != 0 {
+                self.update_comp();
+            }
             self.deadline.set(None);
             // A frame ending on a PWM edge belongs to the old selection.
             self.sync_due_links();
             if self.timer_cache.has_outputs {
                 self.route_timers();
+            }
+            if self.dac.deadline() == Some(t) {
+                self.dac.sync(t);
+                self.adc.connect_dac(&self.dac);
+                self.update_comp();
             }
             if self.adc.next_event() == Some(t) {
                 self.adc.sync(t);
@@ -523,7 +581,18 @@ impl Stm32l476Bus {
         self.refresh_cs();
         let pending = self.exti.read(crate::exti::reg::PR1);
         let old = self.exti.adc_lines();
+        let high = self.exti.dac_line();
         self.exti.sample(self.syscfg.levels(levels), rebase);
+        if !rebase && !self.power.stopped() && !high && self.exti.dac_line() {
+            if let Err(e) = self.dac.signal(
+                mimop_stm32_common::ip::dac::Trigger::Exti9,
+                self.now,
+                self.rcc.hclk_hz() / self.rcc.pclk1_hz().max(1),
+            ) {
+                self.attention.set_unsupported(e.into());
+            }
+            self.deadline.set(None);
+        }
         if !rebase && !self.power.stopped() && old != self.exti.adc_lines() {
             use mimop_stm32_common::ip::tim::trgo::{Source, pad_edge};
             let new = self.exti.adc_lines();
@@ -655,6 +724,7 @@ impl Stm32l476Bus {
                 }
             }
         }
+        self.lptim.comparators(self.comp.value, at);
         for (i, pins) in levels.into_iter().enumerate().take(2) {
             self.lptim.route(i, outputs[i]);
             for (pin, high) in pins.into_iter().enumerate() {
@@ -765,6 +835,21 @@ impl Stm32l476Bus {
         }
         self.sync_rtc();
         self.rcc.write(off, v, lanes);
+        if off == APB2RSTR && self.rcc.read(off) & (1 << 24) != 0 {
+            *self.dfsdm = Default::default();
+        }
+        if matches!(off, APB2ENR | APB2RSTR) {
+            self.dirty.adc = true;
+        }
+        if off == APB1RSTR1 && self.rcc.read(off) & (1 << 30) != 0 {
+            self.adc.opamp = [0; 2];
+        }
+        if off == APB1RSTR1 && self.rcc.read(off) & (1 << 29) != 0 {
+            self.dac = Default::default();
+            self.adc.connect_dac(&self.dac);
+            self.update_comp();
+        }
+        self.dac.enabled(self.rcc.gate(APB1ENR1, 29), self.now);
         if off == BDCR && self.rcc.read(BDCR) & 65536 != 0 {
             let old = self.rtc_lines();
             *self.rtc = Default::default();
@@ -810,6 +895,8 @@ impl Stm32l476Bus {
             }
             APB2RSTR if reset & (1 << crate::rcc::bit::SYSCFGEN) != 0 => {
                 self.syscfg = Syscfg::default();
+                self.comp.csr = [0; 2];
+                self.update_comp();
                 self.remap_flash(false);
                 self.sample_exti(true);
             }
@@ -879,6 +966,9 @@ impl RestoreState for Stm32l476Bus {
             || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize
             || !self.rcc.valid(self.now)
+            || !self.dfsdm.valid()
+            || !self.comp.valid()
+            || !self.dac.valid(self.now, dac_trigger)
             || !self.adc.valid(self.now, self.adc_enabled())
             || self.acr & !0x6707 != 0
             || self
@@ -924,5 +1014,111 @@ impl RestoreState for Stm32l476Bus {
         self.bind_serial_clocks(false);
         self.serial_flow(true);
         self.bind_links();
+    }
+}
+
+fn dac_trigger(cr: u32) -> Option<mimop_stm32_common::ip::dac::Trigger> {
+    use crate::tim::TimId::*;
+    use mimop_stm32_common::ip::dac::Trigger::*;
+    if cr & 4 == 0 {
+        return Some(Direct);
+    }
+    Some(match cr >> 3 & 7 {
+        7 => Software,
+        6 => Exti9,
+        n => Timer([Six, Eight, Seven, Five, Two, Four][n as usize] as usize),
+    })
+}
+
+impl Stm32l476Bus {
+    fn blanking(&self) -> (u32, Option<Tick>, u16) {
+        use crate::tim::TimId::*;
+        let cfg = self.comp.csr;
+        let mut blocked = 0;
+        let mut due = None;
+        let mut watched = 0;
+        if (cfg[0] | cfg[1]) & 0x1c0000 != 0 {
+            for (i, c) in cfg.into_iter().enumerate() {
+                if c & 1 == 0 {
+                    continue;
+                }
+                let sel = (c & 0x1c0000) >> 18;
+                for (n, (id, ch)) in [(One, 4), (Two, 2), (Fifteen, 0)].into_iter().enumerate() {
+                    if sel == 1 << n {
+                        let (high, next) = self.tim[id.index()].blanking(ch);
+                        watched |= 1 << id.index();
+                        blocked |= u32::from(high) << i;
+                        due = due.into_iter().chain(next).min();
+                    }
+                }
+            }
+        }
+        (blocked, due, watched)
+    }
+    pub(super) fn analog_breaks(&mut self) {
+        use crate::tim::TimId::*;
+        let df = self.dfsdm.breaks();
+        for (id, shift) in [
+            (One, 0),
+            (Eight, 2),
+            (Fifteen, 0),
+            (Sixteen, 1),
+            (Seventeen, 2),
+        ] {
+            let i = id.index();
+            if self.tim[i].analog_break(
+                self.comp.value,
+                (df >> shift) & if matches!(shift, 0 | 2) { 3 } else { 1 },
+                self.now,
+            ) {
+                self.dirty.tim.insert(id);
+                self.timer_cache.events.invalidate(1 << i);
+                self.deadline.set(None);
+            }
+        }
+    }
+    fn update_comp(&mut self) {
+        let old = self.comp.value;
+        let cfg = self.comp.csr;
+        if old == 0 && (cfg[0] | cfg[1]) & 1 == 0 {
+            return;
+        }
+        let [pb2, pb3, pb4, pb6, pb7] = self.comp.pads.map(|x| x.unwrap_or(0));
+        let vref = self.adc.internal.reference.unwrap_or(1212);
+        let input = |ch: usize| self.adc.inputs[ch - 1].unwrap_or(0);
+        let minus = [[input(16), input(13)], [pb3, pb7]];
+        let pos = [
+            if cfg[0] & 128 == 0 { input(14) } else { pb2 },
+            if cfg[1] & 128 == 0 { pb4 } else { pb6 },
+        ];
+        let mut raw = 0;
+        for (i, c) in cfg.into_iter().enumerate() {
+            let sel = (c >> 4) & 7;
+            let neg = match sel {
+                0..=3 if (cfg[0] | cfg[1]) & (1 << 23) == 0 => 0,
+                0..=3 if (cfg[0] | cfg[1]) & (1 << 22) == 0 => vref,
+                0..=3 => vref * (sel + 1) / 4,
+                4 | 5 => self
+                    .dac
+                    .voltage((sel - 4) as usize, true, 3300)
+                    .unwrap_or(0),
+                _ => minus[i]
+                    .get((sel - 6) as usize)
+                    .copied()
+                    .unwrap_or(vref / 4),
+            };
+            let source = if c & (1 << 9) != 0 { 1 - i } else { i };
+            let h = [0, 8, 15, 27][(c >> 16 & 3) as usize];
+            raw |= u32::from(self.comp.sample(i, pos[source], neg, h, c & (1 << 15) != 0)) << i;
+        }
+        raw &= !self.blanking().0;
+        self.comp.value = raw;
+        if old != self.comp.value {
+            self.lptim.comparators(self.comp.value, self.now);
+            self.deadline.set(None);
+            self.analog_breaks();
+        }
+        self.exti.rtc(old << 21, raw << 21);
+        self.dirty.exti |= old != raw;
     }
 }

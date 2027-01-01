@@ -60,16 +60,34 @@ impl Stm32l476Bus {
         });
         earliest(
             self.timer_cache.events.next(),
-            self.adc.trigger_deadline(&self.tim),
+            earliest(
+                self.adc.trigger_deadline(&self.tim),
+                self.dac
+                    .timers()
+                    .filter_map(|i| self.tim[i].trigger_deadline(None))
+                    .min(),
+            ),
         )
     }
     pub(super) fn sync_timers(&mut self) {
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
-            let changed = if self.adc.watches(i) {
+            let changed = if self.adc.watches(i) || self.dac.timers().any(|j| j == i) {
                 let (changed, e) = self.timer_requests.sync_edges(i, t, self.now);
                 self.adc.timer_edges(i, e, self.now);
+                if e.trgo() & 1 != 0 {
+                    self.dirty.tim.insert(crate::tim::TimId::Six);
+                }
+                if e.trgo() & 1 != 0
+                    && let Err(reason) = self.dac.signal(
+                        mimop_stm32_common::ip::dac::Trigger::Timer(i),
+                        self.now,
+                        self.rcc.hclk_hz() / self.rcc.pclk1_hz().max(1),
+                    )
+                {
+                    self.attention.set_unsupported(reason.into());
+                }
                 changed
             } else {
                 self.timer_requests.sync(i, t, self.now)
@@ -190,6 +208,10 @@ impl Stm32l476Bus {
         if matches!(off, CR2 | CCMR1 | CCMR2 | CCER | SMCR) {
             self.rebuild_timer_inputs();
         }
+        if matches!(off, 68 | 96 | 100) {
+            self.analog_breaks();
+        }
+        self.update_comp();
         self.route_timers();
     }
     fn timer_aux(&mut self) {

@@ -167,12 +167,18 @@ pub(crate) struct Adc {
     suspended: Option<Tick>,
     units: [Unit; 3],
     ccr: u32,
+    pub internal: mimop_stm32_common::ip::adc::Internal,
+    pub opamp: [u32; 2],
+    dac: [Option<u32>; 4],
     pub inputs: [Option<u32>; 16],
 }
 impl Adc {
     pub fn reset(&mut self, now: Tick) {
         *self = Self {
             suspended: Some(now),
+            internal: self.internal,
+            opamp: self.opamp,
+            dac: self.dac,
             inputs: self.inputs,
             ..Default::default()
         };
@@ -228,6 +234,11 @@ impl Adc {
         }
     }
     pub fn read(&mut self, off: u32, now: Tick) -> u32 {
+        if off == 0x30c && self.ccr & 31 != 0 {
+            for u in &mut self.units[..2] {
+                u.acknowledge(now);
+            }
+        }
         if off < 0x300 && off & 255 == 0x40 {
             self.units[(off >> 8) as usize].acknowledge(now);
         }
@@ -266,7 +277,41 @@ impl Adc {
                     u.acknowledge(now);
                 }
             }
-            CR => u.control(value, now, r, self.ccr, i)?,
+            CR => {
+                let mode = self.ccr & 31;
+                let paired = match mode {
+                    1 => ADSTART | ADSTP | JADSTART | JADSTP,
+                    5 => JADSTART | JADSTP,
+                    6 => ADSTART | ADSTP,
+                    _ => 0,
+                };
+                let cmd = value & paired & !old;
+                if i == 0 && cmd != 0 {
+                    let mut master = u.clone();
+                    let mut slave = self.units[1].clone();
+                    if slave.regs[CR] & ADEN == 0 {
+                        return Err("unsupported ADC dual mode without ADC2");
+                    }
+                    let fields = CONT
+                        | AUTDLY
+                        | DISCEN
+                        | (7 << 17)
+                        | JDISCEN
+                        | JQM
+                        | JAUTO
+                        | if mode == 5 { 0 } else { 0xfc0 };
+                    slave.regs[CFGR] = (slave.regs[CFGR] & !fields) | (master.regs[CFGR] & fields);
+                    if mode != 6 {
+                        slave.regs[JSQR] = (slave.regs[JSQR] & !0xfc) | (master.regs[JSQR] & 0xfc);
+                    }
+                    master.control(value, now, r, self.ccr, i)?;
+                    slave.control(slave.regs[CR] | cmd, now, r, self.ccr, 1)?;
+                    self.units[0] = master;
+                    self.units[1] = slave;
+                } else {
+                    u.control(value, now, r, self.ccr, i)?;
+                }
+            }
             JSQR => u.jsqr_write(value, i, self.ccr)?,
             CALFACT if u.regs[CR] & (ADEN | ADSTART) != ADEN => {}
             // The active regular sequence must remain the one validated at ADSTART.
@@ -339,10 +384,28 @@ impl Adc {
             }
         }
     }
+    pub fn connect_dac(&mut self, d: &mimop_stm32_common::ip::dac::Dac) {
+        self.dac = std::array::from_fn(|i| d.voltage(i % 2, i >= 2, 3300));
+    }
+    fn opamp_output(&self, i: usize) -> Option<u32> {
+        let c = self.opamp[i];
+        if c & 1 == 0 {
+            return None;
+        }
+        let pos = if c & 1024 == 0 {
+            self.inputs[4 + 6 * i]
+        } else {
+            self.dac[2 + i]
+        }
+        .unwrap_or(0);
+        let gain = if c & 12 == 12 { 1 } else { 2 << (c >> 4 & 3) };
+        Some(mimop_stm32_common::ip::comp::amplify(pos, 0, gain))
+    }
     pub fn sync(&mut self, now: Tick) {
-        for u in &mut self.units {
+        let opamp = [self.opamp_output(0), self.opamp_output(1)];
+        for (i, u) in self.units.iter_mut().enumerate() {
             while u.due == Some(now) {
-                u.advance(now, &self.inputs);
+                u.advance(now, &self.inputs, self.internal, i, &self.dac, opamp);
             }
         }
     }
@@ -350,6 +413,7 @@ impl Adc {
         let at = self.suspended.unwrap_or(now);
         self.suspended.is_none() == enabled
             && at <= now
+            && self.internal.valid()
             && self.inputs.iter().flatten().all(|&mv| mv <= 3300)
             && self.ccr & !writable(0x308) == 0
             && self.units.iter().enumerate().all(|(i, u)| u.valid(at, i))
@@ -365,7 +429,7 @@ impl Unit {
     }
     fn validate_sequence(&self, i: usize, ccr: u32) -> Result<(), &'static str> {
         let cfg = self.regs[CFGR];
-        if i != 2 && ccr & 31 != 0 {
+        if i != 2 && !matches!(ccr & 31, 0 | 1 | 5 | 6) {
             return Err("unsupported ADC dual mode");
         }
         if cfg & JAUTO != 0 {
@@ -390,7 +454,7 @@ impl Unit {
         }
         match ch {
             0 if i == 0 && ccr & VREFEN != 0 => {}
-            17 | 18 if i == 1 => return Err("unsupported ADC2 DAC output"),
+            17 | 18 if i == 1 => {}
             17 if ccr & TSEN != 0 => {}
             18 if ccr & VBATEN != 0 => {}
             0 | 17 | 18 => return Err("ADC internal channel unavailable or disabled"),
@@ -612,7 +676,15 @@ impl Unit {
             [5, 13, 25, 49, 95, 185, 495, 1281][smp as usize],
         );
     }
-    fn advance(&mut self, now: Tick, inputs: &[Option<u32>; 16]) {
+    fn advance(
+        &mut self,
+        now: Tick,
+        inputs: &[Option<u32>; 16],
+        internal: mimop_stm32_common::ip::adc::Internal,
+        i: usize,
+        dac: &[Option<u32>; 4],
+        opamp: [Option<u32>; 2],
+    ) {
         let cfg = self.regs[CFGR];
         let truncate = (cfg >> 3 & 3) * 2;
         match self.phase {
@@ -627,18 +699,29 @@ impl Unit {
             Phase::Sample => {
                 let ch = self.active_channel();
                 // At 30 C the sensor produces TS_CAL1 codes at the 3 V factory reference.
+                let pad = |idx: usize| {
+                    if i < 2 && matches!(idx, 7 | 14) {
+                        opamp[usize::from(idx == 14)].or(inputs[idx]).unwrap_or(0)
+                    } else if i < 2 && (8..10).contains(&idx) {
+                        dac[idx - 8].or(inputs[idx]).unwrap_or(0)
+                    } else {
+                        inputs[idx].unwrap_or(0)
+                    }
+                };
                 let code = match ch {
+                    17 | 18 if i == 1 => (dac[ch as usize - 15].unwrap_or(0) * 4095 + 1650) / 3300,
                     _ if self.regs[DIFSEL] & (1 << ch) != 0 => {
-                        let pos = inputs[ch as usize - 1].unwrap_or(0);
-                        let neg = inputs[ch as usize].unwrap_or(0);
+                        let pos = pad(ch as usize - 1);
+                        let neg = pad(ch as usize);
                         ((3300 + pos - neg) * 4095 + 3300) / 6600
                     }
-                    17 => (TS_CAL1 * 3000 + 1650) / 3300,
+                    17 if internal.temperature.is_none() => (TS_CAL1 * 3000 + 1650) / 3300,
                     _ => {
                         let mv = match ch {
-                            0 => 1212,
-                            18 => 1100,
-                            _ => inputs[ch as usize - 1].unwrap_or(0),
+                            0 => internal.reference.unwrap_or(1212),
+                            17 => internal.temperature.unwrap(),
+                            18 => internal.battery.unwrap_or(3300) / 3,
+                            _ => pad(ch as usize - 1),
                         };
                         (mv * 4095 + 1650) / 3300
                     }

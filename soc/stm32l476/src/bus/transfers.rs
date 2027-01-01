@@ -16,6 +16,10 @@ use mimop_stm32_common::ip::merge;
 
 #[derive(Clone, Copy)]
 enum Target {
+    Opamp,
+    Comp,
+    Dfsdm,
+    Dac,
     Adc,
     Rcc,
     Pwr,
@@ -53,7 +57,7 @@ impl Target {
             Spi(_) if off == 12 => Native,
             Spi(_) | Iwdg | Wwdg | Tim(_) | Pwr => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            I2c(_) | Usart(_) | Rtc | Syscfg | Exti | Lptim(_) => Apb,
+            Opamp | Comp | Dfsdm | Dac | I2c(_) | Usart(_) | Rtc | Syscfg | Exti | Lptim(_) => Apb,
             _ => Native,
         }
     }
@@ -78,6 +82,9 @@ impl Stm32l476Bus {
                 Target::Lptim(usize::from(a >= m::LPTIM2_BASE))
             }
             m::IWDG_BASE if off <= 16 => Target::Iwdg,
+            m::DFSDM1_BASE if off < 0x300 => Target::Dfsdm,
+            m::OPAMP_BASE if off <= 0x18 => Target::Opamp,
+            m::DAC_BASE if a & 0x3fc <= 0x4c => Target::Dac,
             m::ADC1_BASE => Target::Adc,
             m::DMA1_BASE => Target::Dma(0),
             m::DMA2_BASE => Target::Dma(1),
@@ -91,6 +98,7 @@ impl Stm32l476Bus {
             m::GPIOA_BASE..=m::GPIOH_BASE => {
                 Target::Gpio(PortId::ALL[((a - m::GPIOA_BASE) / 1024) as usize])
             }
+            m::SYSCFG_BASE if matches!(off, 0x200 | 0x204) => Target::Comp,
             m::SYSCFG_BASE if off <= 0x24 || matches!(off, 0x30 | 0x34) => Target::Syscfg,
             m::EXTI_BASE => Target::Exti,
             m::SPI1_BASE => Target::Spi(SpiId::Spi1),
@@ -121,11 +129,14 @@ impl Stm32l476Bus {
             Target::Usb(_) => self.usb_enabled(),
             Target::Spi(id) => self.clocked(id.gate()),
             Target::I2c(id) => self.clocked(id.gate()),
+            Target::Dfsdm => self.rcc.gate(APB2ENR, 24),
+            Target::Opamp => self.rcc.gate(APB1ENR1, 30),
+            Target::Dac => self.rcc.gate(APB1ENR1, 29),
             Target::Adc => self.adc_enabled(),
             Target::Tim(id) => self.timer_enabled(id),
             Target::Dma(d) => self.rcc.gate(AHB1ENR, d as u8),
             Target::Gpio(p) => self.rcc.gate(AHB2ENR, p as u8),
-            Target::Syscfg => self.rcc.gate(APB2ENR, SYSCFGEN),
+            Target::Comp | Target::Syscfg => self.rcc.gate(APB2ENR, SYSCFGEN),
             Target::Pwr => self.rcc.gate(APB1ENR1, PWREN),
             Target::Usart(id) => {
                 let (en, b) = id.gate();
@@ -186,11 +197,12 @@ impl Stm32l476Bus {
         // The decoded target already resolves bit-band aliases. A second decode at
         // every CPU boundary would charge unrelated reads for every serial window.
         let side_effect = match target {
+            Target::Dfsdm => off >= 256 && matches!(off & 127, 24 | 28 | 48 | 52),
             Target::Rtc | Target::Crc => true,
             Target::Usb(_) => true,
             Target::Spi(_) => matches!(off, crate::spi::reg::SR | crate::spi::reg::DR),
             Target::I2c(_) => off == crate::i2c::reg::RXDR,
-            Target::Adc => off & 255 == 0x40,
+            Target::Adc => off == 0x30c || off & 255 == 0x40,
             Target::Usart(_) => off == RDR,
             Target::Tim(_) => (crate::tim::reg::CCR1..=crate::tim::reg::CCR4).contains(&off),
             _ => false,
@@ -199,8 +211,24 @@ impl Stm32l476Bus {
             self.read_generation = self.read_generation.wrapping_add(1);
         }
         let word = match target {
+            Target::Dfsdm => {
+                self.deadline.set(None);
+                self.dirty.adc = true;
+                self.dfsdm.read(off)
+            }
+            Target::Comp => self.comp.read(((off - 0x200) / 4) as usize),
+            Target::Opamp => {
+                if off & 15 == 0 {
+                    self.adc.opamp[(off / 16) as usize]
+                } else {
+                    self.attention
+                        .set_unsupported("unsupported OPAMP trim".into());
+                    0
+                }
+            }
+            Target::Dac => self.dac.read(off),
             Target::Adc => {
-                if matches!(off & 255, 0x40 | 0x80..=0x8c) {
+                if off == 0x30c || matches!(off & 255, 0x40 | 0x80..=0x8c) {
                     self.dirty.adc = true;
                     self.deadline.set(None);
                 }
@@ -316,6 +344,56 @@ impl Stm32l476Bus {
             return Ok(());
         };
         match target {
+            Target::Dfsdm => {
+                self.deadline.set(None);
+                if let Err(e) = self.dfsdm.write(off, v, lanes, false) {
+                    self.attention.set_unsupported(e.into());
+                }
+                self.analog_breaks();
+                self.dirty.adc = true;
+            }
+            Target::Comp => {
+                let i = ((off - 0x200) / 4) as usize;
+                self.sync_timers();
+                self.deadline.set(None);
+                if !matches!((i, v >> 18 & 7), (_, 0) | (0, 1 | 2) | (1, 4)) {
+                    self.attention
+                        .set_unsupported("unsupported: COMP blanking".into());
+                } else {
+                    self.comp.write(i, v, lanes, 0x80df80fd | (i as u32) << 9);
+                    self.update_comp();
+                }
+            }
+            Target::Opamp => {
+                let c = &mut self.adc.opamp[(off / 16) as usize];
+                let value = merge(*c, v, lanes, 0x8000773f);
+                if off & 15 != 0 || value & 0x5000 != 0 || value & 1 != 0 && value & 8 == 0 {
+                    self.attention.set_unsupported(
+                        "unsupported OPAMP trim, calibration or external feedback".into(),
+                    );
+                } else {
+                    *c = value;
+                }
+            }
+            Target::Dac => {
+                self.dirty.tim.insert(crate::tim::TimId::Six);
+                self.sync_timers();
+                let div = self.rcc.hclk_hz() / self.rcc.pclk1_hz().max(1);
+                if let Err(reason) = self.dac.write(
+                    off,
+                    v,
+                    self.now,
+                    div,
+                    0x7ffd7ffd,
+                    self.rcc.hclk_hz(),
+                    super::dac_trigger,
+                ) {
+                    self.attention.set_unsupported(reason.into());
+                }
+                self.adc.connect_dac(&self.dac);
+                self.update_comp();
+                self.deadline.set(None);
+            }
             Target::Adc => {
                 self.dirty.adc = true;
                 if matches!(off & 255, 8 | 0x4c) {

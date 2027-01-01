@@ -64,6 +64,13 @@ impl Stm32l476Bus {
         // A mismatched peripheral access cannot acknowledge a level request.
         // Timer pulses are independent of CPAR and can drive e.g. GPIO writes.
         let (addr, dir) = match self.selection(d, ch) {
+            Some(Dfsdm(i)) => {
+                let addr = m::DFSDM1_BASE + 0x118 + i as u32 * 128;
+                (
+                    addr + (self.dma[d].read(bank + CPAR).wrapping_sub(addr) & 4),
+                    0,
+                )
+            }
             Some(Adc1) => (m::ADC1_BASE + 64, 0),
             Some(Adc2) => (m::ADC2_BASE + 64, 0),
             Some(Adc3) => (m::ADC3_BASE + 64, 0),
@@ -131,6 +138,10 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
     }
     fn request(&self, d: usize, ch: usize) -> bool {
         match self.selection(d, ch) {
+            Some(Dfsdm(i)) => {
+                let par = self.dma[d].read(CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE + CPAR);
+                self.rcc.gate(0x60, 24) && self.dfsdm.dma(i, par & 4 != 0)
+            }
             Some(SpiTx(id)) => {
                 self.links.spi[id.index()].tx_dma_request() && self.clocked(id.gate())
             }
@@ -145,7 +156,15 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
             }
             Some(Tx(id)) => self.usart(id).tx_enabled() && self.usart(id).tx_dma_request(),
             Some(Rx(id)) => self.usart(id).rx_enabled() && self.usart(id).rx_dma_request(),
-            Some(Timer(id, mask)) => self.timer_requests.is_requested(id.index(), mask),
+            Some(Timer(id, mask)) => {
+                self.timer_requests.is_requested(id.index(), mask)
+                    || matches!(id, crate::tim::TimId::Six | crate::tim::TimId::Seven)
+                        && self.rcc.gate(0x58, 29)
+                        && self
+                            .dac
+                            .dma
+                            .request(usize::from(id == crate::tim::TimId::Seven))
+            }
             req => {
                 self.adc_enabled()
                     && req

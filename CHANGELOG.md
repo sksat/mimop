@@ -117,7 +117,8 @@ All crates in the workspace share one version and are released together.
   F411 and F446 capture internal triggers and route cyclic timer links. F446 adds
   TIM6–8 and TIM12–14 with interrupts, DMA where available, pins and debug freeze.
   L476 supports injected ADC queues, differential inputs, offsets, oversampling,
-  discontinuous sequences, auto-delay and three watchdogs.
+  discontinuous sequences, auto-delay, dual simultaneous conversion, three
+  watchdogs, DAC, comparators, op-amps and DFSDM filters.
   L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
   H743 and H753 support automatic injection and two queued ADC contexts.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,

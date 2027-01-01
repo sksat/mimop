@@ -11,6 +11,10 @@ impl Stm32l476Bus {
     pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
         use PortId::*;
         use UsartId::*;
+        if port == B && matches!(pin, 0 | 5 | 10 | 11) && self.alternate(port, pin, 12) {
+            let i = usize::from(matches!(pin, 5 | 11));
+            return (self.comp.csr[i] & 1 != 0).then_some(self.comp.value & (1 << i) != 0);
+        }
         for (id, tx, rx, af) in SERIAL {
             let u = self.usart(id);
             if (port, pin) == if u.swapped() { rx } else { tx } && self.alternate(port, pin, af) {

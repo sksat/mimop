@@ -223,13 +223,7 @@ fn clock_limit_and_unbonded_inputs_are_explicit() {
     assert!(b.take_unsupported().unwrap().contains("80 MHz"));
     write(&mut b, CCR, 1 << 18);
     write(&mut b, A + 8, REG | 1);
-    for (a, ch) in [
-        (A, 0),
-        (A, 17),
-        (ADC2_BASE, 18),
-        (ADC3_BASE, 5),
-        (ADC3_BASE, 0),
-    ] {
+    for (a, ch) in [(A, 0), (A, 17), (ADC3_BASE, 5), (ADC3_BASE, 0)] {
         let mut b = ready(a);
         write(&mut b, a + 48, ch << 6);
         b.write32(&(), a + 8, REG | 5).unwrap();
@@ -465,4 +459,204 @@ fn shared_reference_pin_prevents_buffer_enable() {
     assert_eq!(b.read32(&(), VREFBUF_BASE), Ok(2));
     b.write32(&(), VREFBUF_BASE, 1).unwrap();
     assert!(b.take_unsupported().is_some_and(|msg| msg.contains("VDDA")));
+}
+
+// RM0351 §18, ADC_CCR.VBATEN. The board voltage precedes the divider.
+#[test]
+fn configurable_battery() {
+    let mut b = powered(A);
+    b.set_analog_input(252, Some(1980));
+    write(&mut b, CCR, 1 << 16 | 1 << 24);
+    write(&mut b, A + 0x30, 18 << 6);
+    write(&mut b, A + 8, REG | 1);
+    b.sync(Tick(84));
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(110));
+    assert_eq!(b.read32(&(), A + 64), Ok(819));
+}
+
+// RM0351 §19.4. Dual holding registers share storage. SWTRIG transfers in one PCLK.
+#[test]
+fn dual_dac_software_and_direct_timing() {
+    let mut b = Stm32l476Bus::new(false);
+    const D: u32 = 0x40007400;
+    b.write32(&(), RCC_BASE + 0x58, 1 << 29).unwrap();
+    b.write32(&(), D, 61 | 1 << 16).unwrap();
+    b.write32(&(), D + 32, 0x4560123).unwrap();
+    assert_eq!(b.read32(&(), D + 8).unwrap(), 0x123);
+    assert_eq!(b.read32(&(), D + 48).unwrap(), 0);
+    b.sync(Tick(1));
+    assert_eq!(b.read32(&(), D + 48).unwrap(), 0x456);
+    b.write32(&(), D + 4, 1).unwrap();
+    assert_eq!(b.read32(&(), D + 44).unwrap(), 0);
+    b.sync(Tick(2));
+    assert_eq!(b.read32(&(), D + 44).unwrap(), 0x123);
+}
+
+// RM0351 §18.4, dual regular simultaneous mode.
+#[test]
+fn regular_dual_common_data() {
+    let mut b = powered(A);
+    b.set_analog_input(1, Some(660));
+    b.set_analog_input(2, Some(1320));
+    write(&mut b, A + 0x108, 0);
+    write(&mut b, A + 0x108, REG);
+    b.sync(Tick(160));
+    write(&mut b, CCR, 1 << 16 | 6);
+    for (unit, ch) in [(A, 1), (A + 256, 2)] {
+        write(&mut b, unit + 48, ch << 6);
+        write(&mut b, unit + 8, REG | 1);
+    }
+    b.sync(Tick(164));
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(179));
+    assert_eq!(b.read32(&(), CCR + 4), Ok(819 | 1638 << 16));
+}
+
+// RM0351 §§19.4.4–6, DS10198 table 16. PA4 is DAC1_OUT1 and ADC12_IN9.
+#[test]
+fn dac_drives_adc_pad_and_pending_value_survives_wfi() {
+    use mimop::state::SaveState;
+    let mut seed = 5137u32;
+    const D: u32 = 0x40007400;
+    for _ in 0..4 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut s = common::program(&[0xbf30, 0xe7fe]);
+        for (a, v) in [(RCC_BASE + 0x58, 1 << 29), (D, 1), (D + 8, seed & 4095)] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        let mut slow = s.fork().unwrap();
+        s.run_until(Tick(8));
+        while slow.current_tick() < Tick(8) {
+            assert!(slow.step_one());
+        }
+        assert_eq!(s.save_state().unwrap(), slow.save_state().unwrap());
+        assert_eq!(s.cpu_read32(D + 44).unwrap(), seed & 4095);
+    }
+    let mut b = ready(A);
+    b.set_analog_input(9, Some(0));
+    write(&mut b, RCC_BASE + 0x58, 1 << 29);
+    write(&mut b, D, 1);
+    write(&mut b, D + 8, 4095);
+    b.sync(Tick(85));
+    write(&mut b, A + 48, 9 << 6);
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(100));
+    assert_eq!(b.read32(&(), A + 64), Ok(4095));
+}
+
+// RM0351 figure 157, §22.6.1 and DS10198 comparator characteristics.
+#[test]
+fn comparator_locks_mux_but_keeps_tracking_pc5() {
+    let mut b = Stm32l476Bus::new(false);
+    write(&mut b, RCC_BASE + 0x60, 1);
+    write(&mut b, EXTI_BASE, 1 << 21);
+    write(&mut b, EXTI_BASE + 8, 1 << 21);
+    b.set_analog_input(251, Some(1200));
+    write(&mut b, COMP_BASE, 1 | 1 << 4 | 2 << 16 | 3 << 22 | 1 << 31);
+    write(&mut b, COMP_BASE, 0);
+    for (mv, on) in [(599, false), (601, true), (586, true), (584, false)] {
+        b.set_analog_input(14, Some(mv));
+        assert_eq!(b.read32(&(), COMP_BASE).unwrap() & 1 << 30 != 0, on);
+    }
+    assert!(b.exti_irq(64));
+}
+
+// RM0351 §23.5.1, table 154. PA0 feeds OPAMP1, whose output drives PA3.
+#[test]
+fn opamp1_drives_adc1_in8() {
+    for (cfg, code) in [(13, 819), (0x219, 3276), (0x239, 4095)] {
+        let mut b = ready(A);
+        b.set_analog_input(5, Some(660));
+        write(&mut b, RCC_BASE + 0x58, 1 << 30);
+        write(&mut b, OPAMP_BASE, 1 << 31 | cfg);
+        write(&mut b, A + 48, 8 << 6);
+        write(&mut b, A + 8, REG | 5);
+        b.sync(Tick(99));
+        assert_eq!(b.read32(&(), A + 64), Ok(code));
+    }
+}
+
+// RM0351 §24.8. A snapshot preserves the integrator before the last input.
+#[test]
+fn dfsdm_parallel_restore() {
+    use mimop::state::SaveState;
+    let mut s = common::program(&[0xbf30, 0xe7fe]);
+    const D: u32 = DFSDM1_BASE;
+    for (a, v) in [
+        (RCC_BASE + 0x60, 1 << 24),
+        (D, 0x80002080),
+        (D + 0x114, 3),
+        (D + 0x100, 0x20001),
+        (D + 16, 2),
+        (D + 16, 3),
+        (D + 16, 4),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    let bytes = s.save_state().unwrap();
+    s.restore_state(&bytes).unwrap();
+    s.cpu_write32(D + 16, 5).unwrap();
+    assert_eq!(s.cpu_read32(D + 0x11c).unwrap(), 14 << 8);
+}
+
+// RM0351 §18.4. ADC2_IN18 is the internal DAC1_OUT2 connection.
+#[test]
+fn adc2_internal_dac() {
+    let mut b = ready(ADC2_BASE);
+    write(&mut b, RCC_BASE + 0x58, 1 << 29);
+    write(&mut b, DAC_BASE + 0x3c, 3 << 16);
+    write(&mut b, DAC_BASE, 1 << 16);
+    write(&mut b, DAC_BASE + 0x14, 4095);
+    b.sync(Tick(85));
+    write(&mut b, ADC2_BASE + 48, 18 << 6);
+    write(&mut b, ADC2_BASE + 8, REG | 5);
+    b.sync(Tick(100));
+    assert_eq!(b.read32(&(), ADC2_BASE + 64), Ok(4095));
+}
+
+// RM0351 table 46 and §24.6. DMA1 channel 4 consumes FLT0 regular data.
+#[test]
+fn dfsdm_dma() {
+    let mut b = Stm32l476Bus::new(false);
+    let d = DFSDM1_BASE;
+    let c = DMA1_BASE + 68;
+    for (a, v) in [
+        (RCC_BASE + 0x48, 1),
+        (RCC_BASE + 0x60, 1 << 24),
+        (d, 0x80002080),
+        (d + 0x100, 0x220001),
+        (c + 4, 1),
+        (c + 8, d + 0x11c),
+        (c + 12, 0x20000000),
+        (c, 0xa01),
+        (d + 16, 42),
+    ] {
+        write(&mut b, a, v);
+    }
+    b.sync(Tick(2));
+    assert_eq!(b.read32(&(), 0x20000000), Ok(42 << 8));
+    assert_eq!(b.read32(&(), d + 0x108).unwrap() & 2, 0);
+}
+
+// RM0351 table 162. The high watchdog threshold routes to TIM1 break.
+#[test]
+fn dfsdm_break() {
+    let mut b = Stm32l476Bus::new(false);
+    let t = TIM1_BASE;
+    let d = DFSDM1_BASE;
+    for (a, v) in [
+        (RCC_BASE + 0x60, 1 << 24 | 2048),
+        (t + 0x60, 256),
+        (t + 0x44, 0xb000),
+        (d, 0x80002080),
+        (d + 0x104, 1 << 16),
+        (d + 0x120, 0x101),
+        (d + 0x100, 0x20001),
+        (d + 16, 2),
+    ] {
+        write(&mut b, a, v);
+    }
+    assert_eq!(b.read32(&(), t + 0x44).unwrap() & 0x8000, 0);
+    assert_ne!(b.read32(&(), t + 0x10).unwrap() & 128, 0);
 }

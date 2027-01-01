@@ -56,7 +56,10 @@ impl Stm32l476Bus {
             nvic.set_line(67, self.usb_enabled() && self.usb.device.irq());
         }
         if dirty.exti {
-            for irq in crate::nvic::irq::EXTI_GPIO.into_iter().chain([2, 3, 41]) {
+            for irq in crate::nvic::irq::EXTI_GPIO
+                .into_iter()
+                .chain([2, 3, 41, 64])
+            {
                 nvic.set_line(irq, self.exti_irq(irq));
             }
         }
@@ -94,10 +97,17 @@ impl Stm32l476Bus {
                         };
                     nvic.set_line(id.irq(), shared || pending(id));
                 }
+                Six => nvic.set_line(
+                    id.irq(),
+                    pending(id) || self.rcc.gate(0x58, 29) && self.dac.irq(),
+                ),
                 _ => nvic.set_line(id.irq(), pending(id)),
             }
         }
         if dirty.adc {
+            for (i, irq) in [61, 62, 63, 42].into_iter().enumerate() {
+                nvic.set_line(irq, self.rcc.gate(0x60, 24) && self.dfsdm.irq(i));
+            }
             nvic.set_line(
                 18,
                 self.adc_enabled() && (self.adc.irq(0) || self.adc.irq(1)),

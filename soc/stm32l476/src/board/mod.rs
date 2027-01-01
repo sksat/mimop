@@ -51,6 +51,14 @@ pub struct Board<W> {
     firmware_fingerprint: Option<[u8; 32]>,
 }
 impl<W: Wiring> Board<W> {
+    /// Feed already clocked samples at the current board tick.
+    pub fn dfsdm_parallel(&mut self, ch: u8, samples: &[i16]) -> Result<(), &'static str> {
+        self.system.bus_mut().dfsdm_parallel(ch, samples)
+    }
+    /// Feed already clocked samples at the current board tick.
+    pub fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
+        self.system.bus_mut().dfsdm_serial(ch, samples)
+    }
     fn bonded(pin: u8) -> bool {
         pin < 64 && PADS & (1 << pin) != 0
     }
@@ -435,6 +443,12 @@ impl<W: Wiring> BoardInput for Board<W> {
         Ok(())
     }
     fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if ((250..=252).contains(&channel) || (200..205).contains(&channel)) && volts.is_finite() {
+            self.system
+                .bus_mut()
+                .set_analog_input(channel, Some((volts.clamp(0., 3.3) * 1000.).round() as u32));
+            return Ok(());
+        }
         if !(1..=16).contains(&channel) || !volts.is_finite() {
             return Err(InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
@@ -514,6 +528,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
         self.wired_info()
     }
 
+    fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
+        self.system.bus().analog_output_millivolts(pin)
+    }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc
             .get(channel.checked_sub(1)? as usize)

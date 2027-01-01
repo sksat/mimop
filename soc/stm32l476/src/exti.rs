@@ -91,6 +91,9 @@ impl Exti {
         *self.word(PR1) |= edges;
         self.event |= edges & self.read(EMR1) != 0;
     }
+    pub(crate) fn dac_line(&self) -> bool {
+        self.previous & 512 != 0
+    }
     pub(crate) fn adc_lines(&self) -> [bool; 2] {
         [11, 15].map(|i| self.previous & (1 << i) != 0)
     }
@@ -111,6 +114,7 @@ impl Exti {
             2 => 1 << 19,
             3 => 1 << 20,
             41 => 1 << 18,
+            64 => 3 << 21,
             6..=10 => 1 << (irq - 6),
             23 => 0x3e0,
             40 => 0xfc00,
