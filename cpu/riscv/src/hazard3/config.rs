@@ -17,6 +17,8 @@ pub struct Hazard3Config {
     /// Select the standard R/W/X bit order corrected in Hazard3 7d37029.
     /// RP2350-E6 uses X/W/R (RP2350 datasheet section 3.8.8).
     pub pmp_standard_permissions: bool,
+    /// RP2350-E7 gates machine interrupts in U-mode too.
+    pub user_requires_mie: bool,
     /// Static PMP entries; `None` selects a dynamically configurable entry.
     pub pmp_hardwired: [Option<PmpHardwiredRegion>; 16],
 }
@@ -41,6 +43,7 @@ impl Default for Hazard3Config {
             pmp_regions: 8,
             pmp_grain: 3,
             pmp_standard_permissions: false,
+            user_requires_mie: true,
             pmp_hardwired: [None; 16],
         }
     }

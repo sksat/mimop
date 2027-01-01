@@ -124,6 +124,6 @@ fn hazard3_payload_hash() {
         .collect::<String>();
     assert_eq!(
         hash,
-        "7e245c74b6df994e94362572255b6f13ad6ef2b17468417284b8f96241a504bb"
+        "797bf8784192d79ddf9ee466d056092dfde027fc2eab599eba8c53f2a7d57b85"
     );
 }

@@ -75,7 +75,7 @@ browser, and emulates the peripherals of the chip and the LEDs and buttons on th
   Some of these are partial:
   [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md) lists what is missing.
 - Firmware that uses a feature mimop does not emulate stops with a message that names it.
-- Chip revisions and errata of RP2040 and RP2350, with `--revision`, `--package` and `--errata` in the CLI and project manifests.
+- Chip revisions and errata of RP2040 and RP2350, with `--revision`, `--package` and `--errata` in the CLI and project manifests. Hazard3 supports toggling RP2350-E7.
 - Tested with Embassy, FreeRTOS, Zephyr, Tock, Hubris, F Prime and C2A.
 
 ### Running firmware

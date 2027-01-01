@@ -271,3 +271,39 @@ fn faulting_lr_and_refused_amo_clear_monitor() {
         assert_eq!(h.reg(11), 1);
     }
 }
+
+// RP2350 datasheet D.6.3, E7. Every listed stepping is affected.
+#[test]
+fn user_mie_and_quiet_entry() {
+    use mimop_riscv::hazard3::Priv;
+    for affected in [true, false] {
+        let mut h = Hart::new(Hazard3Config {
+            user_requires_mie: affected,
+            ..Default::default()
+        });
+        let mut b = Ram::new();
+        code(&mut b, 0x8000, 0x00100513);
+        h.set_pc(0x8000);
+        h.csr_write_debug(0x3b0, 0x2003);
+        h.csr_write_debug(0x3a0, 0x1f);
+        h.csr_write_debug(0x304, 8);
+        h.set_privilege(Priv::User);
+        h.set_soft_irq(true);
+        let mut batch = h.clone();
+        let (count, _) = batch.run_quiet(&mut b, &mut DecodeCache::new(), 1, |_, _, _, _, _| None);
+        assert_eq!(count, u64::from(affected));
+        if count == 0 {
+            run(&mut batch, &mut b);
+        }
+        assert_eq!(
+            run(&mut h, &mut b),
+            if affected {
+                StepOutcome::Retired
+            } else {
+                StepOutcome::Trap { mcause: 0x80000003 }
+            }
+        );
+        assert_eq!(h.pc(), batch.pc());
+        assert_eq!(h.reg(10), batch.reg(10));
+    }
+}

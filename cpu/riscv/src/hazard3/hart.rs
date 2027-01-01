@@ -449,6 +449,9 @@ impl Hart {
         )
     }
 
+    fn interrupts_enabled(&self) -> bool {
+        self.mstatus & 8 != 0 || (self.privilege == Priv::User && !self.cfg.user_requires_mie)
+    }
     /// Run while instruction memory, permissions and interrupt inputs are stable.
     /// The local PC tags expire before any store, CSR change or external event.
     /// The callback admits only repeatable word reads. It returns the
@@ -460,7 +463,9 @@ impl Hart {
         budget: u64,
         mut poll: impl FnMut(&mut B, u32, u32, &[u32; 32], u64) -> Option<PollRead>,
     ) -> (u64, u64) {
-        if self.sleeping != SleepMode::Awake || self.mie & self.mip != 0 && self.mstatus & 8 != 0 {
+        if self.sleeping != SleepMode::Awake
+            || self.mie & self.mip != 0 && self.interrupts_enabled()
+        {
             return (0, 0);
         }
         let mut skipped = 0;
@@ -560,7 +565,7 @@ impl Hart {
             return StepOutcome::Sleeping;
         }
         self.sleeping = SleepMode::Awake;
-        if self.mstatus & 8 != 0 && pending != 0 {
+        if pending != 0 && self.interrupts_enabled() {
             let cause = if pending & 0x800 != 0 {
                 11
             } else if pending & 8 != 0 {

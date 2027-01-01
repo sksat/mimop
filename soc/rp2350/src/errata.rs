@@ -5,6 +5,7 @@ pub use mimop_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, Errata
 pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> mimop_riscv::hazard3::Hazard3Config {
     let mut config = mimop_riscv::hazard3::Hazard3Config::rp2350(hartid);
     config.pmp_standard_permissions = !errata.has(RP2350_E6);
+    config.user_requires_mie = errata.has(RP2350_E7);
     config
 }
 pub const RP2350_E1: ErratumIndex = ErratumIndex(0);
@@ -98,7 +99,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.9.1",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("SIO interpolator right-rotate overflow not emulated"),
+        model: ModelStatus::NotModelled("SIO interpolators are not implemented"),
     },
     // The alias release is modelled; the higher SIO registers themselves are not.
     ErratumInfo {
@@ -173,7 +174,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.3",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("Hazard3 interrupt delivery not modelled"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E8",
@@ -483,7 +484,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.5",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("Hazard3 cm.popret exception erratum not modelled"),
+        model: ModelStatus::NotModelled("D.6.5 does not specify the erroneous mepc value"),
     },
 ];
 
@@ -544,7 +545,7 @@ mod tests {
             assert!(entry.id.starts_with("RP2350-"));
             assert!(!entry.affects.revisions.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
-                assert!(matches!(entry.id, "RP2350-E2" | "RP2350-E8"));
+                assert!(matches!(entry.id, "RP2350-E2" | "RP2350-E7" | "RP2350-E8"));
             }
             if entry.id == "RP2350-E5" {
                 assert_eq!(
@@ -582,6 +583,13 @@ mod tests {
                 .unwrap();
                 assert!(e5_on.has(RP2350_E5));
                 assert!(!hazard3_config(0, &set).pmp_standard_permissions);
+                assert!(hazard3_config(0, &set).user_requires_mie);
+                let fixed = REGISTRY
+                    .resolve(
+                        &ErrataConfig::new(variant).with_override("RP2350-E7", Override::ForceOff),
+                    )
+                    .unwrap();
+                assert!(!hazard3_config(0, &fixed).user_requires_mie);
                 let off = ErrataSet::resolve(
                     &ErrataConfig::new(variant).with_override("RP2350-E6", Override::ForceOff),
                     ERRATA,
