@@ -38,9 +38,7 @@
 //! carrying the first halfword, delivered as an UNDEFINSTR UsageFault by
 //! the system layer. An RCP fault ([`CoprocFault::Rcp`]) surfaces
 //! [`CpuError::CoprocessorFault`] (NMI on both cores under `FaultPolicy::Deliver`,
-//! see `cpu::rcp`; halt otherwise). A listed instruction the
-//! emulator does not model yet ([`CoprocFault::Unimplemented`], e.g. DCP
-//! ddiv) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
+//! see `cpu::rcp`; halt otherwise). CP7 when no RCP is
 //! attached (bare CPU harness) is still served by the silent stub (writes
 //! ignored, reads return 0 into general registers, `MRC APSR_nzcv` leaves
 //! APSR unchanged), i.e. the pre-Step-0 behaviour, behind the CPACR gate.
@@ -130,8 +128,6 @@ pub enum CoprocFault {
     Bus(BusError),
     /// The redundancy coprocessor (CP7) raised an RCP fault.
     Rcp(RcpFaultKind),
-    /// A listed coprocessor instruction the emulator does not model yet.
-    Unimplemented,
 }
 
 /// Coprocessor side-band context: per-system coprocessor state that is not
@@ -178,7 +174,6 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
             dcp::execute(&mut state.coproc.dcp[coproc as usize - 4], &request).map_err(
                 |f| match f {
                     dcp::DcpFault::Undefined => CoprocFault::Undefined,
-                    dcp::DcpFault::Unimplemented => CoprocFault::Unimplemented,
                 },
             )
         }
@@ -227,7 +222,6 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
         }
         Err(CoprocFault::Bus(e)) => return Err(CpuError::BusError(e)),
         Err(CoprocFault::Rcp(kind)) => return Err(CpuError::CoprocessorFault { kind }),
-        Err(CoprocFault::Unimplemented) => return Err(CpuError::Unimplemented(*insn)),
     };
     write_back(state, insn, response);
     Ok(true)
@@ -887,24 +881,10 @@ mod tests {
     }
 
     #[test]
-    fn out_of_scope_dcp_instruction_halts_as_unimplemented() {
-        // RDDD (ddiv's terminal read) is listed but not modelled yet.
+    fn division_result_completes() {
         let (mut state, mut bus) = setup(RDDD_P4_R1_R2.0, RDDD_P4_R1_R2.1, CPACR_ALL_FULL);
-        state.r[1] = 0x11;
-        let err = execute_one(&mut state, &mut bus, &()).unwrap_err();
-        assert!(
-            matches!(
-                err,
-                CpuError::Unimplemented(DecodedInsn::Mrrc {
-                    coproc: 4,
-                    opc1: 7,
-                    ..
-                })
-            ),
-            "{err:?}"
-        );
-        assert_eq!(state.pc(), BUS_BASE);
-        assert_eq!(state.r[1], 0x11);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     #[test]

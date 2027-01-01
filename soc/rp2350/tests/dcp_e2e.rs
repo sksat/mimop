@@ -445,6 +445,21 @@ fn dcp_step_b_firmware_matches_the_oracle() {
         let w = |k: usize| out[OUT_B_WORDS * i + k];
         let dw = |k: usize| (w(k + 1) as u64) << 32 | w(k) as u64;
         let ctx = format!("record {i}: {r:x?}");
+        // RP2350 §3.6.2.5 and §3.6.2.9. Check the SDK correction steps on normal operands.
+        let (a, b) = (f64::from_bits(r.a), f64::from_bits(r.b));
+        if a.is_normal() && b.is_normal() && (a / b).is_normal() {
+            assert_eq!(dw(54), (a / b).to_bits(), "ddiv {ctx}");
+        }
+        if a.is_normal() && a > 0. {
+            assert_eq!(dw(56), a.sqrt().to_bits(), "dsqrt {ctx}");
+        }
+        let (a, b) = (f32::from_bits(r.fa), f32::from_bits(r.fb));
+        if a.is_normal() && b.is_normal() && (a / b).is_normal() {
+            assert_eq!(w(58), (a / b).to_bits(), "fdiv {ctx}");
+        }
+        if a.is_normal() && a > 0. {
+            assert_eq!(w(59), a.sqrt().to_bits(), "fsqrt {ctx}");
+        }
         let prod = o::mul(r.a, r.b);
         assert_eq!(dw(0), prod, "__aeabi_dmul {ctx}");
         assert_eq!(dw(2), prod, "dcp_dmul_m {ctx}");
