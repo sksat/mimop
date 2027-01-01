@@ -674,8 +674,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.wwdg.write(off, v, lanes);
         self.refresh_watchdog_events();
     }
+    pub(crate) fn debug_memory(&self, addr: u32, n: usize) -> bool {
+        (0..n).all(|j| {
+            addr.checked_add(j as u32).is_some_and(|a| {
+                let i = (a & !0x08000000) as usize;
+                i >= self.flash.len() || !self.flash_if.protected() && !self.flash_if.code_only(i)
+            })
+        })
+    }
     pub(crate) fn debug_visible(&self) -> bool {
-        if self.flash_if.protected() {
+        if self.flash_if.level_two() {
             return false;
         }
         !self.stopped
@@ -2464,7 +2472,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::FlashIf(offset) => {
                 self.flash_if.write(offset & !3, value, lanes);
-                self.flash_if.start(self.now, self.rcc.clocks().hclk_hz);
+                self.flash_if
+                    .start(self.now, self.rcc.clocks().hclk_hz, C::NAME == "Stm32f446");
                 self.refresh_auxiliary(IRQ_FLASH);
                 if offset & !3 == crate::flash_interface::reg::ACR {
                     self.check_flash_voltage_limits();

@@ -132,3 +132,56 @@ fn options_protect_sectors_and_level_two_survives_restore() {
     t.cpu_write32(F + 16, 0x10004).unwrap();
     assert_eq!(t.cpu_read32(F + 12).unwrap() & 16, 16);
 }
+
+// DS10314 table 45 and DS10693 table 48, typical sector times without VPP.
+#[test]
+fn psize_selects_the_sector_erase_duration() {
+    for (psize, ms) in [(0, 400), (1, 300), (2, 250)] {
+        let mut b = Stm32f411Bus::new(None);
+        for k in [0x45670123, 0xcdef89ab] {
+            b.write32(&(), F + 4, k).unwrap();
+        }
+        b.write32(&(), F + 16, 0x10002 | (psize << 8)).unwrap();
+        b.write32(&(), B, 0).unwrap();
+        b.set_now(Tick(16000 * ms - 1));
+        assert_eq!(b.read32(&(), F + 12), Ok(65536 | 128));
+        b.set_now(Tick(16000 * ms));
+        assert_eq!(b.read32(&(), F + 12), Ok(128));
+    }
+}
+
+// RM0383 §3.6.3. Level 1 regression erases user flash, even under nWRP.
+#[test]
+fn readout_regression_erases_protected_sectors() {
+    let mut b = Stm32f411Bus::new(None);
+    b.load_flash(0, &[0; 4]);
+    for k in [0x08192a3b, 0x4c5d6e7f] {
+        b.write32(&(), F + 8, k).unwrap();
+    }
+    b.write32(&(), F + 20, 0x0ffe55ee).unwrap();
+    b.set_now(Tick(1_000_000));
+    assert_eq!(b.read32(&(), B), Ok(0));
+    b.write32(&(), F + 20, 0x0fffaaee).unwrap();
+    b.set_now(Tick(140_000_000));
+    assert_eq!(b.read32(&(), B), Ok(!0));
+}
+
+// RM0383 §§3.6.3–5. I-code and D-code have distinct access rights.
+#[test]
+fn pcrop_code_executes_but_data_and_debug_cannot_read_it() {
+    use mimop::debug::DebugTarget;
+    let mut s = common::program(&[0x2007, 0xe7fe]);
+    for k in [0x08192a3b, 0x4c5d6e7f] {
+        s.cpu_write32(F + 8, k).unwrap();
+    }
+    s.cpu_write32(F + 20, 0x8f01aaee).unwrap();
+    s.run_until(Tick(1000));
+    s.reset().unwrap();
+    s.run_until(Tick(1010));
+    assert_eq!(s.cpu().r[0], 7);
+    assert_eq!(s.cpu_read32(B + 8), Ok(0));
+    assert_ne!(s.cpu_read32(F + 12).unwrap() & 256, 0);
+    assert_eq!(s.read_memory(B + 8, &mut [0; 4]), 0);
+    assert_eq!(s.write_memory(8, &[0]), 0);
+    assert_eq!(s.read_memory(B + 16384, &mut [0; 4]), 4);
+}

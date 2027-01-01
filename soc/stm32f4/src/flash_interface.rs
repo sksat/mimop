@@ -222,8 +222,14 @@ impl FlashInterface {
             _ => 4 + (i >> 17) as u32,
         }
     }
+    pub(crate) fn level_two(&self) -> bool {
+        self.active & 0xff00 == 0xcc00
+    }
+    pub(crate) fn code_only(&self, i: usize) -> bool {
+        self.active >> 31 != 0 && self.protection() & (1 << Self::sector(i)) != 0
+    }
     pub(crate) fn pcrop(&mut self, i: usize) -> bool {
-        if self.active >> 31 != 0 && self.protection() & (1 << Self::sector(i)) != 0 {
+        if self.code_only(i) {
             self.sr |= 256;
             true
         } else {
@@ -246,10 +252,12 @@ impl FlashInterface {
         }
     }
     // RM0383/RM0390 §3.5.2. Both RE parts expose sectors 0 through 7.
-    pub(crate) fn start(&mut self, now: Tick, hz: u32) {
+    pub(crate) fn start(&mut self, now: Tick, hz: u32, f446: bool) {
         if self.pending.is_some() {
             return;
         }
+        let psize = ((self.cr >> 8) & 3) as usize;
+        let mass = [8000, 5500, if f446 { 8000 } else { 4000 }];
         if self.optcr & 2 != 0 {
             if self.programmed >> 31 != 0
                 && !self.regression()
@@ -259,7 +267,11 @@ impl FlashInterface {
                 self.sr |= 16;
                 return;
             }
-            let us = if self.regression() { 4_000_000 } else { 16 };
+            let us = if self.regression() {
+                mass[psize.min(2)] * 1000
+            } else {
+                16
+            };
             self.pending = Some(Operation::new(now, hz, us, 0, 0, None));
             self.sr |= 65536;
             return;
@@ -269,16 +281,21 @@ impl FlashInterface {
         }
         self.cr &= !(1 << 16);
         let sn = (self.cr >> 3) & 15;
-        let (start, len, us) = match (self.cr & 7, sn) {
-            (4, _) => (0, 512, 4_000_000),
-            (2, 0..=3) => (16 * sn as usize, 16, 400_000),
-            (2, 4) => (64, 64, 600_000),
-            (2, 5..=7) => (128 * (sn as usize - 4), 128, 1_000_000),
+        let (start, len, ms) = match (self.cr & 7, sn) {
+            (4, _) => (0, 512, mass),
+            (2, 0..=3) => (16 * sn as usize, 16, [400, 300, 250]),
+            (2, 4) => (64, 64, [1200, 700, 550]),
+            (2, 5..=7) => (128 * (sn as usize - 4), 128, [2000, 1300, 1000]),
             _ => {
                 self.set_pgserr();
                 return;
             }
         };
+        let Some(&time) = ms.get(psize) else {
+            self.sr |= 64;
+            return;
+        };
+        let us = time * 1000;
         let sectors = if len == 512 { 255 } else { 1 << sn };
         if self.protection() & sectors != 0 {
             self.sr |= 16;
