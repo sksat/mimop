@@ -339,11 +339,11 @@ mod board_io_detail_tests {
     use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
-    fn firmware_samples_host_input_on_next_instruction() {
+    fn firmware_samples_host_input_after_synchronization() {
         let mut board = Pico2::new();
         let pc = 0x2000_0000;
         // RP2350 §9.7: enable GPIO2 input and release pad isolation first.
-        let code = [0x601au16, 0x4801, 0x6801, 0xe7fe];
+        let code = [0x601au16, 0x4801, 0x6801, 0x6801];
         for (i, instruction) in code.iter().enumerate() {
             board
                 .soc_mut()
@@ -365,6 +365,7 @@ mod board_io_detail_tests {
         core.reg.r[3] = 0x4003_800c;
         Board::step_one(&mut board);
         board.drive_gpio(2, Some(true)).unwrap();
+        Board::step_one(&mut board);
         Board::step_one(&mut board);
         Board::step_one(&mut board);
         let mimop_rp2350::system::CpuCore::Arm(core) = &board.soc().core0 else {

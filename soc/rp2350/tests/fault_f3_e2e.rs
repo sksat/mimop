@@ -191,7 +191,11 @@ fn asm_firmware_wfi_timer_wake_and_icsr() {
     // NOPs and CPSIE run, and the IRQ is taken right after CPSIE.
     assert_eq!(wakes.len(), 2);
     assert_eq!(wakes[1], alarm_tick(0x0C), "W3 woke on the alarm tick");
-    assert_eq!(irq0_entries[2], wakes[1] + 3, "nop, nop, cpsie i, IRQ");
+    assert_eq!(
+        irq0_entries[2],
+        wakes[1] + 8,
+        "Table 371 restart, nop, nop, cpsie i, IRQ"
+    );
     assert_eq!(mem(&sys, REC + 0x28), at("w3_after"), "stacked PC");
 
     // --- W4: ICSR from nested handlers.

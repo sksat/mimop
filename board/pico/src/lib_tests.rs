@@ -42,10 +42,10 @@ mod board_io_detail_tests {
     use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
-    fn firmware_samples_host_input_on_next_instruction() {
+    fn firmware_samples_host_input_after_synchronization() {
         let mut board = Pico::new();
         let pc = 0x2000_0000;
-        let code = [0x4801u16, 0x6801, 0xe7fe];
+        let code = [0x4801u16, 0x6801, 0x6801];
         for (i, instruction) in code.iter().enumerate() {
             board
                 .soc_mut()
@@ -60,6 +60,7 @@ mod board_io_detail_tests {
             .load(pc + 8, &0xD000_0004u32.to_le_bytes());
         board.soc_mut().core0.cpu.pc = pc;
         board.drive_gpio(2, Some(true)).unwrap();
+        Board::step_one(&mut board);
         Board::step_one(&mut board);
         Board::step_one(&mut board);
         assert_ne!(board.soc().core0.cpu.r[1] & 4, 0);

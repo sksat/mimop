@@ -4768,24 +4768,23 @@ impl Rp2350System {
             }
         }
 
-        // WFI: sleep until a WFI wakeup event. Whether one is already
-        // present is decided by the arbitration at the end of this tick
-        // (`check_pending_irqs`), which wakes the core again before its
-        // next step — the same timing as a WFI that completes at once.
         if state.wfi_requested {
             state.wfi_requested = false;
-            self.wfi_sleeping[core_id as usize] = true;
-            if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
-                self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
-                self.batch_break = true;
+            let nvic = if core_id == 0 {
+                &self.nvic0
+            } else {
+                &self.nvic1
+            };
+            // An already pending wake event leaves the clock request asserted.
+            if !crate::sysexc::has_wfi_wake_event(state, scs, nvic) {
+                self.wfi_sleeping[core_id as usize] = true;
+                if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
+                    self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                    self.batch_break = true;
+                }
+                self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
             }
-            self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
             if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
-                let nvic = if core_id == 0 {
-                    &self.nvic0
-                } else {
-                    &self.nvic1
-                };
                 Self::record_deep_sleep(
                     &mut self.periph.sysctrl.leniency,
                     Some((state, scs, nvic)),
@@ -5987,6 +5986,10 @@ impl Rp2350System {
         // batch, so its run state is fixed across the quiet ticks.
         let core1_running = self.core1_running;
         while self.current_tick < end {
+            // A peer event can withdraw sleep inside this window.
+            if core1_running && self.restarting() {
+                return true;
+            }
             debug_assert_eq!(
                 core1_running, self.core1_running,
                 "core 1 run state changed inside a CPU-only batch"
@@ -6884,6 +6887,11 @@ impl Rp2350System {
         self.wfe_sleeping[core_id] || self.wfi_sleeping[core_id]
     }
 
+    fn restarting(&self) -> bool {
+        self.periph.sysctrl.clocks.restart != [0; 2]
+            && (0..2).any(|id| self.periph.sysctrl.clocks.restart[id] != 0 && !self.is_asleep(id))
+    }
+
     #[inline(always)]
     fn skip_sleep(&mut self, end: Tick, core1_running: bool) {
         let skipped = end.0 - self.current_tick.0;
@@ -6988,9 +6996,7 @@ impl Rp2350System {
         {
             return None;
         }
-        if self.periph.sysctrl.clocks.restart != [0; 2]
-            && (0..2).any(|id| self.periph.sysctrl.clocks.restart[id] != 0 && !self.is_asleep(id))
-        {
+        if self.restarting() {
             return None;
         }
         if self.periph.sysctrl.psm.held() & 0xffffff != 0
@@ -15712,6 +15718,7 @@ mod tests {
     #[test]
     fn wfi_sleeps_until_systick_and_the_handler_runs() {
         let mut sys = f3_boot();
+        sys.scs0.eppb_write(8, 1); // Table 371, LIGHT_SLEEP
         sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
         enable_systick(&mut sys, 9);
         assert!(sys.step_one());
@@ -15752,7 +15759,7 @@ mod tests {
         assert_eq!(f3_state(&sys).reg.r[0], 0);
         // The pending SysTick stays a wakeup: later WFIs complete at once,
         // one loop pass per 3 ticks, and it is never taken.
-        for _ in 0..9 {
+        for _ in 0..14 {
             assert!(sys.step_one());
         }
         assert_eq!(f3_state(&sys).reg.r[0], 3);
@@ -15816,7 +15823,7 @@ mod tests {
         assert!(sys.step_one());
         assert_eq!(sys.scs1.vectactive(), 21, "core 1 woke and took IRQ5");
         assert_eq!(sys.scs0.vectactive(), 0);
-        for _ in 0..4 {
+        for _ in 0..9 {
             assert!(sys.step_one());
         }
         assert_eq!(f3_state_mut(&mut sys, 1).reg.r[0], 1);
@@ -16053,7 +16060,11 @@ mod tests {
             assert!(sys.current_tick.0 < 1000);
         }
         assert_eq!(wake, Some(450));
-        assert_eq!(entry, Some(453), "nop, nop, cpsie i, then IRQ0");
+        assert_eq!(
+            entry,
+            Some(458),
+            "Table 371 restart, nop, nop, cpsie i, then IRQ0"
+        );
         let sp = f3_state(&sys).reg.sp_main();
         assert_eq!(sys.bus.sram().read32(sp + 24), Some(0x2000_0008));
     }
@@ -16571,7 +16582,7 @@ mod host_input_contract_tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
-            tick: Tick::ZERO,
+            tick: sys.current_tick,
             local: CoreBusBinding {
                 arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
@@ -16603,6 +16614,8 @@ mod host_input_contract_tests {
         let mut sys = Rp2350System::new();
         enable_pads(&mut sys, &[3, 35]);
         sys.set_external_gpio_input((1 << 3) | (1 << 35));
+        assert_eq!(bus_read(&mut sys, 4) & 8, 0);
+        sys.current_tick = Tick(2);
         assert_eq!(bus_read(&mut sys, 4) & 8, 8);
         assert_eq!(sys.periph.sio_debug_read(0, 4) & 8, 8);
         assert_eq!(bus_read(&mut sys, 8) & 8, 8);

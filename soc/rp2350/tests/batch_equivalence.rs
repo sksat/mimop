@@ -3495,6 +3495,12 @@ fn vector(sys: &mut Rp2350System, number: u32, handler: u32) {
 /// Core 0 runs `core0` at 0x2000_0000, core 1 runs `core1` at
 /// [`CORE1_CODE`] (launched directly; both cores share the vector table at
 /// 0x2000_1000); `setup` then adjusts registers or peripherals.
+// Table 371. Throughput checks require uninterrupted processor clocks.
+fn light_sleep(s: &mut Rp2350System) {
+    s.scs0.eppb_write(8, 1);
+    s.scs1.eppb_write(8, 1);
+}
+
 fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
     let mut sys = Rp2350System::new();
     load(core0, 0x2000_0000, &mut sys);
@@ -3534,7 +3540,7 @@ fn dual_one_awake_store_and_sev() {
                 cpu(s, awake).reg.r[2] = 0x2001_0000;
             })
         };
-        let mut probe = checked_run(make, 52);
+        let mut probe = checked_run(make, 57);
         assert_eq!(reg(&mut probe, 1 - awake, 5), 1);
         let mut probe = make();
         probe.run_until(Tick(49));
@@ -3542,10 +3548,10 @@ fn dual_one_awake_store_and_sev() {
         assert!(probe.fused_dual_ticks() > 40);
         assert!(probe.block_ticks() > 0);
         assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(48));
-        // CPU0's SEV precedes CPU1's slot. CPU1's SEV must wait for the next CPU0 slot.
-        probe.run_until(Tick(50));
+        // Table 371 adds five restart cycles. CPU0's SEV precedes CPU1's slot. CPU1's SEV must wait for the next CPU0 slot.
+        probe.run_until(Tick(55));
         assert_eq!(reg(&mut probe, 1 - awake, 5), u32::from(awake == 0));
-        probe.run_until(Tick(51));
+        probe.run_until(Tick(56));
         assert_eq!(reg(&mut probe, 1 - awake, 5), 1);
     }
 }
@@ -3786,9 +3792,9 @@ fn sev_wakes_the_other_core_inside_a_batch() {
         eprintln!("core0 sends: {core0_sends}");
         let make = || {
             if core0_sends {
-                dual(&sender, &waiter, |_| {})
+                dual(&sender, &waiter, light_sleep)
             } else {
-                dual(&waiter, &sender, |_| {})
+                dual(&waiter, &sender, light_sleep)
             }
         };
         let mut probe = make();
@@ -3830,6 +3836,7 @@ fn fifo_push_wakes_wfe_and_drains() {
                 (&popper[..], &pusher[..])
             };
             dual(c0, c1, |s| {
+                light_sleep(s);
                 for core in 0..2 {
                     cpu(s, core).reg.r[0] = 0xD000_0000;
                     cpu(s, core).reg.r[5] = 0x2001_0000;
@@ -10104,7 +10111,7 @@ fn primask_keeps_wfe_asleep_until_peer_sev() {
                 single(&sleeper, setup)
             }
         };
-        for target in (147..=154).chain(178..=184).chain([512]) {
+        for target in (147..=154).chain(178..=188).chain([512]) {
             let mut reference = make();
             for _ in 0..target {
                 assert!(reference.step_one());
@@ -10118,7 +10125,7 @@ fn primask_keeps_wfe_asleep_until_peer_sev() {
             let awake = peer && target >= 181;
             assert_eq!(probe.is_wfe_sleeping(0), !awake);
             assert_eq!(probe.nvic0.is_pending(0), target >= 150);
-            assert_eq!(reg(&mut probe, 0, 5), u32::from(peer && target > 181));
+            assert_eq!(reg(&mut probe, 0, 5), u32::from(peer && target > 186));
         }
     }
 }
@@ -10284,7 +10291,7 @@ fn reservation_dma_memcpy() {
         s.run_until(Tick(257));
         assert!(!s.is_wfe_sleeping(1));
         assert_eq!(reg(&mut s, 1, 5), 0);
-        s.run_until(Tick(258));
+        s.run_until(Tick(263));
         assert_eq!(reg(&mut s, 1, 5), 1);
     }
 }
