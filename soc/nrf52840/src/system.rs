@@ -281,25 +281,36 @@ impl System {
                     self.tick.0 -= 1;
                     return Ok(());
                 }
-                if let Err(mimop_cortex_m::v7m::execute::CpuError::BusError(error)) = &result {
+                if let Err(error) = &result {
                     use mimop::bus::BusError;
+                    use mimop_cortex_m::v7m::execute::CpuError;
+                    // An unmapped address halts below, since it can be a register that
+                    // mimop lacks. The execute-never regions hold no code on any chip.
                     let fault = match *error {
-                        BusError::AccessViolation { address } => Some((4, 0x82, address)),
-                        BusError::ReadOnly { address } => Some((5, 1 << 9, address)),
-                        BusError::Unmapped { address } if view.bus.denied(address, 4, 2) => {
-                            Some((5, 1 << 9, address))
+                        CpuError::BusError(BusError::ReadOnly { address }) => {
+                            Some((5, 1 << 9, Some(address)))
                         }
-                        _ => None,
+                        CpuError::BusError(BusError::Unmapped { address })
+                            if !view.bus.denied(address, 4, 2) =>
+                        {
+                            None
+                        }
+                        CpuError::FetchError(BusError::Unmapped { address })
+                            if !exception::default_map_xn(address) =>
+                        {
+                            None
+                        }
+                        _ => exception::classify(error),
                     };
                     if let Some((n, bits, address)) = fault {
-                        self.cpu.set_pc(pc);
+                        self.sleep.event = true;
                         return exception::fault(
                             &mut self.cpu,
                             view.bus,
                             view.scs,
                             n,
                             bits,
-                            Some(address),
+                            address,
                         );
                     }
                 }
@@ -899,4 +910,39 @@ fn swo_protocol_packets() {
     s.tick = Tick(721);
     s.sync();
     assert_eq!(s.bus.take_swo(), [0, 0, 0, 0, 0, 128]);
+}
+
+// DDI 0403E B1.5.6 and B1.5.14: the vector, the fault status and the stacked address.
+#[test]
+fn instructions_raise_their_exceptions() {
+    for (code, vector, status, resumes_at) in [
+        (0xdf00u16, 11u32, 0u32, 0x42u32), // svc #0
+        (0xde00, 6, 1 << 16, 0x40),        // udf #0
+        (0xfbb0, 6, 1 << 25, 0x40),        // udiv r1, r0, r1 by zero
+        (0x6801, 6, 1 << 24, 0x40),        // ldr r1, [r0] at an odd address
+    ] {
+        let mut s = System::default();
+        s.cpu.set_sp_main(0x20001000);
+        s.cpu.set_pc(0x40);
+        s.bus.flash[0x40..0x42].copy_from_slice(&code.to_le_bytes());
+        s.bus.flash[0x42..0x44].copy_from_slice(&0xf1f1u16.to_le_bytes());
+        for n in 1..16 {
+            s.bus.flash[n * 4..n * 4 + 4]
+                .copy_from_slice(&(0x100 + 4 * n as u32 | 1).to_le_bytes());
+        }
+        for n in 0..16 {
+            s.bus.flash[0x100 + 4 * n..][..2].copy_from_slice(&0xe7feu16.to_le_bytes());
+        }
+        s.cpu.write_reg(0, 0x20000001);
+        for (address, value) in [(0xe000ed24u32, 7u32 << 16), (0xe000ed14, 1 << 9 | 3 << 3)] {
+            s.cpu_write_sized(address, &value.to_le_bytes()).unwrap();
+        }
+        s.run(Tick(20), |_| {});
+        assert_eq!(s.halt, None, "{code:#06x}");
+        assert_eq!(s.cpu.pc(), 0x100 + 4 * vector, "{code:#06x}");
+        let frame = s.bus.peek(0x20001000 - 32 + 24, 4).unwrap();
+        assert_eq!(frame, resumes_at, "{code:#06x}");
+        let cfsr = s.scs.read(0xe000ed28).unwrap();
+        assert_eq!(cfsr, status, "{code:#06x}");
+    }
 }

@@ -14,6 +14,8 @@ All crates in the workspace share one version and are released together.
 - Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
 - nRF52840 Dongle (`nrf52840-dongle`): LEDs, buttons, native USB and the supply from VBUS through REGOUT0.
   Applications linked at 0x1000 start without the bootloader of the board.
+- On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
+  exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
   them as Markdown from <https://mimop.dev/llms.txt>, and `docs/agents.md` describes how to run
   firmware from a coding agent.
