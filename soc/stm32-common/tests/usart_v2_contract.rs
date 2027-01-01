@@ -539,9 +539,12 @@ fn card_completion_precedes_guard_and_block_end() {
     assert_eq!(u.config(reg::ISR).unwrap() & bit::ISR_TC, 0);
     u.write(reg::ICR, bit::ICR_TCBGTCF, !0, Tick(320));
     assert!(!u.irq_line());
-    u.inject_rx(1, Tick(352));
-    u.read(reg::RDR, Tick(352));
-    u.inject_rx(2, Tick(353));
+    // RM0444 §33.5.17 includes the prologue and LRC in BLEN + 4.
+    for n in 1..=6 {
+        assert!(!u.irq_line());
+        u.inject_rx(n, Tick(352));
+        u.read(reg::RDR, Tick(352));
+    }
     assert!(u.irq_line());
     u.write(reg::ICR, bit::ISR_EOBF, !0, Tick(353));
     assert!(!u.irq_line());
@@ -918,13 +921,13 @@ fn smartcard_pad_retry() {
         (reg::BRR, 32),
         (reg::CR2, 3 << 12),
         (reg::CR3, 0x30 | 1 << 17),
-        (reg::CR1, bit::CR1_M0 | bit::CR1_PCE | 9),
+        (reg::CR1, bit::CR1_M0 | bit::CR1_PCE | 13),
         (reg::TDR, 0x45),
     ] {
         u.write(r, v, !0, Tick(0));
     }
-    u.rx_pad(false, Tick(696));
-    u.rx_pad(true, Tick(728));
+    u.rx_pad(false, Tick(352));
+    u.rx_pad(true, Tick(384));
     u.sync(Tick(1300));
     assert_eq!(
         u.take_tx().iter().map(|f| f.data).collect::<Vec<_>>(),
@@ -1129,5 +1132,74 @@ fn card_clock_without_trace() {
         old.sync(Tick(t));
         assert_eq!(u.clock_level(), Some(level));
         assert_eq!(old.clock_level(), Some(level));
+    }
+}
+
+// RM0444 §§33.5.16–17, RM0351 §40.5 and RM0433 §48.5.
+// A smartcard has no TE idle frame. The parity slot follows the eight
+// payload bits even with the inverse convention.
+#[test]
+fn card_inverse_guard_and_block_timeout() {
+    let mut u = uart(Id::Full, 32, 0);
+    for (r, v) in [
+        (reg::GTPR, 3 << 8),
+        (reg::RTOR, 5),
+        (
+            reg::CR2,
+            0x3000 | bit::CR2_MSBFIRST | 1 << 18 | bit::CR2_RTOEN,
+        ),
+        (reg::CR3, 32),
+        (reg::CR1, 0x140d),
+        (reg::TDR, 1),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    assert_eq!(u.encode_word(1), 0x7f);
+    u.sync(Tick(15));
+    assert_eq!(u.tx_pad_at(Tick(15)), Some(true));
+    u.sync(Tick(16));
+    assert_eq!(u.tx_pad_at(Tick(16)), Some(false));
+    let mut v: UsartV2<Id> = postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+    for rx in [&mut u, &mut v] {
+        assert_eq!(
+            rx.read(reg::ISR, Tick(384)) & (bit::ISR_TCBGT | bit::ISR_TC),
+            bit::ISR_TCBGT
+        );
+        assert_eq!(rx.read(reg::ISR, Tick(479)) & bit::ISR_TC, 0);
+        assert_ne!(rx.read(reg::ISR, Tick(480)) & bit::ISR_TC, 0);
+        assert_eq!(rx.read(reg::ISR, Tick(543)) & bit::ISR_RTOF, 0);
+        assert_ne!(rx.read(reg::ISR, Tick(544)) & bit::ISR_RTOF, 0);
+        for i in 0..4 {
+            rx.inject_rx(0x7f, Tick(550 + i));
+            assert_eq!(rx.read(reg::RDR, Tick(550 + i)), 0x101);
+            assert_eq!(
+                rx.read(reg::ISR, Tick(550 + i)) & bit::ISR_EOBF != 0,
+                i == 3
+            );
+        }
+    }
+}
+
+// RM0444 §33.5.6 and §33.5.16. STOP=01 skips the stop vote.
+// Timeouts start at the beginning of a half stop or the end of a long stop.
+#[test]
+fn card_stop_and_character_timeout() {
+    for (stop, origin) in [(1, 320), (3, 368)] {
+        let mut u = uart(Id::Full, 32, 0);
+        for (r, v) in [
+            (reg::RTOR, 4),
+            (reg::CR2, stop << 12 | bit::CR2_RTOEN),
+            (reg::CR3, 32),
+            (reg::CR1, 0x1405),
+        ] {
+            u.write(r, v, !0, Tick(0));
+        }
+        u.rx_pad(false, Tick(0));
+        assert_eq!(
+            u.read(reg::ISR, Tick(370)) & 0x22,
+            if stop == 1 { 32 } else { 34 }
+        );
+        assert_eq!(u.read(reg::ISR, Tick(origin + 127)) & bit::ISR_RTOF, 0);
+        assert_ne!(u.read(reg::ISR, Tick(origin + 128)) & bit::ISR_RTOF, 0);
     }
 }

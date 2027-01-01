@@ -122,6 +122,11 @@ impl Usart {
             0
         };
 
+        let stop = if c & bit::CR3_SCEN != 0 {
+            (self.cr2 >> 12 & 3) as u8
+        } else {
+            0
+        };
         self.wire().rx_edge(
             at,
             high,
@@ -129,7 +134,7 @@ impl Usart {
             a & bit::CR1_OVER8 != 0,
             c & bit::CR3_ONEBIT != 0,
             lin,
-            false,
+            stop,
             |n, d| period.saturating_mul(n) / d,
         );
     }
@@ -324,8 +329,25 @@ impl Usart {
                 Action::PadBreak if self.enabled_rx() && self.cr2 & bit::CR2_LINEN != 0 => {
                     self.sr |= SR_LBD
                 }
-                Action::Sample(slot, last) => {
-                    if let Some((data, errors)) = self.wire().vote(slot, last)
+                Action::CardReady => {
+                    self.wire().card_ready = true;
+                    self.wire().guard = false;
+                    self.start(t);
+                }
+                Action::CardCheck => {
+                    let (data, _) = self.wire().card_word();
+                    if self.cr3 & (CR3_SCEN | CR3_NACK) == CR3_SCEN | CR3_NACK
+                        && self.cr1 & CR1_PCE != 0
+                        && (data.count_ones() ^ (self.cr1 >> 9)) & 1 != 0
+                    {
+                        let period = self.period();
+                        self.wire().schedule(t, Action::CardDrive(true));
+                        self.wire()
+                            .schedule(Tick(t.0.saturating_add(period)), Action::CardDrive(false));
+                    }
+                }
+                a @ (Action::Sample(..) | Action::CardEnd) => {
+                    if let Some((data, errors)) = self.wire().vote(a)
                         && self.enabled_rx()
                     {
                         let errors = errors
@@ -340,17 +362,6 @@ impl Usart {
                             if (data ^ tx) & mask != 0 {
                                 self.wire().emit(WireEvent::Collision(t));
                             }
-                        }
-                        if self.cr3 & (CR3_SCEN | CR3_NACK) == CR3_SCEN | CR3_NACK
-                            && self.cr2 >> 12 & 3 == 3
-                            && errors & 1 != 0
-                        {
-                            let period = self.period();
-                            self.wire().schedule(t, Action::CardDrive(true));
-                            self.wire().schedule(
-                                Tick(t.0.saturating_add(period)),
-                                Action::CardDrive(false),
-                            );
                         }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));

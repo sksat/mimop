@@ -15,7 +15,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let mask = self.rx_word_mask();
         let b = self.r(reg::CR2);
         if b & bit::CR2_MSBFIRST != 0 {
-            data = data.reverse_bits() >> mask.leading_zeros();
+            let payload = self.data_mask();
+            data = data & !payload | (data & payload).reverse_bits() >> payload.leading_zeros();
         }
         if (b >> 18 ^ b >> invert) & 1 != 0 {
             data ^= mask;

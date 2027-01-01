@@ -38,6 +38,9 @@ pub(crate) enum Action {
     Detect,
     Nack,
     CardSample,
+    CardCheck,
+    CardEnd,
+    CardReady,
     CardDrive(bool),
     Guard,
     Edge(bool, bool, u32, bool),
@@ -71,7 +74,9 @@ pub(crate) struct Timing {
     pub pulling_low: bool,
     pub rx_retries: u8,
     pub card_low: bool,
-    pub block: u8,
+    pub block: u16,
+    pub card_ready: bool,
+    pub rejected: bool,
     pub tx: Option<bool>,
     pub ck: Option<bool>,
     pub clock_rx: Option<bool>,
@@ -296,7 +301,7 @@ impl Timing {
 
     pub fn ir_pulse(&mut self, at: Tick, period: u64, width: u8) {
         self.pending.retain(|e| !matches!(e.1, Action::IrIdle));
-        self.rx_edge(at, false, width, false, false, 0, false, |n, d| {
+        self.rx_edge(at, false, width, false, false, 0, 0, |n, d| {
             period.saturating_mul(n) / d
         });
         self.schedule(Tick(at.0.saturating_add(period)), Action::IrIdle);
@@ -315,7 +320,7 @@ impl Timing {
         over8: bool,
         one: bool,
         lin: u64,
-        second_stop: bool,
+        stop: u8,
         ticks: impl Fn(u64, u64) -> u64,
     ) {
         if self.low != high {
@@ -342,13 +347,17 @@ impl Timing {
         self.errors = 0;
         self.sampled = 0;
         self.schedule(Tick(at.0.saturating_add(period)), Action::PadStart);
-        self.sample_slots(at, over8, 0, second_stop, ticks);
+        self.sample_slots(at, over8, 0, stop, ticks);
     }
 
     pub fn cancel_baud(&mut self) {
         if self.baud_start.take().is_some() {
-            self.pending
-                .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
+            self.pending.retain(|e| {
+                !matches!(
+                    e.1,
+                    Action::Sample(..) | Action::PadStart | Action::CardCheck | Action::CardEnd
+                )
+            });
             self.width = 0;
             self.votes = 0;
             self.pad_busy = false;
@@ -365,8 +374,12 @@ impl Timing {
         one: bool,
         elapsed: u8,
     ) {
-        self.pending
-            .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
+        self.pending.retain(|e| {
+            !matches!(
+                e.1,
+                Action::Sample(..) | Action::PadStart | Action::CardCheck | Action::CardEnd
+            )
+        });
         if elapsed <= 2 {
             self.errors = 0;
             self.sampled = u16::from(elapsed == 2);
@@ -375,9 +388,7 @@ impl Timing {
         self.one = one;
         self.low = elapsed != 1;
         self.votes = 0;
-        self.sample_slots(at, over8, elapsed, false, |n, d| {
-            period.saturating_mul(n) / d
-        });
+        self.sample_slots(at, over8, elapsed, 0, |n, d| period.saturating_mul(n) / d);
     }
 
     fn sample_slots(
@@ -385,7 +396,7 @@ impl Timing {
         at: Tick,
         over8: bool,
         elapsed: u8,
-        second_stop: bool,
+        stop: u8,
         ticks: impl Fn(u64, u64) -> u64,
     ) {
         let (one, width) = (self.one, self.width);
@@ -400,8 +411,17 @@ impl Timing {
             }
         }
         for slot in elapsed + 1..=width + 2 {
-            let skip = u8::from(second_stop && slot == width + 2);
-            let center = u64::from(slot - 1 - elapsed + skip) * rate + rate / 2;
+            let extra = if slot == width + 2 {
+                match stop {
+                    1 => break,
+                    2 => rate,
+                    3 => rate / 2,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            let center = u64::from(slot - 1 - elapsed) * rate + extra + rate / 2;
             if one && slot > 1 {
                 point(slot, center, true);
             } else {
@@ -410,14 +430,29 @@ impl Timing {
                 }
             }
         }
+        if matches!(stop, 1 | 3) {
+            let start = 2 * (u64::from(width) + 1);
+            self.schedule(
+                Tick(at.0.saturating_add(ticks(start + 1, 2))),
+                Action::CardCheck,
+            );
+            self.schedule(
+                Tick(at.0.saturating_add(ticks(start + u64::from(stop), 2))),
+                Action::CardEnd,
+            );
+        }
     }
 
     // Decoded injection owns the receiver until its frame completes.
     pub fn bypass_pad(&mut self) {
         if self.readback {
             self.readback = false;
-            self.pending
-                .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
+            self.pending.retain(|e| {
+                !matches!(
+                    e.1,
+                    Action::Sample(..) | Action::PadStart | Action::CardCheck | Action::CardEnd
+                )
+            });
             self.width = 0;
             self.pad_busy = false;
             self.votes = 0;
@@ -425,7 +460,22 @@ impl Timing {
         }
     }
 
-    pub fn vote(&mut self, slot: u8, last: bool) -> Option<(u16, u8)> {
+    pub fn defer_card(&mut self, at: Tick, half: u64) -> bool {
+        if std::mem::take(&mut self.card_ready) {
+            return false;
+        }
+        self.guard = true;
+        self.schedule(Tick(at.0.saturating_add(half)), Action::CardReady);
+        true
+    }
+    pub fn card_word(&self) -> (u16, u8) {
+        (self.sampled, self.errors)
+    }
+    pub fn vote(&mut self, action: Action) -> Option<(u16, u8)> {
+        let Action::Sample(slot, last) = action else {
+            self.width = 0;
+            return (!std::mem::take(&mut self.rejected)).then_some(self.card_word());
+        };
         let one = self.one;
         self.votes += u8::from(!self.low);
         if !last {
@@ -439,16 +489,23 @@ impl Timing {
         }
         if slot <= 1 {
             if high {
-                self.pending
-                    .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
+                self.pending.retain(|e| {
+                    !matches!(
+                        e.1,
+                        Action::Sample(..) | Action::PadStart | Action::CardCheck | Action::CardEnd
+                    )
+                });
                 self.width = 0;
             }
         } else if slot == self.width + 2 {
-            self.width = 0;
             if !high {
                 self.errors |= 2;
             }
-            return Some((self.sampled, self.errors));
+            if self.pending.iter().any(|e| matches!(e.1, Action::CardEnd)) {
+                return None;
+            }
+            self.width = 0;
+            return Some(self.card_word());
         } else if high {
             self.sampled |= 1 << (slot - 2);
         }

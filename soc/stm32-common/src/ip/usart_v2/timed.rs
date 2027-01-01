@@ -56,25 +56,32 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing().schedule(at, Action::Nack);
     }
     pub(super) fn card_byte(&mut self) {
-        let len = (self.regs[5] >> 24) as u8;
-        if len != 0 {
-            let w = self.timing();
-            w.block = w.block.saturating_add(1);
-            if w.block >= len {
-                w.block = 0;
-                self.regs[7] |= bit::ISR_EOBF;
-            }
+        let len = (self.regs[5] >> 24) as u16 + 4;
+        let w = self.timing();
+        w.block += 1;
+        if w.block >= len {
+            w.block = 0;
+            self.regs[7] |= bit::ISR_EOBF;
         }
     }
     fn card_end(&mut self, t: Tick, data: u16) {
         let limit = ((self.regs[2] >> 17) & 7) as u8;
         let w = self.timing();
-        if std::mem::take(&mut w.nack) && w.retries < limit {
+        w.block = 0;
+        if std::mem::take(&mut w.nack) {
+            if w.retries >= limit {
+                w.retries = 0;
+                self.regs[7] |= bit::ISR_FE | bit::ISR_TC;
+                return;
+            }
             w.retries += 1;
             w.retry = Some(data);
         } else {
             w.retries = 0;
-            self.regs[7] |= bit::ISR_TCBGT;
+            if self.cap().cr3 & bit::CR3_TCBGTIE != 0 {
+                self.regs[7] |= bit::ISR_TCBGT;
+            }
+            self.arm_timeout();
         }
         let delay = if self.regs[1] >> 12 & 3 == 3 && self.timing().retry.is_some() {
             self.bit_ticks(2, 1)
@@ -254,7 +261,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn collision(&mut self, t: Tick) {
         self.emit(WireEvent::Collision(t));
     }
-    fn timing(&mut self) -> &mut Timing {
+    pub(super) fn timing(&mut self) -> &mut Timing {
         self.timing.get_or_insert_with(Default::default)
     }
     /// Enable slot deadlines and collect transitions until drained by the host.
@@ -394,7 +401,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
             a & bit::CR1_OVER8 != 0,
             c & bit::CR3_ONEBIT != 0,
             lin,
-            self.cap().lp && b >> 12 & 3 == 2,
+            if self.cap().lp && b >> 12 & 3 == 2 {
+                2
+            } else if c & bit::CR3_SCEN != 0 {
+                (b >> 12 & 3) as u8
+            } else {
+                0
+            },
             |n, d| self.bit_ticks(n, d),
         );
         self.timing = Some(w);
@@ -454,7 +467,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn arm_timeout(&mut self) {
         if self.regs[1] & bit::CR2_RTOEN != 0 {
             let duration = self.bit_ticks((self.regs[5] & 0xffffff) as u64, 1);
-            self.timing().timeout = Some(Tick(self.now.0.saturating_add(duration)));
+            self.timing().timeout = Some(Tick(self.now.0.saturating_add(duration).saturating_sub(
+                if self.regs[2] & 32 != 0 && self.regs[1] >> 12 & 3 == 1 {
+                    self.bit_ticks(1, 2)
+                } else {
+                    0
+                },
+            )));
         }
     }
     pub(super) fn service_timing(&mut self, t: Tick) {
@@ -493,9 +512,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         }) =>
                 {
                     self.timing().nack = true;
-                    if self.timing().retries >= ((self.regs[2] >> 17) & 7) as u8 {
-                        self.regs[7] |= bit::ISR_FE;
-                    }
                 }
                 Action::Guard => {
                     self.timing().guard = false;
@@ -531,8 +547,33 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 Action::PadBreak if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
                     self.regs[7] |= bit::ISR_LBDF
                 }
-                Action::Sample(slot, last) => {
-                    if let Some((data, errors)) = self.timing().vote(slot, last) {
+                Action::CardReady => {
+                    self.timing().card_ready = true;
+                    self.timing().guard = false;
+                    self.start(t);
+                }
+                Action::CardCheck => {
+                    let (data, errors) = self.timing().card_word();
+                    if self.regs[2] & 0x30 == 0x30 && self.regs[1] >> 12 & 3 == 3 {
+                        let limit = ((self.regs[2] >> 17) & 7) as u8;
+                        if self.decode_word(data, errors).1 & bit::ISR_PE as u8 != 0
+                            && self.timing().rx_retries < limit
+                        {
+                            self.timing().rx_retries += 1;
+                            let period = self.bit_ticks(1, 1);
+                            self.timing().schedule(t, Action::CardDrive(true));
+                            self.timing().schedule(
+                                Tick(t.0.saturating_add(period)),
+                                Action::CardDrive(false),
+                            );
+                            self.timing().rejected = true;
+                            continue;
+                        }
+                        self.timing().rx_retries = 0;
+                    }
+                }
+                a @ (Action::Sample(..) | Action::CardEnd) => {
+                    if let Some((data, errors)) = self.timing().vote(a) {
                         self.timing().pad_busy = false;
                         if !self.enabled_rx() {
                             continue;
@@ -562,22 +603,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
                             if self.encode_word(tx) != data {
                                 self.collision(t);
                             }
-                        }
-                        if self.regs[2] & 0x30 == 0x30 && self.regs[1] >> 12 & 3 == 3 {
-                            let limit = ((self.regs[2] >> 17) & 7) as u8;
-                            if self.decode_word(data, errors).1 & bit::ISR_PE as u8 != 0
-                                && self.timing().rx_retries < limit
-                            {
-                                self.timing().rx_retries += 1;
-                                let period = self.bit_ticks(1, 1);
-                                self.timing().schedule(t, Action::CardDrive(true));
-                                self.timing().schedule(
-                                    Tick(t.0.saturating_add(period)),
-                                    Action::CardDrive(false),
-                                );
-                                continue;
-                            }
-                            self.timing().rx_retries = 0;
                         }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));

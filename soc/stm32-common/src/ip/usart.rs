@@ -260,6 +260,12 @@ impl Usart {
             });
             return;
         }
+        if self.cr3 & bit::CR3_SCEN != 0 && self.cr2 >> 12 & 3 == 3 && self.tdr.is_some() {
+            let half = self.period() / 2;
+            if self.wire().defer_card(at, half) {
+                return;
+            }
+        }
         if let Some(data) = self.tdr.take() {
             if self.timing.is_some() || self.cr2 & bit::CR2_CLKEN != 0 || self.single_wire() {
                 self.drive(at, data);
@@ -369,8 +375,9 @@ impl Usart {
                         && self.cr2 & (1 << 12) != 0
                     {
                         let end = Tick(t.0 + self.period());
+                        self.wire().pulling_low = true;
                         self.wire().emit(WireEvent::Tx(t, false));
-                        self.wire().schedule(end, Action::Tx(true));
+                        self.wire().schedule(end, Action::CardDrive(false));
                     }
                     self.deliver(received.data, received.errors);
                     self.idle_due = self.duration().map(|d| Tick(t.0 + d));
@@ -517,7 +524,7 @@ impl Usart {
                 if old & (bit::CR1_UE | bit::CR1_TE) != (bit::CR1_UE | bit::CR1_TE)
                     && self.enabled_tx()
                 {
-                    self.idle_pending = true;
+                    self.idle_pending = self.cr3 & bit::CR3_SCEN == 0;
                 }
                 self.start(now);
                 self.start_rx(now)
@@ -886,6 +893,8 @@ mod wire_contract {
             u.write(r, v, !0, Tick(0));
         }
         u.push_rx_error(0, mimop::fault::UartLineError::Parity, Tick(0));
+        u.sync(Tick(168));
+        assert_eq!(u.tx_pad_at(Tick(168)), Some(false));
         u.sync(Tick(184));
         let events = u.take_wire_events();
         assert!(events.contains(&WireEvent::Tx(Tick(168), false)));

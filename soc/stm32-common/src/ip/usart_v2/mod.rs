@@ -301,6 +301,16 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if !self.idle_pending && self.regs[2] & bit::CR3_DEM != 0 && self.wait_driver(at) {
             return;
         }
+        if self.regs[2] & bit::CR3_SCEN != 0
+            && self.regs[1] >> 12 & 3 == 3
+            && !self.idle_pending
+            && self.timing().retry.is_none()
+        {
+            let half = self.bit_ticks(1, 2);
+            if self.timing().defer_card(at, half) {
+                return;
+            }
+        }
         let Some(d) = self.next_delay(false) else {
             return;
         };
@@ -684,7 +694,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 if old & (bit::CR1_UE | bit::CR1_TE) != bit::CR1_UE | bit::CR1_TE
                     && self.enabled_tx()
                 {
-                    self.idle_pending = true
+                    self.idle_pending = self.regs[2] & bit::CR3_SCEN == 0
                 }
                 self.detect_unsupported();
                 self.start(now);
