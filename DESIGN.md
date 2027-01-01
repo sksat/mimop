@@ -2063,7 +2063,7 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 24 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 30 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。タンパー検出時を除き backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、電源投入に当たる ELF の読み込み時に全 RAM を 0 で埋める。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
@@ -2140,7 +2140,7 @@ PC13、PI8 (端子のある品種のみ)、PC1 でエッジまたは連続サン
 
 D1、D2、D3 にそれぞれ 5、5、2 個のモニタを置く。専用の RCC ゲートはなく、システムリセットでレジスタを初期化する。各モニタの割り込み許可と、GIE で有効にした全体の許可の論理和を MxSR に適用し、3 系統を IRQ 145 にまとめる。MxSR は 0 を書いたビットだけを消す。§3.4.6 に従い、上位データレジスタは AXI SRAM と ITCM に限る。両品種の SVD にこの IRQ はなく、M2〜M4 の FECR の位置にも誤りがある。照合試験では §3.4.7 の 0x20 間隔と Table 147 を採用した。
 
-基板の `report_ram_error` は RAM の内容を変えずに単一誤りまたは二重誤りを通知する。ECCELEN が有効なら、フラグが残っていないときに限り、ワード番号と現在のデータを記録する。AXI SRAM と ITCM は 8 バイト単位、DTCM は交互に並ぶ二つの 32 bit ポートごとに 8 バイト刻み、ほかは 4 バイト単位である。通常のメモリアクセスには処理を加えない。ETM RAM への注入、不完全書き込み時の二重誤り、訂正処理は扱わず、FECR は 0 とする。基板試験では復元後の NVIC の保留ビットとリセット後の状態を確認した。
+基板の `report_ram_error` は RAM の内容を変えずに単一誤りまたは二重誤りを通知する。ECCELEN が有効なら、フラグが残っていないときに限り、ワード番号と現在のデータを記録する。AXI SRAM と ITCM は 8 バイト単位、DTCM は交互に並ぶ二つの 32 bit ポートごとに 8 バイト刻み、ほかは 4 バイト単位である。`inject_ram_fault` は整列した RAM ワードのデータと検査ビットを反転する。RM0433 §2.4 に従い 32 / 64 bit に 7 / 8 bit の検査符号を用い、正常時は符号を暗黙に表す。検査行列は非公開のため奇数重みの列を使い、FECR にはシンドロームを記録する。読み出しで単一誤りを訂正し、二重誤りでは生データを返す。ETM RAM は対象外。基板試験では復元後の NVIC の保留ビットとリセット後の状態を確認した。
 
 **DAC** (RM0433 Rev 9 §§25.4.4、26.4、26.7)
 

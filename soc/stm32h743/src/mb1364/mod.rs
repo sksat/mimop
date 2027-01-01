@@ -92,6 +92,11 @@ pub struct Mb1364<M: Model> {
 }
 pub use crate::bus::RamError;
 impl<M: Model> Mb1364<M> {
+    /// Flip data and check bits at the current virtual tick.
+    pub fn inject_ram_fault(&mut self, address: u32, data: u64, check: u8) -> bool {
+        self.system.bus_mut().inject_ram_fault(address, data, check)
+    }
+
     /// Latch an ECC diagnostic for mapped RAM without modifying its contents.
     pub fn report_ram_error(&mut self, address: u32, error: RamError) -> bool {
         self.system.bus_mut().report_ram_error(address, error)

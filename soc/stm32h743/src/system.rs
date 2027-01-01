@@ -336,6 +336,14 @@ impl Stm32h743System {
             && (!DEBUG || !self.debug.trapped())
             && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
         {
+            // A RAM read can raise an interrupt before the next ordinary MMIO boundary.
+            if !self.bus.ram_checks.is_empty() && self.sleep.kind.is_none() {
+                if !self.step_one_impl::<DEBUG>() {
+                    break;
+                }
+                resumed = false;
+                continue;
+            }
             let mut batch_limit = limit;
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
                 self.service_boundary();

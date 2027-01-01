@@ -157,6 +157,8 @@ All crates in the workspace share one version and are released together.
   F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
   L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
+  H743 and H753 support RAM data and check-bit fault injection with single-bit
+  correction and double-bit detection.
   G071 honors the IWDG Stop and Standby option bits.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.

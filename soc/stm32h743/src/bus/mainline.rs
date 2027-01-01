@@ -133,6 +133,9 @@ impl V7mBus for Stm32h743Bus {
             return None;
         }
         let (i, index) = m::window(a, 2)?;
+        if i != 0 && !self.ram_checks.is_empty() {
+            return None;
+        }
         Some(read_bytes(&self.memory[i], index, 2) as u16)
     }
     const TIMED_FLASH: bool = true;
@@ -160,6 +163,9 @@ impl V7mBus for Stm32h743Bus {
         m::window(address, bytes).filter(|&(i, _)| i == m::AXI_SRAM)
     }
     fn sram_bank_mut(&mut self, window: usize) -> Option<&mut [u8]> {
+        if !self.ram_checks.is_empty() {
+            return None;
+        }
         Some(&mut self.memory[window])
     }
     const FLASH_STORE_BASE: u32 = m::FLASH_BASE;

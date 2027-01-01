@@ -303,6 +303,12 @@ impl Stm32h743Bus {
             if (i == 6 && self.rtc.sram_locked) || ahb != matches!(i, 1 | 2) {
                 return Err(fault(a, write));
             }
+            if i != 0 && !self.ram_checks.is_empty() {
+                let value = self.ecc_access(i, pos, size as usize, write);
+                if !write {
+                    return Ok(value);
+                }
+            }
             let bytes = &mut self.memory[i][pos..pos + size as usize];
             if let Some(v) = data {
                 bytes.copy_from_slice(&v.to_le_bytes()[..size as usize]);
@@ -487,6 +493,9 @@ impl Channel {
     }
 
     fn copy(&mut self, bus: &mut Stm32h743Bus, n: u32, size: u32, sb: bool, db: bool) -> bool {
+        if !bus.ram_checks.is_empty() {
+            return false;
+        }
         let (s, d) = (self.reg[SAR], self.reg[DAR]);
         let (Some((i, x)), Some((j, y))) = (m::window(s, n), m::window(d, n)) else {
             return false;

@@ -205,6 +205,7 @@ impl Stm32h743Bus {
             || !self.valid_qspi(tick)
             || !self.can.valid()
             || !self.eth.valid(tick)
+            || !self.valid_checks()
             || self.ramecc_irq != self.ramecc.iter().any(ramecc::Ramecc::irq)
             || self
                 .ramecc

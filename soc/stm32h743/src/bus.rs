@@ -169,6 +169,7 @@ pub struct Stm32h743Bus {
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     pub(crate) hrtim: Option<Box<crate::hrtim::Hrtim>>,
+    pub(crate) ram_checks: std::collections::BTreeMap<u32, u8>,
     ramecc: Box<[ramecc::Ramecc; 3]>,
     pub(crate) ramecc_irq: bool,
     rcc: Rcc,
@@ -354,6 +355,7 @@ impl Stm32h743Bus {
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             hrtim: None,
+            ram_checks: Default::default(),
             ramecc: Default::default(),
             ramecc_irq: false,
             debug_hold: false,
@@ -1052,6 +1054,9 @@ impl Stm32h743Bus {
             return Err(BusError::Unmapped { address });
         }
         let n = access_lanes(address, width).0;
+        if i != 0 && !self.ram_checks.is_empty() {
+            return Ok(self.ecc_access(i, index, n, false) as u32);
+        }
         Ok(read_bytes(&self.memory[i], index, n))
     }
     /// Out of line with [`Self::write_peripheral`]: loads and stores to memory
@@ -1236,6 +1241,9 @@ impl Stm32h743Bus {
                 self.rtc.sram_locked = value != 0 || n != 4;
                 return Ok(());
             }
+        }
+        if !self.ram_checks.is_empty() {
+            self.ecc_access(i, index, n, true);
         }
         self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
         Ok(())
@@ -1678,6 +1686,9 @@ impl BusAccessor<()> for Stm32h743Bus {
             return None;
         }
         let (i, pos) = m::window(address, 2)?;
+        if i != 0 && !self.ram_checks.is_empty() {
+            return None;
+        }
         if i == 0 && !self.flash_if.executable(pos, 2) {
             return None;
         }
