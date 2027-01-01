@@ -129,6 +129,7 @@ STM32 のブレーク入力と USB フレーム信号の接続、未対応の経
 [タイマごとの対応状況](docs/mcu.md#timer-gaps-by-instance)にまとめています。
 
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
+`--fixed-sys-clock` を付けると `clk_sys` を 125 / 150 MHz に保ち、オーバークロックするファームウェアを速く実行できます。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 

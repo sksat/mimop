@@ -71,7 +71,7 @@ uses one of the missing features.
 | RP2040-E4: Single-buffer writeback can land in BUF1 | B0, B1, B2 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
 | RP2040-E6: Direct boot leaves GPIO26–29 digital inputs enabled | B0, B1 | 🟡 |
-| RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
+| RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | ✅ |
 | RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
 | RP2040-E16: Inject missed USB host status with `lose_usb_host_status()` | B0, B1, B2 | ✅ |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
@@ -117,7 +117,7 @@ Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC
 
 Use `Rp2040System::corrupt_usb_in_ack()` while an IN packet awaits its handshake to inject the VL805 collision described in B.5.5. E15 blocks further transfers until USBCTRL reset. An ordinary missed ACK remains retryable. The host does not generate hub collisions automatically.
 
-RP2040 E7 and E10 record a model warning on register reads. No error value is specified. XOSC COUNT uses the nominal 12 MHz rate from the write, without modelling interruptions to the clock. ROSC remains register storage only, even with overrides.
+RP2040 E7 and E10 say that the registers are unreliable, but not which wrong value they return. mimop returns the intended value and reports the read, because firmware must not depend on it. XOSC COUNT counts 12 MHz cycles from the write.
 
 The ROM-dependent entries above need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
 
@@ -611,8 +611,8 @@ Secure-only selection to the null function (0x1f).
   give no startup times, so a released stage is ready one tick later.
 - **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
   still meanwhile, and a debugger cannot wake the chip. XOSC uses STARTUP.
-  Neither datasheet gives a deterministic ROSC restart time for all operating
-  conditions. The model allows one nominal 6 MHz period.
+  Neither datasheet gives a restart time for the ROSC, so it runs again after one of its
+  periods.
 - **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Use `--gpin0-hz`
   or `--gpin1-hz`, `gpin0_hz` or `gpin1_hz` in `[[boards]]`, or
   `Rp2040System::set_gpin_hz`. The CLI overrides the corresponding project value.
@@ -650,7 +650,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | Memory power-down and retention (SYSCFG) | ✅ | ✅ |
 | DBGFORCE and debug pins | 🟡 | 🟡 |
 | Clock frequency counter | ✅ | ✅ |
-| `clk_sys` at the frequency that the firmware sets | ❌ | ❌ |
+| `clk_sys` at the frequency that the firmware sets | ✅ | ✅ |
 | Clock resuscitation (RESUS) | ✅ | ✅ |
 | TBMAN.PLATFORM | ✅ | ✅ |
 | XIP_AUX.QMI_DIRECT_TX read | · | 🟡 |
@@ -687,16 +687,29 @@ RP2040 FC0 integrates nominal input rates over the programmed interval
 after mux delay. It tracks GPIN start, rate changes and loss. External
 edge phase is unspecified. The result rounds down to 1/32 kHz.
 
-**System clock.** The cores always run at 125 MHz on the RP2040 and 150 MHz on the RP2350,
-whatever frequency the firmware sets for `clk_sys`. Overclocking or a slow clock does not
-change the speed. Only the baud rates of UART and SPI follow the programmed
-frequencies.
+**System clock.** The cores, the buses, DMA, PIO, PWM and the other users of `clk_sys` run at
+the frequency that the firmware selects with the PLLs, the oscillators and the dividers.
+Firmware that overclocks the chip therefore costs the host more work per second.
+Use `--fixed-sys-clock`, or `fixed_sys_clock = true` in a `mimop.toml` board entry, to keep
+`clk_sys` at 125 MHz on the RP2040 and 150 MHz on the RP2350. The registers still show what
+the firmware wrote, and the clocks that do not come from `clk_sys` keep their rates.
+
+Time in mimop is counted in ticks of 8 ns on the RP2040 and 1/150 µs on the RP2350, whatever
+`clk_sys` does. With `--boot direct`, `clk_sys` starts at 125 or 150 MHz and follows the registers
+from the first time that the firmware changes its frequency. With `--boot rom-flash` it starts
+from the ring oscillator.
+
+**Ring oscillator.** The frequency follows FREQA, FREQB, DIV and the range in CTRL. It starts at
+6.5 MHz on the RP2040 and 11 MHz on the RP2350. The datasheets only give ranges for the rest,
+so mimop takes the delay of a stage as the inverse of its drive strength. Supply voltage and
+temperature have no effect. RANDOMBIT and the RP2350 RANDOM register return
+a repeatable sequence, which makes two runs of one firmware equal.
 
 `clk_sys` stops when its source stops: the PLL is switched off or reset, the crystal is
 disabled or still starting, or the selected GPIO input carries no clock. The chip then stands
 still. With RESUS enabled it continues from `clk_ref` after the timeout and raises the clocks
 interrupt. Without RESUS, or when `clk_ref` is lost too, only a reset with RUN or a power
-cycle restarts it, and mimop says so. The ring oscillator is taken to run at 6 MHz.
+cycle restarts it, and mimop says so.
 
 External GPIO, BOOTSEL and RP2350 USB GPIO edges reach SIO two cycles
 later unless bypassed. Internal output loopback still has immediate readback.
