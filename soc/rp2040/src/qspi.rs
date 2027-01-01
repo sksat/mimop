@@ -100,6 +100,9 @@ impl Qspi {
     pub(crate) fn counter(&mut self, offset: u32) -> u32 {
         self.cache.counter(offset, false)
     }
+    pub(crate) fn cache_options(&self) -> (bool, bool) {
+        (self.cache.exact, self.cache.strict)
+    }
     pub(crate) fn exact(&self) -> bool {
         self.cache.exact
     }

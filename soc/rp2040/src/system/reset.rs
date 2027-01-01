@@ -207,11 +207,11 @@ impl Rp2040System {
             }
         }
         p.sync_qspi();
-        if p.rom_flash {
-            self.bus.set_xip_gate(
-                p.qspi.readiness() == mimop_rp_common::dw_apb_ssi::XipReadiness::Ready,
-            );
-        }
+        self.bus.set_xip_gate(
+            !p.qspi.needs_lookup()
+                && (!p.rom_flash
+                    || p.qspi.readiness() == mimop_rp_common::dw_apb_ssi::XipReadiness::Ready),
+        );
         if domains & (1 << 16) != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();

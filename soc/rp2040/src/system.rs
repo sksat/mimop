@@ -5377,9 +5377,12 @@ impl Rp2040System {
 
     pub fn configure_xip_cache(&mut self, exact: bool, strict: bool) {
         self.periph.qspi.configure_cache(exact, strict);
-        if exact {
-            self.bus.set_xip_gate(false);
-        }
+        self.bus.set_xip_gate(
+            !self.periph.qspi.needs_lookup()
+                && (!self.periph.rom_flash
+                    || self.periph.qspi.readiness()
+                        == mimop_rp_common::dw_apb_ssi::XipReadiness::Ready),
+        );
     }
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
         if let Some(a) = self.periph.qspi.fault() {
@@ -7077,6 +7080,7 @@ impl DebugTarget for Rp2040System {
         let rom_snapshot = self.bus.rom().clone();
         let xip_snapshot = self.bus.flash().clone();
         let flash_model = self.periph.qspi.flash.clone();
+        let (exact, strict) = self.periph.qspi.cache_options();
         let sram_snapshot = self.bus.sram().clone();
         let boot_params = self.boot_params.take();
         let boot_mode = self.boot_mode.clone();
@@ -7109,6 +7113,7 @@ impl DebugTarget for Rp2040System {
         self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
         self.periph.bootsel = bootsel;
         self.periph.qspi.flash = flash_model;
+        self.periph.qspi.reset_xip_ctrl();
         self.periph.sync_qspi();
         self.fault_policy = fault_policy;
         self.lenient_mmio = lenient_mmio;
@@ -7120,9 +7125,7 @@ impl DebugTarget for Rp2040System {
         // Restore memory contents
         *self.bus.rom_mut() = rom_snapshot;
         *self.bus.flash_mut() = xip_snapshot;
-        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
-            self.bus.set_xip_gate(false);
-        }
+        self.configure_xip_cache(exact, strict);
         *self.bus.sram_mut() = sram_snapshot;
         // Restore GPIO inputs
         self.external_gpio_input = ext_gpio;
