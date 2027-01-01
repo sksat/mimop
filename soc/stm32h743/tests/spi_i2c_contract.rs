@@ -1227,3 +1227,29 @@ proptest::proptest! {
         assert_eq!(b.audio_port(SpiId::Spi1).unwrap().take().unwrap().value,payload as i32);
     }
 }
+
+// RM0433 §50.6 and RCC_D2CCIP1R.SPI123SEL. No PLL1Q or I2S_CKIN is needed for SCK input.
+#[test]
+fn slave_sck_on_spi1() {
+    use mimop_stm32h743::{gpio::PortId::A, spi::bit::*};
+    for sel in [3, 0] {
+        let mut b = bus();
+        w(&mut b, R + 0xe0, 1);
+        w(&mut b, R + 0x50, sel << 12);
+        w(&mut b, R + 0xf0, 1 << 12);
+        w(&mut b, GPIOA_BASE + 32, 0x55550000);
+        w(&mut b, GPIOA_BASE, 0xaa00);
+        b.gpio_mut(A).set_external(4, Some(true));
+        w(&mut b, SPI1_BASE + 4, 1);
+        w(&mut b, SPI1_BASE, CR1_SPE);
+        assert_eq!(b.take_unsupported(), None);
+        b.gpio_mut(A).set_external(4, Some(false));
+        for bit in (0..8).rev() {
+            b.gpio_mut(A).set_external(7, Some(0xa6 & (1 << bit) != 0));
+            b.gpio_mut(A).set_external(5, Some(true));
+            b.gpio_mut(A).set_external(5, Some(false));
+        }
+        assert_ne!(r(&mut b, SPI1_BASE + 20) & SR_EOT, 0);
+        assert_eq!(r(&mut b, SPI1_BASE + 48), 0xa6);
+    }
+}

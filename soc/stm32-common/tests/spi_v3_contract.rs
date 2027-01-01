@@ -985,3 +985,32 @@ fn polynomial_must_cover_data() {
         assert_eq!(s.unsupported().is_none(), valid);
     }
 }
+
+// RM0433 §50.6. Slave SCK supplies the clock after the kernel clock stops.
+#[test]
+fn slave_sck_without_kernel() {
+    for pads in [false, true] {
+        let mut s = SpiV3::new(Caps::FULL);
+        s.write(CR2, 1, !0, Tick(0));
+        s.write(CR1, CR1_SPE, !0, Tick(0));
+        s.write(TXDR, 0x73, 255, Tick(0));
+        s.set_clock_enabled(false, Tick(1));
+        assert_eq!(s.next_event(), None);
+        if pads {
+            s.slave_pads(true, false, false);
+            s.slave_pads(false, false, false);
+            for bit in (0..8).rev() {
+                assert_eq!(
+                    s.slave_pads(false, true, 0x52 & (1 << bit) != 0),
+                    Some(0x73 & (1 << bit) != 0)
+                );
+                s.slave_pads(false, false, false);
+            }
+        } else {
+            assert_eq!(s.slave_frame(0x52, 8), Some(0x73));
+        }
+        assert_ne!(sr(&s) & SR_EOT, 0);
+        s.set_clock_enabled(true, Tick(20));
+        assert_eq!(s.read(RXDR, Tick(20)), 0x52);
+    }
+}

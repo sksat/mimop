@@ -926,6 +926,7 @@ impl Stm32h743Bus {
             if !spi.is_audio()
                 && spi.peek(crate::spi::reg::CR1).unwrap() & crate::spi::bit::CR1_SPE != 0
                 && self.rcc.spi_ckin(id)
+                && spi.peek(crate::spi::reg::CFG2).unwrap() & crate::spi::bit::CFG2_MASTER != 0
             {
                 self.attention.set_unsupported_if_absent(|| {
                     format!("unsupported STM32H743 {} SPI I2S_CKIN", id.name())
@@ -1012,9 +1013,11 @@ impl Stm32h743Bus {
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
-            if !spi.is_audio()
+            if off == crate::spi::reg::CR1
+                && !spi.is_audio()
                 && spi.peek(crate::spi::reg::CR1).unwrap() & crate::spi::bit::CR1_SPE != 0
                 && self.rcc.spi_ckin(id)
+                && spi.peek(crate::spi::reg::CFG2).unwrap() & crate::spi::bit::CFG2_MASTER != 0
             {
                 self.attention.set_unsupported_if_absent(|| {
                     format!("unsupported STM32H743 {} SPI I2S_CKIN", id.name())

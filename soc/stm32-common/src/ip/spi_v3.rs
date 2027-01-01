@@ -792,12 +792,12 @@ impl<I: SpiV3Instance> SpiV3<I> {
         false
     }
 
+    // RM0433 §50.6. Slave transfers use the peer's SCK even without spi_ker_ck.
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
         if self.is_audio()
             || self.master_conflict()
             || self.cr1 & CR1_SPE == 0
             || self.cfg2 & CFG2_MASTER != 0
-            || !self.clock_enabled
             || self.unsupported().is_some()
             || self.cfg2 & (CFG2_SSM | CFG2_SP_MASK) == CFG2_SSM
                 && (self.cr1 & CR1_SSI != 0) != (self.cfg2 & CFG2_SSIOP != 0)
@@ -883,7 +883,6 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cr1 & CR1_SPE == 0
             || self.cfg2 & CFG2_MASTER != 0
             || self.is_audio()
-            || !self.clock_enabled
             || self.unsupported().is_some()
         {
             return None;
