@@ -101,7 +101,7 @@ struct QuietExpected {
 #[inline(always)]
 fn quiet_step<'a, 'm, Ctx, L, P>(
     state: &mut crate::cpu::CpuState,
-    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    cpu_bus: &mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     decode_cache: &mut DecodeCache,
@@ -155,7 +155,7 @@ where
 #[inline(always)]
 fn debug_assert_quiet<'a, 'm, Ctx, L, P>(
     state: &CpuState,
-    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    cpu_bus: &mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
     ctx: &Ctx,
     expected: &QuietExpected,
 ) where
@@ -251,7 +251,7 @@ impl ChainProbe {
         cache: &mut BlockCache<Rp2350M33>,
         window: &mut CachedFetchWindow,
         state: &mut CpuState,
-        cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+        cpu_bus: &mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
         ports: &mut CoprocPorts<'_>,
         fused: &mut FusedState,
         expected: &QuietExpected,
@@ -423,7 +423,7 @@ fn run_linear_alu_loop<B: BusAccessor<()>>(
 #[inline(never)]
 fn run_complex_loop<'a, 'm, L, P>(
     state: &mut CpuState,
-    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    cpu_bus: &mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
     code: std::ops::Range<u32>,
     ports: &mut CoprocPorts<'_>,
     block: &Block,
@@ -479,7 +479,7 @@ fn run_block_chain<'a, 'm, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
     state: &mut CpuState,
-    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    cpu_bus: &mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
     ports: &mut CoprocPorts<'_>,
     fused: &mut FusedState,
     budget: u64,
@@ -594,7 +594,7 @@ fn run_chain_body<'a, 'm, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
     state: &mut CpuState,
-    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    cpu_bus: &mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
     ports: &mut CoprocPorts<'_>,
     fused: &mut FusedState,
     budget: u64,
@@ -898,7 +898,7 @@ fn dma_endpoints_stay_local(bus: &SimpleBus, periph: &Peripherals, transfer: &Dm
 /// can only shorten the prefix that actually runs. No completion in this
 /// prefix may change the set of possible writers or signal the CPU.
 fn dma_horizon<L>(
-    inner: &SystemBus<'_, L>,
+    inner: &QuietBus<'_, L>,
     mut ticks: u64,
     blocked_write: &mut Option<(usize, u32)>,
 ) -> (u64, std::ops::Range<u32>) {
@@ -1018,7 +1018,7 @@ fn step_dma_with(
 }
 
 #[inline(never)]
-fn step_quiet_dma_slot<L>(inner: &mut SystemBus<'_, L>, tick: Tick) -> (u64, bool) {
+fn step_quiet_dma_slot<L>(inner: &mut QuietBus<'_, L>, tick: Tick) -> (u64, bool) {
     let outcome = step_dma_with(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
     // An inline slot never leaves settle work behind (pending work escapes
     // before the slot runs), so an idle outcome means nothing is ready.
@@ -1034,7 +1034,7 @@ fn step_quiet_dma_slot<L>(inner: &mut SystemBus<'_, L>, tick: Tick) -> (u64, boo
 /// Settle the quiet peripherals after advancing a complete tick.
 #[inline(always)]
 fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
-    inner: &mut SystemBus<'_, L>,
+    inner: &mut QuietBus<'_, L>,
     tick: Tick,
     inline_pio: bool,
     resolved_gpio: &mut GpioState,
@@ -2372,7 +2372,7 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
 /// Before the next PIO step, SRAM transfers cannot change DREQ. With no
 /// settle work, only completion can change which channel wins arbitration.
 #[inline(never)]
-fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
+fn dma_sram_burst<L>(inner: &mut QuietBus<'_, L>, slots: u64) -> u64 {
     debug_assert!(!inner.dma.has_pending_settle());
     if !inner.dma.can_burst() {
         return 0;
@@ -2438,7 +2438,7 @@ fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
 // must all sample the same pads before each due tick's GPIO settle.
 #[inline(never)]
 fn catch_up_pio<const DMA: bool, const PWM: bool, L>(
-    inner: &mut SystemBus<'_, L>,
+    inner: &mut QuietBus<'_, L>,
     reached: Tick,
     mut next_pio: u64,
     batch_dma_next: &mut u64,
@@ -6205,7 +6205,7 @@ fn account_poll(profile: &mut ProfileCounters, skipped: u64) {
 fn poll_fast_forward(
     state: &mut CpuState,
     cache: &mut DecodeCache,
-    cpu_bus: &mut MpuCheckedBus<'_, SystemBus<'_>>,
+    cpu_bus: &mut MpuCheckedBus<'_, QuietBus<'_>>,
     resolved_gpio: &mut GpioState,
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
@@ -6400,7 +6400,7 @@ impl Rp2350System {
                 irq_mask,
                 identity: None,
             };
-            let sys_bus = SystemBus {
+            let sys_bus = QuietBus {
                 bus: &mut self.bus,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -6704,7 +6704,7 @@ impl Rp2350System {
                 identity: Some(identities[core]),
             });
             let [state0, state1] = states;
-            let sys_bus = SystemBus {
+            let sys_bus = QuietBus {
                 bus: &mut self.bus,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -7847,7 +7847,12 @@ impl<Ctx, B: WindowFetch<Ctx>, P> WindowFetch<Ctx> for LenientBus<'_, B, P> {
 
 /// CPU view of the RP2350 bus fabric: memory regions via `SimpleBus`,
 /// peripherals via [`decode_mmio`] routing.
-struct SystemBus<'a, L = CoreBusBinding<'a>> {
+type SystemBus<'a, L = CoreBusBinding<'a>> = CpuBus<'a, L, true>;
+// A window admits ordinary memory until the first MMIO exit. A store
+// sequence can still arm a monitor for its remaining peripheral writes.
+type QuietBus<'a, L = CoreBusBinding<'a>> = CpuBus<'a, L, false>;
+
+struct CpuBus<'a, L, const WATCH: bool> {
     bus: &'a mut SimpleBus,
     /// SIO / IO_BANK0 / UART / TIMER / PIO / HSTX, behind one `&mut`.
     periph: &'a mut Peripherals,
@@ -7941,7 +7946,7 @@ enum Deferred {
 const _: () =
     assert!(std::mem::size_of::<Option<Deferred>>() == std::mem::size_of::<Option<u32>>());
 
-impl<'a, L> SystemBus<'a, L> {
+impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     #[inline(always)]
     fn observe_core_write(&mut self, writer: u32, addr: u32, len: u32) {
         if self.monitor.is_reserved() {
@@ -8635,7 +8640,7 @@ impl<'a, L> SystemBus<'a, L> {
     }
 }
 
-impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
+impl<Ctx, L, const WATCH: bool> WindowFetch<Ctx> for CpuBus<'_, L, WATCH> {
     #[inline(always)]
     fn fetch_memory(&self, memory: Memory) -> &mimop_rp_common::memory::FlatMemory {
         self.bus.memory(memory as usize)
@@ -8688,7 +8693,7 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
     }
 }
 
-impl<'a, L> SystemBus<'a, L> {
+impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     fn probe_xip(
         q: &crate::qmi::Qmi,
         bus: &SimpleBus,
@@ -9085,7 +9090,7 @@ impl<'a, L> SystemBus<'a, L> {
     }
 }
 
-impl<'a, L> SystemBus<'a, L> {
+impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     #[cold]
     fn check_bus<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<(), BusError>
     where
@@ -9116,7 +9121,9 @@ impl<'a, L> SystemBus<'a, L> {
     }
 }
 
-impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> {
+impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
+    for CpuBus<'a, L, WATCH>
+{
     fn tt_attribution(
         &self,
         ctx: &Ctx,
@@ -9144,7 +9151,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         Some(self.local.core(ctx).core_id as usize)
     }
     fn read_words_fast(&mut self, _ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             return false;
         }
         debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
@@ -9165,7 +9172,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     }
 
     fn write_words_fast(&mut self, ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             return false;
         }
         debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
@@ -9260,7 +9267,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if let Some(value) = self.bus.read8_memory(address) {
@@ -9272,7 +9279,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if let Some(value) = self.bus.read16_memory(address) {
@@ -9290,7 +9297,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             return None;
         }
         // Parked lines are resolved at window refill or through the checked bus.
@@ -9299,7 +9306,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if let Some(value) = self.bus.read32_memory(address) {
@@ -9337,7 +9344,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if (WATCH || address >= 0x4000_0000) && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if self.bus.write8_memory(address, value) {
@@ -9350,7 +9357,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if (WATCH || address >= 0x4000_0000) && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if self.bus.write16_memory(address, value) {
@@ -9363,7 +9370,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
-        if self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if (WATCH || address >= 0x4000_0000) && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if self.bus.write32_memory(address, value) {
@@ -16571,7 +16578,13 @@ mod host_input_contract_tests {
         sys: &'a mut Rp2350System,
         effects: &'a mut BusEffects,
     ) -> SystemBus<'a> {
-        SystemBus {
+        test_bus_with::<true>(sys, effects)
+    }
+    pub(super) fn test_bus_with<'a, const WATCH: bool>(
+        sys: &'a mut Rp2350System,
+        effects: &'a mut BusEffects,
+    ) -> CpuBus<'a, CoreBusBinding<'a>, WATCH> {
+        CpuBus {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,

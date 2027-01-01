@@ -1,7 +1,7 @@
 //! A block may retry an instruction on the ordinary bus only before any effect.
 //! SRAM mapping and writability are fixed for the duration of a quiet run.
 
-use super::{CoreBusStorage, MpuCheckedBus, SystemBus};
+use super::{CoreBusStorage, MpuCheckedBus, QuietBus};
 use crate::cpu::v7m::block::BlockMemory;
 use crate::exclusive::Reservation;
 use crate::mpu::MpuPolicyStorage;
@@ -68,10 +68,10 @@ pub(super) struct BlockBus<'b, B, M = ()> {
 }
 
 impl<'b, 'm, 'a, L, M: Mode, P: MpuPolicyStorage<'m, ()>>
-    BlockBus<'b, MpuCheckedBus<'m, SystemBus<'a, L>, P>, M>
+    BlockBus<'b, MpuCheckedBus<'m, QuietBus<'a, L>, P>, M>
 {
     pub(super) fn new(
-        inner: &'b mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+        inner: &'b mut MpuCheckedBus<'m, QuietBus<'a, L>, P>,
         code: Range<u32>,
         mode: M,
     ) -> Self {
@@ -167,7 +167,7 @@ macro_rules! scalar {
 
 // No fetch, TT or exclusive operation occurs in an admitted body.
 impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> BusAccessor<()>
-    for BlockBus<'_, MpuCheckedBus<'m, SystemBus<'a, L>, P>, M>
+    for BlockBus<'_, MpuCheckedBus<'m, QuietBus<'a, L>, P>, M>
 {
     scalar!(read8, write8, u8);
     scalar!(read16, write16, u16);
@@ -281,7 +281,8 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
 #[cfg(test)]
 mod tests {
     use super::super::{
-        BusEffects, CHAIN_CHUNK, CpuCore, Rp2350System, Tick, host_input_contract_tests::test_bus,
+        BusEffects, CHAIN_CHUNK, CpuCore, Rp2350System, Tick,
+        host_input_contract_tests::test_bus_with,
     };
     use super::*;
     use crate::mpu::{Mpu, ctrl, reg};
@@ -297,8 +298,12 @@ mod tests {
         mpu.write(reg::RBAR, BASE | (1 << 1));
         mpu.write(reg::RLAR, BASE | 1);
         mpu.write(reg::CTRL, ctrl::ENABLE);
-        let mut inner =
-            MpuCheckedBus::new(test_bus(&mut sys, &mut effects), &mut mpu, false, false);
+        let mut inner = MpuCheckedBus::new(
+            test_bus_with::<false>(&mut sys, &mut effects),
+            &mut mpu,
+            false,
+            false,
+        );
         let mut bus = BlockBus::new(&mut inner, BASE..BASE + 32, ());
         assert!(!bus.sram.direct_words);
         let mut out = [7; 2];
@@ -325,8 +330,12 @@ mod tests {
             let mut mpu = Mpu::new();
             *sys.bus.sram_mut() = FlatMemory::new(BASE, 64, read_only);
             sys.bus.sram_mut().load(BASE + 60, &[1, 2, 3, 4]);
-            let mut inner =
-                MpuCheckedBus::new(test_bus(&mut sys, &mut effects), &mut mpu, true, false);
+            let mut inner = MpuCheckedBus::new(
+                test_bus_with::<false>(&mut sys, &mut effects),
+                &mut mpu,
+                true,
+                false,
+            );
             let mut bus = BlockBus::new(&mut inner, BASE..BASE + 64, ());
             assert!(bus.sram.direct_words);
             let mut out = [7; 2];
@@ -361,7 +370,7 @@ mod tests {
             let mut sys = Rp2350System::new();
             let mut effects = BusEffects::default();
             let mut mpu = Mpu::new();
-            let mut system = test_bus(&mut sys, &mut effects);
+            let mut system = test_bus_with::<false>(&mut sys, &mut effects);
             system.local.core_id = writer;
             assert!(system.monitor.exclusive_read(writer, BASE + 12, 4));
             assert!(system.monitor.exclusive_read(1 - writer, BASE + 16, 4));
