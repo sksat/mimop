@@ -122,9 +122,10 @@ test("every board accepts the wiring that the form proposes", async ({ page }) =
     const kinds = panel.locator(".component-option");
     const count = await kinds.count();
     expect(count, board).toBeGreaterThan(2);
-    // Two of each, as far as the header has free pins.
+    // Two of each, as far as the header has free pins and the board takes more.
     let added = 0;
     for (let i = 0; i < 2 * count; i++) {
+      if (await kinds.nth(i % count).isDisabled()) continue;
       await kinds.nth(i % count).click();
       const add = panel.getByRole("button", { name: "Add", exact: true });
       if (await add.isDisabled()) continue;

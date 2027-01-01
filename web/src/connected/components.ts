@@ -26,6 +26,8 @@ const EEPROMS = [["24c01", "128 bytes"], ["24c02", "256 bytes"], ["24c32", "4 Ki
 const ADDRESSES = Array.from({ length: 8 }, (_, i) => `0x5${i}`);
 
 const MEMORY = ["sram", "nor", "nand", "sdram"] as const;
+/** SRAM and NOR share the chip selects NE1 to NE4. */
+const chipSelect = (id: string) => id === "nor" ? "sram" : id;
 const KINDS: ComponentKind[] = [
   ...MEMORY.map(id => ({
     id, title: id.toUpperCase(), detail: "FMC, AF12 wiring", signals: [],
@@ -152,7 +154,12 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
     taken.add(name);
   }
 
-  for (const { id, choices } of kind.options) values[id] = choices?.[0].value ?? "";
+  if (kind.options.some(({ id }) => id === "bank")) {
+    const used = new Set(specs.map(fieldsOf).filter(({ head }) => chipSelect(head) === chipSelect(kind.id)).map(({ fields }) => fields.get("bank")));
+    kind = { ...kind, options: kind.options.map(option => option.id === "bank"
+      ? { ...option, choices: option.choices?.filter(({ value }) => !used.has(value)) } : option) };
+  }
+  for (const { id, choices } of kind.options) values[id] = choices?.[0]?.value ?? "";
   if (kind.id === "eeprom") {
     values.model = "24c02";
     const used = new Set(specs.map(spec => fieldsOf(spec).head.split("@")[1]?.toLowerCase()));
@@ -179,6 +186,7 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
 }
 
 export function draftError({ kind }: Draft, values: Record<string, string>, board: Board) {
+  if (values.bank === "") return "Every bank for this memory is in use.";
   const missing = kind.signals.filter(signal => !values[signal]);
   if (missing.length) return `Choose a pin for ${missing.map(signal => signal.toUpperCase()).join(", ")}.`;
   if (new Set(kind.signals.map(signal => values[signal])).size < kind.signals.length) return "Each signal needs a pin of its own.";
