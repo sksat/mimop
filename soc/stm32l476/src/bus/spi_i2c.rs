@@ -42,6 +42,10 @@ impl Links {
         }
     }
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
+        self.sai = old.sai.take();
+        if let Some(s) = &mut self.sai {
+            s.reset_all();
+        }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -456,6 +460,9 @@ impl Stm32l476Bus {
                 self.links.i2c[id.index()].reset();
             }
         }
+    }
+    pub(crate) fn attached_sai(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.links.sai.as_ref()?.attached(id)
     }
     pub fn sai_port(
         &mut self,

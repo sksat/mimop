@@ -54,6 +54,34 @@ impl Route {
         }
     }
 }
+pub fn component_pad<P: GpioPortInstance>(
+    table: &crate::pin_functions::Signals,
+    port: &GpioPort<P>,
+    key: u16,
+    signal: mimop::bus_component::BusSignal,
+    id: u8,
+) -> Option<(u32, bool)> {
+    use mimop::bus_component::BusSignal::*;
+    let n = id.checked_sub(1)?;
+    let suffix: &[u8] = match signal {
+        Ck => b"SCK",
+        Ws => b"FS",
+        Sdin | Sdout => b"SD",
+        Mck => b"MCLK",
+        _ => return None,
+    };
+    let pin = usize::from(key % 16);
+    let af=table.iter().find(|(k,_,names)| u16::from(*k)==key && names.iter().any(|name| {
+        matches!(name.as_bytes(),[b'S',b'A',b'I',i,b'_',s @ ..,b'_',j] if *i==b'1'+n/2 && *j==b'A'+n%2 && s==suffix)
+    }))?.1;
+    Some((
+        u32::from(af),
+        port.config(MODER) >> (pin * 2) & 3 == 2
+            && port.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15
+                == u32::from(af),
+    ))
+}
+
 impl Fabric {
     pub fn route<P: GpioPortInstance>(
         &mut self,
@@ -66,7 +94,19 @@ impl Fabric {
         let Some(s) = &mut self.devices[i] else {
             return;
         };
-        let b = &s.blocks[j];
+        let b = &mut s.blocks[j];
+        let rx = b.rx();
+        if let Some(p) = &mut b.port {
+            use mimop::bus_component::BusSignal::{Sdin, Sdout};
+            p.refresh(|signal, key| {
+                if matches!(signal, Sdin | Sdout) && (signal == Sdin) != rx {
+                    return false;
+                }
+                gpio.get(usize::from(key / 16))
+                    .and_then(|g| component_pad(table, g, key, signal, (2 * i + j + 1) as u8))
+                    .is_some_and(|(_, ok)| ok)
+            });
+        }
         let c = &mut self.clocks[i][j];
         let mut pins = [None; 4];
         let pdm = j == 0 && s.pdm.cr & 1 != 0;

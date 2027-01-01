@@ -55,6 +55,7 @@ pub enum BusComponentModel {
     CustomI2c,
     Audio,
     AudioPeer { source: u8 },
+    Sai,
 }
 impl BusComponentModel {
     const NAMES: &'static [(&'static str, Self)] = &[
@@ -134,7 +135,7 @@ impl BusComponentSpec {
     pub fn is_audio(&self) -> bool {
         matches!(
             self.model,
-            BusComponentModel::Audio | BusComponentModel::AudioPeer { .. }
+            BusComponentModel::Audio | BusComponentModel::AudioPeer { .. } | BusComponentModel::Sai
         )
     }
     /// Audio occupies the same controller as SPI.
@@ -162,6 +163,11 @@ impl BusComponentSpec {
             };
         }
         let has = |s| self.pin(s).is_some();
+        if self.model == BusComponentModel::Sai
+            && (self.instance.is_none() || has(Sdin) == has(Sdout))
+        {
+            return Err("SAI requires one block and one SD direction".into());
+        }
         if self.is_audio() {
             return if has(Ck) && has(Ws) && (has(Sdin) || has(Sdout)) {
                 Ok(())
@@ -274,6 +280,14 @@ impl FromStr for BusComponentSpec {
                     .ok_or_else(|| format!("invalid ST7789 {key}"))?;
                 continue;
             }
+            if key == "sai" && spec.model == BusComponentModel::Audio && spec.instance.is_none() {
+                let [n @ b'1'..=b'4', side @ (b'A' | b'B' | b'a' | b'b')] = value.as_bytes() else {
+                    return Err("SAI block must be 1A through 4B".into());
+                };
+                spec.instance = Some(1 + 2 * (n - b'1') + (side.to_ascii_uppercase() - b'A'));
+                spec.model = BusComponentModel::Sai;
+                continue;
+            }
             if key == "source" && spec.model == BusComponentModel::Audio {
                 let source = value
                     .parse::<u8>()
@@ -315,10 +329,16 @@ impl FromStr for BusComponentSpec {
     }
 }
 
+pub(crate) fn sai_block(id: u8) -> String {
+    format!("{}{}", id.div_ceil(2), if id % 2 == 1 { 'A' } else { 'B' })
+}
+
 impl fmt::Display for BusComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if matches!(self.model, BusComponentModel::St7789 { .. }) {
             f.write_str("st7789")?;
+        } else if self.model == BusComponentModel::Sai {
+            f.write_str("audio")?;
         } else if let BusComponentModel::AudioPeer { source } = self.model {
             write!(f, "audio,source={source}")?;
         } else if self.model == BusComponentModel::CustomSpi {
@@ -346,7 +366,11 @@ impl fmt::Display for BusComponentSpec {
             write!(f, ",width={width},height={height}")?;
         }
         if let Some(id) = self.instance {
-            write!(f, ",{}={id}", self.bus())?;
+            if self.model == BusComponentModel::Sai {
+                write!(f, ",sai={}", sai_block(id))?;
+            } else {
+                write!(f, ",{}={id}", self.bus())?;
+            }
         }
         Ok(())
     }
@@ -546,8 +570,13 @@ pub fn check_conflicts(
         ));
     }
     for (old, id) in existing {
-        let same_bus = old.is_spi() == new.is_spi() && *id == new_instance;
+        let same_bus = old.is_spi() == new.is_spi()
+            && *id == new_instance
+            && (old.model == BusComponentModel::Sai) == (new.model == BusComponentModel::Sai);
         if same_bus && (old.is_audio() || new.is_audio()) {
+            if new.model == BusComponentModel::Sai {
+                return Err(format!("SAI{} is already in use", sai_block(new_instance)));
+            }
             return Err(format!("SPI/I2S{new_instance} is already in use"));
         }
         if same_bus && !new.is_spi() && old.address == new.address {

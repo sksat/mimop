@@ -119,3 +119,22 @@ fn slave_audio_pair_clock() {
         }
     }
 }
+
+// RM0390 §28. SCK, FS and SD must name the same SAI block.
+#[test]
+fn sai_endpoint() {
+    use mimop::board::BoardSignals as _;
+    let mut board = Board::new();
+    let name = "audio,ck=PB10,ws=PA3,sdout=PB2,sai=1A";
+    let spec = name.parse().unwrap();
+    let wrong = name.replace("1A", "2B");
+    assert!(board.attach_bus_component(&wrong.parse().unwrap()).is_err());
+    board.attach_bus_component(&spec).unwrap();
+    assert!(board.attach_bus_component(&spec).is_err());
+    let mut restored = Board::new();
+    restored
+        .restore_state(&board.save_state().unwrap())
+        .unwrap();
+    assert_eq!(restored.bus_components()[0].instance, "SAI1A");
+    assert_eq!(restored.bus_components()[0].spec.to_string(), name);
+}

@@ -59,6 +59,14 @@ impl Links {
         for (spi, previous) in self.spi.iter_mut().zip(&mut old.spi) {
             spi.inherit_audio(previous);
         }
+        if let Some(a) = old.audio.take() {
+            let mut sai = a.sai;
+            sai.reset_all();
+            self.audio = Some(Box::new(Audio {
+                sai,
+                ..Default::default()
+            }));
+        }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -862,6 +870,9 @@ impl Stm32h743Bus {
             .sai
             .pdm_input(i, levels);
         true
+    }
+    pub(crate) fn attached_sai(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.links.audio.as_ref()?.sai.attached(id)
     }
     pub fn sai_port(
         &mut self,

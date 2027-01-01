@@ -100,7 +100,7 @@ impl SerialPorts {
         self.audio = old.audio.take();
         if let Some(a) = &mut self.audio {
             a.rx = None;
-            a.sai = Default::default();
+            a.sai.reset_all();
         }
         for (new, old) in self.spi.iter_mut().zip(&mut old.spi) {
             new.inherit_audio(old);
@@ -800,6 +800,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     .find(|id| id.base() == base)
                     .map(|id| Target::I2c(id.index(), off))
             })
+    }
+    pub(crate) fn attached_sai(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.ports.audio.as_ref()?.sai.attached(id)
     }
     pub fn sai_port(
         &mut self,

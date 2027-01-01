@@ -81,6 +81,31 @@ impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
             .attach_audio(SpiId::ALL[usize::from(id - 1)], route)
     }
 
+    fn sai_pad(&self, pad: Pad, signal: BusSignal, id: u8) -> Option<(u32, bool)> {
+        mimop_stm32_common::ip::sai::component_pad(
+            B::Chip::PIN_SIGNALS,
+            self.soc().bus().gpio(pad.0),
+            Self::pad_key(pad),
+            signal,
+            id,
+        )
+    }
+    fn wired_sai(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.soc().bus().attached_sai(id)
+    }
+    fn attach_sai(&mut self, id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        if self.wired_sai(id).is_some() {
+            return Err("SAI block is occupied".into());
+        }
+        let n = usize::from(id - 1);
+        self.soc_mut()
+            .bus_mut()
+            .sai_port(n / 2, n % 2)
+            .ok_or("missing SAI block")?
+            .set_route(route);
+        Ok(())
+    }
+
     fn wired_spi_port(&self, id: u8) -> &SpiPort {
         self.spi_port(SpiId::ALL[usize::from(id - 1)])
     }

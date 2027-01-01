@@ -5,6 +5,7 @@ use mimop::{
     components::audio::{AudioPort, AudioSample},
     time::Tick,
 };
+pub use pads::component_pad;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 const EN: u32 = 1 << 16;
@@ -562,7 +563,20 @@ impl Fabric {
         }
     }
     pub fn reset(&mut self, i: usize) {
-        self.devices[i] = None;
+        if let Some(s) = &mut self.devices[i] {
+            let ports = s.blocks.each_mut().map(|b| b.port.take());
+            if ports.iter().all(Option::is_none) {
+                self.devices[i] = None;
+            } else {
+                **s = Sai::default();
+                for (b, p) in s.blocks.iter_mut().zip(ports) {
+                    b.port = p;
+                    if let Some(p) = &mut b.port {
+                        p.refresh(|_, _| false);
+                    }
+                }
+            }
+        }
         self.clocks[i] = Default::default();
         self.enabled[i] = false;
     }
@@ -591,6 +605,19 @@ impl Fabric {
                 .as_ref()
                 .is_some_and(|s| s.blocks[j].rx() != tx && s.dma(j))
     }
+    pub fn attached(&self, id: u8) -> Option<&AudioPort> {
+        let n = usize::from(id.checked_sub(1)?);
+        self.devices.get(n / 2)?.as_ref()?.blocks[n % 2]
+            .port
+            .as_ref()
+    }
+
+    pub fn reset_all(&mut self) {
+        for i in 0..self.devices.len() {
+            self.reset(i);
+        }
+    }
+
     pub fn port(&mut self, i: usize, j: usize) -> &mut AudioPort {
         self.devices[i].get_or_insert_with(Default::default).port(j)
     }

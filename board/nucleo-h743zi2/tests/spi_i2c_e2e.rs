@@ -441,3 +441,41 @@ fn digital_spi_between_boards() {
         );
     }
 }
+
+// RM0433 §51. SCK, FS and SD must name the same SAI block.
+#[test]
+fn sai_endpoint() {
+    use mimop::board::BoardSignals as _;
+    let mut board = Board::new();
+    let name = "audio,ck=PD0,ws=PD4,sdout=PD1,mck=PD15,sai=3A";
+    let spec = name.parse().unwrap();
+    let wrong = name.replace("3A", "2B");
+    assert!(board.attach_bus_component(&wrong.parse().unwrap()).is_err());
+    board.attach_bus_component(&spec).unwrap();
+    assert!(board.attach_bus_component(&spec).is_err());
+    let mut restored = Board::new();
+    restored
+        .restore_state(&board.save_state().unwrap())
+        .unwrap();
+    assert_eq!(restored.bus_components()[0].instance, "SAI3A");
+    assert_eq!(restored.bus_components()[0].spec.to_string(), name);
+    use mimop::bus::BusAccessor;
+    let b = restored.soc_mut().bus_mut();
+    for (addr, v) in [
+        (0x580244f0, 1 << 24),
+        (0x58024450, 4 << 6),
+        (0x580244e0, 8),
+        (0x58020c00, 0x8000020a),
+        (0x58020c20, 0x60066),
+        (0x58020c24, 6 << 28),
+        (0x4001600c, 15 | (1 << 17)),
+        (0x40016010, 65536),
+        (0x40016020, 0x3210),
+        (0x40016004, 0x210080),
+    ] {
+        b.write32(&(), addr, v).unwrap();
+    }
+    b.sync(mimop::time::Tick(512));
+    assert_eq!(b.sai_port(2, 0).unwrap().take().unwrap().value, 0x3210);
+    assert!(restored.bus_components()[0].ever_routed);
+}
