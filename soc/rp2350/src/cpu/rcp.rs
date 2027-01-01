@@ -415,7 +415,18 @@ pub fn execute_on(
         _ => (0, 0, 0),
     };
 
-    let previous = port.rcp.cores;
+    if let Some(now) = port.now {
+        let until = &mut port.rcp.until[core_id];
+        let delay = if me.salt_valid && op != RcpOp::RandomByte && !request_is_two(request) {
+            prng_output(me.prng) & 127
+        } else {
+            0
+        };
+        if *until > now || ((*until == 0 || *until < now) && delay != 0) {
+            return Err(RcpFaultKind::Wait(delay));
+        }
+        *until = 0;
+    }
     let response = match op {
         RcpOp::Salt { core } => {
             check(core_id == 0, RcpFaultKind::SaltWriteFromCore1)?;
@@ -501,19 +512,6 @@ pub fn execute_on(
         RcpOp::Panic => return Err(RcpFaultKind::Panic),
     };
 
-    if let Some(now) = port.now {
-        let until = &mut port.rcp.until[core_id];
-        let delay = if me.salt_valid && op != RcpOp::RandomByte && !request_is_two(request) {
-            prng_output(me.prng) & 127
-        } else {
-            0
-        };
-        if *until > now || ((*until == 0 || *until < now) && delay != 0) {
-            port.rcp.cores = previous;
-            return Err(RcpFaultKind::Wait(delay));
-        }
-        *until = 0;
-    }
     // PRNG: one step per generated random number — every completed
     // delayed instruction and every `rcp_random_byte` (never delayed) —
     // but only if the executing core's salt was valid at issue.

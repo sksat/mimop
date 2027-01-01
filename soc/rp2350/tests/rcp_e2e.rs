@@ -186,11 +186,22 @@ fn cp7_disabled_is_no_coprocessor_even_with_salt_invalid() {
 
 /// Run `init` (crt0), then `tail`; expect a halt on the first `tail`
 /// instruction with the given fault kind text.
+fn wait_for_fault_check(sys: &mut Rp2350System, pc: u32) {
+    // RP2350 §3.6.3.6 delays the opcode phase, before the assertion.
+    let n = prng_output(sys.rcp.cores[0].prng) & 127;
+    for _ in 0..n {
+        assert!(sys.step_one());
+        assert_eq!(core0(sys).reg.pc(), pc);
+        assert!(sys.rcp.fault.is_none());
+    }
+}
+
 fn expect_fault_after_init(tail: &[u16], kind: &str) {
     let init = crt0_rcp_init();
     let fault_pc = CODE_BASE + 2 * init.len() as u32;
     let mut sys = boot_halting(&program(&[&init, tail, &B_DOT]));
     run_to(&mut sys, fault_pc);
+    wait_for_fault_check(&mut sys, fault_pc);
     // Architectural + RCP state just before the faulting instruction.
     let before = core0(&mut sys).clone();
     let rcp_before = sys.rcp.cores;
@@ -374,6 +385,7 @@ fn boot_nmi(tail: &[u16], nmi0: &[u16]) -> (Rp2350System, u32) {
     load(&mut sys, CORE1_BASE, &B_DOT);
     sys.launch_core1(CORE1_BASE | 1, STACK_TOP - 0x1000, VTOR1);
     run_to(&mut sys, fault_pc);
+    wait_for_fault_check(&mut sys, fault_pc);
     (sys, fault_pc)
 }
 
@@ -456,6 +468,7 @@ fn rcp_fault_nmi_survives_a_later_core1_launch() {
     load(&mut sys, NMI1, &B_DOT);
     sys.scs0.write(0xD08, VTOR0);
     run_to(&mut sys, fault_pc);
+    wait_for_fault_check(&mut sys, fault_pc);
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert_eq!(sys.scs0.vectactive(), 2);
     assert!(!sys.core1_is_running());
