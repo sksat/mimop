@@ -220,6 +220,8 @@ Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実
 
 測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
 
+`mimop-icount` では CH32X035 のビジーループと GPIO ポーリング、nRF52840 のビジーループ、UARTE DMA、無線通信の命令数を測定できます。
+
 ## ブラウザクライアント
 
 <https://mimop.dev> のブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。

@@ -11,6 +11,7 @@ description = "Instruction-count benchmarks for mimop"
 publish = false
 
 [dependencies]
+mimop-ch32x035 = { path = "../../soc/ch32x035" }
 mimop-nrf52840-dk = { path = "../../board/nrf52840-dk" }
 mimop = { path = "../../mimop" }
 mimop-atmega328p = { path = "../../soc/atmega328p" }

@@ -239,6 +239,8 @@ Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 
+`mimop-icount` measures CH32X035 busy loops and GPIO polling, plus nRF52840 busy loops, UARTE DMA and radio traffic.
+
 ## Browser client
 
 In the browser client at <https://mimop.dev> you run firmware while you operate the

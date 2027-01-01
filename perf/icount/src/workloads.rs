@@ -85,6 +85,8 @@ pub struct RunResult {
     pub path: PathStats,
 }
 const SPECS: &[(&str, &str, &str, &str, Path)] = &[
+    ("ch32x035", "busy_loop", "run_until", "ch32", Path::Any),
+    ("ch32x035", "polling", "run_until", "ch32", Path::Any),
     ("nrf52840", "busy_loop", "run_until", "nrf", Path::Any),
     ("nrf52840", "uarte_dma", "run_until", "nrf", Path::Any),
     ("nrf52840", "radio", "run_until", "nrf", Path::Any),
@@ -1037,18 +1039,29 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             }
             "f411_embassy" => firmware::build_f411_embassy(manifest).map(|elves| elves.blinky),
             "f446_embassy" => firmware::build_f446_embassy(manifest).map(|elves| elves.blinky),
-            "nrf" => {
-                let dir = mimop_testkit::scratch::ScratchDir::new("nrf");
+            "nrf" | "ch32" => {
+                let rv = soc == "ch32x035";
+                let dir = mimop_testkit::scratch::ScratchDir::new(soc);
                 let file = dir.path().join("main.elf");
-                let status = Command::new("arm-none-eabi-gcc")
-                    .args([
-                        "-mcpu=cortex-m4",
-                        "-mthumb",
-                        "-nostdlib",
-                        "-Wl,-Ttext=0,-e,0",
-                    ])
+                let status = Command::new(if rv { "clang" } else { "arm-none-eabi-gcc" })
+                    .args(if rv {
+                        &[
+                            "--target=riscv32",
+                            "-fuse-ld=lld",
+                            "-march=rv32imac",
+                            "-nostdlib",
+                            "-Wl,-N,--image-base=0,-Ttext=0",
+                        ][..]
+                    } else {
+                        &[
+                            "-mcpu=cortex-m4",
+                            "-mthumb",
+                            "-nostdlib",
+                            "-Wl,-Ttext=0,-e,0",
+                        ][..]
+                    })
                     .arg(format!("-D{name}"))
-                    .arg(FilePath::new(manifest).join("../firmware/nrf52840.S"))
+                    .arg(FilePath::new(manifest).join(format!("../firmware/{soc}.S")))
                     .arg("-o")
                     .arg(&file)
                     .status()
@@ -1127,6 +1140,7 @@ enum System {
     Stm32f411(Box<Stm32f411System>),
     Stm32f446(Box<Stm32f446System>),
     Stm32h743(Box<Stm32h743System>),
+    Ch32(Box<mimop_ch32x035::System>),
     Nrf(Box<Nrf52840Dk>),
     Stm32g071(Box<Stm32g071System>),
     Stm32l476(Box<Stm32l476System>),
@@ -1171,6 +1185,7 @@ impl WorkloadState {
             (System::Stm32g071(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
             }
+            (System::Ch32(s), _) => ("executed ticks", s.now),
             (System::Nrf(s), _) => ("executed ticks", s.current_tick().0),
             (System::Stm32g071(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Stm32f103(s), Path::SleepFastForward(_)) => {
@@ -1221,6 +1236,7 @@ impl WorkloadState {
             System::Stm32f411(s) => s.current_tick().0,
             System::Stm32f446(s) => s.current_tick().0,
             System::Stm32h743(s) => s.current_tick().0,
+            System::Ch32(s) => s.now,
             System::Nrf(s) => s.current_tick().0,
             System::Stm32g071(s) => s.current_tick().0,
             System::Stm32l476(s) => s.current_tick().0,
@@ -1235,6 +1251,7 @@ impl WorkloadState {
             System::Stm32f411(s) => s.halt_reason().is_some(),
             System::Stm32f446(s) => s.halt_reason().is_some(),
             System::Stm32h743(s) => s.halt_reason().is_some(),
+            System::Ch32(_) => false,
             System::Nrf(s) => s.is_halted(),
             System::Stm32g071(s) => s.is_halted(),
             System::Stm32l476(s) => s.is_halted(),
@@ -1255,6 +1272,7 @@ impl WorkloadState {
                 System::Stm32f446(_) => 16_000,
                 System::Stm32h743(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
                 System::Stm32h743(_) => 64_000,
+                System::Ch32(_) => 48000,
                 System::Nrf(_) => 64000,
                 System::Stm32g071(_) => 16_000,
                 System::Stm32l476(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
@@ -1280,6 +1298,7 @@ impl WorkloadState {
                         s.sample_gpio_inputs();
                     }
                 }
+                System::Ch32(s) => s.run_until(next).expect("CH32 benchmark failed"),
                 System::Nrf(s) => s.run_until(Tick(next)),
                 System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Stm32l476(s) => {
@@ -1306,7 +1325,7 @@ impl WorkloadState {
                     System::Stm32f411(_) => unreachable!(),
                     System::Stm32f446(_) => unreachable!(),
                     System::Stm32h743(_) => unreachable!(),
-                    System::Nrf(_) => unreachable!(),
+                    System::Ch32(_) | System::Nrf(_) => unreachable!(),
                     System::Stm32g071(_) => unreachable!(),
                     System::Stm32l476(_) => unreachable!(),
                 }
@@ -1342,7 +1361,7 @@ impl WorkloadState {
                     s.step_one();
                 }
             }
-            System::Nrf(_) => unreachable!(),
+            System::Ch32(_) | System::Nrf(_) => unreachable!(),
             System::Stm32g071(s) => {
                 for _ in 0..count {
                     if s.is_halted() {
@@ -1437,6 +1456,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             }
             System::Stm32l476(Box::new(s))
         }
+        "ch32x035" => System::Ch32(Box::new(mimop_ch32x035::System::load(&elf)?)),
         "nrf52840" => {
             let mut s = Nrf52840Dk::new();
             s.load_elf(&elf)?;
