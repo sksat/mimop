@@ -1,4 +1,5 @@
 //! Halting debug is session-local. Normal execution needs no breakpoint checks.
+mod dwt;
 use super::*;
 use mimop::arm::core_debug::*;
 use mimop::debug::{BreakpointId, DebugTarget, StopReason};
@@ -11,6 +12,7 @@ struct Core {
     halted: bool,
     regs: CoreDebugRegs,
     dfsr: u32,
+    dwt: dwt::Dwt,
     fp: bool,
     comp: [u32; 8],
     dscsr: u32,
@@ -60,11 +62,39 @@ impl Target {
             return Some(StopReason::Breakpoint(pc));
         }
         c.skip = None;
+        let enabled = c.regs.read_demcr() & DEMCR_TRCENA != 0;
+        let sleep = self.sys.is_asleep(i);
+        let armed = enabled && !sleep && c.dwt.armed();
+        let access = if armed {
+            let mut bytes = [0; 4];
+            self.sys.read_memory(pc, &mut bytes);
+            mimop_cortex_m::debug::thumb_access(u32::from_le_bytes(bytes), |r| {
+                self.read_register(i as u8, r)
+            })
+        } else {
+            None
+        };
+        let before = enabled.then(|| self.read_register(i as u8, 16).unwrap_or_default() & 511);
         let ok = if i == 0 {
             self.sys.step_core::<0>()
         } else {
             self.sys.step_core::<1>()
         };
+        if ok && let Some(ipsr) = before {
+            let exception = self.read_register(i as u8, 16).unwrap_or_default() & 511 != ipsr;
+            let value = access.and_then(|(a, n, _)| {
+                let mut bytes = [0; 4];
+                (n <= 4 && self.sys.read_memory(a, &mut bytes[..n as usize]) == n as usize)
+                    .then(|| u32::from_le_bytes(bytes))
+            });
+            let c = &mut self.cores[i];
+            let hit = armed && !exception && c.dwt.check(pc, access, value);
+            c.dwt.tick(sleep, exception);
+            if hit && c.regs.debug_enabled() {
+                self.stop(i, 4);
+                return Some(StopReason::Breakpoint(pc));
+            }
+        }
         (!ok).then(|| StopReason::Error(self.sys.halt_reason().unwrap_or("CPU stopped").into()))
     }
     fn restart(&mut self) {
@@ -210,6 +240,9 @@ impl DebugTarget for Target {
                 }
                 active = true;
                 if let Some(reason) = self.execute(i, false) {
+                    if self.cores[i].dfsr & 4 != 0 {
+                        self.sys.finish_tick();
+                    }
                     return reason;
                 }
             }
@@ -346,7 +379,7 @@ impl Target {
             FP_CTRL_ADDR => 0x10000080 | c.fp as u32,
             FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize],
             0xe000ee08 => c.dscsr | 1 << 16,
-            0xe0001000 => 1 << 25,
+            0xe0001000..=0xe0001058 => c.dwt.read(a & 4095),
             0xe000e000..=0xe000efb8 => (if i == 0 {
                 &self.sys.scs0
             } else {
@@ -382,6 +415,7 @@ impl Target {
             }
             0xe000_ed08 if c.dscsr == 1 => {}
             0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
+            0xe0001000..=0xe0001058 => c.dwt.write(a & 4095, v),
             DFSR_ADDR => c.dfsr &= !v,
             DEMCR_ADDR => c.regs.write_demcr(v),
             DCRDR_ADDR => c.regs.write_dcrdr(v),
@@ -583,6 +617,89 @@ mod tests {
         );
     }
 
+    // RP2350 §§3.7.4.10–11, Arm DDI0553 B14.2.
+    #[test]
+    fn probe_comparators() {
+        for (index, function, value) in [
+            (0, 5, 0x20000103u32),
+            (2, 5, 0x200000f0),
+            (3, 0x809, 0x12345678),
+        ] {
+            let mut t = Target::new(Rp2350System::new(), u64::MAX);
+            assert_eq!(t.word(0, 0xe0001000) >> 28, 4);
+            DebugTarget::write_memory(&mut t, 0x20000000, &[8, 0x60, 0xfe, 0xe7]);
+            t.write_register(0, 15, 0x20000000);
+            t.write_register(0, 0, 0x12345678);
+            t.write_register(0, 1, 0x20000100);
+            t.write_word(0, DEMCR_ADDR, 1 << 24);
+            t.write_word(0, DHCSR_ADDR, 0xa05f0001);
+            t.write_word(0, 0xe0001000, 1);
+            t.write_word(0, 0xe0001004, u32::MAX);
+            let a = 0xe0001020 + index * 16;
+            t.write_word(0, a, value);
+            t.write_word(0, a + 8, function | 0x10);
+            if index == 2 {
+                t.write_word(0, a + 16, 0x20000100);
+                t.write_word(0, a + 24, 7);
+            }
+            t.run_until_stop(Tick(3));
+            assert_eq!(t.word(0, DFSR_ADDR) & 4, 4);
+            assert_eq!(t.read_register(0, 15), Some(0x20000002));
+            assert_eq!(t.word(0, 0xe0001004), 0);
+            assert_eq!(t.word(1, a), 0);
+            assert_ne!(t.word(0, a + 8) & (1 << 24), 0);
+        }
+    }
+    // RP2350 §3.7.4.11. Restoring the machine while stopped must leave
+    // the attached probe armed for the next store.
+    #[test]
+    fn watch_resume_and_unarmed_batch_equivalence() {
+        use mimop::state::SaveState;
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        DebugTarget::write_memory(&mut t, 0x20000000, &[1, 0x30, 8, 0x60, 0xfc, 0xe7]);
+        t.write_register(0, 15, 0x20000000);
+        t.write_register(0, 1, 0x20000100);
+        t.write_word(0, DEMCR_ADDR, 1 << 24);
+        t.write_word(0, DHCSR_ADDR, 0xa05f0001);
+        t.write_word(0, 0xe0001020, 0x20000100);
+        t.write_word(0, 0xe0001028, 0x15);
+        t.run_until_stop(Tick(1));
+        let saved = t.sys.save_state().unwrap();
+        for _ in 0..2 {
+            t.sys.restore_state(&saved).unwrap();
+            t.resume(0);
+            assert_eq!(
+                t.run_until_stop(Tick(5)),
+                StopReason::Breakpoint(0x20000002)
+            );
+        }
+        let mut a = t.sys;
+        let mut b = a.fork().unwrap();
+        let mut seed = 42u32;
+        for _ in 0..5 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + (seed >> 24) {
+                assert!(a.step_one());
+            }
+            b.run_until(a.current_tick);
+            assert!(a.save_state().unwrap() == b.save_state().unwrap());
+        }
+    }
+    // RP2350 §3.7.4.10. The eighth FPB slot belongs to its MEM-AP.
+    #[test]
+    fn fpb_last_slot_stops_before_execution() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        t.write_register(0, 15, 0x20000000);
+        t.write_word(0, FP_COMP_BASE + 28, 0x20000001);
+        t.write_word(0, FP_CTRL_ADDR, 3);
+        assert_eq!(t.word(1, FP_COMP_BASE + 28), 0);
+        assert_eq!(
+            t.run_until_stop(Tick(1)),
+            StopReason::Breakpoint(0x20000000)
+        );
+        assert_eq!(t.word(0, DFSR_ADDR), DFSR_BKPT);
+        assert_eq!(t.current_tick(), Tick(0));
+    }
     #[test]
     fn threads() {
         let mut t = Target::new(Rp2350System::new(), u64::MAX);
