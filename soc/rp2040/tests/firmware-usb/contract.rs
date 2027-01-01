@@ -150,6 +150,22 @@ fn tinyusb_host() {
         if s.usb_peer_state().unwrap().configured {
             s.usb_peer_input("input", &[0, 0, 4, 0, 0, 0, 0, 0])
                 .unwrap();
+            let mut stepped = System::new();
+            stepped.restore_state(&s.save_state().unwrap()).unwrap();
+            let mut seed = 43u32;
+            for _ in 0..16 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let ticks = u64::from(seed % 32000 + 1);
+                advance(&mut s, ticks);
+                for _ in 0..ticks {
+                    let _ = stepped.step_one();
+                }
+                assert_eq!(
+                    stepped.usb_peer_state().unwrap().pending,
+                    s.usb_peer_state().unwrap().pending
+                );
+            }
+            assert!(stepped.save_state().unwrap() == s.save_state().unwrap());
             advance(&mut s, 8_000_000);
             assert_eq!(s.usb_peer_state().unwrap().pending, 0);
             return;
