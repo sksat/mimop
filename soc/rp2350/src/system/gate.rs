@@ -18,6 +18,7 @@ pub const REF_TICKS: u64 = 1 << 49;
 pub const REF_POWMAN: u64 = 1 << 23;
 pub const TIMER0: u64 = 1 << 51;
 pub const TIMER1: u64 = 1 << 52;
+pub const TRNG: u64 = 1 << 53;
 pub const UART0: u64 = 3 << 54;
 pub const UART1: u64 = 3 << 56;
 pub const USB: u64 = 3 << 58;
@@ -179,6 +180,9 @@ impl Peripherals {
         if off & SHA != 0 {
             self.sysctrl.rom.sha.defer(ticks);
         }
+        if off & TRNG != 0 {
+            self.sysctrl.rom.trng.defer(ticks);
+        }
         if off & REF_POWMAN != 0 {
             self.sysctrl.rom.powman.defer(ticks);
         }
@@ -210,7 +214,7 @@ impl Rp2350System {
         let before = self.periph.sysctrl.clocks.off;
         self.periph.sysctrl.clocks.select(sleep);
         self.periph.sysctrl.refresh_bus();
-        if (before ^ self.periph.sysctrl.clocks.off) & USB != 0 {
+        if (before ^ self.periph.sysctrl.clocks.off) & (USB | TRNG) != 0 {
             self.periph.schedule_usb(self.current_tick.0);
         }
     }
@@ -238,6 +242,7 @@ pub(super) fn irq_endpoint(irq: u8) -> u64 {
         35 => ADC,
         36 => I2C0,
         37 => I2C1,
+        39 => TRNG,
         44 | 45 => REF_POWMAN,
         _ => 0,
     }

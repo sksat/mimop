@@ -496,6 +496,7 @@ RP2350 の WATCHDOG timer/force reset は datasheet §7.3〜7.4、§12.9 に従�
 | OTP / ROSC / ACCESSCTRL | PSM の各段で初期化する。OTP の行データは保持する。PROC_COLD で glitch detector を初期化する |
 | POWMAN | PSM.WDSEL が CLOCKS 以前を選択した場合だけ POWMAN.WDSEL が有効になる。いずれかの reset 指定で PSM 全段と WATCHDOG を初期化し、RESET_POWMAN または RESET_POWMAN_ASYNC で POWMAN も初期化する。scratch と boot word は保持する (§6.4・§7.3.1) |
 | SHA-256 / TRNG | RESETS bit 17 / 25 で初期化する。RESETS.RESET への直接書き込みでも同じ処理を行う |
+| TRNG の生成 (§12.12) | 192 bit 分の標本 (von Neumann の decorrelator、CRNGT、VN の検査を含む) を開始時に決定的な生成器から求め、`SAMPLE_CNT1` と標本数から完了 tick を決める。完了 tick は割り込みの mask が開いているときだけ実行の区切りになり、それ以外はレジスタへのアクセス時に追いつく。clk_sys_trng が止まっている間は期限を後ろへずらす。`EHR_DATA5` を読むと次の生成を始める。検査に失敗したときはデータを出さずに止まり、`RNG_ICR` で再開する |
 | CLOCKS / XOSC | 選択時に初期化し、PLL reset 時も含め UART 基準 clock を更新。TICKS は独立 block として保持し、clock 変更時に rate の基準を取り直す |
 | TIMER0/1 / UART0/1 | TIMER は reset 時のグローバル µs cell で 0 に戻り、仮想 tick は単調増加する。UART は RX FIFO・paced RX pending を破棄し、host RX baud override・完了済み TX・wire enable と system clock を保持する |
 | BOOTRAM / メモリ / host state | BOOTRAM の WRITE_ONCE と BOOTLOCK は初期化し、1 KB の内容は保持する。ROM・flash・SRAM、host GPIO drive と circuit は保持する |

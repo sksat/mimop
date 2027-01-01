@@ -351,8 +351,13 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
         if addr & !0xfff == 0x40100000 {
             periph.sysctrl.rom.powman.advance(now);
         }
-        if (0x400f_0114..=0x400f_0128).contains(&addr) && addr & 3 == 0 {
-            periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
+        if addr & !0xfff == 0x400f_0000 {
+            if (0x400f_0114..=0x400f_0128).contains(&addr) {
+                periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
+            }
+            let value = periph.sysctrl.rom.trng.read(addr & 0xfff, now);
+            periph.refresh_irq_poll();
+            return Some(value);
         }
         if addr & !0xfff == 0x400f8000 {
             periph.sysctrl.rom.sha.sync(now);
@@ -457,7 +462,11 @@ fn write_register(
         if addr & !0xfff == 0x40100000 {
             periph.sysctrl.rom.powman.advance(now);
         }
-        if addr & !0xfff == 0x400f8000 {
+        if addr & !0xfff == 0x400f_0000 {
+            let trng = &mut periph.sysctrl.rom.trng;
+            trng.write(addr & 0xfff, value, kind, now);
+            periph.refresh_irq_poll();
+        } else if addr & !0xfff == 0x400f8000 {
             let sha = &mut periph.sysctrl.rom.sha;
             sha.sync(now);
             let off = addr & 0xfff;

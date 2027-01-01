@@ -398,7 +398,12 @@ connections between ports and external SPI masters. Motorola SPI is timed by
 frame, so a VCD does not show individual Motorola bits. Microwire and slave
 internal loopback are unsupported.
 
-The I2C clock follows the programmed SCL counts. Both controllers support
+The UART divisors take effect with the next write of `UARTLCR_H`, as on the chip: the SDK
+function `uart_set_baudrate` does this.
+
+The I2C clock follows the SCL counts, the spike filter and the fixed cycles of the
+controller. `IC_SDA_SETUP` delays the clock after a stretched read. `IC_SDA_HOLD` has no
+visible effect, because the model moves whole bytes. Both controllers support
 7-bit and 10-bit addresses. Disable the controller before changing `IC_TAR`.
 A host request uses a 7-bit address. Address zero sends a general call write.
 Masters starting on the same tick arbitrate on the address, data and read ACK.
@@ -662,6 +667,13 @@ The RP2350 Arm probe models local CTI application triggers and routes halt
 and DWT events to debug request, restart and interrupt outputs. Cross-core
 channels, ETM connections, firmware programming of the probe units and
 internal TPIU output are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
+The TRNG takes the programmed time for its 192 bits: one sample every `SAMPLE_CNT1`
+cycles, and about four samples for each bit unless the decorrelator is bypassed. The samples
+come from a deterministic generator, so each run gives the same numbers. They are not
+random, and firmware that needs unpredictable numbers must be tested on a chip. The
+decorrelator and CRNGT checks run on these samples and raise their interrupts.
+`AUTOCORR_STATISTIC` counts the tests, which always pass.
+
 RP2350 §4.4.6 describes the TX FIFO write only. A read returns zero like
 the QMI register, with no FIFO side effect. The chip read value is unspecified.
 

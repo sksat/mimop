@@ -4306,6 +4306,14 @@ impl Rp2350System {
                 self.pend_level_irq(30);
             }
             self.settle_sio_interrupts();
+            let trng = &mut self.periph.sysctrl.rom.trng;
+            if trng.due() <= now && self.periph.sysctrl.clocks.off & gate::TRNG == 0 {
+                trng.sync(now);
+                if trng.irq() {
+                    self.pend_level_irq(39);
+                }
+                self.periph.refresh_irq_poll();
+            }
             if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0
                 && self.periph.sysctrl.clocks.off & gate::REF_POWMAN == 0
             {
@@ -5929,6 +5937,7 @@ impl Rp2350System {
             || off & gate::PIO1 != 0 && p.pio1.next_due().is_some()
             || off & gate::PIO2 != 0 && p.pio2.next_due().is_some()
             || off & gate::HSTX != 0 && p.hstx.is_active()
+            || off & gate::TRNG != 0 && p.sysctrl.rom.trng.collecting()
             || off & gate::UART0 != 0 && p.uart0.next_wire_due() != u64::MAX
             || off & gate::UART1 != 0 && p.uart1.next_wire_due() != u64::MAX
     }
@@ -7210,9 +7219,15 @@ impl Rp2350System {
             } else {
                 u64::MAX
             };
+            let trng = if off & gate::TRNG == 0 {
+                p.sysctrl.rom.trng.due()
+            } else {
+                u64::MAX
+            };
             limit
                 .0
                 .min(power)
+                .min(trng)
                 .min(p.sio.interrupts.running_due(off & gate::REF_TICKS != 0))
                 .min(p.running_serial_due(off))
         } else {
@@ -9594,6 +9609,7 @@ mod tests {
     mod gpio_overrides;
     mod pio_v1;
     mod resus;
+    mod trng;
 
     mod dma_pwm;
 

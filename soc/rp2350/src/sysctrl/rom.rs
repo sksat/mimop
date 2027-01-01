@@ -142,7 +142,6 @@ impl RomMmio {
             0x5070_0000 => self.trace.words.pop_front().unwrap_or_default(),
             0x4006_0000 => self.accessctrl.read(off),
             0x4010_0000 => self.powman.read(off),
-            0x400f_0000 => self.trng.read(off),
             0x400f_8000 => self.sha.read(off),
             0x4012_0000 => self.otp.read(off),
             0x400e_8000 => self.rosc.read(off),
@@ -170,7 +169,6 @@ impl RomMmio {
             0x5070_0000 => eprintln!("warning: write to read-only TRACE_CAPTURE_FIFO"),
             0x4006_0000 => self.accessctrl.write(off, value, kind),
             0x4010_0000 => self.powman.write(off, value, kind),
-            0x400f_0000 => self.trng.write(off, value, kind),
             0x400f_8000 => {
                 let data = if kind == WriteKind::Normal || off == 4 {
                     value

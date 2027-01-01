@@ -104,6 +104,11 @@ All crates in the workspace share one version and are released together.
 - RP2040 and RP2350 TIMER: a time write takes effect with `TIMEHW`, and an alarm behind the counter
   waits until the low word wraps. `PAUSE`, `DBGPAUSE`, `LOCKED` and `SOURCE` work, and the RP2040
   reads `INTR`. Saved states use schema 30 (RP2040) and 36 (RP2350).
+- RP2040 and RP2350: UART divisors take effect with the next write of `UARTLCR_H`, the I2C clock
+  includes the spike filter and the fixed cycles of the controller, and an ADC FIFO threshold of 0
+  requests DMA from the first sample.
+- RP2350 TRNG: a result takes the programmed sampling time, raises its interrupt and passes through
+  the entropy checks. The numbers are still deterministic.
 - RP2040: USB boot with a boot ROM image. BOOTSEL at reset or `reset_usb_boot` starts the UF2 drive
   and PICOBOOT, and `--boot rom-usb` copies a UF2 file to that drive.
 - RP2350: an access that `ACCESSCTRL` refuses is a BusFault. It was a MemManage fault.

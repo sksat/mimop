@@ -29,6 +29,9 @@ impl Peripherals {
             .min(s.rom.powman.due())
             .min(self.sio.interrupts.due())
             .min(s.clocks.resus.due.unwrap_or(u64::MAX));
+        if s.clocks.off & super::gate::TRNG == 0 {
+            self.window_due = self.window_due.min(s.rom.trng.due());
+        }
         if s.clocks.read(0xd0, 0) != 0
             || self.sio.ns_pending()
             || self.sio.fifo.errors()

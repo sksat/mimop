@@ -227,10 +227,16 @@ fn direct_elf_state_and_reset_domains() {
         (0x4012_0000, 1),
         (0x400e_8000, 0x00d1_eaa0),
         (0x4015_8000, 0),
+        (0x400f_0130, 1),
+        (0x400f_0138, 14),
+        (0x400f_012c, 1),
     ] {
         bus.write32(&(), addr, value).unwrap();
     }
+    sys.current_tick.0 += 192;
+    let mut bus = test_bus(&mut sys, &mut effects);
     let first = bus.read32(&(), 0x400f_0114).unwrap();
+    assert_ne!(first, 0);
     assert!(sys.leniencies().contains(&Leniency::DeterministicTrng));
     sys.periph.sysctrl.rom.otp.preload_row(0, 123);
     let mut restored = Rp2350System::new();
@@ -238,10 +244,10 @@ fn direct_elf_state_and_reset_domains() {
     assert_eq!(restored.periph.sysctrl.rom, sys.periph.sysctrl.rom);
     assert!(restored.leniencies().contains(&Leniency::DeterministicTrng));
     let mut bus = test_bus(&mut restored, &mut effects);
-    assert_ne!(bus.read32(&(), 0x400f_0114).unwrap(), first);
+    assert_eq!(bus.read32(&(), 0x400f_0114), Ok(first));
     assert_ne!(bus.read32(&(), 0x400f_8008).unwrap(), 0);
     bus.write32(&(), 0x4002_2000, crypto).unwrap();
-    assert_eq!(bus.read32(&(), 0x400f_0114), Ok(first));
+    assert_eq!(bus.read32(&(), 0x400f_0114), Ok(0));
     assert_eq!(bus.read32(&(), 0x400f_8008), Ok(0));
     assert_eq!(bus.read32(&(), 0x4010_001c), Ok(0xa1));
     restored.apply_reset_domains(1 | 2 | 4 | (1 << 22), 0);
