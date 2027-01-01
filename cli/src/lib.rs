@@ -3,6 +3,8 @@ use mimop::BuildError;
 #[cfg(feature = "cli")]
 use mimop::Emulator;
 pub mod boards;
+#[cfg(feature = "cli")]
+mod chips;
 pub mod web_json;
 #[cfg(feature = "cli")]
 pub use cli::Cli;

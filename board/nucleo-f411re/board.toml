@@ -7,62 +7,35 @@ name = "ST Nucleo-F411RE"
 mcu = "stm32f411re"
 
 [electrical]
-signals = [
-  { gpio = 0, label = "PA0", aliases = ["A0"] },
-  { gpio = 1, label = "PA1", aliases = ["A1"] },
-  { gpio = 2, label = "PA2", aliases = ["TX", "VCP_TX"] },
-  { gpio = 3, label = "PA3", aliases = ["RX", "VCP_RX"] },
-  { gpio = 4, label = "PA4", aliases = ["A2"] },
-  { gpio = 5, label = "PA5", aliases = ["D13", "LD2", "LED"] },
-  { gpio = 6, label = "PA6", aliases = ["D12"] },
-  { gpio = 7, label = "PA7", aliases = ["D11"] },
-  { gpio = 8, label = "PA8", aliases = ["D7"] },
-  { gpio = 9, label = "PA9", aliases = ["D8"] },
-  { gpio = 10, label = "PA10", aliases = ["D2"] },
-  { gpio = 11, label = "PA11" },
-  { gpio = 12, label = "PA12" },
-  { gpio = 13, label = "PA13" },
-  { gpio = 14, label = "PA14" },
-  { gpio = 15, label = "PA15" },
-  { gpio = 16, label = "PB0", aliases = ["A3"] },
-  { gpio = 17, label = "PB1" },
-  { gpio = 18, label = "PB2" },
-  { gpio = 19, label = "PB3", aliases = ["D3"] },
-  { gpio = 20, label = "PB4", aliases = ["D5"] },
-  { gpio = 21, label = "PB5", aliases = ["D4"] },
-  { gpio = 22, label = "PB6", aliases = ["D10"] },
-  { gpio = 23, label = "PB7" },
-  { gpio = 24, label = "PB8", aliases = ["D15"] },
-  { gpio = 25, label = "PB9", aliases = ["D14"] },
-  { gpio = 26, label = "PB10", aliases = ["D6"] },
-  { gpio = 28, label = "PB12" },
-  { gpio = 29, label = "PB13" },
-  { gpio = 30, label = "PB14" },
-  { gpio = 31, label = "PB15" },
-  { gpio = 32, label = "PC0", aliases = ["A5"] },
-  { gpio = 33, label = "PC1", aliases = ["A4"] },
-  { gpio = 34, label = "PC2" },
-  { gpio = 35, label = "PC3" },
-  { gpio = 36, label = "PC4" },
-  { gpio = 37, label = "PC5" },
-  { gpio = 38, label = "PC6" },
-  { gpio = 39, label = "PC7", aliases = ["D9"] },
-  { gpio = 40, label = "PC8" },
-  { gpio = 41, label = "PC9" },
-  { gpio = 42, label = "PC10" },
-  { gpio = 43, label = "PC11" },
-  { gpio = 44, label = "PC12" },
-  { gpio = 45, label = "PC13", aliases = ["B1", "USER"] },
-  { gpio = 46, label = "PC14" },
-  { gpio = 47, label = "PC15" },
-  { gpio = 50, label = "PD2" },
-  { gpio = 112, label = "PH0" },
-  { gpio = 113, label = "PH1" },
-]
-leds = [{ signal = "PA5", active_low = false }]
+leds = [{ signal = "PA5" }]
 buttons = [{ name = "B1", signal = "PC13", pressed_low = true, pull = "up" }]
 serial_bridge = { peripheral = "USART2", tx = "PA2", rx = "PA3" }
-clocks = { external_hz = 8000000 }
+clocks = { external_hz = 8_000_000 }
+
+[electrical.aliases]
+PA0 = ["A0"]
+PA1 = ["A1"]
+PA2 = ["TX", "VCP_TX"]
+PA3 = ["RX", "VCP_RX"]
+PA4 = ["A2"]
+PA5 = ["D13", "LD2", "LED"]
+PA6 = ["D12"]
+PA7 = ["D11"]
+PA8 = ["D7"]
+PA9 = ["D8"]
+PA10 = ["D2"]
+PB0 = ["A3"]
+PB3 = ["D3"]
+PB4 = ["D5"]
+PB5 = ["D4"]
+PB6 = ["D10"]
+PB8 = ["D15"]
+PB9 = ["D14"]
+PB10 = ["D6"]
+PC0 = ["A5"]
+PC1 = ["A4"]
+PC7 = ["D9"]
+PC13 = ["B1", "USER"]
 
 [[connectors]]
 id = "CN6"

@@ -6,33 +6,33 @@ name = "Seeed Studio XIAO CH32X035"
 mcu = "ch32x035"
 
 [electrical]
-signals = [
-  { gpio = 0, label = "D0", aliases = ["PA0", "A0"] },
-  { gpio = 1, label = "D1", aliases = ["PA1", "A1"] },
-  { gpio = 2, label = "D2", aliases = ["PA2", "A2"] },
-  { gpio = 3, label = "D3", aliases = ["PA3", "A3"] },
-  { gpio = 4, label = "PA4" },
-  { gpio = 5, label = "D8", aliases = ["PA5", "SCK"] },
-  { gpio = 6, label = "D9", aliases = ["PA6", "MISO"] },
-  { gpio = 7, label = "D10", aliases = ["PA7", "MOSI"] },
-  { gpio = 16, label = "D12", aliases = ["PB0"] },
-  { gpio = 17, label = "D15", aliases = ["PB1"] },
-  { gpio = 19, label = "D13", aliases = ["PB3"] },
-  { gpio = 20, label = "D14", aliases = ["PB4"] },
-  { gpio = 22, label = "D16", aliases = ["PB6"] },
-  { gpio = 23, label = "D17", aliases = ["PB7"] },
-  { gpio = 26, label = "D6", aliases = ["PB10", "TX"] },
-  { gpio = 27, label = "D7", aliases = ["PB11", "RX"] },
-  { gpio = 28, label = "PB12", aliases = ["R"] },
-  { gpio = 35, label = "D11", aliases = ["PC3"] },
-  { gpio = 49, label = "PC17", aliases = ["B"] },
-  { gpio = 50, label = "D5", aliases = ["PC18", "SCL"] },
-  { gpio = 51, label = "D4", aliases = ["PC19", "SDA"] },
-]
+unused = ["PB5", "PB8", "PB9", "PC0", "PC10", "PC11", "PC14", "PC15", "PC16"]
 leds = [{ signal = "PA4", active_low = true }]
 buttons = [{ name = "R", signal = "PB12", pressed_low = true, pull = "up" }, { name = "B", signal = "PC17", pressed_low = false, pull = "none" }]
 usb = {}
 serial_bridge = { peripheral = "USART1", tx = "D6", rx = "D7" }
+
+[electrical.aliases]
+D0 = ["PA0", "A0"]
+D1 = ["PA1", "A1"]
+D2 = ["PA2", "A2"]
+D3 = ["PA3", "A3"]
+D8 = ["PA5", "SCK"]
+D9 = ["PA6", "MISO"]
+D10 = ["PA7", "MOSI"]
+D12 = ["PB0"]
+D15 = ["PB1"]
+D13 = ["PB3"]
+D14 = ["PB4"]
+D16 = ["PB6"]
+D17 = ["PB7"]
+D6 = ["PB10", "TX"]
+D7 = ["PB11", "RX"]
+PB12 = ["R"]
+D11 = ["PC3"]
+PC17 = ["B"]
+D5 = ["PC18", "SCL"]
+D4 = ["PC19", "SDA"]
 
 [[connectors]]
 id = "left"

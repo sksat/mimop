@@ -6,45 +6,46 @@ name = "Blue Pill (STM32F103C8)"
 mcu = "stm32f103c8"
 
 [electrical]
-clocks = { external_hz = 8000000 }
+clocks = { external_hz = 8_000_000 }
 usb = {}
-signals = [
-  { gpio = 0, label = "PA0", aliases = ["A0"] },
-  { gpio = 1, label = "PA1", aliases = ["A1"] },
-  { gpio = 2, label = "PA2", aliases = ["A2", "TX2"] },
-  { gpio = 3, label = "PA3", aliases = ["A3", "RX2"] },
-  { gpio = 4, label = "PA4", aliases = ["A4"] },
-  { gpio = 5, label = "PA5", aliases = ["A5"] },
-  { gpio = 6, label = "PA6", aliases = ["A6"] },
-  { gpio = 7, label = "PA7", aliases = ["A7"] },
-  { gpio = 8, label = "PA8", aliases = ["A8"] },
-  { gpio = 9, label = "PA9", aliases = ["A9", "TX1", "TX"] },
-  { gpio = 10, label = "PA10", aliases = ["A10", "RX1", "RX"] },
-  { gpio = 11, label = "PA11", aliases = ["A11"] },
-  { gpio = 12, label = "PA12", aliases = ["A12"] },
-  { gpio = 13, label = "PA13", aliases = ["IO"] },
-  { gpio = 14, label = "PA14", aliases = ["CLK"] },
-  { gpio = 15, label = "PA15", aliases = ["A15"] },
-  { gpio = 16, label = "PB0", aliases = ["B0"] },
-  { gpio = 17, label = "PB1", aliases = ["B1"] },
-  { gpio = 19, label = "PB3", aliases = ["B3"] },
-  { gpio = 20, label = "PB4", aliases = ["B4"] },
-  { gpio = 21, label = "PB5", aliases = ["B5"] },
-  { gpio = 22, label = "PB6", aliases = ["B6"] },
-  { gpio = 23, label = "PB7", aliases = ["B7"] },
-  { gpio = 24, label = "PB8", aliases = ["B8"] },
-  { gpio = 25, label = "PB9", aliases = ["B9"] },
-  { gpio = 26, label = "PB10", aliases = ["B10", "TX3"] },
-  { gpio = 27, label = "PB11", aliases = ["B11", "RX3"] },
-  { gpio = 28, label = "PB12", aliases = ["B12"] },
-  { gpio = 29, label = "PB13", aliases = ["B13"] },
-  { gpio = 30, label = "PB14", aliases = ["B14"] },
-  { gpio = 31, label = "PB15", aliases = ["B15"] },
-  { gpio = 45, label = "PC13", aliases = ["C13", "LED"] },
-  { gpio = 46, label = "PC14", aliases = ["C14"] },
-  { gpio = 47, label = "PC15", aliases = ["C15"] },
-]
+unused = ["PB2", "PD0", "PD1"]
 leds = [{ signal = "PC13", active_low = true }]
+
+[electrical.aliases]
+PA0 = ["A0"]
+PA1 = ["A1"]
+PA2 = ["A2", "TX2"]
+PA3 = ["A3", "RX2"]
+PA4 = ["A4"]
+PA5 = ["A5"]
+PA6 = ["A6"]
+PA7 = ["A7"]
+PA8 = ["A8"]
+PA9 = ["A9", "TX1", "TX"]
+PA10 = ["A10", "RX1", "RX"]
+PA11 = ["A11"]
+PA12 = ["A12"]
+PA13 = ["IO"]
+PA14 = ["CLK"]
+PA15 = ["A15"]
+PB0 = ["B0"]
+PB1 = ["B1"]
+PB3 = ["B3"]
+PB4 = ["B4"]
+PB5 = ["B5"]
+PB6 = ["B6"]
+PB7 = ["B7"]
+PB8 = ["B8"]
+PB9 = ["B9"]
+PB10 = ["B10", "TX3"]
+PB11 = ["B11", "RX3"]
+PB12 = ["B12"]
+PB13 = ["B13"]
+PB14 = ["B14"]
+PB15 = ["B15"]
+PC13 = ["C13", "LED"]
+PC14 = ["C14"]
+PC15 = ["C15"]
 
 [[connectors]]
 id = "left"

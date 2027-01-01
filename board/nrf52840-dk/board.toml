@@ -6,60 +6,43 @@ name = "Nordic nRF52840 DK"
 mcu = "nrf52840"
 
 [electrical]
-signals = [
-  { gpio = 0, label = "P0.00" },
-  { gpio = 1, label = "P0.01" },
-  { gpio = 2, label = "P0.02", aliases = ["AREF"] },
-  { gpio = 3, label = "P0.03", aliases = ["A0"] },
-  { gpio = 4, label = "P0.04", aliases = ["A1"] },
-  { gpio = 5, label = "P0.05" },
-  { gpio = 6, label = "P0.06" },
-  { gpio = 7, label = "P0.07" },
-  { gpio = 8, label = "P0.08" },
-  { gpio = 9, label = "P0.09" },
-  { gpio = 10, label = "P0.10" },
-  { gpio = 11, label = "P0.11", aliases = ["B1"] },
-  { gpio = 12, label = "P0.12", aliases = ["B2"] },
-  { gpio = 13, label = "P0.13", aliases = ["LED1"] },
-  { gpio = 14, label = "P0.14", aliases = ["LED2"] },
-  { gpio = 15, label = "P0.15", aliases = ["LED3"] },
-  { gpio = 16, label = "P0.16", aliases = ["LED4"] },
-  { gpio = 17, label = "P0.17" },
-  { gpio = 18, label = "P0.18" },
-  { gpio = 19, label = "P0.19" },
-  { gpio = 20, label = "P0.20" },
-  { gpio = 21, label = "P0.21" },
-  { gpio = 22, label = "P0.22" },
-  { gpio = 23, label = "P0.23" },
-  { gpio = 24, label = "P0.24", aliases = ["B3"] },
-  { gpio = 25, label = "P0.25", aliases = ["B4"] },
-  { gpio = 26, label = "P0.26", aliases = ["D14"] },
-  { gpio = 27, label = "P0.27", aliases = ["D15"] },
-  { gpio = 28, label = "P0.28", aliases = ["A2"] },
-  { gpio = 29, label = "P0.29", aliases = ["A3"] },
-  { gpio = 30, label = "P0.30", aliases = ["A4"] },
-  { gpio = 31, label = "P0.31", aliases = ["A5"] },
-  { gpio = 32, label = "P1.00" },
-  { gpio = 33, label = "P1.01", aliases = ["D0"] },
-  { gpio = 34, label = "P1.02", aliases = ["D1"] },
-  { gpio = 35, label = "P1.03", aliases = ["D2"] },
-  { gpio = 36, label = "P1.04", aliases = ["D3"] },
-  { gpio = 37, label = "P1.05", aliases = ["D4"] },
-  { gpio = 38, label = "P1.06", aliases = ["D5"] },
-  { gpio = 39, label = "P1.07", aliases = ["D6"] },
-  { gpio = 40, label = "P1.08", aliases = ["D7"] },
-  { gpio = 41, label = "P1.09" },
-  { gpio = 42, label = "P1.10", aliases = ["D8"] },
-  { gpio = 43, label = "P1.11", aliases = ["D9"] },
-  { gpio = 44, label = "P1.12", aliases = ["D10"] },
-  { gpio = 45, label = "P1.13", aliases = ["D11"] },
-  { gpio = 46, label = "P1.14", aliases = ["D12"] },
-  { gpio = 47, label = "P1.15", aliases = ["D13"] },
-]
 leds = [{ signal = "P0.13", active_low = true }, { signal = "P0.14", active_low = true }, { signal = "P0.15", active_low = true }, { signal = "P0.16", active_low = true }]
 buttons = [{ name = "B1", signal = "P0.11", pressed_low = true, pull = "up" }, { name = "B2", signal = "P0.12", pressed_low = true, pull = "up" }, { name = "B3", signal = "P0.24", pressed_low = true, pull = "up" }, { name = "B4", signal = "P0.25", pressed_low = true, pull = "up" }]
-usb = {  }
-flash = { bytes = 8388608, jedec = [194, 40, 23] }
+usb = {}
+flash = { bytes = 8_388_608, jedec = [194, 40, 23] }
+
+[electrical.aliases]
+"P0.02" = ["AREF"]
+"P0.03" = ["A0"]
+"P0.04" = ["A1"]
+"P0.11" = ["B1"]
+"P0.12" = ["B2"]
+"P0.13" = ["LED1"]
+"P0.14" = ["LED2"]
+"P0.15" = ["LED3"]
+"P0.16" = ["LED4"]
+"P0.24" = ["B3"]
+"P0.25" = ["B4"]
+"P0.26" = ["D14"]
+"P0.27" = ["D15"]
+"P0.28" = ["A2"]
+"P0.29" = ["A3"]
+"P0.30" = ["A4"]
+"P0.31" = ["A5"]
+"P1.01" = ["D0"]
+"P1.02" = ["D1"]
+"P1.03" = ["D2"]
+"P1.04" = ["D3"]
+"P1.05" = ["D4"]
+"P1.06" = ["D5"]
+"P1.07" = ["D6"]
+"P1.08" = ["D7"]
+"P1.10" = ["D8"]
+"P1.11" = ["D9"]
+"P1.12" = ["D10"]
+"P1.13" = ["D11"]
+"P1.14" = ["D12"]
+"P1.15" = ["D13"]
 
 [[connectors]]
 id = "P1"

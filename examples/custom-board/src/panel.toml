@@ -1,6 +1,7 @@
 version = 1
 [identity]
 name = "Panel"
+mcu = "stm32f411re"
 [look]
 size = { width = 32, height = 45 }
 background = { kind = "outline", color = "#176b50" }

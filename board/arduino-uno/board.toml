@@ -4,35 +4,35 @@ version = 1
 id = "arduino-uno"
 name = "Arduino UNO"
 mcu = "atmega328p"
-package = "DIP28"
 
 [electrical]
-signals = [
-  { gpio = 0, label = "D8", aliases = ["PB0"] },
-  { gpio = 1, label = "D9", aliases = ["PB1"] },
-  { gpio = 2, label = "D10", aliases = ["PB2", "SS"] },
-  { gpio = 3, label = "D11", aliases = ["PB3", "MOSI"] },
-  { gpio = 4, label = "D12", aliases = ["PB4", "MISO"] },
-  { gpio = 5, label = "D13", aliases = ["PB5", "SCK"] },
-  { gpio = 8, label = "A0", aliases = ["PC0"] },
-  { gpio = 9, label = "A1", aliases = ["PC1"] },
-  { gpio = 10, label = "A2", aliases = ["PC2"] },
-  { gpio = 11, label = "A3", aliases = ["PC3"] },
-  { gpio = 12, label = "A4", aliases = ["PC4", "SDA"] },
-  { gpio = 13, label = "A5", aliases = ["PC5", "SCL"] },
-  { gpio = 15, label = "D0", aliases = ["PD0", "RX"] },
-  { gpio = 16, label = "D1", aliases = ["PD1", "TX"] },
-  { gpio = 17, label = "D2", aliases = ["PD2"] },
-  { gpio = 18, label = "D3", aliases = ["PD3"] },
-  { gpio = 19, label = "D4", aliases = ["PD4"] },
-  { gpio = 20, label = "D5", aliases = ["PD5"] },
-  { gpio = 21, label = "D6", aliases = ["PD6"] },
-  { gpio = 22, label = "D7", aliases = ["PD7"] },
-]
-leds = [{ signal = "D13", active_low = false }]
-flash = { bytes = 32768 }
-clocks = { external_hz = 16000000 }
+unused = ["PB6", "PB7", "PC6"]
+leds = [{ signal = "D13" }]
+flash = { bytes = 32_768 }
+clocks = { external_hz = 16_000_000 }
 serial_bridge = { peripheral = "USART0", tx = "D1", rx = "D0" }
+
+[electrical.aliases]
+D8 = ["PB0"]
+D9 = ["PB1"]
+D10 = ["PB2", "SS"]
+D11 = ["PB3", "MOSI"]
+D12 = ["PB4", "MISO"]
+D13 = ["PB5", "SCK"]
+A0 = ["PC0"]
+A1 = ["PC1"]
+A2 = ["PC2"]
+A3 = ["PC3"]
+A4 = ["PC4", "SDA"]
+A5 = ["PC5", "SCL"]
+D0 = ["PD0", "RX"]
+D1 = ["PD1", "TX"]
+D2 = ["PD2"]
+D3 = ["PD3"]
+D4 = ["PD4"]
+D5 = ["PD5"]
+D6 = ["PD6"]
+D7 = ["PD7"]
 
 [[connectors]]
 id = "POWER"

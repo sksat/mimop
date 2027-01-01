@@ -6,25 +6,31 @@ name = "Seeed Studio XIAO nRF52840"
 mcu = "nrf52840"
 
 [electrical]
-signals = [
-  { gpio = 2, label = "D0", aliases = ["P0.02", "A0"] },
-  { gpio = 3, label = "D1", aliases = ["P0.03", "A1"] },
-  { gpio = 4, label = "D4", aliases = ["P0.04", "A4", "SDA"] },
-  { gpio = 5, label = "D5", aliases = ["P0.05", "A5", "SCL"] },
-  { gpio = 6, label = "P0.06", aliases = ["BLUE"] },
-  { gpio = 26, label = "P0.26", aliases = ["RED"] },
-  { gpio = 28, label = "D2", aliases = ["P0.28", "A2"] },
-  { gpio = 29, label = "D3", aliases = ["P0.29", "A3"] },
-  { gpio = 30, label = "P0.30", aliases = ["GREEN"] },
-  { gpio = 43, label = "D6", aliases = ["P1.11", "TX"] },
-  { gpio = 44, label = "D7", aliases = ["P1.12", "RX"] },
-  { gpio = 45, label = "D8", aliases = ["P1.13", "SCK"] },
-  { gpio = 46, label = "D9", aliases = ["P1.14", "MISO"] },
-  { gpio = 47, label = "D10", aliases = ["P1.15", "MOSI"] },
+unused = [
+  "P0.00", "P0.01", "P0.07", "P0.08", "P0.09", "P0.10", "P0.11", "P0.12", "P0.13", "P0.14",
+  "P0.15", "P0.16", "P0.17", "P0.18", "P0.19", "P0.20", "P0.21", "P0.22", "P0.23", "P0.24",
+  "P0.25", "P0.27", "P0.31", "P1.00", "P1.01", "P1.02", "P1.03", "P1.04", "P1.05", "P1.06",
+  "P1.07", "P1.08", "P1.09", "P1.10",
 ]
 leds = [{ signal = "P0.26", active_low = true }, { signal = "P0.30", active_low = true }, { signal = "P0.06", active_low = true }]
-usb = {  }
-flash = { bytes = 2097152, jedec = [133, 96, 21] }
+usb = {}
+flash = { bytes = 2_097_152, jedec = [133, 96, 21] }
+
+[electrical.aliases]
+D0 = ["P0.02", "A0"]
+D1 = ["P0.03", "A1"]
+D4 = ["P0.04", "A4", "SDA"]
+D5 = ["P0.05", "A5", "SCL"]
+"P0.06" = ["BLUE"]
+"P0.26" = ["RED"]
+D2 = ["P0.28", "A2"]
+D3 = ["P0.29", "A3"]
+"P0.30" = ["GREEN"]
+D6 = ["P1.11", "TX"]
+D7 = ["P1.12", "RX"]
+D8 = ["P1.13", "SCK"]
+D9 = ["P1.14", "MISO"]
+D10 = ["P1.15", "MOSI"]
 
 [[connectors]]
 id = "left"

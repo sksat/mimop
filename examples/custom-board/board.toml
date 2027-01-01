@@ -3,20 +3,19 @@ version = 1
 id = "status-board"
 name = "Status board"
 mcu = "atmega328p"
-package = "DIP28"
 
 [electrical]
-signals = [
-  { gpio = 2, label = "Input", aliases = ["PB2"] },
-  { gpio = 3, label = "Status", aliases = ["PB3", "lamp"] },
-  { gpio = 15, label = "RX", aliases = ["PD0"] },
-  { gpio = 16, label = "TX", aliases = ["PD1"] },
-]
-leds = [{ signal = "Status", active_low = false }]
+leds = [{ signal = "Status" }]
 buttons = [{ name = "Key", signal = "Input", pressed_low = true, pull = "none" }]
-clocks = { external_hz = 16000000 }
-flash = { bytes = 32768 }
+clocks = { external_hz = 16_000_000 }
+flash = { bytes = 32_768 }
 serial_bridge = { peripheral = "USART0", tx = "TX", rx = "RX" }
+
+[electrical.aliases]
+Input = ["PB2"]
+Status = ["PB3", "lamp"]
+RX = ["PD0"]
+TX = ["PD1"]
 
 [[connectors]]
 id = "J1"

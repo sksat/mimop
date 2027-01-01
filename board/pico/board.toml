@@ -7,40 +7,10 @@ mcu = "rp2040"
 state_id = "rp-pico"
 
 [electrical]
-signals = [
-  { gpio = 0, label = "GP0" },
-  { gpio = 1, label = "GP1" },
-  { gpio = 2, label = "GP2" },
-  { gpio = 3, label = "GP3" },
-  { gpio = 4, label = "GP4" },
-  { gpio = 5, label = "GP5" },
-  { gpio = 6, label = "GP6" },
-  { gpio = 7, label = "GP7" },
-  { gpio = 8, label = "GP8" },
-  { gpio = 9, label = "GP9" },
-  { gpio = 10, label = "GP10" },
-  { gpio = 11, label = "GP11" },
-  { gpio = 12, label = "GP12" },
-  { gpio = 13, label = "GP13" },
-  { gpio = 14, label = "GP14" },
-  { gpio = 15, label = "GP15" },
-  { gpio = 16, label = "GP16" },
-  { gpio = 17, label = "GP17" },
-  { gpio = 18, label = "GP18" },
-  { gpio = 19, label = "GP19" },
-  { gpio = 20, label = "GP20" },
-  { gpio = 21, label = "GP21" },
-  { gpio = 22, label = "GP22" },
-  { gpio = 24, label = "GP24" },
-  { gpio = 25, label = "GP25" },
-  { gpio = 26, label = "GP26" },
-  { gpio = 27, label = "GP27" },
-  { gpio = 28, label = "GP28" },
-  { gpio = 29, label = "GP29" },
-]
-leds = [{ signal = "GP25", active_low = false }]
-flash = { bytes = 2097152 }
-clocks = { external_hz = 12000000 }
+unused = ["GP23"]
+leds = [{ signal = "GP25" }]
+flash = { bytes = 2_097_152 }
+clocks = { external_hz = 12_000_000 }
 usb = { vbus = "GP24" }
 
 [[connectors]]

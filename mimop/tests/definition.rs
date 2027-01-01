@@ -1,4 +1,9 @@
 use mimop::definition::Definition;
+#[path = "../../cli/src/chips.rs"]
+mod chips;
+fn parse_board(file: &str, source: &str) -> Result<Definition, String> {
+    Definition::parse(file, source, chips::CHIPS)
+}
 
 // Arduino UNO Rev3 schematic, POWER, ADCL and IOH headers. SDA is also A4.
 const UNO: &str = r#"
@@ -8,7 +13,7 @@ name = "UNO"
 id = "uno"
 mcu = "atmega328p"
 [electrical]
-signals = [{ gpio = 12, label = "A4", aliases = ["PC4", "SDA"] }]
+aliases = { A4 = ["PC4", "SDA"] }
 [[connectors]]
 id = "IOH"
 pads = [{ position = 1, signal = "A4" }, { position = 2, signal = "A4" }]
@@ -16,14 +21,17 @@ pads = [{ position = 1, signal = "A4" }, { position = 2, signal = "A4" }]
 
 #[test]
 fn shared_signal_has_unambiguous_names_and_contacts() {
-    let parse = |s: &str| Definition::parse("uno.toml", s);
+    let parse = |s: &str| parse_board("uno.toml", s);
     let board = parse(UNO).unwrap();
     assert_eq!(board.pin("sda"), Some(12));
     for (bad, key) in [
         (UNO.replace("position = 2", "position = 1"), "IOH:1"),
         (UNO.replace("SDA", "pc4"), "pc4"),
         (UNO.replace("signal = \"A4", "signal = \"X"), "IOH:1"),
-        (UNO.replace("gpio =", "gpip ="), "gpip"),
+        (
+            UNO.replace("aliases =", "signals = []\naliases ="),
+            "signals",
+        ),
     ] {
         let err = parse(&bad).unwrap_err();
         assert!(err.contains("uno.toml") && err.contains(key), "{err}");
@@ -35,7 +43,7 @@ fn published_definitions() {
     for entry in std::fs::read_dir("../board").unwrap() {
         let path = entry.unwrap().path().join("board.toml");
         if path.exists() {
-            let b = Definition::parse(
+            let b = parse_board(
                 path.to_str().unwrap(),
                 &std::fs::read_to_string(&path).unwrap(),
             )
@@ -88,7 +96,7 @@ fn starter_boards() {
 fn morpho_positions_are_keys() {
     // UM1724 rev 17 tables 29 and 32, CN10 pin 18.
     let src = include_str!("../../board/nucleo-l476rg/board.toml");
-    let parse = |s: &str| Definition::parse("l476.toml", s);
+    let parse = |s: &str| parse_board("l476.toml", s);
     let board = parse(src).unwrap();
     let cn = board.connectors.iter().find(|c| c.id == "CN10").unwrap();
     assert_eq!(cn.pads[17].signal.as_deref(), Some("PB11"));
@@ -105,7 +113,7 @@ fn morpho_positions_are_keys() {
 fn solder_bridge_selects_one_route() {
     // UM2407 rev 6 tables 14 and 18, SB33/SB35.
     let src = include_str!("../../board/nucleo-h743zi2/board.toml");
-    let parse = |s: &str| Definition::parse("h743.toml", s);
+    let parse = |s: &str| parse_board("h743.toml", s);
     let default = parse(src).unwrap();
     assert_eq!(default.pin("D11"), default.pin("D22"));
     let alternate = parse(&src.replace("default = \"SB35\"", "default = \"SB33\"")).unwrap();
@@ -118,7 +126,7 @@ fn solder_bridge_selects_one_route() {
 fn malformed_geometry_names_the_pad() {
     for extra in ["at = { x = nan, y = 2 }", "label = ''"] {
         let source = UNO.replace("position = 2", &format!("position = 2, {extra}"));
-        let err = Definition::parse("header.toml", &source).unwrap_err();
+        let err = parse_board("header.toml", &source).unwrap_err();
         assert!(err.contains("header.toml: IOH:2"), "{err}");
     }
 }

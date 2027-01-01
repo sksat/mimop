@@ -16,6 +16,27 @@ fn firmware(path: &Path) {
 }
 
 #[test]
+fn unknown_board_mcu_lists_choices_and_file() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-board-mcu");
+    let path = dir.path().join("unknown.toml");
+    let src = include_str!("../../examples/custom-board/board.toml").replace("atmega328p", "typo");
+    std::fs::write(&path, src).unwrap();
+    let output = run(&["run", "fw.elf", "--board", path.to_str().unwrap()]);
+    assert!(!output.status.success());
+    let err = String::from_utf8_lossy(&output.stderr);
+    for word in [
+        "unknown.toml",
+        "identity.mcu",
+        "typo",
+        "rp2040",
+        "rp2350",
+        "atmega328p",
+    ] {
+        assert!(err.contains(word), "{err}");
+    }
+}
+
+#[test]
 fn restore_selects_board_from_header_and_rejects_mismatch() {
     let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-board-header");
     let fw = dir.path().join("loop.bin");

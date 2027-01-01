@@ -1,7 +1,7 @@
 //! Board wiring. GPIO numbers use the selected MCU's snapshot numbering.
 use crate::board_view::{Background, BoardView, Button, Connector, Led, Pin, Point, Size, Uart};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub struct Chip {
     pub mcu: &'static str,
@@ -28,14 +28,16 @@ record!(Definition {
 record!(Configurations { default:String, routes:std::collections::BTreeMap<String,std::collections::BTreeMap<String,String>> });
 record!(Identity { name: String, id: Option<String>, mcu: Option<String>, package: Option<String>, state_id: Option<String> });
 record!(Electrical {
-    signals: Vec<Signal>,
+    #[serde(default)] aliases: HashMap<String,Vec<String>>,
+    #[serde(default)] unused: Vec<String>,
+    #[serde(skip)] signals: Vec<Signal>,
     #[serde(default)] leds: Vec<Channel>,
     #[serde(default)] buttons: Vec<Switch>,
     clocks: Option<Clocks>, usb: Option<Usb>, serial_bridge: Option<Bridge>, flash: Option<Flash>,
     pixel: Option<Pixel>,
 });
 record!(Signal { gpio: u8, label: String, #[serde(default)] aliases: Vec<String> });
-record!(Channel { signal: String, active_low: bool, color: Option<String> });
+record!(Channel { signal: String, #[serde(default)] active_low: bool, color: Option<String> });
 record!(Switch {
     name: String,
     signal: String,
@@ -74,7 +76,7 @@ record!(Look {
 });
 
 impl Definition {
-    pub fn parse(file: &str, source: &str) -> Result<Self, String> {
+    pub fn parse(file: &str, source: &str, chips: &[Chip]) -> Result<Self, String> {
         if source.len() > 512 * 1024 {
             return Err(format!("{file}: board exceeds 512 KiB"));
         }
@@ -89,11 +91,66 @@ impl Definition {
             format!("{file}: line {line}: {}", e.message())
         })?;
         board
-            .resolve_layout()
+            .expand(chips)
+            .and_then(|_| board.resolve_layout())
             .and_then(|_| board.route())
             .and_then(|_| board.validate())
             .map_err(|e| format!("{file}: {e}"))?;
         Ok(board)
+    }
+    fn expand(&mut self, chips: &[Chip]) -> Result<(), String> {
+        let mcu = self
+            .identity
+            .mcu
+            .as_deref()
+            .ok_or("identity.mcu: missing")?;
+        let chip = chips.iter().find(|c| c.mcu == mcu).ok_or_else(|| {
+            let known = chips.iter().map(|c| c.mcu).collect::<Vec<_>>().join(", ");
+            format!("identity.mcu: unknown {mcu}, known chips: {known}")
+        })?;
+        if let Some(package) = &self.identity.package
+            && !chip
+                .package
+                .is_some_and(|p| package.eq_ignore_ascii_case(p))
+        {
+            return Err(format!("identity.package: unsupported {package} for {mcu}"));
+        }
+        if let Some(e) = &mut self.electrical {
+            let mut available: HashSet<_> = chip.pads.iter().map(|&(name, _)| name).collect();
+            for pad in &e.unused {
+                if !available.remove(pad.as_str()) {
+                    return Err(format!("unused: unknown or repeated pad {pad}"));
+                }
+            }
+            let mut by_pad = HashMap::new();
+            for (label, aliases) in std::mem::take(&mut e.aliases) {
+                let first = aliases
+                    .first()
+                    .ok_or_else(|| format!("aliases.{label}: empty list"))?;
+                let pad = if available.contains(label.as_str()) {
+                    &label
+                } else {
+                    first
+                };
+                if !available.contains(pad.as_str()) || by_pad.contains_key(pad) {
+                    return Err(format!("aliases.{label}: unknown or repeated pad {pad}"));
+                }
+                by_pad.insert(pad.clone(), (label, aliases));
+            }
+            for &(pad, gpio) in chip.pads {
+                if available.contains(pad) {
+                    let (label, aliases) = by_pad
+                        .remove(pad)
+                        .unwrap_or_else(|| (pad.to_owned(), vec![]));
+                    e.signals.push(Signal {
+                        gpio,
+                        label,
+                        aliases,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
     pub fn pin(&self, name: &str) -> Option<u8> {
         self.electrical
@@ -219,11 +276,11 @@ impl Definition {
         let mut names = HashSet::new();
         let mut gpios = HashSet::new();
         let check = |key: &str, signal: &str| {
-            if self
-                .electrical
-                .as_ref()
-                .is_some_and(|e| !e.signals.iter().any(|s| s.label == signal))
-            {
+            if self.electrical.as_ref().is_some_and(|e| {
+                !e.signals
+                    .iter()
+                    .any(|s| s.label == signal || s.aliases.iter().any(|a| a == signal))
+            }) {
                 return Err(format!("{key}: unknown signal {signal}"));
             }
             Ok(())

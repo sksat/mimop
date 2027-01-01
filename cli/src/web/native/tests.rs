@@ -411,9 +411,12 @@ fn file_board_in_native_and_library_sessions() {
 fn builtins_resolve_declared_signals() {
     for id in crate::boards::BUILTINS {
         let path = format!("../board/{id}/board.toml");
-        let d =
-            mimop::definition::Definition::parse(&path, &std::fs::read_to_string(&path).unwrap())
-                .unwrap();
+        let d = mimop::definition::Definition::parse(
+            &path,
+            &std::fs::read_to_string(&path).unwrap(),
+            crate::chips::CHIPS,
+        )
+        .unwrap();
         let emu = Emulator::new(id).unwrap();
         let board = emu.scenario_board_ref();
         assert_eq!(

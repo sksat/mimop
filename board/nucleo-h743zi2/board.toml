@@ -7,126 +7,94 @@ mcu = "stm32h743zi"
 
 [electrical]
 usb = {}
-clocks = { external_hz = 8000000 }
-signals = [
-  { gpio = 0, label = "PA0", aliases = ["D32"] },
-  { gpio = 1, label = "PA1" },
-  { gpio = 2, label = "PA2" },
-  { gpio = 3, label = "PA3", aliases = ["A0"] },
-  { gpio = 4, label = "PA4", aliases = ["D24"] },
-  { gpio = 5, label = "PA5", aliases = ["D13"] },
-  { gpio = 6, label = "PA6", aliases = ["D12"] },
-  { gpio = 7, label = "PA7" },
-  { gpio = 8, label = "PA8" },
-  { gpio = 9, label = "PA9" },
-  { gpio = 10, label = "PA10" },
-  { gpio = 11, label = "PA11" },
-  { gpio = 12, label = "PA12" },
-  { gpio = 13, label = "PA13" },
-  { gpio = 14, label = "PA14" },
-  { gpio = 15, label = "PA15", aliases = ["D20"] },
-  { gpio = 16, label = "PB0", aliases = ["D33", "LD1", "LED"] },
-  { gpio = 17, label = "PB1", aliases = ["A3"] },
-  { gpio = 18, label = "PB2", aliases = ["D72", "D27"] },
-  { gpio = 19, label = "PB3", aliases = ["D23"] },
-  { gpio = 20, label = "PB4", aliases = ["D25"] },
-  { gpio = 21, label = "PB5", aliases = ["D22"] },
-  { gpio = 22, label = "PB6", aliases = ["D1"] },
-  { gpio = 23, label = "PB7", aliases = ["D0"] },
-  { gpio = 24, label = "PB8", aliases = ["D15"] },
-  { gpio = 25, label = "PB9", aliases = ["D14"] },
-  { gpio = 26, label = "PB10", aliases = ["D36"] },
-  { gpio = 27, label = "PB11", aliases = ["D35"] },
-  { gpio = 28, label = "PB12", aliases = ["D19"] },
-  { gpio = 29, label = "PB13", aliases = ["D18"] },
-  { gpio = 30, label = "PB14", aliases = ["LD3"] },
-  { gpio = 31, label = "PB15", aliases = ["D17"] },
-  { gpio = 32, label = "PC0", aliases = ["A1"] },
-  { gpio = 33, label = "PC1" },
-  { gpio = 34, label = "PC2", aliases = ["A4"] },
-  { gpio = 35, label = "PC3", aliases = ["A2"] },
-  { gpio = 36, label = "PC4" },
-  { gpio = 37, label = "PC5" },
-  { gpio = 38, label = "PC6", aliases = ["D16"] },
-  { gpio = 39, label = "PC7", aliases = ["D21"] },
-  { gpio = 40, label = "PC8", aliases = ["D43"] },
-  { gpio = 41, label = "PC9", aliases = ["D44"] },
-  { gpio = 42, label = "PC10", aliases = ["D45"] },
-  { gpio = 43, label = "PC11", aliases = ["D46"] },
-  { gpio = 44, label = "PC12", aliases = ["D47"] },
-  { gpio = 45, label = "PC13", aliases = ["B1", "USER"] },
-  { gpio = 46, label = "PC14" },
-  { gpio = 47, label = "PC15" },
-  { gpio = 48, label = "PD0", aliases = ["D67"] },
-  { gpio = 49, label = "PD1", aliases = ["D66"] },
-  { gpio = 50, label = "PD2", aliases = ["D48"] },
-  { gpio = 51, label = "PD3", aliases = ["D55"] },
-  { gpio = 52, label = "PD4", aliases = ["D54"] },
-  { gpio = 53, label = "PD5", aliases = ["D53"] },
-  { gpio = 54, label = "PD6", aliases = ["D52"] },
-  { gpio = 55, label = "PD7", aliases = ["D51"] },
-  { gpio = 56, label = "PD8", aliases = ["TX", "VCP_TX"] },
-  { gpio = 57, label = "PD9", aliases = ["RX", "VCP_RX"] },
-  { gpio = 58, label = "PD10" },
-  { gpio = 59, label = "PD11", aliases = ["D30"] },
-  { gpio = 60, label = "PD12", aliases = ["D29"] },
-  { gpio = 61, label = "PD13", aliases = ["D28"] },
-  { gpio = 62, label = "PD14", aliases = ["D10"] },
-  { gpio = 63, label = "PD15", aliases = ["D9"] },
-  { gpio = 64, label = "PE0", aliases = ["D34"] },
-  { gpio = 65, label = "PE1", aliases = ["LD2"] },
-  { gpio = 66, label = "PE2", aliases = ["D56", "D31"] },
-  { gpio = 67, label = "PE3", aliases = ["D60"] },
-  { gpio = 68, label = "PE4", aliases = ["D57"] },
-  { gpio = 69, label = "PE5", aliases = ["D58"] },
-  { gpio = 70, label = "PE6", aliases = ["D59", "D38"] },
-  { gpio = 71, label = "PE7", aliases = ["D41"] },
-  { gpio = 72, label = "PE8", aliases = ["D42"] },
-  { gpio = 73, label = "PE9", aliases = ["D71", "D6"] },
-  { gpio = 74, label = "PE10", aliases = ["D40"] },
-  { gpio = 75, label = "PE11", aliases = ["D5"] },
-  { gpio = 76, label = "PE12", aliases = ["D39"] },
-  { gpio = 77, label = "PE13", aliases = ["D3"] },
-  { gpio = 78, label = "PE14", aliases = ["D4"] },
-  { gpio = 79, label = "PE15", aliases = ["D37"] },
-  { gpio = 80, label = "PF0", aliases = ["D68"] },
-  { gpio = 81, label = "PF1", aliases = ["D69"] },
-  { gpio = 82, label = "PF2", aliases = ["D70"] },
-  { gpio = 83, label = "PF3", aliases = ["D8"] },
-  { gpio = 84, label = "PF4", aliases = ["A6"] },
-  { gpio = 85, label = "PF5", aliases = ["A7"] },
-  { gpio = 86, label = "PF6", aliases = ["A8"] },
-  { gpio = 87, label = "PF7", aliases = ["D62"] },
-  { gpio = 88, label = "PF8", aliases = ["D61"] },
-  { gpio = 89, label = "PF9", aliases = ["D63"] },
-  { gpio = 90, label = "PF10", aliases = ["A5"] },
-  { gpio = 91, label = "PF11" },
-  { gpio = 92, label = "PF12" },
-  { gpio = 93, label = "PF13" },
-  { gpio = 94, label = "PF14" },
-  { gpio = 95, label = "PF15" },
-  { gpio = 96, label = "PG0", aliases = ["D65"] },
-  { gpio = 97, label = "PG1", aliases = ["D64"] },
-  { gpio = 98, label = "PG2", aliases = ["D49"] },
-  { gpio = 99, label = "PG3", aliases = ["D50"] },
-  { gpio = 100, label = "PG4" },
-  { gpio = 101, label = "PG5" },
-  { gpio = 102, label = "PG6", aliases = ["D26"] },
-  { gpio = 103, label = "PG7" },
-  { gpio = 104, label = "PG8" },
-  { gpio = 105, label = "PG9" },
-  { gpio = 106, label = "PG10" },
-  { gpio = 107, label = "PG11" },
-  { gpio = 108, label = "PG12", aliases = ["D7"] },
-  { gpio = 109, label = "PG13" },
-  { gpio = 110, label = "PG14", aliases = ["D2"] },
-  { gpio = 111, label = "PG15" },
-  { gpio = 112, label = "PH0" },
-  { gpio = 113, label = "PH1" },
-]
-leds = [{ signal = "PB0", active_low = false }, { signal = "PE1", active_low = false }, { signal = "PB14", active_low = false }]
+clocks = { external_hz = 8_000_000 }
+leds = [{ signal = "PB0" }, { signal = "PE1" }, { signal = "PB14" }]
 buttons = [{ name = "B1", signal = "PC13", pressed_low = false, pull = "down" }]
 serial_bridge = { peripheral = "USART3", tx = "PD8", rx = "PD9" }
+
+[electrical.aliases]
+PA0 = ["D32"]
+PA3 = ["A0"]
+PA4 = ["D24"]
+PA5 = ["D13"]
+PA6 = ["D12"]
+PA15 = ["D20"]
+PB0 = ["D33", "LD1", "LED"]
+PB1 = ["A3"]
+PB2 = ["D72", "D27"]
+PB3 = ["D23"]
+PB4 = ["D25"]
+PB5 = ["D22"]
+PB6 = ["D1"]
+PB7 = ["D0"]
+PB8 = ["D15"]
+PB9 = ["D14"]
+PB10 = ["D36"]
+PB11 = ["D35"]
+PB12 = ["D19"]
+PB13 = ["D18"]
+PB14 = ["LD3"]
+PB15 = ["D17"]
+PC0 = ["A1"]
+PC2 = ["A4"]
+PC3 = ["A2"]
+PC6 = ["D16"]
+PC7 = ["D21"]
+PC8 = ["D43"]
+PC9 = ["D44"]
+PC10 = ["D45"]
+PC11 = ["D46"]
+PC12 = ["D47"]
+PC13 = ["B1", "USER"]
+PD0 = ["D67"]
+PD1 = ["D66"]
+PD2 = ["D48"]
+PD3 = ["D55"]
+PD4 = ["D54"]
+PD5 = ["D53"]
+PD6 = ["D52"]
+PD7 = ["D51"]
+PD8 = ["TX", "VCP_TX"]
+PD9 = ["RX", "VCP_RX"]
+PD11 = ["D30"]
+PD12 = ["D29"]
+PD13 = ["D28"]
+PD14 = ["D10"]
+PD15 = ["D9"]
+PE0 = ["D34"]
+PE1 = ["LD2"]
+PE2 = ["D56", "D31"]
+PE3 = ["D60"]
+PE4 = ["D57"]
+PE5 = ["D58"]
+PE6 = ["D59", "D38"]
+PE7 = ["D41"]
+PE8 = ["D42"]
+PE9 = ["D71", "D6"]
+PE10 = ["D40"]
+PE11 = ["D5"]
+PE12 = ["D39"]
+PE13 = ["D3"]
+PE14 = ["D4"]
+PE15 = ["D37"]
+PF0 = ["D68"]
+PF1 = ["D69"]
+PF2 = ["D70"]
+PF3 = ["D8"]
+PF4 = ["A6"]
+PF5 = ["A7"]
+PF6 = ["A8"]
+PF7 = ["D62"]
+PF8 = ["D61"]
+PF9 = ["D63"]
+PF10 = ["A5"]
+PG0 = ["D65"]
+PG1 = ["D64"]
+PG2 = ["D49"]
+PG3 = ["D50"]
+PG6 = ["D26"]
+PG12 = ["D7"]
+PG14 = ["D2"]
 
 [[connectors]]
 id = "CN7"

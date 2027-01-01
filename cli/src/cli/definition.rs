@@ -47,7 +47,7 @@ pub(super) fn read(path: &Path) -> Result<(Arc<BoardConfig>, Factory), String> {
 }
 
 fn load(file: &str, source: &str) -> Result<(Arc<BoardConfig>, Factory), String> {
-    let b = Definition::parse(file, source)?;
+    let b = Definition::parse(file, source, crate::chips::CHIPS)?;
     let config = Arc::new(resolve(&b, source).map_err(|e| format!("{file}: {e}"))?);
     macro_rules! factory {
         ($board:ty) => {{
@@ -105,19 +105,16 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         return Err("identity.state_id is reserved for built-in boards".into());
     }
     let mcu = b.identity.mcu.as_deref().unwrap();
-    let (count, hz, bytes, package) = match mcu {
-        "rp2040" => (30, 12_000_000, 2097152, "QFN56"),
-        "rp2350" => (30, 12_000_000, 4194304, "QFN60"),
-        "atmega328p" => (23, 16_000_000, 32768, "DIP28"),
-        _ => return Err(format!("identity.mcu: unsupported {mcu}")),
+    let (hz, bytes) = match mcu {
+        "rp2040" => (12_000_000, 2_097_152),
+        "rp2350" => (12_000_000, 4_194_304),
+        "atmega328p" => (16_000_000, 32_768),
+        _ => {
+            return Err(format!(
+                "identity.mcu: unsupported {mcu}, choose rp2040, rp2350 or atmega328p"
+            ));
+        }
     };
-    if b.identity
-        .package
-        .as_deref()
-        .is_some_and(|p| !p.eq_ignore_ascii_case(package))
-    {
-        return Err(format!("identity.package: expected {package}"));
-    }
     if e.clocks.as_ref().is_some_and(|c| c.external_hz != hz) {
         return Err(format!("clocks.external_hz: expected {hz}"));
     }
@@ -180,12 +177,6 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
     }
     let mut names = vec![];
     for s in &e.signals {
-        if s.gpio >= count {
-            return Err(format!(
-                "signals.{}: GPIO {} is unavailable",
-                s.label, s.gpio
-            ));
-        }
         for n in std::iter::once(&s.label).chain(&s.aliases) {
             if mimop::board_io::default_pin_by_name(n).is_some_and(|p| p != s.gpio) {
                 return Err(format!("signals.{n}: conflicting GPIO"));
@@ -270,10 +261,10 @@ mod tests {
     fn boards_reject_unmodelled_wiring() {
         let src = include_str!("../../../examples/custom-board/board.toml");
         for (bad, key) in [
-            (src.replace("32768", "65536"), "flash"),
-            (src.replace("16000000", "8000000"), "clocks"),
-            (src.replace("gpio = 3,", "gpio = 99,"), "signals.Status"),
-            (src.replace("PD1", "gpio7"), "conflicting"),
+            (src.replace("32_768", "65536"), "flash"),
+            (src.replace("16_000_000", "8000000"), "clocks"),
+            (src.replace("PB3", "PB9"), "PB9"),
+            (src.replace("lamp", "gpio7"), "conflicting"),
             (src.replace("USART0", "USART1"), "serial_bridge"),
         ] {
             let err = load("test.toml", &bad).err().unwrap();
@@ -315,7 +306,7 @@ id="test-rp"
 name="Test"
 mcu="rp2040"
 [electrical]
-signals=[{label="Cable",gpio=20}]
+aliases={Cable=["GP20"]}
 usb={vbus="Cable"}
 "#;
         let (config, factory) = load("rp.toml", src).unwrap();

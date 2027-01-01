@@ -6,29 +6,28 @@ name = "Seeed Studio XIAO RP2040"
 mcu = "rp2040"
 
 [electrical]
-signals = [
-  { gpio = 0, label = "D6", aliases = ["GP0", "TX"] },
-  { gpio = 1, label = "D7", aliases = ["GP1", "RX"] },
-  { gpio = 2, label = "D8", aliases = ["GP2", "SCK"] },
-  { gpio = 3, label = "D10", aliases = ["GP3", "MOSI"] },
-  { gpio = 4, label = "D9", aliases = ["GP4", "MISO"] },
-  { gpio = 6, label = "D4", aliases = ["GP6", "SDA"] },
-  { gpio = 7, label = "D5", aliases = ["GP7", "SCL"] },
-  { gpio = 11, label = "GP11" },
-  { gpio = 12, label = "GP12" },
-  { gpio = 16, label = "GP16" },
-  { gpio = 17, label = "GP17" },
-  { gpio = 25, label = "GP25" },
-  { gpio = 26, label = "D0", aliases = ["GP26", "A0"] },
-  { gpio = 27, label = "D1", aliases = ["GP27", "A1"] },
-  { gpio = 28, label = "D2", aliases = ["GP28", "A2"] },
-  { gpio = 29, label = "D3", aliases = ["GP29", "A3"] },
+unused = [
+  "GP5", "GP8", "GP9", "GP10", "GP13", "GP14", "GP15", "GP18", "GP19", "GP20", "GP21",
+  "GP22", "GP23", "GP24",
 ]
 leds = [{ signal = "GP17", active_low = true }, { signal = "GP16", active_low = true }, { signal = "GP25", active_low = true }]
-flash = { bytes = 2097152 }
-clocks = { external_hz = 12000000 }
-usb = {  }
+flash = { bytes = 2_097_152 }
+clocks = { external_hz = 12_000_000 }
+usb = {}
 pixel = { power = "GP11", data = "GP12" }
+
+[electrical.aliases]
+D6 = ["GP0", "TX"]
+D7 = ["GP1", "RX"]
+D8 = ["GP2", "SCK"]
+D10 = ["GP3", "MOSI"]
+D9 = ["GP4", "MISO"]
+D4 = ["GP6", "SDA"]
+D5 = ["GP7", "SCL"]
+D0 = ["GP26", "A0"]
+D1 = ["GP27", "A1"]
+D2 = ["GP28", "A2"]
+D3 = ["GP29", "A3"]
 
 [[connectors]]
 id = "left"

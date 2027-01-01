@@ -50,6 +50,45 @@ def chip_registry():
     return out + "];\n"
 
 
+def expand(path, board):
+    info = board["identity"]
+    mcu = info["mcu"]
+    if mcu not in CHIPS:
+        raise ValueError(f"{path}: identity.mcu: unknown {mcu}, known chips: {', '.join(CHIPS)}")
+    chip = CHIPS[mcu]
+    if "package" in info and info["package"].lower() != chip.get("package", "").lower():
+        raise ValueError(f"{path}: identity.package: unsupported package for {mcu}")
+    e = board["electrical"]
+    if "signals" in e:
+        raise ValueError(f"{path}: unexpected electrical.signals")
+    pads = dict(package_pads(chip))
+    unused = e.get("unused", [])
+    for pad in unused:
+        if pads.pop(pad, None) is None:
+            raise ValueError(f"{path}: unknown or repeated pad {pad}")
+    by_pad = {}
+    for label, other in e.get("aliases", {}).items():
+        if not isinstance(other, list) or not other:
+            raise ValueError(f"{path}: aliases.{label}: expected a nonempty list")
+        pad = label if label in pads else other[0]
+        if pad not in pads or pad in by_pad:
+            raise ValueError(f"{path}: aliases.{label}: unknown or repeated pad {pad}")
+        by_pad[pad] = (label, other)
+    signals = e["signals"] = []
+    names = {}
+    seen = set()
+    for pad, gpio in pads.items():
+        label, other = by_pad.get(pad, (pad, []))
+        signals.append(dict(gpio=gpio, label=label, aliases=other))
+        for name in [label, *other]:
+            if name.lower() in seen:
+                raise ValueError(f"{path}: duplicate signal {name}")
+            seen.add(name.lower())
+            names[name] = label
+    for led in e.get("leds", []):
+        led.setdefault("active_low", False)
+
+
 def pins(board):
     return {name: s["gpio"] for s in board["electrical"]["signals"]
             for name in [s["label"], *s.get("aliases", [])]}
@@ -413,6 +452,7 @@ def main():
     outputs = {ROOT / "cli/src/chips.rs": chip_registry()}
     for path in sorted(ROOT.glob("board/*/board.toml")):
         board = tomllib.loads(path.read_text())
+        expand(path, board)
         validate_wiring(path, board)
         if config := board.get("configurations"):
             pads = {f"{h['id']}:{p['position']}": p for h in board["connectors"] for p in h["pads"]}
