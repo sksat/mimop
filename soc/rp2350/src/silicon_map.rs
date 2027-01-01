@@ -343,6 +343,9 @@ pub const PERIPHERAL_SLAVES: &[PeripheralSlave] = &[
 
 // RP2350 §§2.1.5, 2.2. OTP data and CoreSight use bit 14 for addressing.
 pub(crate) fn io_address(address: u32) -> u32 {
+    if address & 0x4000 == 0 {
+        return address;
+    }
     match address {
         0x4000_0000..=0x4012_7fff
         | 0x4015_8000..=0x4016_7fff

@@ -13,7 +13,7 @@ const PC: u32 = 0x2000_0000;
 const TBMAN: u32 = 0x4016_0000;
 /// A reserved word in a modelled slave, to check warning order across blocks.
 const TRNG: u32 = 0x400f_0000;
-/// Gap between ADC (0x400a0000) and PWM (0x400a8000): not a slave.
+/// Gap between TICKS and OTP.
 const HOLE: u32 = 0x4011_0000;
 const USB_DPRAM: u32 = 0x5010_0000;
 const OTP_DATA: u32 = 0x4013_0000;

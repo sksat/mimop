@@ -8214,7 +8214,7 @@ impl<'a, L> SystemBus<'a, L> {
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         qmi.advance_direct(self.bus, self.tick.0);
                         let offset = addr - crate::qmi::BASE;
-                        let value = if write_kind == WriteKind::Normal {
+                        let value = if write_kind == WriteKind::Normal || offset == 8 {
                             value
                         } else {
                             write_kind.apply(qmi.read(offset), value)
@@ -9255,6 +9255,7 @@ mod tests {
     #[test]
     fn narrow_bus_words() {
         let mut sys = Rp2350System::new();
+        sys.periph.qmi = Some(crate::qmi::Qmi::default());
         let mut effects = BusEffects::default();
         let mut bus = test_bus(&mut sys, &mut effects);
         for base in [
@@ -9269,6 +9270,18 @@ mod tests {
             bus.write16(&(), base + 2, 0xf00d).unwrap();
             assert_eq!(bus.read32(&(), base).unwrap(), 0xf00d_f00d, "{base:#x}");
         }
+        // An implicit POP read would replace the accumulator with lane feedback.
+        bus.write8(&(), 0xd000_0095, 0).unwrap();
+        assert_eq!(bus.read32(&(), 0xd000_0080).unwrap(), 0xf00d_f00d);
+        for addr in [0x4006_000c, 0x400d_0034] {
+            bus.write8(&(), addr + 2, 0xa5).unwrap();
+            let got = bus.read32(&(), addr).unwrap();
+            bus.write32(&(), addr, 0xa5a5_a5a5).unwrap();
+            assert_eq!(got, bus.read32(&(), addr).unwrap());
+        }
+        bus.write8(&(), 0x400c_c000, 1).unwrap();
+        assert_eq!(bus.read32(&(), 0x400c_8000).unwrap() & 3, 1);
+
         for base in [0x400d_800c, 0x400a_800c, 0x5000_0040] {
             for (alias, expected) in [
                 (0, 0x0012_0000),

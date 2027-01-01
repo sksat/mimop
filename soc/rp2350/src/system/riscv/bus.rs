@@ -76,15 +76,15 @@ impl HartBus<'_> {
             }
             return Ok(user);
         }
-        let reason = match io_address(address) & !3 {
+        let reason = match address & !3 {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
             0xd000_0190 => Some("SIO PERI_NONSEC"),
             0xd000_01c0..=0xd000_01e4 => Some("SIO TMDS"),
-            0x4012_0158 if write => Some("ARCHSEL core1/ROM boot"),
+            0x4012_0158 | 0x4012_4158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
-            0x4006_0000..=0x4006_3fff if privilege == Priv::User && write => return Err(denied),
-            0x4010_0000..=0x4010_3fff
+            0x4006_0000..=0x4006_7fff if privilege == Priv::User && write => return Err(denied),
+            0x4010_0000..=0x4010_7fff
                 if privilege == Priv::User
                     && !self
                         .inner
@@ -96,7 +96,7 @@ impl HartBus<'_> {
             {
                 return Err(denied);
             }
-            0x400e_0000..=0x400e_3fff if privilege == Priv::User => return Err(denied),
+            0x400e_0000..=0x400e_7fff if privilege == Priv::User => return Err(denied),
             0xd000_0004..=0xd000_0fff if privilege == Priv::User => Some("Non-secure SIO"),
             _ => None,
         };
