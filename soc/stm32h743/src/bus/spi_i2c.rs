@@ -468,7 +468,13 @@ impl Stm32h743Bus {
                 } else {
                     route.mosi
                 };
-                let output = spi.slave_pads(active == high, level(clock), input.is_some_and(level));
+                let output = spi.slave_pads_at(
+                    self.now,
+                    active == high,
+                    level(clock),
+                    input.is_some_and(level),
+                );
+                self.links.events.invalidate(1 << i);
                 if let Some((port, pin)) = route.miso {
                     self.gpio[port].set_af_output(pin, output);
                     *dirty |= 1 << port;
@@ -544,9 +550,9 @@ impl Stm32h743Bus {
             .and_then(|w| w.pair(&mut self.links.spi, i))
         {
             let high = cfg & CFG2_SSIOP != 0;
-            slave.slave_pads(!high, idle, false);
+            slave.slave_pads_at(self.now, !high, idle, false);
             let first = master.initial_mosi();
-            let reply = slave.slave_pads(high, idle, first.unwrap_or(false));
+            let reply = slave.slave_pads_at(self.now, high, idle, first.unwrap_or(false));
             if half && slave.peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK {
                 for (p, n) in [route.mosi, self.routes.spi[j].miso].into_iter().flatten() {
                     self.gpio[p].set_af_output(n, first.or(reply));
@@ -581,7 +587,7 @@ impl Stm32h743Bus {
             let other = &self.routes.spi[j];
             let shared = half && slave.peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK;
             let high = master.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
-            master.sync_selected_edges(self.now, |clock, data, pulse| {
+            master.sync_timed_edges(self.now, |at, clock, data, pulse| {
                 if ti {
                     for &pin in &self.routes.nss[i] {
                         drive(Some(pin), Some(pulse));
@@ -589,7 +595,8 @@ impl Stm32h743Bus {
                 }
                 drive(route.clock, Some(clock));
                 drive(other.clock, Some(clock));
-                let reply = slave.slave_pads(
+                let reply = slave.slave_pads_at(
+                    at,
                     if ti { pulse } else { high ^ pulse },
                     clock,
                     data.unwrap_or(false),
@@ -606,6 +613,11 @@ impl Stm32h743Bus {
                 }
                 reply.unwrap_or(false)
             });
+            if slave.release_miso(self.now) {
+                drive(other.miso, None);
+                drive(route.miso, None);
+            }
+            self.links.events.invalidate(1 << j);
             self.links.dirty |= 1 << j;
         } else {
             let master = &mut self.links.spi[i];
@@ -627,6 +639,24 @@ impl Stm32h743Bus {
         let now = self.now;
         self.links.events.invalidate(1 << i);
         self.links.dirty |= 1 << i;
+        if self.links.spi[i].release_miso(now) {
+            let peer = self
+                .links
+                .wire
+                .as_ref()
+                .filter(|w| w.connected_slave() == Some(i))
+                .and_then(|w| (0..6).find(|&k| w.observes(k)));
+            for (p, n) in [
+                self.routes.spi[i].miso,
+                peer.and_then(|k| self.routes.spi[k].miso),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                self.gpio[p].set_af_output(n, None);
+                self.dirty_ports |= 1 << p;
+            }
+        }
         if self.links.spi[i].is_audio() {
             let data = self.routes.spi[i]
                 .miso

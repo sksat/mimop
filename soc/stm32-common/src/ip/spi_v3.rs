@@ -194,6 +194,7 @@ struct MasterShift {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct SlaveShift {
+    release: Option<Tick>,
     armed: bool,
     selected: bool,
     clock: bool,
@@ -619,6 +620,13 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if enabled == self.clock_enabled {
             return;
         }
+        if let Some(t) = &mut self.slave.release {
+            t.0 = if enabled {
+                now.0.saturating_add(t.0)
+            } else {
+                t.0.saturating_sub(now.0)
+            };
+        }
         self.clock_enabled = enabled;
         if self.is_audio() {
             self.gate_audio(enabled, now);
@@ -655,6 +663,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.gate_audio(true, Tick(delta));
                 return;
             }
+            if let Some(t) = &mut self.slave.release {
+                t.0 = t.0.saturating_add(delta);
+            }
             if let Some(end) = &mut self.end {
                 end.0 = end.0.saturating_add(delta);
             }
@@ -671,7 +682,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.is_audio() {
             return self.audio_due();
         }
-        let active = self.active.as_ref().map(|f| self.edge_deadline(f));
+        let active = self
+            .active
+            .as_ref()
+            .map(|f| self.edge_deadline(f))
+            .or(self.slave.release);
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
         } else {
@@ -840,18 +855,19 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     // RM0433 Fig.624 samples the pulse with the preceding LSB.
-    fn slave_ti(&mut self, fs: bool, clock: bool, data: bool) -> Option<bool> {
+    fn slave_ti(&mut self, now: Tick, fs: bool, clock: bool, data: bool) -> Option<bool> {
         if clock == self.slave.clock {
             return self.slave.drive;
         }
         self.slave.clock = clock;
         if !self.slave.selected {
-            self.slave.drive = None;
             if !clock && fs && (self.size() == 0 || self.remaining != 0 || self.crc_phase) {
                 self.select_external();
                 self.slave.selected = true;
+                self.slave.release = None;
+                self.slave.drive = None;
             }
-            return None;
+            return self.slave.drive;
         }
         let bits = self.frame_bits();
         if clock {
@@ -871,6 +887,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.finish_slave(word, input);
                 self.slave.selected =
                     fs && (self.size() == 0 || self.remaining != 0 || self.crc_phase);
+                if !self.slave.selected && self.slave.drive.is_some() {
+                    // RM0433 §50.5.1 gives two to four kernel cycles of resynchronization.
+                    let cycles = (1u128 << (self.cfg1 >> CFG1_MBR_SHIFT)) + 3;
+                    let delay = (cycles * u128::from(self.num)).div_ceil(u128::from(self.den));
+                    let base = if self.clock_enabled { now.0 } else { 0 };
+                    self.slave.release = Some(Tick(
+                        base.saturating_add(u64::try_from(delay).unwrap_or(u64::MAX)),
+                    ));
+                }
             } else if fs {
                 self.flags |= SR_TIFRE;
             }
@@ -880,6 +905,17 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     /// Sample slave pads after the SoC has settled the levels for this tick.
     pub fn slave_pads(&mut self, nss: bool, clock: bool, data: bool) -> Option<bool> {
+        self.slave_pads_at(Tick(0), nss, clock, data)
+    }
+    pub fn release_miso(&mut self, now: Tick) -> bool {
+        if self.clock_enabled && self.slave.release.is_some_and(|t| t <= now) {
+            self.slave.release = None;
+            self.slave.drive = None;
+            return true;
+        }
+        false
+    }
+    pub fn slave_pads_at(&mut self, now: Tick, nss: bool, clock: bool, data: bool) -> Option<bool> {
         if self.cr1 & CR1_SPE == 0
             || self.cfg2 & CFG2_MASTER != 0
             || self.is_audio()
@@ -888,7 +924,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return None;
         }
         if self.ti() {
-            return self.slave_ti(nss, clock, data);
+            self.release_miso(now);
+            return self.slave_ti(now, nss, clock, data);
         }
         let software = self.cfg2 & CFG2_SSM != 0;
         let level = if software {
@@ -1110,15 +1147,23 @@ impl<I: SpiV3Instance> SpiV3<I> {
         now: Tick,
         mut exchange: impl FnMut(bool, Option<bool>, bool) -> bool,
     ) {
+        self.sync_timed_edges(now, |_, ck, data, fs| exchange(ck, data, fs));
+    }
+    pub fn sync_timed_edges(
+        &mut self,
+        now: Tick,
+        mut exchange: impl FnMut(Tick, bool, Option<bool>, bool) -> bool,
+    ) {
         let ti = self.ti();
         let idle = !ti && self.cfg2 & CFG2_CPOL != 0;
         let second = ti || self.cfg2 & CFG2_CPHA != 0;
         let lsb = self.lsb_first();
         while self.clock_enabled
-            && self
+            && let Some(at) = self
                 .active
                 .as_ref()
-                .is_some_and(|f| self.edge_deadline(f) <= now)
+                .map(|f| self.edge_deadline(f))
+                .filter(|t| *t <= now)
         {
             let bits = self.frame_bits();
             let transmit = self.transmit();
@@ -1140,19 +1185,19 @@ impl<I: SpiV3Instance> SpiV3<I> {
                     SelectPhase::Data
                 };
                 let first = if inactive { None } else { self.initial_mosi() };
-                exchange(idle, first, inactive);
+                exchange(at, idle, first, inactive);
                 continue;
             }
             let leading = edges.count % 2 == 0;
             if ti && edges.count < 2 {
-                exchange(leading, None, true);
+                exchange(at, leading, None, true);
                 edges.count += 1;
                 continue;
             }
             let index = (edges.count - 2 * u8::from(ti) + u8::from(!second && !leading)) / 2;
             let wire = engine::wire_order(frame.word, bits, lsb);
             let data = transmit.then(|| wire & (1 << (bits - 1 - index.min(bits - 1))) != 0);
-            let input = exchange(idle != leading, data, pulse && index + 1 == bits);
+            let input = exchange(at, idle != leading, data, pulse && index + 1 == bits);
             if leading != second {
                 edges.received = (edges.received << 1) | u32::from(input);
             }
@@ -1203,6 +1248,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             self.sync_audio(now, false);
             return;
         }
+        self.release_miso(now);
         if self.external.is_some() {
             let mut external = self.external.take().unwrap();
             external.advance(now, |w, b, _| (self.slave_frame(w, b), self.frame_bits()));
@@ -1317,6 +1363,12 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.rx.len() > self.capacity()
             || self.flags & SR_MODF != 0 && self.cr1 & (CR1_SPE | CR1_IOLOCK) != 0
             || !self.audio_valid()
+            || self.slave.release.is_some()
+                && (self.slave.selected
+                    || !self.ti()
+                    || self.slave.drive.is_none()
+                    || self.cr1 & CR1_SPE == 0
+                    || self.cfg2 & CFG2_MASTER != 0)
             || self.slave.samples >= self.frame_bits()
             || self.slave.samples != 0 && self.slave.output.is_none()
             || self.slave.selected && (self.cr1 & CR1_SPE == 0 || self.cfg2 & CFG2_MASTER != 0)

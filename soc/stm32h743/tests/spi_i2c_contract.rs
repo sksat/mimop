@@ -1299,3 +1299,33 @@ fn half_duplex_pads() {
         w(&mut b, s, 0);
     }
 }
+
+// RM0433 §50.5.1 Fig. 624. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        use mimop_stm32h743::{gpio::PortId, spi::bit::*};
+        let mut b = bus();
+        w(&mut b, R + 0xe0, 1);
+        w(&mut b, R + 0x50, 4 << 12);
+        w(&mut b, R + 0xf0, 4096);
+        w(&mut b, GPIOA_BASE, 0xaa00);
+        w(&mut b, GPIOA_BASE + 32, 0x55550000);
+        w(&mut b, SPI1_BASE + 8, 7 | br << CFG1_MBR_SHIFT);
+        w(&mut b, SPI1_BASE + 12, 1 << CFG2_SP_SHIFT);
+        w(&mut b, SPI1_BASE, CR1_SPE);
+        w(&mut b, SPI1_BASE + 32, 1);
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 3;
+        b.sync(Tick(due - 1));
+        assert_ne!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
+        b.sync(Tick(due));
+        assert_eq!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
+    }
+}

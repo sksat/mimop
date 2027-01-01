@@ -1014,3 +1014,32 @@ fn slave_sck_without_kernel() {
         assert_eq!(s.read(RXDR, Tick(20)), 0x52);
     }
 }
+
+// RM0433 §50.5.1, Fig. 624. Use the middle of the 2–4 cycle release window.
+#[test]
+fn ti_slave_hold_uses_last_edge_in_batch() {
+    let ti = 1 << CFG2_SP_SHIFT;
+    let mut m = setup(Caps::FULL, 7, ti, 1);
+    let mut s = SpiV3::new(Caps::FULL);
+    s.set_kernel_ratio(5, 2, Tick(0));
+    for (r, v) in [(CFG1, 7), (CFG2, ti), (CR1, ON), (TXDR, 0x01010101)] {
+        s.write(r, v, !0, Tick(0));
+    }
+    m.write(TXDR, 0, 255, Tick(0));
+    m.write(CR1, GO, !0, Tick(0));
+    assert!(m.observe_edges());
+    m.sync_timed_edges(Tick(32), |at, ck, data, fs| {
+        s.slave_pads_at(at, fs, ck, data.unwrap_or(false))
+            .unwrap_or(false)
+    });
+    assert_eq!(s.next_event(), Some(Tick(28)));
+    let mut restored: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    restored.validate_restored().unwrap();
+    assert!(!restored.release_miso(Tick(27)));
+    assert!(restored.release_miso(Tick(28)));
+    assert_eq!(restored.next_event(), None);
+    s.slave_pads_at(Tick(19), true, true, false);
+    s.slave_pads_at(Tick(20), true, false, false);
+    assert_eq!(s.next_event(), None);
+    assert!(!s.release_miso(Tick(28)));
+}
