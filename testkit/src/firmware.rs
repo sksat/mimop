@@ -1960,6 +1960,7 @@ fn build_f103_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
 
 /// Blue Pill HAL examples for Cortex-M3.
 pub struct F103HalElfs {
+    pub can_echo: Vec<u8>,
     pub i2c_ten: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub i2c_scanner: Vec<u8>,
@@ -1978,6 +1979,7 @@ pub struct F103HalElfs {
 pub fn build_f103_hal(manifest_dir: &str) -> Option<F103HalElfs> {
     let dir = build_f103_bins(manifest_dir, "firmware-hal")?;
     Some(F103HalElfs {
+        can_echo: read_elf(&dir.join("can-echo")),
         i2c_ten: read_elf(&dir.join("i2c_ten")),
         spi_slave: read_elf(&dir.join("spi_slave")),
         i2c_scanner: read_elf(&dir.join("i2c_scanner")),
@@ -2067,6 +2069,7 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
 
 /// ELF images for the Nucleo-L476RG stm32l4xx-hal examples.
 pub struct L476HalElfs {
+    pub can: Vec<u8>,
     pub uart4: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub spi_dma_rxtx: Vec<u8>,
@@ -2091,6 +2094,7 @@ pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     // other HAL ELFs, whose bytes the icount baseline fingerprints.
     let bus = build_l476_bins(manifest_dir, "firmware-hal-bus", false)?;
     Some(L476HalElfs {
+        can: read_elf(&dir.join("can")),
         uart4: read_elf(&dir.join("uart4")),
         spi_slave: read_elf(&bus.join("spi_slave")),
         spi_dma_rxtx: read_elf(&bus.join("spi_dma_rxtx")),
@@ -2159,6 +2163,7 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
 
 /// Nucleo-F446RE HAL firmware images.
 pub struct F446Elfs {
+    pub can: Vec<u8>,
     pub usart3: Vec<u8>,
     pub delay_syst_blinky: Vec<u8>,
     pub blinky_timer_irq: Vec<u8>,
@@ -2171,6 +2176,7 @@ pub struct F446Elfs {
 pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-hal")?;
     Some(F446Elfs {
+        can: read_elf(&dir.join("can")),
         usart3: read_elf(&dir.join("usart3")),
         delay_syst_blinky: read_elf(&dir.join("delay-syst-blinky")),
         blinky_timer_irq: read_elf(&dir.join("blinky-timer-irq")),
