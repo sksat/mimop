@@ -47,6 +47,13 @@ fn exceptions(block: &str, name: &str, reset: u32, mask: u32) -> (u32, u32) {
         ("AFIO", "MAPR2") => (reset, 0),
         // RM0008 §11.12.3 reserves DMA and TSVREFE on ADC2.
         ("ADC2", "CR2") => (reset, mask & !0x800100),
+        // The SVD supplies zero placeholders for every bxCAN reset value.
+        // RM0008 §24 and RM0390 §30.9 specify sleep and empty mailboxes.
+        ("CAN1", "CAN_MCR") => (0x10002, mask),
+        ("CAN1", "CAN_MSR") => (0xc02, mask),
+        ("CAN1", "CAN_TSR") => (0x1c00_0000, mask),
+        ("CAN1", "CAN_BTR") => (0x0123_0000, mask),
+        ("CAN1", "CAN_FMR") => (0x2a1c_0e01, mask),
         ("DBG", "IDCODE") => (0x20036410, mask),
         _ => (reset, mask),
     }
@@ -79,7 +86,7 @@ fn register_contracts() {
     use mimop::bus::BusAccessor;
     let mut bus = mimop_stm32f103::bus::Stm32f103Bus::new(None);
     bus.write32(&(), 0x40021014, 64).unwrap();
-    bus.write32(&(), 0x4002101c, 1 << 27).unwrap();
+    bus.write32(&(), 0x4002101c, 1 << 27 | 1 << 25).unwrap();
     for &(base, block) in silicon_map::PERIPHERAL_BASES {
         let p = peripheral(block);
         assert_eq!(number(p, "baseAddress"), base, "{block}");
@@ -105,6 +112,26 @@ fn register_contracts() {
                 }};
             }
             let actual = match block {
+                "CAN1" => {
+                    let bits = match offset {
+                        0 => 0x180ff,
+                        4 => 0x1c,
+                        8 => 0x008f_8f8f,
+                        12 | 16 => 0x38,
+                        20 => 0x38f7f,
+                        24 => 0x70,
+                        28 => 0xc37f_03ff,
+                        0x184 | 0x194 | 0x1a4 => 0xffff_010f,
+                        0x180..=0x1ac | 0x240..=0x2ac => u32::MAX,
+                        0x1b0..=0x1cc => 0,
+                        0x200 => 1,
+                        0x204 | 0x20c | 0x214 | 0x21c => 0x3fff,
+                        _ => panic!("{block}.{name}"),
+                    };
+                    let value = bus.read32(&(), base + offset).unwrap();
+                    assert!(bus.take_unsupported().is_none(), "{block}.{name}");
+                    (offset, value, bits)
+                }
                 "RTC" | "CRC" | "BKP" => {
                     // RM0008 §6 and STM32F103xB reserve the first word. The family
                     // SVD lists offsets relative to DR1 and includes high-density DR11–42.
@@ -368,6 +395,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 289);
+    assert_eq!(checked, 350);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }
