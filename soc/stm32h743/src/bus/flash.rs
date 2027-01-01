@@ -1,6 +1,10 @@
 use super::*;
 use crate::flash_interface::{Error, Write};
 impl Stm32h743Bus {
+    /// Load a factory-provisioned SCAR value for a physical bank (0 or 1) before execution.
+    pub fn provision_secure_area(&mut self, bank: usize, scar: u32) -> bool {
+        self.now.0 == 0 && self.flash_if.provision_secure_area(bank, scar)
+    }
     pub(crate) fn debug_memory(&self, addr: u32, n: usize) -> bool {
         (0..n).all(|j| {
             addr.checked_add(j as u32).is_some_and(|a| {

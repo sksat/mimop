@@ -328,6 +328,20 @@ impl Controller {
             KEYR => b.cr &= !LOCK,
             CR => {
                 let old = b.cr;
+                // RM0433 §4.3.10. BER can commit protection removal without OPTSTART.
+                let cr = merge(old, v, lanes, CR_WRITABLE);
+                if cr & (BER | START) == BER | START
+                    && b.key == Key::Unlocked
+                    && self.opt == Key::Unlocked
+                    && self.current[0] & 0xff00 != 0xcc00
+                    && b.prg == 255
+                    && b.areas.iter().zip(self.protection[i]).all(|(&old, new)| {
+                        !area(new, 0, SIZE) && (!area(old, 0, SIZE) || new >> 31 != 0)
+                    })
+                {
+                    b.areas = self.protection[i];
+                    b.wpsn = b.prg;
+                }
                 b.control(ctx, v, lanes)?;
                 if old & CRC_EN != 0 && b.cr & CRC_EN == 0 {
                     self.crc.disable(i);
@@ -353,6 +367,9 @@ impl Controller {
                     }
                     if self.opts[0] & (1 << 21) != 0 {
                         ctx.warning = Some("FLASH SECURITY secure boot library unavailable");
+                    } else if (self.current[0] ^ self.opts[0]) & 0x2018_000c != 0 {
+                        ctx.warning =
+                            Some("FLASH IO_HSLV, ST_RAM_SIZE and BOR effects unavailable");
                     }
                     // RM0433 §4.4 supplies no duration. Assume 100 ms for option programming.
                     self.pending = Some((
@@ -410,12 +427,19 @@ impl Controller {
             }
             if v & lanes & OPTSTART != 0 {
                 for (b, next) in self.banks.iter().zip(self.protection) {
-                    for (old, new) in b.areas.into_iter().zip(next) {
+                    for (index, (old, new)) in b.areas.into_iter().zip(next).enumerate() {
                         let (a, z) = (old & 4095, (old >> 16) & 4095);
                         let (x, y) = (new & 4095, (new >> 16) & 4095);
                         let shrink = a <= z && x != y && (a == z || x > a || y < z);
-                        if (shrink || old >> 31 > new >> 31)
-                            && !(regression && (old | new) >> 31 != 0)
+                        let secure_change = index == 1 && (a, z) != (x, y);
+                        let disable_security =
+                            self.current[0] & !self.opts[0] & (1 << 21) != 0 && a <= z;
+                        if secure_change && x <= y
+                            || (secure_change
+                                || disable_security
+                                || shrink
+                                || old >> 31 > new >> 31)
+                                && !(regression && (old | new) >> 31 != 0)
                         {
                             self.current[0] |= OPT_CHANGE_ERROR;
                             return Ok(None);
@@ -522,6 +546,24 @@ impl FlashInterface {
     }
     pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
         self.state.check(vos, hclk)
+    }
+    pub(crate) fn provision_secure_area(&mut self, bank: usize, scar: u32) -> bool {
+        if bank >= 2
+            || scar & !0x8fff0fff != 0
+            || !area(scar, 0, SIZE)
+            || self.end().is_some()
+            || self.state.current[0] & 0xff00 == 0xcc00
+            || area(self.state.banks[bank].areas[1], 0, SIZE)
+        {
+            return false;
+        }
+        self.mutate(|s| {
+            s.current[0] |= 1 << 21;
+            s.opts[0] |= 1 << 21;
+            s.protection[bank][1] = scar;
+            s.banks[bank].areas[1] = scar;
+        });
+        true
     }
     pub(crate) fn code_only(&self, i: usize) -> bool {
         self.state.banks[(i / SIZE) ^ self.state.swap]

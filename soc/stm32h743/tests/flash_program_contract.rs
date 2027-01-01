@@ -516,10 +516,12 @@ fn option_commit_and_readback() {
         b.sync(Tick(6400000));
         assert_eq!(r(&mut b, F + 56), 254);
         assert_eq!(r(&mut b, SR), 0);
-        w(&mut b, F + reg, value ^ 256);
+        // RM0433 §4.4.3 permits nonsecure software to set DMES, but not resize SCAR.
+        let next = value ^ if reg == 52 { 1 << 31 } else { 256 };
+        w(&mut b, F + reg, next);
         w(&mut b, OPT, 2);
         b.sync(Tick(12_800_000));
-        assert_eq!(r(&mut b, F + reg - 4), value ^ 256);
+        assert_eq!(r(&mut b, F + reg - 4), next);
     }
 }
 #[test]
@@ -993,4 +995,26 @@ fn pcrop_allows_fetch_and_rejects_unprotected_shrink() {
     w(b, F + 36, 1 << 30);
     assert!(!b.irq_line(4));
     assert_eq!(r(b, F + 28) & (1 << 30), 0);
+}
+
+// RM0433 §§4.3.10, 4.4.3, 4.5.5. Only an authorized erase can remove a secure-only range.
+#[test]
+fn nonsecure_code_cannot_resize_a_secure_area() {
+    let mut b = bus();
+    b.load_flash(0x40000, &[0; 4]);
+    assert!(b.provision_secure_area(0, 0x0401_0400));
+    assert!(b.read32(&(), A).is_err());
+    assert_ne!(r(&mut b, SR) & (1 << 24), 0);
+    w(&mut b, SR + 4, 1 << 24);
+    options(&mut b);
+    w(&mut b, F + 52, 0x0402_0400);
+    w(&mut b, OPT, 2);
+    assert_ne!(r(&mut b, F + 28) & (1 << 30), 0);
+    w(&mut b, F + 36, 1 << 30);
+    w(&mut b, F + 52, 0x8000_0fff);
+    unlock(&mut b, F);
+    w(&mut b, CR, 0xb8);
+    b.sync(Tick(321_000_000));
+    assert_eq!(r(&mut b, A), !0);
+    assert_eq!(r(&mut b, F + 48), 0x8000_0fff);
 }

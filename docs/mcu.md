@@ -842,6 +842,9 @@ reset, including the bank-specific register windows (RM0433 Table 20).
 The models omit the ROM bootloader, its fallback checks, analog brownout
 thresholds, debug attachment history and RDP restrictions on code booted
 outside flash. H7 models nonsecure access restrictions and warns on SECURITY.
+Use `bus.provision_secure_area(bank, scar)` at tick zero to supply a secure-only
+range in physical bank 0 or 1. Nonsecure code can remove it with an authorized
+bank erase. Protection removal takes effect when the bank erase starts.
 The ST secure library and secure execution transitions are unavailable.
 
 **Rows and ECC.** Run the writer at 8 MHz or faster. Erase the page or bank on
