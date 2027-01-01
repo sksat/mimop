@@ -575,7 +575,7 @@ impl<V: PioVersion> PioCore<V> {
         }
         if V::Port::V1 {
             self.schedule_forced(sm_idx, now);
-            self.refresh_sticky();
+            self.refresh_scheduler();
             self.refresh_next_due();
         }
         V::effects(std::mem::take(&mut self.cycle))
@@ -598,7 +598,7 @@ impl<V: PioVersion> PioCore<V> {
             c.status_n = (value & 0xF) as u8;
         }
 
-        self.refresh_sticky();
+        self.refresh_scheduler();
         self.recompute_sideset(sm_idx);
     }
 

@@ -516,9 +516,6 @@ impl GpioPending {
 /// but the PIO hardware wraps at 32 regardless.
 #[inline(always)]
 pub(super) fn pin_mask(base: u8, count: u8) -> u32 {
-    if count == 0 {
-        return 0;
-    }
     if count >= 32 {
         return u32::MAX;
     }
@@ -2453,6 +2450,8 @@ mod tests {
 
     #[test]
     fn pin_mask_basic() {
+        // RP2350 §11.7 permits a zero SET_COUNT at any base.
+        assert_eq!(pin_mask(31, 0), 0);
         assert_eq!(pin_mask(0, 1), 0b1);
         assert_eq!(pin_mask(0, 4), 0b1111);
         assert_eq!(pin_mask(2, 3), 0b11100);

@@ -193,12 +193,11 @@ pub struct PioCore<V: PioVersion> {
     // Cache: empty entries force every instruction to be decoded from restored memory.
     #[serde(skip, default = "cold_decoded_cache")]
     decoded_cache: [DecodedCacheEntry; 32],
-    /// Number of enabled state machines (0-4).
-    // Cache: the enabled flags are architectural state.
+    /// Machines with an execution deadline, including forced retries.
     #[serde(skip)]
     pub(super) active_sm_count: u8,
     #[serde(skip)]
-    sticky_enabled: bool,
+    needs_full_cycle: bool,
     #[serde(skip)]
     pub(super) single_fast: bool,
 
@@ -283,7 +282,7 @@ impl<V: PioVersion> PioCore<V> {
         for i in 0..4 {
             self.sm[i].enabled = self.sm_enabled(i);
         }
-        self.refresh_sticky();
+        self.refresh_scheduler();
         self.refresh_next_due();
         self.refresh_irq_cache();
     }
@@ -332,7 +331,7 @@ impl<V: PioVersion> PioCore<V> {
             next_due_cached: u64::MAX,
             decoded_cache: [DecodedCacheEntry::EMPTY; 32],
             active_sm_count: 0,
-            sticky_enabled: false,
+            needs_full_cycle: false,
             single_fast: false,
             irq_flags: 0,
             ctrl: 0,
@@ -468,7 +467,7 @@ impl<V: PioVersion> PioCore<V> {
             }
             self.schedule_forced(i, current_tick);
         }
-        self.refresh_sticky();
+        self.refresh_scheduler();
         self.refresh_next_due();
     }
 
@@ -567,7 +566,7 @@ impl<V: PioVersion> PioCore<V> {
     /// reassert TXSTALL and side-set. Stop before any other SM runs,
     /// including a tie where pin priority could change the result.
     pub fn next_before_pio_write(&self) -> u64 {
-        if self.sticky_enabled || self.active_sm_count > self.ctrl.count_ones() as u8 {
+        if self.needs_full_cycle {
             return self.next_due_cached;
         }
         let due = self.next_due_cached;
@@ -667,7 +666,7 @@ impl<V: PioVersion> PioCore<V> {
 
     /// Earliest instruction attempt (including stall retries), or MAX if idle.
     pub fn next_non_delay_or_max(&self) -> u64 {
-        if self.sticky_enabled || self.active_sm_count > self.ctrl.count_ones() as u8 {
+        if self.needs_full_cycle {
             return self.next_due_cached;
         }
         let mut next = u64::MAX;
@@ -791,7 +790,7 @@ impl<V: PioVersion> PioCore<V> {
     #[inline]
     pub(super) fn step_several(&mut self, tick: Tick, gpio_in: u32) -> V::IrqOut {
         let due = self.due_mask(tick);
-        if self.sticky_enabled || !due.is_power_of_two() {
+        if self.needs_full_cycle || !due.is_power_of_two() {
             return self.run_cycle(tick, gpio_in);
         }
         let i = due.trailing_zeros() as usize;
@@ -1119,7 +1118,7 @@ impl<V: PioVersion> PioCore<V> {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
         let mut due_mask = self.due_mask(tick);
-        if self.sticky_enabled && due_mask != 0 {
+        if self.needs_full_cycle && due_mask != 0 {
             for i in 0..4 {
                 let mut write = GpioPending::new();
                 if due_mask & (1 << i) != 0 {
@@ -1148,7 +1147,7 @@ impl<V: PioVersion> PioCore<V> {
             if done {
                 self.resume_program(i, now);
                 V::extension_mut(&mut self.ext).unwrap().forced[i] = false;
-                self.refresh_sticky();
+                self.refresh_scheduler();
             } else {
                 self.sm_next_due[i] = now.0.saturating_add(1);
             }
@@ -1391,13 +1390,15 @@ impl<V: PioVersion> PioCore<V> {
     }
 
     /// Commit accumulated GPIO changes to the block's output state.
-    pub(super) fn refresh_sticky(&mut self) {
-        self.sticky_enabled = self.sm.iter().any(|sm| sm.output_control() & 1 != 0);
+    pub(super) fn refresh_scheduler(&mut self) {
+        // A forced retry also requires the per-cycle scheduler, even with SM_ENABLE clear.
+        self.needs_full_cycle = self.sm.iter().any(|sm| sm.output_control() & 1 != 0)
+            || V::extension(&self.ext).is_some_and(|e| e.forced.contains(&true));
         self.active_sm_count = self.sm_next_due.iter().filter(|&&d| d != u64::MAX).count() as u8;
-        self.single_fast = self.ctrl != 0 && self.active_sm_count == 1 && !self.sticky_enabled;
+        self.single_fast = self.ctrl != 0 && self.active_sm_count == 1 && !self.needs_full_cycle;
     }
     pub(super) fn commit_forced(&mut self, i: usize, write: &GpioPending) {
-        if !self.sticky_enabled {
+        if !self.needs_full_cycle {
             self.commit_gpio(write);
             return;
         }
@@ -1560,7 +1561,7 @@ mod tests {
             }
             block.sm[i].pc = pc;
             block.sm[i].set_output_control(control);
-            block.refresh_sticky();
+            block.refresh_scheduler();
             let cfg = &mut block.sm_config[i];
             cfg.wrap_top = top;
             cfg.wrap_bottom = bottom;
