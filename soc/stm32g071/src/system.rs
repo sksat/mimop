@@ -214,6 +214,7 @@ impl CpuBus<'_> {
         result.is_err() || self.touched_mmio || cpu.has_requests() || before_mask != cpu.primask
     }
 
+    #[inline(never)]
     fn read(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
         if a & (size as u32 - 1) != 0 {
             return Err(BusError::Alignment {
