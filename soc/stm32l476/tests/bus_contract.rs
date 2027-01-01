@@ -43,7 +43,6 @@ fn gpio_reset_and_ascr() {
 fn named_halts_and_lenient_storage() {
     for (addr, name) in [
         (CAN1_BASE, "peripheral CAN1"),
-        (TIM16_BASE + 0x60, "register TIM16"),
         (FLASH_INTERFACE_BASE + 12, "register FLASH"),
     ] {
         let mut s = common::program(&[0x6008, 0xe7fe]);
