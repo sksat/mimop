@@ -11,6 +11,7 @@ struct Tag {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct XipCache {
+    #[serde(serialize_with = "save_data")]
     data: Vec<u8>,
     #[serde(serialize_with = "save_tags")]
     tags: Vec<Tag>,
@@ -20,13 +21,14 @@ pub struct XipCache {
     counts: [u32; 2],
     warned: bool,
     rng: u32,
+    #[serde(serialize_with = "save_next")]
     next: Vec<bool>,
 }
 
 impl Default for XipCache {
     fn default() -> Self {
         Self {
-            data: vec![0; 16384],
+            data: Vec::new(),
             tags: Vec::new(),
             exact: false,
             strict: false,
@@ -34,7 +36,7 @@ impl Default for XipCache {
             counts: [0; 2],
             warned: false,
             rng: 1,
-            next: vec![false; 1024],
+            next: Vec::new(),
         }
     }
 }
@@ -42,18 +44,33 @@ impl Default for XipCache {
 pub type Writeback = (u32, [u8; 8]);
 
 // Keep the snapshot independent of whether a cache operation has materialised the tags.
-fn save_tags<S: serde::Serializer>(tags: &[Tag], serializer: S) -> Result<S::Ok, S::Error> {
-    if tags.is_empty() {
-        vec![Tag::default(); 2048].serialize(serializer)
+fn save_array<T: Default + Clone + Serialize, S: serde::Serializer>(
+    v: &[T],
+    n: usize,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if v.is_empty() {
+        vec![T::default(); n].serialize(serializer)
     } else {
-        tags.serialize(serializer)
+        v.serialize(serializer)
     }
+}
+fn save_tags<S: serde::Serializer>(tags: &[Tag], serializer: S) -> Result<S::Ok, S::Error> {
+    save_array(tags, 2048, serializer)
+}
+fn save_data<S: serde::Serializer>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    save_array(data, 16384, serializer)
+}
+fn save_next<S: serde::Serializer>(next: &[bool], serializer: S) -> Result<S::Ok, S::Error> {
+    save_array(next, 1024, serializer)
 }
 
 impl XipCache {
     fn allocate_tags(&mut self) {
         if self.tags.is_empty() {
             self.tags.resize(2048, Tag::default());
+            self.data.resize(16384, 0);
+            self.next.resize(1024, false);
         }
     }
 
@@ -75,13 +92,14 @@ impl XipCache {
     }
 
     pub fn valid(&self) -> bool {
-        self.data.len() == 16384
-            && matches!(self.tags.len(), 0 | 2048)
-            && self.next.len() == 1024
-            && self.rng != 0
+        matches!(
+            (self.data.len(), self.tags.len(), self.next.len()),
+            (0, 0, 0) | (16384, 2048, 1024)
+        ) && self.rng != 0
     }
 
     pub fn ram(&mut self) -> &mut [u8] {
+        self.allocate_tags();
         &mut self.data
     }
 
