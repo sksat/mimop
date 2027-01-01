@@ -475,7 +475,7 @@ impl Stm32h743Bus {
                 self.timer_lines_dirty |= id.irq_mask();
             }
         }
-        if matches!(offset, 8 | 24 | 28 | 68) {
+        if matches!(offset, 8 | 24 | 28 | 68 | 0x60 | 0x64) {
             self.timer_aux();
         }
         if let Some(before) = before {

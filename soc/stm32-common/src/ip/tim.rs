@@ -132,6 +132,10 @@ pub trait TimInstance:
     fn dormant_trigger(self, _ts: u32) -> bool {
         false
     }
+    /// Alternate input register masks (AF1/AF2/TISEL or OR2/OR3).
+    fn route_mask(self, _offset: u32) -> u32 {
+        0
+    }
     /// Static capability table of this instance.
     fn capabilities(self) -> TimCapabilities;
     /// Only integrations that consume request pulses may enable UDE/CCxDE.
@@ -302,6 +306,9 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Read a timer register without advancing time.
     pub fn peek(&self, offset: u32) -> u32 {
+        if matches!(offset, 0x60 | 0x64 | 0x68) {
+            return self.route_register(offset) & self.id.route_mask(offset);
+        }
         if offset == reg::CCMR3 {
             return self.extra().mode;
         }
@@ -720,6 +727,9 @@ impl<I: TimInstance> Tim<I> {
         now: Tick,
     ) -> Option<&'static str> {
         self.sync(now);
+        if matches!(offset, 0x60 | 0x64 | 0x68) {
+            return self.write_route(offset, value, lanes);
+        }
         if offset > reg::OR && self.mask(offset) != 0 {
             return self.extra_write(offset, value, lanes);
         }

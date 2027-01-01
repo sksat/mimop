@@ -52,7 +52,7 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Whether a pad feeds a capture, encoder or slave trigger.
     pub fn uses_input(&self, source: usize) -> bool {
-        if source >= 4 {
+        if source >= 4 || self.route_register(0x68) & (15 << (8 * source)) != 0 {
             return false;
         }
         self.uses_ti(source) || source < 3 && self.get(reg::CR2) & 128 != 0 && self.uses_ti(0)
@@ -247,6 +247,11 @@ impl<I: TimInstance> Tim<I> {
     }
     /// ETR, BKIN and BKIN2 are independent of CCxS.
     pub fn uses_aux(&self, pin: usize) -> bool {
+        if pin == 0 && self.route_register(0x60) >> 14 != 0
+            || matches!(pin, 1 | 2) && self.route_register(0x5c + pin as u32 * 4) & 1 == 0
+        {
+            return false;
+        }
         match pin {
             0 => {
                 self.etr_clear_mask() != 0
@@ -265,6 +270,7 @@ impl<I: TimInstance> Tim<I> {
         }
         let sm = self.get(reg::SMCR);
         let bd = self.get(reg::BDTR);
+        let high = high ^ (pin != 0 && self.route_register(0x5c + pin as u32 * 4) & 512 != 0);
         let (active, code) = match pin {
             0 => (high ^ (sm & 0x8000 != 0), sm >> 8 & 15),
             1 => (high == (bd & 0x2000 != 0), bd >> 16 & 15),
@@ -334,7 +340,7 @@ impl<I: TimInstance> Tim<I> {
             .as_ref()
             .is_some_and(|b| (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2)))
     }
-    fn cancel_filter(&mut self, source: usize) {
+    pub(super) fn cancel_filter(&mut self, source: usize) {
         if let Some(due) = self.filter_due.as_mut() {
             due[source] = 0;
             if **due == [0; 7] {

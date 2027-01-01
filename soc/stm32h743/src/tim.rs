@@ -79,6 +79,18 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn route_mask(self, off: u32) -> u32 {
+        match (self, off) {
+            (Self::Tim1 | Self::Tim8, 0x60) => 0x3cf07,
+            (Self::Tim1 | Self::Tim8, 0x64) | (Self::Tim15 | Self::Tim16 | Self::Tim17, 0x60) => {
+                0xf07
+            }
+            (Self::Tim2 | Self::Tim3 | Self::Tim4 | Self::Tim5, 0x60) => 0x3c000,
+            (Self::Tim6 | Self::Tim7, _) => 0,
+            (_, 0x68) => 0x0f0f0f0f,
+            _ => 0,
+        }
+    }
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
         let row = match self {
             Self::Tim1 => [

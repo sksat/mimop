@@ -211,6 +211,9 @@ fn instance_register_resets_and_supported_masks_follow_svd() {
                 bus.read32(&(), id.base() + off).unwrap(),
                 if off == 0x2c {
                     if id == TimId::Two { u32::MAX } else { 65535 }
+                } else if off == 0x60 && matches!(id, TimId::Sixteen | TimId::Seventeen) {
+                    // RM0444 §§25.6.17 and 25.6.19 reset BKINE high.
+                    1
                 } else {
                     reset
                 },
@@ -525,4 +528,30 @@ fn grouped_pwm_observes_compare_five_and_six() {
     assert_eq!(t.peek(16) >> 16, 3);
     t.sync(Tick(10));
     assert_eq!(t.output(0), Some(true));
+}
+
+// RM0444 TIM1_AF1/AF2 BKINE, BK2INP and TIM1_SR B2IF.
+#[test]
+fn alternate_break_input_enable_polarity_and_lock() {
+    use mimop_stm32g071::tim::reg::*;
+    let mut t = Tim::new(TimId::One);
+    t.set_clock(true, 1, Tick(0));
+    assert_eq!(t.peek(0x60), 1);
+    assert_eq!(t.peek(0x64), 1);
+    for (off, v) in [
+        (0x60, 2),
+        (0x64, 0x201),
+        (DIER, 128),
+        (BDTR, 0x0100_9100),
+        (0x64, 0),
+    ] {
+        assert_eq!(t.write(off, v, !0, Tick(0)), None);
+    }
+    assert_eq!(t.peek(0x64), 0x201);
+    assert!(!t.sample_aux(1, false, Tick(1)));
+    assert!(!t.sample_aux(2, false, Tick(2)));
+    assert!(t.sample_aux(2, true, Tick(3)));
+    assert_eq!(t.peek(SR), 256);
+    assert_eq!(t.peek(BDTR) & 0x8000, 0);
+    assert!(t.break_irq());
 }

@@ -2,24 +2,71 @@
 use super::{Tim, TimInstance, reg::*};
 use mimop::time::Tick;
 
-#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Extended {
+    routes: [u32; 3],
     pub(super) mode: u32,
     pub(super) programmed: [u32; 2],
     pub(super) active: [u32; 2],
     pub(super) reference: [bool; 2],
 }
+static RESET: Extended = Extended {
+    routes: [1, 1, 0],
+    mode: 0,
+    programmed: [0; 2],
+    active: [0; 2],
+    reference: [false; 2],
+};
+impl Default for Extended {
+    fn default() -> Self {
+        RESET.clone()
+    }
+}
 impl<I: TimInstance> Tim<I> {
+    pub(super) fn route_register(&self, off: u32) -> u32 {
+        self.extra().routes[((off - 0x60) / 4) as usize]
+    }
+    pub(super) fn write_route(&mut self, off: u32, value: u32, lanes: u32) -> Option<&'static str> {
+        let mask = self.id.route_mask(off);
+        if mask == 0 {
+            return None;
+        }
+        let old = self.route_register(off);
+        let mut n = super::merge(old, value, lanes, mask);
+        if off != 0x68 && self.get(BDTR) & 0x300 != 0 {
+            n = n & !0x3fff | old & 0x3fff;
+        }
+        if n == old {
+            return None;
+        }
+        self.bridge
+            .get_or_insert_with(Default::default)
+            .extra
+            .routes[((off - 0x60) / 4) as usize] = n;
+        if off == 0x68 {
+            if n > 1 || n == 1 && !self.six_channels() {
+                return Some("unsupported: TIM TISEL");
+            }
+        } else {
+            let pin = if off == 0x60 { 1 } else { 2 };
+            if n & 1 == 0 {
+                self.cancel_filter(pin + 4);
+                self.bridge.as_mut().unwrap().aux[pin] = false;
+            }
+            if n >> 14 > 2 {
+                return Some("unsupported: TIM ETRSEL");
+            }
+            if n >> 14 != 0 {
+                self.cancel_filter(4);
+                self.bridge.as_mut().unwrap().aux[0] = false;
+            }
+        }
+        None
+    }
     pub(super) fn six_channels(&self) -> bool {
         self.id.capabilities().cr2 & (15 << 20) != 0
     }
     pub(super) fn extra(&self) -> &Extended {
-        static RESET: Extended = Extended {
-            mode: 0,
-            programmed: [0; 2],
-            active: [0; 2],
-            reference: [false; 2],
-        };
         self.bridge.as_ref().map_or(&RESET, |b| &b.extra)
     }
     pub(super) fn extra_write(&mut self, off: u32, value: u32, lanes: u32) -> Option<&'static str> {

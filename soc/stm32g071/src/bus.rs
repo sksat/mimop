@@ -1394,7 +1394,7 @@ impl Stm32g071Bus {
         self.irq_levels | self.serial_irq_levels()
     }
     fn tim_read(&mut self, i: usize, off: u32) -> u32 {
-        if off == 0x50 || off >= 0x60 {
+        if off == 0x50 {
             self.tim_extra[i][((off - 0x50) / 4) as usize]
         } else {
             // Counter polling preserves absolute deadlines until a phase or flag changes.
@@ -1407,7 +1407,7 @@ impl Stm32g071Bus {
         }
     }
     fn tim_peek(&self, i: usize, off: u32) -> u32 {
-        if off == 0x50 || off >= 0x60 {
+        if off == 0x50 {
             self.tim_extra[i][((off - 0x50) / 4) as usize]
         } else {
             self.tim[i].peek(off)
@@ -1987,24 +1987,12 @@ impl Stm32g071Bus {
                 let (g, b) = id.gate();
                 if self.rcc.gate(g, b) {
                     let off = o & !3;
-                    if off == 0x50 || off >= 0x60 {
-                        let slot = ((off - 0x50) / 4) as usize;
-                        let old = self.tim_extra[i][slot];
-                        let n =
-                            mimop_stm32_common::ip::merge(old, shifted, lanes, id.extra_mask(off));
-                        self.tim_extra[i][slot] = n;
+                    if off == 0x50 {
+                        let old = self.tim_extra[i][0];
+                        let n = mimop_stm32_common::ip::merge(old, shifted, lanes, id.extra_mask(off));
+                        self.tim_extra[i][0] = n;
                         if n != old && n != 0 {
-                            self.attention.set_unsupported(format!(
-                                "unsupported STM32G071 TIM {:?} {}",
-                                id,
-                                match off {
-                                    0x50 => "OR1",
-                                    0x60 => "AF1",
-                                    0x64 => "AF2",
-                                    0x68 => "TISEL",
-                                    _ => "register",
-                                }
-                            ));
+                            self.attention.set_unsupported(format!("unsupported STM32G071 TIM {id:?} OR1"));
                         }
                     } else {
                         let watch = self
@@ -2030,7 +2018,7 @@ impl Stm32g071Bus {
                         {
                             self.invalidate_event_cache();
                         }
-                        if matches!(off, 8 | 24 | 28 | 68) {
+                        if matches!(off, 8 | 24 | 28 | 68 | 0x60 | 0x64) {
                             self.timer_aux();
                         }
                         if let Some((s, levels)) = before {

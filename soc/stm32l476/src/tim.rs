@@ -61,13 +61,7 @@ impl TimId {
     }
     pub(crate) fn decode(address: u32) -> Option<Self> {
         let base = address & !1023;
-        let id = Self::ALL.into_iter().find(|id| id.base() == base)?;
-        match (id, address & 0x3fc) {
-            (Self::One | Self::Eight, 0x60..=0x64) | (Self::Sixteen | Self::Seventeen, 0x60) => {
-                None
-            }
-            _ => Some(id),
-        }
+        Self::ALL.into_iter().find(|id| id.base() == base)
     }
     /// Update vector for timers with split interrupts.
     pub const fn irq(self) -> usize {
@@ -75,6 +69,14 @@ impl TimId {
     }
 }
 impl TimInstance for TimId {
+    fn route_mask(self, off: u32) -> u32 {
+        match (self, off) {
+            (Self::One | Self::Eight, 0x60) => 0x1cf07,
+            (Self::One | Self::Eight, 0x64)
+            | (Self::Fifteen | Self::Sixteen | Self::Seventeen, 0x60) => 0xf07,
+            _ => 0,
+        }
+    }
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
         let row = match self {
             Self::One => [
