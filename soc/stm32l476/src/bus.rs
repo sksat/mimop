@@ -210,7 +210,7 @@ impl Stm32l476Bus {
             crc: Default::default(),
             lptim: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
-            can: Box::new(mimop_stm32_common::ip::bxcan::BxCan::new(1)),
+            can: Box::new(mimop_stm32_common::ip::bxcan::BxCan::l476()),
             usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::L4),
             rcc,

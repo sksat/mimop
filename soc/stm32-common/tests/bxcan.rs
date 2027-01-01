@@ -205,3 +205,43 @@ fn abort_while_transmitting() {
     run(&mut c, due + 100);
     assert_eq!(rd(&mut c, 8) & 15, 3);
 }
+
+// RM0390 §§30.5.2–3. Only SILM + LBKM disconnects the transmit pin.
+#[test]
+fn connected_loopback_drives_tx() {
+    for silent in [false, true] {
+        let mut c = controller();
+        c.connect(0).unwrap();
+        wr(&mut c, 0, 1);
+        wr(&mut c, 28, 1 << 30 | (silent as u32) << 31);
+        wr(&mut c, 0, 0);
+        run(&mut c, 33);
+        wr(&mut c, 0x180, 1);
+        assert_eq!(c.port(0).request.is_some(), !silent);
+        if !silent {
+            let mut b = CanBus::default();
+            let p = c.port(0);
+            let id = b.attach(p.timing, false);
+            b.inject(id, 33, p.request.unwrap()).unwrap();
+            for e in b.run_until(999) {
+                c.observe(0, id, &e);
+            }
+        }
+        run(&mut c, 999);
+        assert_eq!(rd(&mut c, 8) & 15, 3);
+    }
+}
+
+// RM0390 §§30.7.1, 30.8. A simultaneous external SOF participates in arbitration.
+#[test]
+fn local_injection_contends() {
+    let mut c = controller();
+    wr(&mut c, 0, 1);
+    wr(&mut c, 28, 0);
+    wr(&mut c, 0, 16);
+    wr(&mut c, 0x180, 1 << 21 | 1);
+    c.inject(0, 33, CanFrame::data(0, false, &[]).unwrap())
+        .unwrap();
+    run(&mut c, 500);
+    assert_eq!(rd(&mut c, 8) & 15, 5);
+}

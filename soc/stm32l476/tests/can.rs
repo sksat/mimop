@@ -12,6 +12,7 @@ fn gated_loopback() {
     let mask = 1 << 25;
     bus.write32(&(), en, mask).unwrap();
     assert_eq!(bus.read32(&(), can), Ok(0x10002));
+    assert_eq!(bus.read32(&(), can + 0x200), Ok(0x2a1c0e01));
     for (a, v) in [
         (master + 0x21c, 1),
         (master + 0x200, 0xe00),

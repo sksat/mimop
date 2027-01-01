@@ -217,6 +217,9 @@ impl Cell {
     fn loopback(&self) -> bool {
         self.btr & 1 << 30 != 0
     }
+    fn private_wire(&self) -> bool {
+        !self.external || !self.pins || self.loopback() && self.silent()
+    }
     fn silent(&self) -> bool {
         self.btr & 1 << 31 != 0
     }
@@ -556,9 +559,16 @@ impl BxCan {
             cache: Default::default(),
         }
     }
+    /// RM0351 §46 retains the reserved high bits of FMR on single-CAN parts.
+    pub fn l476() -> Self {
+        Self {
+            filters: Filters::reset(true),
+            ..Self::new(1)
+        }
+    }
     fn reset(&mut self, n: usize) {
         if n == 0 {
-            self.filters = Filters::reset(self.cells.len() == 2)
+            self.filters = Filters::reset(self.cells.len() == 2 || self.filters.master >> 16 != 0)
         }
         let c = &mut self.cells[n];
         *c = Cell {
@@ -647,7 +657,7 @@ impl BxCan {
             .iter()
             .filter(|c| c.enabled && c.paused.is_none())
             .flat_map(|c| {
-                let send = (!c.external || c.loopback()) && c.ready();
+                let send = c.private_wire() && c.ready();
                 [
                     c.sync,
                     c.wire.next_event(),
@@ -678,14 +688,14 @@ impl BxCan {
                 }
             }
             let timing = c.timing();
-            let local = !c.external || c.loopback();
+            let local = c.private_wire();
             if local && c.ready() && now >= c.resume.max(c.wire.idle_at()) {
                 c.wire.configure(0, timing, false, true, c.esr() & 2 != 0);
                 c.wire.configure(
                     1,
                     timing,
                     false,
-                    c.loopback() || c.pins && c.host_ack,
+                    c.loopback() || c.pins && (c.host_ack || c.wire.next_event().is_some()),
                     false,
                 );
                 c.wire
@@ -762,7 +772,7 @@ impl CanHost for BxCan {
     }
     fn port(&mut self, n: usize) -> PortState {
         let c = &self.cells[n];
-        let enabled = c.normal() && c.pins && !c.loopback();
+        let enabled = c.normal() && c.pins && (!c.loopback() || c.ready() && !c.silent());
         PortState {
             timing: c.timing(),
             enabled,
@@ -772,8 +782,15 @@ impl CanHost for BxCan {
         }
     }
     fn observe(&mut self, n: usize, id: Node, e: &Event) {
-        if !self.cells[n].loopback() {
-            self.event(n, self.now, id, e)
+        if !self.cells[n].loopback() || e.transmitters.contains(&id) || e.lost.contains(&id) {
+            if self.cells[n].loopback() && e.kind == Kind::Error(Fault::Ack) {
+                let mut feedback = e.clone();
+                feedback.kind = Kind::Delivered;
+                feedback.error_after = None;
+                self.event(n, self.now, id, &feedback)
+            } else {
+                self.event(n, self.now, id, e)
+            }
         }
     }
     fn send(&mut self, n: usize, f: CanFrame) -> Result<(), &'static str> {
