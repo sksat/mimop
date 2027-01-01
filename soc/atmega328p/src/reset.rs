@@ -17,6 +17,11 @@ pub enum AvrResetCause {
 impl Atmega328pSystem {
     /// Pulse the RESET pin at the current boundary.
     pub fn external_reset(&mut self) {
+        let f = &self.flash_controller.fuses;
+        let debugwire = f.high & 0x40 == 0 && f.lock & 0x3f == 0x3f;
+        if f.high & 0x80 == 0 || debugwire {
+            return;
+        }
         self.reset_with_cause(AvrResetCause::External);
     }
 
@@ -406,4 +411,21 @@ mod tests {
         assert_eq!(sys.cpu.pc, 0);
         assert_eq!(sys.wdt.countdown(), 6);
     }
+}
+
+// DS40002061B §§11.3.2, 25.3 and 25.5. The dW pin cannot also reset the CPU.
+#[test]
+fn debugwire_owns_reset_when_unlocked() {
+    let mut s = Atmega328pSystem::new();
+    s.cpu.pc = 123;
+    s.flash_controller.fuses.high &= !0x40;
+    s.external_reset();
+    assert_eq!(s.cpu.pc, 123);
+    s.flash_controller.fuses.lock = 0xfc;
+    s.external_reset();
+    assert_eq!(s.cpu.pc, 0);
+    s.cpu.pc = 123;
+    s.flash_controller.fuses.high &= !0x80;
+    s.external_reset();
+    assert_eq!(s.cpu.pc, 123);
 }

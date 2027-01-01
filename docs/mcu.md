@@ -837,6 +837,7 @@ Arduino sketches built with PlatformIO run unmodified.
 | | |
 |---|:-:|
 | avr-gdb, flash load and data spaces, Z2/Z3/Z4 on instruction data accesses | ✅ |
+| debugWIRE | 🟡 DWEN with unprogrammed lock bits takes over RESET. Section 25 omits the wire command encoding and sleep clock list. |
 | Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ |
 | Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ |
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
