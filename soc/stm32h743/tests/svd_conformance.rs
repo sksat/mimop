@@ -297,6 +297,18 @@ fn check_part(part: Part) {
                 assert_eq!(r(&mut b, a + 0x10), 1 << 31);
             }
             continue;
+        } else if n.starts_with("SAI") || n == "SPDIFRX" {
+            // RM0433 §§51–52. Enable the bus clock before checking register resets.
+            assert_eq!(part.decode(a), None);
+            let (en, bit) = match n {
+                "SPDIFRX" => (0xe8, 16),
+                "SAI1" => (0xf0, 22),
+                "SAI2" => (0xf0, 23),
+                "SAI3" => (0xf0, 24),
+                "SAI4" => (0xf4, 21),
+                _ => unreachable!(),
+            };
+            w(&mut b, R + en, 1 << bit);
         } else if n == "CRC" {
             assert_eq!(part.decode(a), None);
             w(&mut b, R + 0xe0, 1 << 19);
@@ -406,6 +418,16 @@ fn check_part(part: Part) {
         for reg in source.descendants().filter(|d| d.has_tag_name("register")) {
             let k = field(reg, "name").unwrap();
             let o = number(reg, "addressOffset");
+            // Table 447 ends at DIR. Keep the SVD-only identification words unmapped.
+            if n == "SPDIFRX" && matches!(o, 0x3f4 | 0x3f8 | 0x3fc) {
+                assert!(b.read32(&(), a + o).is_err());
+                continue;
+            }
+            // RM0433 §51.3 excludes PDM registers on SAI2 and SAI3 despite SVD inheritance.
+            if matches!(n, "SAI2" | "SAI3") && matches!(o, 68 | 72) {
+                assert!(b.read32(&(), a + o).is_err());
+                continue;
+            }
             if n == "DAC" && matches!(o, 0x38 | 0x40..=0x4c) {
                 r(&mut b, a + o);
                 halt(
@@ -596,6 +618,8 @@ fn check_part(part: Part) {
     let rtc_registers = 19 + 32;
     let crc_registers = 5;
     let lptim_registers = 5 * 9;
+    let sai_registers = 4 * (1 + 2 * 8) + 2 * 2;
+    let spdifrx_registers = 7 + 2; // Three DR layouts share one address.
     assert_eq!(
         count
             - security_registers
@@ -603,7 +627,19 @@ fn check_part(part: Part) {
             - dac_registers
             - rtc_registers
             - crc_registers
-            - lptim_registers,
+            - lptim_registers
+            - sai_registers
+            - spdifrx_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13 + 107
     );
+}
+
+// RM0433 §§51–52. Lenient MMIO must never shadow the audio engines.
+#[test]
+fn audio_windows() {
+    for &(base, name) in PERIPHERAL_BASES {
+        if name.starts_with("SAI") || name == "SPDIFRX" {
+            assert!(!mimop_stm32h743::silicon_map::unmodelled_slave(base));
+        }
+    }
 }
