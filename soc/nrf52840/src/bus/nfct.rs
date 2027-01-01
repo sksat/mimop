@@ -142,7 +142,20 @@ impl Tag {
                 self.signal.raise(128);
                 return Some(());
             }
-            if self.regs[2] == 2 { max } else { now.max(min) }
+            match self.regs[2] {
+                2 => max,
+                3 => {
+                    let elapsed = (now - last) * 339 / 1600;
+                    let grid = elapsed.max(self.regs[0].into()).div_ceil(128) * 128;
+                    if grid > u64::from(self.regs[1]) {
+                        self.error |= 1;
+                        self.signal.raise(128);
+                        return Some(());
+                    }
+                    last + ticks(grid)
+                }
+                _ => now.max(min),
+            }
         } else {
             now
         };
@@ -185,9 +198,26 @@ impl Tag {
         }
         id.push(id.iter().fold(0, |a, b| a ^ b));
         match self.frame[1] {
-            0x20 if self.bits == 16 => {
-                self.frame = id;
-                self.bits = 40;
+            nvb @ 0x20..=0x67
+                if nvb & 15 < 8
+                    && self.bits == usize::from(nvb >> 4) * 8 + usize::from(nvb & 7) =>
+            {
+                let known = self.bits - 16;
+                let mut reply = vec![0; (40 - known).div_ceil(8)];
+                for bit in 0..40 {
+                    let value = (id[bit / 8] >> (bit % 8)) & 1;
+                    if bit < known {
+                        if (self.frame[2 + bit / 8] >> (bit % 8)) & 1 != value {
+                            self.signal.raise(1 << 18);
+                            return Some(());
+                        }
+                    } else {
+                        let j = bit - known;
+                        reply[j / 8] |= value << (j % 8);
+                    }
+                }
+                self.frame = reply;
+                self.bits = 40 - known;
                 self.send(now, false)
             }
             0x70 if self.bits == 72
@@ -317,7 +347,7 @@ impl Tag {
             (0x504..=0x520, _) => {
                 let max = match o {
                     0x504 | 0x508 => 65535,
-                    0x50c => 2,
+                    0x50c => 3,
                     0x510 => !0,
                     0x514 => 511,
                     0x51c => 4095,

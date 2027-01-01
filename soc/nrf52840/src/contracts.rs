@@ -2168,3 +2168,34 @@ fn cc310_entropy_interrupt() {
     writes(&mut b, c, &[(0x1108, 1), (0x1a08, 1024)]);
     assert_eq!(b.read32(&(), c + 0x1a00).unwrap(), 0);
 }
+
+// PS §§6.14.7–8, figure 65. NVB 0x23 supplies three low UID bits.
+#[test]
+fn nfc_partial_select_grid() {
+    let mut b = Bus::default();
+    let n = 0x40005000;
+    writes(
+        &mut b,
+        n,
+        &[
+            (0x590, 0x04010203),
+            (0x50c, 3),
+            (0x504, 129),
+            (0x200, 1),
+            (8, 1),
+        ],
+    );
+    b.set_nfc_field(true);
+    next(&mut b);
+    next(&mut b);
+    assert!(b.inject_nfc(&[0x93, 0x23, 4], 19));
+    let eof = b.next_event().unwrap().0;
+    next(&mut b);
+    assert_eq!(
+        b.next_event(),
+        Some(Tick(eof + (256u64 * 1600).div_ceil(339)))
+    );
+    next(&mut b);
+    next(&mut b);
+    assert_eq!(b.take_nfc_frame(), Some((vec![32, 64, 96, 128, 0], 37)));
+}
