@@ -15,6 +15,7 @@ pub const MAX_CONTROLS: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentSpec {
     Bus(BusComponentSpec),
+    Memory(MemorySpec),
     Led(Control),
     Button(Control),
     Joystick(Control),
@@ -26,12 +27,77 @@ pub struct Control {
     pub pins: Vec<(&'static str, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemorySpec {
+    pub kind: String,
+    pub bank: usize,
+    pub size: Option<usize>,
+    pub image: Option<String>,
+    pub bytes: Option<std::sync::Arc<[u8]>>,
+}
+impl MemorySpec {
+    fn parse(kind: &str, fields: std::str::Split<'_, char>) -> Result<Self, String> {
+        let mut m = Self {
+            kind: kind.into(),
+            bank: 1,
+            size: None,
+            image: None,
+            bytes: None,
+        };
+        let mut keys = HashSet::new();
+        for field in fields {
+            let (key, v) = field.split_once('=').ok_or("expected key=value")?;
+            if !keys.insert(key) {
+                return Err(format!("duplicate {key}"));
+            }
+            match key {
+                "bank" => m.bank = v.parse().map_err(|_| "invalid memory bank")?,
+                "size" => m.size = Some(v.parse().map_err(|_| "invalid image size")?),
+                "image" if !v.is_empty() && !v.contains(['\n', '\r']) => m.image = Some(v.into()),
+                _ => return Err(format!("invalid memory field {key}")),
+            }
+        }
+        let max = match kind {
+            "nand" => 1,
+            "sdram" => 2,
+            _ => 4,
+        };
+        if !(1..=max).contains(&m.bank)
+            || m.size.is_some() == m.image.is_some()
+            || m.size.is_some_and(|n| !n.is_power_of_two() || n > 1 << 28)
+        {
+            return Err("expected valid bank and either size in bytes or image".into());
+        }
+        Ok(m)
+    }
+    pub fn contents(&self) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = &self.bytes {
+            return Ok(bytes.to_vec());
+        }
+        let size = self
+            .size
+            .filter(|&n| n <= 1 << 28)
+            .ok_or("memory image bytes required")?;
+        Ok(vec![
+            if matches!(self.kind.as_str(), "nor" | "nand") {
+                255
+            } else {
+                0
+            };
+            size
+        ])
+    }
+}
+
 impl FromStr for ComponentSpec {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
         let mut fields = s.split(',');
         let kind = fields.next().unwrap();
         let keys: &[&str] = match kind {
+            "sram" | "nor" | "nand" | "sdram" => {
+                return MemorySpec::parse(kind, fields).map(Self::Memory);
+            }
             "button" | "led" => &["pin"],
             "joystick" => &["up", "down", "left", "right", "press"],
             _ => return s.parse().map(Self::Bus),
@@ -95,6 +161,14 @@ impl FromStr for ComponentSpec {
 impl fmt::Display for ComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, c) = match self {
+            Self::Memory(m) => {
+                write!(f, "{},bank={},", m.kind, m.bank)?;
+                return if let Some(path) = &m.image {
+                    write!(f, "image={path}")
+                } else {
+                    write!(f, "size={}", m.size.unwrap_or_default())
+                };
+            }
             Self::Bus(b) => return b.fmt(f),
             Self::Led(c) => ("led", c),
             Self::Button(c) => ("button", c),
@@ -122,6 +196,13 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
 ) -> Result<(), String> {
     let mut buses = 0;
     for component in components {
+        if let ComponentSpec::Memory(m) = component {
+            board
+                .attach_memory(m)
+                .map_err(|e| format!("component {component}: {e}"))?;
+            buses += 1;
+            continue;
+        }
         if let ComponentSpec::Bus(spec) = component {
             buses += 1;
             if buses > MAX_BUS_COMPONENTS {
@@ -245,4 +326,20 @@ mod tests {
             assert!(raw.parse::<ComponentSpec>().is_err(), "{raw}");
         }
     }
+}
+
+#[test]
+fn fmc_spec_round_trip() {
+    use crate::components::component::ComponentSpec;
+    for kind in ["sram", "nor", "nand", "sdram"] {
+        let text = format!("{kind},bank=1,size=1048576");
+        let parsed = text.parse::<ComponentSpec>().unwrap();
+        assert_eq!(parsed.to_string(), text);
+    }
+    assert!("sram,bank=5,size=2048".parse::<ComponentSpec>().is_err());
+    assert!(
+        "sdram,size=4096,image=data.bin"
+            .parse::<ComponentSpec>()
+            .is_err()
+    );
 }

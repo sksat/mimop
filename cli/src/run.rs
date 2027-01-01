@@ -1662,7 +1662,20 @@ fn execute_inner(
     #[cfg(feature = "scenario")]
     let scenario_source = crate::scenario_cmd::source(args, &mut components)?;
     #[cfg(not(feature = "scenario"))]
-    let components = &args.component;
+    let mut components = args.component.clone();
+    for component in &mut components {
+        if let ComponentSpec::Memory(m) = component
+            && m.bytes.is_none()
+            && let Some(path) = &m.image
+            && args.load_state.is_none()
+        {
+            m.bytes = Some(
+                std::fs::read(path)
+                    .map_err(|e| format!("memory image {path}: {e}"))?
+                    .into(),
+            );
+        }
+    }
     let components = components.as_slice();
     if (args.gdb.is_some() || args.bmp.or(args.probe_port).is_some())
         && (args.vcd.is_some()

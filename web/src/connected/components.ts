@@ -7,7 +7,7 @@ import { isControl } from "./specs";
 
 const isRp = (board: Board) => board.startsWith("pico") || board.startsWith("xiao-rp");
 
-export type ComponentId = "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom";
+export type ComponentId = "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom" | "sram" | "nor" | "nand" | "sdram";
 interface Option { value: string; label: string }
 export interface ComponentKind {
   id: ComponentId;
@@ -26,6 +26,13 @@ const EEPROMS = [["24c01", "128 bytes"], ["24c02", "256 bytes"], ["24c32", "4 Ki
 const ADDRESSES = Array.from({ length: 8 }, (_, i) => `0x5${i}`);
 
 const KINDS: ComponentKind[] = [
+  ...(["sram", "nor", "nand", "sdram"] as const).map(id => ({
+    id, title: id.toUpperCase(), detail: "FMC, AF12 wiring", signals: [],
+    options: [
+      { id: "bank", label: "Bank", choices: Array.from({ length: id === "nand" ? 1 : id === "sdram" ? 2 : 4 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })) },
+      { id: "size", label: "Size", choices: [1, 2, 4, 8, 16].map(n => ({ value: String(n * 1048576), label: n + " MiB" })) },
+    ],
+  })),
   { id: "button", title: "Push button", detail: "Drives one pin while you press it", signals: ["pin"], options: [NAME, ACTIVE] },
   { id: "led", title: "LED", detail: "Lights when the pin is high", signals: ["pin"], options: [NAME] },
   { id: "joystick", title: "5-way joystick", detail: "Four directions and a center press, one pin each",
@@ -157,6 +164,7 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
 export function draftSpec({ kind }: Draft, values: Record<string, string>, board: Board) {
   const head = kind.id === "eeprom" ? `${values.model}@${values.address}` : kind.id;
   const fields = kind.signals.map(signal => `${signal}=${values[signal]}`);
+  if (values.bank && values.size) fields.push(`bank=${values.bank}`, `size=${values.size}`);
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);
   if (values.active === "high") fields.push("active=high");
   // The pins of the example reach two controllers. For others the emulator finds the controller.

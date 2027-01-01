@@ -210,6 +210,14 @@ pub trait BoardInput {
     fn ethernet(&mut self) -> Option<&mut dyn crate::ethernet::EthernetHost> {
         None
     }
+    fn attach_memory(
+        &mut self,
+        _spec: &crate::components::component::MemorySpec,
+    ) -> Result<(), InputError> {
+        Err(InputError::Unsupported(
+            "external memory on this package".into(),
+        ))
+    }
     /// Whether `attach_bus_component` is supported.
     fn bus_component_support(&self) -> bool {
         false

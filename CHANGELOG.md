@@ -158,7 +158,11 @@ All crates in the workspace share one version and are released together.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
   L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
   H743 and H753 support RAM data and check-bit fault injection with single-bit
-  correction and double-bit detection.
+  correction and double-bit detection. Optional M7 caches expose stale memory
+  when firmware skips cache maintenance.
+  H743 and H753 map attached SRAM, NOR, NAND and SDRAM through FMC.
+  F446 exposes FMC bank, timing and SDRAM configuration registers on LQFP64.
+  L476 exposes NOR/SRAM and NAND configuration registers on LQFP64.
   G071 honors the IWDG Stop and Standby option bits.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.

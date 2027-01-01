@@ -309,6 +309,7 @@ impl<M: Model> Board for Mb1364<M> {
         // The SoC carries its ports over a load; the board drops them so a
         // reload starts unwired, as on the boards that rebuild their SoC.
         self.system.detach_bus_components();
+        self.system.bus_mut().detach_memory();
         self.components.clear();
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         M::connect(self);
@@ -686,6 +687,22 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.button_pressed = pressed;
         self.apply_inputs();
         Ok(())
+    }
+    fn attach_memory(
+        &mut self,
+        m: &mimop::components::component::MemorySpec,
+    ) -> Result<(), InputError> {
+        use crate::bus::ExternalMemory;
+        let image = m.contents().map_err(InputError::InvalidArgument)?;
+        let bus = self.system.bus_mut();
+        match m.kind.as_str() {
+            "sram" => bus.attach_fmc(m.bank, ExternalMemory::sram(image)),
+            "nor" => bus.attach_fmc(m.bank, ExternalMemory::nor(image)),
+            "nand" if m.bank == 1 => bus.attach_nand(image),
+            "sdram" => bus.attach_sdram(m.bank, image),
+            _ => Err("unsupported external memory or bank"),
+        }
+        .map_err(|e| InputError::InvalidArgument(e.into()))
     }
     fn bus_component_support(&self) -> bool {
         true
