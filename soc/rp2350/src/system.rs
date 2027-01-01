@@ -8519,13 +8519,6 @@ impl<'a, L> SystemBus<'a, L> {
         Err(self.rejected_access(address))
     }
 
-    #[cold]
-    #[inline(never)]
-    fn fetch_parked(&self, address: u32) -> Option<u16> {
-        self.periph.qmi.as_ref()?.fetch_range(self.bus, address)?;
-        self.bus.memory(SimpleBus::PARKED).read16(address)
-    }
-
     #[inline(never)]
     fn write8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError>
     where
@@ -8919,9 +8912,11 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
-        self.bus
-            .read16_memory(address)
-            .or_else(|| self.fetch_parked(address))
+        self.bus.read16_memory(address).or_else(|| {
+            let q = self.periph.qmi.as_ref()?;
+            q.fetch_range(self.bus, address)?;
+            self.bus.memory(SimpleBus::PARKED).read16(address)
+        })
     }
 
     #[inline(always)]
