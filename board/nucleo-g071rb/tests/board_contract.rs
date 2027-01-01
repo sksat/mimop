@@ -247,3 +247,52 @@ fn two_controllers_use_observed_pads() {
         }
     }
 }
+
+// RM0444 §33.5.15. Three open-drain transmitters share a pulled-up TX pad.
+#[test]
+fn half_duplex_resolved_readback() {
+    use mimop::time::Tick;
+    let mut boards = [
+        NucleoG071rb::new(),
+        NucleoG071rb::new(),
+        NucleoG071rb::new(),
+    ];
+    for (board, (period, word)) in boards.iter_mut().zip([(64, 0xf7), (65, 0x7e), (63, 0xbf)]) {
+        let b = board.soc_mut().bus_mut();
+        for (address, value) in [
+            (0x4002_1034, 1),
+            (0x4002_103c, 1 << 17),
+            (0x5000_0000, 2 << 4),
+            (0x5000_0004, 4),
+            (0x5000_000c, 1 << 4),
+            (0x5000_0020, 1 << 8),
+            (0x4000_440c, period),
+            (0x4000_4408, 8),
+            (0x4000_4400, 13),
+        ] {
+            b.write32(&(), address, value).unwrap();
+        }
+        b.set_tick(Tick(700));
+        b.write32(&(), 0x4000_4428, word).unwrap();
+    }
+    let mut last = None;
+    for t in 700..1400 {
+        let mut high = true;
+        for b in &mut boards {
+            b.soc_mut().bus_mut().set_tick(Tick(t));
+            let out = b.gpio_output_state();
+            high &= out.output_enable & 4 == 0;
+        }
+        if last != Some(high) {
+            for b in &mut boards {
+                b.drive_gpio(2, Some(high)).unwrap();
+            }
+            last = Some(high);
+        }
+    }
+    for b in &mut boards {
+        let bus = b.soc_mut().bus_mut();
+        assert_eq!(bus.read32(&(), 0x4000_441c).unwrap() & 0x2f, 32);
+        assert_eq!(bus.read32(&(), 0x4000_4424).unwrap(), 0x36);
+    }
+}

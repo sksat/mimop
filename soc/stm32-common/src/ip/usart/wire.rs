@@ -168,10 +168,11 @@ impl Usart {
         w.tx = None;
         w.emit(WireEvent::Release(t));
         let received = w.received.take();
+        let readback = w.take_readback();
         if self.enabled_rx() {
             if let Some(word) = received {
                 self.deliver(word, 0);
-            } else if self.cr3 & CR3_HDSEL != 0 && self.rx_shift.is_none() {
+            } else if !readback && self.cr3 & CR3_HDSEL != 0 && self.rx_shift.is_none() {
                 self.deliver(data, 0);
             }
         }
@@ -237,6 +238,15 @@ impl Usart {
                                 self.cr1 & CR1_PCE != 0
                                     && (data.count_ones() ^ (self.cr1 >> 9)) & 1 != 0,
                             );
+                        if self.cr3 & CR3_HDSEL != 0
+                            && let Some(tx) = self.shift.and_then(|s| s.data)
+                        {
+                            self.wire().pad_readback = true;
+                            let mask = self.data_mask() >> u32::from(self.cr1 & CR1_PCE != 0);
+                            if (data ^ tx) & mask != 0 {
+                                self.wire().emit(WireEvent::Collision(t));
+                            }
+                        }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));
                     }

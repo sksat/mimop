@@ -201,7 +201,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
             w.tx = None;
         }
         self.emit(WireEvent::Release(t));
-        if self.regs[2] & bit::CR3_HDSEL != 0 && self.enabled_rx() && self.rx_shift.is_none() {
+        if self.regs[2] & bit::CR3_HDSEL != 0
+            && !self.timing().take_readback()
+            && self.enabled_rx()
+            && self.rx_shift.is_none()
+        {
             self.deliver(self.encode_word(data), 0);
         }
     }
@@ -469,6 +473,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         } else {
                             data
                         };
+                        if self.regs[2] & bit::CR3_HDSEL != 0
+                            && let Some(tx) = self.shift.and_then(|s| s.data)
+                        {
+                            self.timing().pad_readback = true;
+                            if self.encode_word(tx) != data {
+                                self.collision(t);
+                            }
+                        }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));
                     }

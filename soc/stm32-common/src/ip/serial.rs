@@ -45,6 +45,7 @@ pub(crate) enum Action {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Timing {
     pub break_active: bool,
+    pub pad_readback: bool,
     pub baud_start: Option<Tick>,
     pub baud_edges: u8,
     low: bool,
@@ -374,6 +375,12 @@ impl Timing {
                 }
             }
         }
+    }
+
+    // A resolved wire frame replaces the local echo, including when another
+    // transmitter holds the line low beyond the end of the local stop bit.
+    pub fn take_readback(&mut self) -> bool {
+        std::mem::take(&mut self.pad_readback) || self.width != 0
     }
 
     pub fn vote(&mut self, slot: u8, last: bool) -> Option<(u16, u8)> {
