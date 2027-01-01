@@ -1,7 +1,7 @@
 import type { Sample } from "./samples";
 
 export interface OpenedProject {
-  project: Pick<Sample, "boards" | "title" | "file" | "components" | "at" | "seed">;
+  project: Pick<Sample, "boards" | "title" | "file" | "components" | "at" | "seed" | "peer">;
   sample?: Sample;
   bytes: Uint8Array;
   draft?: string;

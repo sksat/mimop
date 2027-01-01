@@ -5,6 +5,7 @@ import { isKnownBoard } from "./boards";
 import { readProjectFile } from "./session/worker";
 
 export interface Sample {
+  peer?: import("./session/protocol").UsbPeer;
   components?: string[];
   at?: Record<string, {x:number;y:number}>;
   seed?: string;
@@ -33,7 +34,7 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 const projects = import.meta.glob<string>("../samples/**/mimop.toml", { query: "?raw", import: "default", eager: true });
 
 export async function readProject(source: string) {
-  const project = JSON.parse(await readProjectFile(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file">> & {view?:string;scenario:string|null;seed:string|null};
+  const project = JSON.parse(await readProjectFile(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file">> & {view?:string;scenario:string|null;seed:string|null;usbPeer?:string};
   if (!isKnownBoard(project.boards[0]) && !registeredBoard(project.boards[0])) throw Error("Unknown board " + project.boards[0] + ". Connect its native runner.");
   if (!validComponentSpecs(project.components)) throw Error("Unsupported components.");
   return {...project, scenario:project.scenario ?? undefined, seed:project.seed ?? undefined};

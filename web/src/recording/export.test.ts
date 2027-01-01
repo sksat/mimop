@@ -120,3 +120,8 @@ it("exports USB cable, DTR and binary serial input", () => {
   expect(toml).toContain('usb = "serial"\nbytes = [0, 255]');
   expect(toml).toContain('usb = "unplug"');
 });
+
+it("exports a report for a keyboard on hub port one", () => {
+  const report: RecordedInput = { tick: 24, action: { kind: "usb_peer", spec: "input:1", bytes: [0,0,4,0,0,0,0,0] } };
+  expect(toInputScriptToml([report], { board: "xiao-ch32x035" })).toContain('tick = 24\nusb = "peer"\ntext = "input:1"\nbytes = [0, 0, 4, 0, 0, 0, 0, 0]');
+});

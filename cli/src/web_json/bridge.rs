@@ -734,7 +734,14 @@ impl Emulator {
     }
 
     pub fn usb_state_json(&mut self) -> Option<String> {
-        self.board.usb().map(|host| usb_state_json(host))
+        let mut s = self.board.usb().map(|host| usb_state_json(host))?;
+        if let Some(state) = self.board.usb_peer_state() {
+            s.pop();
+            s.push_str(",\"peer\":");
+            s.push_str(&serde_json::to_string(&state).ok()?);
+            s.push('}')
+        }
+        Some(s)
     }
     pub fn drain_usb_tx(&mut self) -> Vec<u8> {
         self.board
@@ -755,9 +762,20 @@ impl Emulator {
     }
     pub fn usb_input(&mut self, mut input: UsbInput) -> Result<usize, String> {
         let tick = self.current_tick();
+        if let UsbInput::Peer { spec, bytes } = &input {
+            self.board
+                .usb_peer(spec, bytes)
+                .map_err(|e| e.to_string())?;
+            self.usb_events.push(InputEvent {
+                at: At::Tick(tick),
+                action: Action::Usb(input),
+            });
+            return Ok(0);
+        }
         let host = self.board.usb().ok_or("no USB connector")?;
         let mut accepted = 0;
         match &mut input {
+            UsbInput::Peer { .. } => unreachable!(),
             UsbInput::Cable(v) => host.set_cable(*v),
             UsbInput::Dtr(v) => host.set_dtr(*v),
             UsbInput::Event(_) | UsbInput::Transfer(_) | UsbInput::Expect(_) => {
@@ -1690,6 +1708,31 @@ mod tests {
         assert_eq!(target.save_state(true).unwrap(), before);
     }
 
+    #[test]
+    fn usb_peer_survives_restore() {
+        let mut b = Emulator::new("xiao-ch32x035").unwrap();
+        b.usb_input(UsbInput::Peer {
+            spec: "hub:keyboard,storage".into(),
+            bytes: vec![],
+        })
+        .unwrap();
+        b.usb_input(UsbInput::Peer {
+            spec: "input:1".into(),
+            bytes: vec![0; 8],
+        })
+        .unwrap();
+        assert!(b.drain_usb_recording().unwrap().contains("input:1"));
+        let state = b.save_state(false).unwrap();
+        let before = b.usb_state_json().unwrap();
+        assert!(before.contains("keyboard"));
+        b.usb_input(UsbInput::Peer {
+            spec: "detach".into(),
+            bytes: vec![],
+        })
+        .unwrap();
+        b.restore_state(&state).unwrap();
+        assert_eq!(b.usb_state_json().unwrap(), before);
+    }
     #[test]
     fn usb_restore_preserves_the_host_but_not_the_recording() {
         let mut b = Emulator::new("pico").unwrap();

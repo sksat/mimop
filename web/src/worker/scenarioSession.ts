@@ -290,7 +290,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       return true;
     }
     if (scenarioRunning && [
-      "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "usb_cable", "usb_dtr", "usb_serial", "board_input", "scenario_run",
+      "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "usb_peer", "usb_cable", "usb_dtr", "usb_serial", "board_input", "scenario_run",
     ].includes(cmd.type)) {
       ctx.post({ type: "warning", epoch: ctx.generation,
         message: `${cmd.type}: scenario owns the emulator until Stop` });

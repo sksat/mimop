@@ -37,6 +37,7 @@ export interface EmulatorBridgeLike {
   attach_firmware(data: Uint8Array): boolean;
   input_capabilities_json(): string;
   usb_state_json(): string | undefined;
+  usb_peer?(spec: string, bytes: Uint8Array): void;
   usb_cable(plugged: boolean): void;
   usb_dtr(high: boolean): void;
   usb_serial(data: Uint8Array): number;
@@ -913,6 +914,7 @@ export function createHandler(
           } else {
             if (!staged) throw Error("Project wiring was not prepared.");
             staged.load_elf(cmd.data);
+            if (cmd.peer) staged.usb_peer!(cmd.peer.spec, cmd.peer.bytes);
             const candidate = staged;
             staged = null;
             loadElf(cmd.data, cmd.name, candidate);
@@ -1142,12 +1144,15 @@ export function createHandler(
         break;
       }
 
+      case "usb_peer":
       case "usb_cable":
       case "usb_dtr":
       case "usb_serial": {
         if (!emu || !inputCapabilities?.usb) break;
         try {
-          if (cmd.type === "usb_cable") {
+          if (cmd.type === "usb_peer") {
+            emu.usb_peer!(cmd.spec, new Uint8Array(cmd.bytes));
+          } else if (cmd.type === "usb_cable") {
             pendingUsb = new Uint8Array();
             emu.usb_cable(cmd.plugged);
           } else if (cmd.type === "usb_dtr") emu.usb_dtr(cmd.high);

@@ -4,8 +4,11 @@ import type { RecordedInput } from "./types";
 export function* usbInputs(jsonl: string): Generator<RecordedInput> {
   for (const line of jsonl.split("\n")) {
     if (!line) continue;
-    const { tick, usb, dtr, bytes } = JSON.parse(line);
+    const { tick, usb, dtr, bytes, text } = JSON.parse(line);
     switch (usb) {
+      case "peer":
+        yield { tick, action: { kind: "usb_peer", spec: text, bytes: bytes ?? [] } };
+        break;
       case "plug":
       case "unplug":
         yield { tick, action: { kind: "usb_cable", plugged: usb === "plug" } };

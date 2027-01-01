@@ -6,11 +6,15 @@ export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button"
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
+export type UsbPeer = { spec: string; bytes: Uint8Array };
+export type PeerState = { device: string; address: number; configured: boolean; pending: number; output: number[]; ports: PeerState[] };
 export type UsbState = {
+  peer?: PeerState;
   cable: boolean;
   status: "detached" | "enumerating" | "ready" | "no_serial" | "malformed" | "stalled";
 };
 export type UsbCommand =
+  | { type: "usb_peer"; spec: string; bytes: number[] }
   | { type: "usb_cable"; plugged: boolean }
   | { type: "usb_serial"; data: Uint8Array }
   | { type: "usb_dtr"; high: boolean };
@@ -18,7 +22,7 @@ export type UsbCommand =
 export type SessionCommand =
   | UsbCommand
   | { type: "prepare_project"; specs: string[] }
-  | { type: "load_project"; data: Uint8Array; name: string }
+  | { type: "load_project"; peer?: UsbPeer; data: Uint8Array; name: string }
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array; name?: string }
   | { type: "save_state"; requestId: number; compressed: boolean }

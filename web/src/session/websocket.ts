@@ -58,6 +58,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       case "prepare_project":
       case "load_project": return emit({ type:"project_failed", epoch, message });
       case "board_input":
+      case "usb_peer":
       case "usb_serial":
       case "usb_cable":
       case "usb_dtr":
@@ -287,10 +288,11 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         send({ ...command, data:Array.from(command.data) });
       } else if ("data" in command) {
         const { data, type:kind } = command;
-        const attachment = command.type === "restore_state" ? command.firmware : undefined;
+        const peer = command.type === "load_project" ? command.peer : undefined;
+        const attachment = command.type === "restore_state" ? command.firmware : peer && { name:peer.spec, bytes:peer.bytes };
         const name = "name" in command ? command.name : attachment?.name;
         const length = data.length + (attachment?.bytes.length ?? 0);
-        if (!send({type:"begin", kind, name:name?.split(/[\\/]/).pop() || kind, length, stateLength:data.length,
+        if (!send({type:"begin", kind, name:name?.split(/[\\/]/).pop() || kind, length, stateLength:data.length, usbPeer:peer?.spec,
           forRestore:command.type === "set_boot_rom" && command.forRestore})) return;
         const ws = socket;
         uploads.set(id, () => {

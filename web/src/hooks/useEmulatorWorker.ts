@@ -129,7 +129,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [joinedBoard, setJoinedBoard] = useState<Board>();
   const activeBoard = joinedBoard ?? board;
   const boardRequest = useRef<{ board: Board; resolve: () => void; reject: (error: Error) => void } | null>(null);
-  const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
+  const project = useRef<{peer?:import("../session/protocol").UsbPeer;data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
   const allowed = useCallback((action: Action) => {
     const transport = transportRef.current;
     return !!transport && !blocked(transport.status, action);
@@ -322,7 +322,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           break;
         }
         case "project_prepared":
-          if (project.current) send({type:"load_project",data:project.current.data,name:project.current.name});
+          if (project.current) send({type:"load_project",peer:project.current.peer,data:project.current.data,name:project.current.name});
           break;
         case "project_failed":
           project.current?.reject(new Error(event.message));
@@ -650,10 +650,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     if (!staged) send({ type: "load_elf", data, name });
   }, [allowed, setLoadBusy, resetSessionOutput, setWarning, send]);
 
-  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[]) =>
+  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[],peer?:import("../session/protocol").UsbPeer) =>
     new Promise<void>((resolve,reject) => {
       if (!allowed("firmware") || !allowed("wiring") || project.current) return reject(new Error("Emulator unavailable."));
-      project.current = {data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
+      project.current = {peer,data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
       send({type:"prepare_project",specs});
     }),[allowed, loadElf, send]);
 

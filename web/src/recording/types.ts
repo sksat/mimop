@@ -2,6 +2,7 @@ export type RecordedAction =
   | { kind: "spi"; transfer: { bus: number; words: number[]; hz: number } }
   | { kind: "i2c"; transfer: { bus: number; address: number; write?: number[]; read?: number; restart?: boolean; hz: number } }
   | { kind: "gpio"; pin: number; level: "high" | "low" | "release" }
+  | { kind: "usb_peer"; spec: string; bytes: number[] }
   | { kind: "usb_cable"; plugged: boolean }
   | { kind: "usb_serial"; bytes: number[] }
   | { kind: "usb_dtr"; high: boolean }

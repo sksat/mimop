@@ -237,7 +237,20 @@ impl Native {
                 } else {
                     self.emu.configured_copy()?
                 };
-                candidate.load_elf(&data)?;
+                if project && let Some(spec) = h["usbPeer"].as_str() {
+                    let n = h["stateLength"]
+                        .as_u64()
+                        .filter(|n| *n <= length as u64)
+                        .ok_or("invalid USB project length")? as usize;
+                    let bytes = data.split_off(n);
+                    candidate.load_elf(&data)?;
+                    candidate.usb_input(UsbInput::Peer {
+                        spec: spec.into(),
+                        bytes,
+                    })?;
+                } else {
+                    candidate.load_elf(&data)?;
+                }
                 self.firmware = Some((name, data));
                 self.project = Value::Null;
                 self.replace(candidate, true);
@@ -328,6 +341,7 @@ impl Native {
                     | "take_spi_result"
                     | "take_i2c_result"
                     | "push_uart_rx"
+                    | "usb_peer"
                     | "usb_cable"
                     | "usb_dtr"
                     | "usb_serial"
@@ -387,7 +401,8 @@ impl Native {
             "step" => {
                 self.emu.step_one();
             }
-            "board_input" | "push_uart_rx" | "usb_cable" | "usb_dtr" | "usb_serial" => {
+            "board_input" | "push_uart_rx" | "usb_peer" | "usb_cable" | "usb_dtr"
+            | "usb_serial" => {
                 return self.input(v);
             }
             "take_spi_result" => return Ok(json!(self.emu.take_spi_result())),
@@ -406,6 +421,9 @@ impl Native {
             let input = usb_command(v)?;
             let accepted = self.emu.usb_input(input.clone())?;
             action = match input {
+                UsbInput::Peer { spec, bytes } => {
+                    json!({"kind":"usb_peer","spec":spec,"bytes":bytes})
+                }
                 UsbInput::Cable(plugged) => json!({"kind":"usb_cable","plugged":plugged}),
                 UsbInput::Dtr(high) => {
                     self.dtr = high;
@@ -522,7 +540,12 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         let root = dir.canonicalize().map_err(|e| e.to_string())?;
         let inside = |name: &str| crate::resolve_project::inside(&root, &root.join(name));
         let text = std::fs::read_to_string(inside("mimop.toml")?).map_err(|e| e.to_string())?;
-        Some(mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?)
+        let mut p =
+            mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?;
+        if let Some(spec) = &p.board.usb_peer {
+            p.board.usb_peer = Some(crate::resolve_project::project_peer(&root, spec)?)
+        }
+        Some(p)
     } else {
         None
     };
@@ -570,6 +593,9 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     n.emu.load_elf(&bytes)?;
+    if let Some(spec) = project.as_ref().and_then(|p| p.board.usb_peer.as_ref()) {
+        n.emu.usb_input(crate::resolve_project::peer_input(spec)?)?;
+    }
     n.firmware = Some((
         path.file_name()
             .unwrap_or_default()

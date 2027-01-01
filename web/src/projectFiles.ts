@@ -17,6 +17,10 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
     return file;
   }
   const project = await readProject(decoder.decode(files ? get("mimop.toml") : bytes));
+  const spec = project.usbPeer;
+  const peer = spec?.startsWith("board:")
+    ? { spec:"board", bytes:get(spec.slice(6)) }
+    : spec ? { spec, bytes:new Uint8Array() } : undefined;
   const target = project.boards.includes(board) ? board : project.boards[0];
   if (project.view) {
     const bytes=get(project.view);
@@ -25,7 +29,7 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
   }
   if (files)
     return {
-      project,
+      project: {...project, peer},
       bytes: get(project.file),
       draft: project.scenario ? decoder.decode(get(project.scenario)) : undefined,
     };
@@ -34,7 +38,7 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
   );
   if (!sample) throw Error("Open a sample manifest or a ZIP containing the firmware.");
   return {
-    project,
+    project: {...project, peer},
     bytes: await loadSample(sample),
     draft: sample.scenario ? await loadSampleScenario(sample.scenario) : undefined,
   };

@@ -328,6 +328,19 @@ impl EmulatorBridge {
         true
     }
 
+    pub fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .usb_input(mimop::record::input::UsbInput::Peer {
+                spec: spec.into(),
+                bytes: bytes.into(),
+            })
+            .map(|_| ())
+            .map_err(|e| input_js_error(&e))
+    }
     pub fn usb_cable(&mut self, plugged: bool) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {

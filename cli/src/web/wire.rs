@@ -17,6 +17,11 @@ pub const STREAMS: usize = USB + 1;
 
 pub fn usb_command(v: &Value) -> Result<UsbInput, String> {
     match v["type"].as_str() {
+        Some("usb_peer") => Ok(UsbInput::Peer {
+            spec: v["spec"].as_str().ok_or("missing USB peer spec")?.into(),
+            bytes: serde_json::from_value(v["bytes"].clone())
+                .map_err(|_| "invalid USB peer data")?,
+        }),
         Some("usb_cable") => Ok(UsbInput::Cable(
             v["plugged"].as_bool().ok_or("missing plugged")?,
         )),
@@ -521,7 +526,7 @@ impl Hub {
                     _ => {}
                 }
             }
-            "usb_cable" | "usb_dtr" | "usb_serial" => {
+            "usb_peer" | "usb_cable" | "usb_dtr" | "usb_serial" => {
                 let input = usb_command(v)?;
                 let total = if let UsbInput::Serial(bytes) = &input {
                     if s.usb_pending() {
