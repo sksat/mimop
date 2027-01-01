@@ -1005,7 +1005,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn advance_adcs(&mut self, tick: Tick) {
-        let volts = self.analog_voltages();
+        let host = self.adc.host;
+        let vref = self.adc.vref_mv;
+        let internal = self.adc.internal;
+        let ccr = self.adc.peek(crate::adc::reg::CCR);
         for (i, adc) in std::iter::once(&mut self.adc)
             .chain(&mut self.extra_adc)
             .enumerate()
@@ -1016,7 +1019,42 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 |ch| match (i, ch) {
                     // ADC3 PF3..10 are not bonded on the RE package.
                     (2, 4..=9 | 14..=15) | (1.., 16..) => 0,
-                    _ => volts.get(ch as usize).copied().unwrap_or(0),
+                    // RM0383 §11.10–11.11: VBATE takes priority over temperature.
+                    (0, 18) if ccr & (1 << 22) != 0 => internal.battery.unwrap_or(3300) / 4,
+                    (0, 17) if ccr & (1 << 23) != 0 => internal.reference.unwrap_or(1210),
+                    (0, 18) if ccr & (1 << 23) != 0 => internal.temperature.unwrap_or(760),
+                    (_, 16..) => 0,
+                    (_, ch) => {
+                        let ch = usize::from(ch);
+                        if Self::EXTRA_ADCS != 0
+                            && (4..=5).contains(&ch)
+                            && let Some(mv) = self.dac.voltage(ch - 4, false, vref)
+                        {
+                            return mv;
+                        }
+                        if let Some(mv) = host[ch] {
+                            return mv;
+                        }
+                        let (port, pin) = if ch < 8 {
+                            (PortId::A, ch)
+                        } else if ch < 10 {
+                            (PortId::B, ch - 8)
+                        } else {
+                            (PortId::C, ch - 10)
+                        };
+                        let gpio = &self.gpio[port.index()];
+                        match gpio.drive()[pin] {
+                            PinDrive::High | PinDrive::PullUp => vref,
+                            PinDrive::Low => 0,
+                            _ => {
+                                if gpio.external_inputs()[pin] == Some(true) {
+                                    vref
+                                } else {
+                                    0
+                                }
+                            }
+                        }
+                    }
                 },
                 |_| {},
             );
@@ -1802,52 +1840,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.serial_outputs();
     }
 
-    fn analog_voltages(&self) -> [u32; 19] {
-        let mut values = [0; 19];
-        for (ch, item) in values.iter_mut().enumerate().take(16) {
-            if (4..=5).contains(&ch)
-                && let Some(mv) = self.dac.voltage(ch - 4, false, self.adc.vref_mv)
-            {
-                *item = mv;
-                continue;
-            }
-            if let Some(mv) = self.adc.host[ch] {
-                *item = mv;
-                continue;
-            }
-            let (port, pin) = if ch < 8 {
-                (PortId::A, ch)
-            } else if ch < 10 {
-                (PortId::B, ch - 8)
-            } else {
-                (PortId::C, ch - 10)
-            };
-            let gpio = &self.gpio[port.index()];
-            *item = match gpio.drive()[pin] {
-                PinDrive::High | PinDrive::PullUp => self.adc.vref_mv,
-                PinDrive::Low => 0,
-                _ => {
-                    if gpio.external_inputs()[pin] == Some(true) {
-                        self.adc.vref_mv
-                    } else {
-                        0
-                    }
-                }
-            };
-        }
-        // RM0383 §11.10–11.11: F411 has VREFINT on IN17; temperature and
-        // VBAT/4 share IN18, with VBATE taking priority. IN16 is unconnected.
-        if self.adc.peek(crate::adc::reg::CCR) & (1 << 23) != 0 {
-            values[17] = self.adc.internal.reference.unwrap_or(1210);
-            values[18] = self.adc.internal.temperature.unwrap_or(760);
-        }
-        if self.adc.peek(crate::adc::reg::CCR) & (1 << 22) != 0 {
-            values[18] = self.adc.internal.battery.unwrap_or(3300) / 4;
-        }
-        values
-    }
-
-    /// Set external analog voltage for ADC1 channel 0–15.
     pub fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
         match pin {
             4 | 5 => self
@@ -1997,7 +1989,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             29 => t(TimId::Three),
             30 => t(TimId::Four),
             50 => t(TimId::Five),
-            54 => t(TimId::Six) || self.enabled(Target::Dac(0)) && self.dac.irq(),
+            54 => {
+                t(TimId::Six)
+                    || Self::EXTRA_ADCS != 0 && self.enabled(Target::Dac(0)) && self.dac.irq()
+            }
             55 => t(TimId::Seven),
             43 => self.tim[10].break_irq() || t(TimId::Twelve),
             44 => self.tim[10].update_irq() || t(TimId::Thirteen),
