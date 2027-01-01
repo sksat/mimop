@@ -588,6 +588,29 @@ mod tests {
     fn read(s: &mut DwApbSsi, f: &mut SpiNor, d: &mut [u8], reg: u32, now: u64) -> u32 {
         s.read_reg(reg, now, f, d, LineLevels::default())
     }
+    /// RP2040 §4.10.10.4, Fig. 157. One dummy write starts WAIT_CYCLES and NDF+1 frames.
+    #[test]
+    fn enhanced_read_without_header() {
+        for width in [1, 2] {
+            let (mut s, mut f, mut d) = setup(2);
+            for (reg, v) in [
+                (SSIENR, 0),
+                (CTRLR0, width << 21 | 7 << 16 | 2 << 8),
+                (CTRLR1, 1),
+                (SPI_CTRLR0, 5 << 11),
+                (SSIENR, 1),
+            ] {
+                s.write_reg(reg, v, 0, &mut f, &mut d, LineLevels::default());
+            }
+            write(&mut s, &mut f, &mut d, 0, 0);
+            let frame = 16 >> width;
+            assert_eq!(read(&mut s, &mut f, &mut d, RXFLR, 9 + frame), 0);
+            assert_eq!(read(&mut s, &mut f, &mut d, RXFLR, 10 + frame), 1);
+            assert_eq!(read(&mut s, &mut f, &mut d, RXFLR, 10 + 2 * frame), 2);
+            assert!(!s.own_ss_low());
+        }
+    }
+
     /// RP2040 §4.10.10.4.1. Header once, then data until TX FIFO empty.
     #[test]
     fn enhanced_transmit() {
