@@ -244,3 +244,17 @@ fn firewall_disable_can_only_be_cleared() {
         assert_eq!(s.cpu_read32(SYSCFG_BASE + 4), Ok(expected));
     }
 }
+
+// RM0351 §32.7.18. TIM16_OR2 is decoded in both MMIO policies.
+#[test]
+fn tim16_break_selection_is_a_hardware_register() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut s = common::program(&[0xe7fe]);
+        s.set_mmio_policy(policy);
+        s.cpu_write32(RCC_BASE + 0x60, 1 << 17).unwrap();
+        assert_eq!(s.cpu_read32(TIM16_BASE + 0x60), Ok(1));
+        s.cpu_write32(TIM16_BASE + 0x60, 42).unwrap();
+        assert_eq!(s.cpu_read32(TIM16_BASE + 0x60), Ok(2));
+        assert!(s.lenient_mmio_warnings().is_empty());
+    }
+}
