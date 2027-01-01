@@ -14,6 +14,29 @@ cargo run --release -- run firmware.elf --board panel --timeout 1s
 
 `firmware.elf` is your firmware for the STM32F411. Add `--vcd out.vcd` to record the pins. The other options of [`mimop run`](../../README.md#cli-usage) also work, as do `check`, `serve` and the other commands.
 
+## Open the browser
+
+Run `cargo run -- run firmware.elf --board panel --web` to see the layout in
+[src/panel.toml](src/panel.toml). Add `--no-default-features` before the
+standalone `--` to draw the board from its pin inventory. Use
+`cargo run -- serve firmware.elf --board panel` to edit wiring, run scenarios
+or save and restore state. See [the view format](../../docs/boards.md#run-firmware-on-your-own-board).
+
+To run both browser tests, start at the repository root with the web client
+built in `web/dist`, Chromium installed for Playwright and `arm-none-eabi-gcc`
+available. The test builds its own UART firmware.
+
+```sh
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+cargo build -j3 --manifest-path examples/custom-board/Cargo.toml
+export MIMOP_PANEL="$CARGO_TARGET_DIR/debug/panel-with-view"
+cp "$CARGO_TARGET_DIR/debug/custom-board" "$MIMOP_PANEL"
+cargo build -j3 --manifest-path examples/custom-board/Cargo.toml --no-default-features
+export MIMOP_PLAIN="$CARGO_TARGET_DIR/debug/custom-board"
+cd web
+MIMOP_E2E_PORT=5318 pnpm exec playwright test custom-board.spec.ts --workers=1
+```
+
 ## Define the board
 
 A board is a type that implements the `Wiring` trait of its MCU.
@@ -27,12 +50,14 @@ struct Panel;
 impl Wiring for Panel {
     type Chip = Stm32f411;
     const ID: &'static str = "panel";
-    const SCHEMA_VERSION: u32 = 1;
+    const SCHEMA_VERSION: u32 = 2;
     const LED_PIN: u8 = 1;
 }
 
 fn main() {
-    Cli::new().board(Panel::ID, Board::<Panel>::new).run()
+    Cli::new().board(Panel::ID, Board::<Panel>::new)
+        .view(include_str!("panel.toml"))
+        .run()
 }
 ```
 
@@ -82,7 +107,7 @@ assert_eq!(emu.led_on(), Some(true));
 
 ## Use it in your own project
 
-Copy `Cargo.toml` and `src/main.rs`, remove the tests, and take the crates from crates.io.
+Copy `Cargo.toml`, `src/main.rs` and `src/panel.toml`, remove the tests, and take the crates from crates.io.
 
 ```toml
 [dependencies]
