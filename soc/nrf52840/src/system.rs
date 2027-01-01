@@ -825,3 +825,25 @@ fn debugctrl_gates_itm_and_fpb() {
         assert_eq!(bytes[0] & 1, 0);
     }
 }
+
+// PS §4.8.5, CMSIS DWT_CTRL_EXCTRCENA and Arm DDI0553B.n F1.2.6.
+#[test]
+fn swo_exception_packets() {
+    let mut s = System::default();
+    s.cpu.set_sp_main(0x20001000);
+    s.bus.flash[44..48].copy_from_slice(&0x101u32.to_le_bytes());
+    for (a, v) in [
+        (0x4000055c, 0x10000u32),
+        (0xe000edfc, 1 << 24),
+        (0xe00400f0, 2),
+        (0xe0000e80, 9),
+        (0xe0001000, 1 << 16),
+    ] {
+        s.cpu_write_sized(a, &v.to_le_bytes()).unwrap();
+    }
+    exception::take(&mut s.cpu, &mut s.bus, &mut s.scs, 11).unwrap();
+    s.cpu.set_pc(0xfffffff9);
+    exception::return_from(&mut s.cpu, &mut s.bus, &mut s.scs, 0x100).unwrap();
+    s.bus.set_now(Tick(180));
+    assert_eq!(s.bus.take_swo(), [14, 11, 16, 14, 11, 32, 14, 0, 48]);
+}

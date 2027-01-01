@@ -91,6 +91,13 @@ fn vector<C: V7mChip, B: V7mBus<Chip = C>>(
     }
 }
 
+// Arm DDI0553B.n F1.2.6. Tail chaining exits one handler and enters the next.
+fn trace<C: V7mChip, B: V7mBus<Chip = C>>(scs: &Scs<C>, bus: &mut B, event: u32, n: u16) {
+    if scs.trace_exceptions() {
+        bus.trace_data(0x0c, AccessWidth::HalfWord, event << 12 | u32::from(n));
+    }
+}
+
 fn activate<C: V7mChip>(scs: &mut Scs<C>, n: u16) {
     scs.clear_pending(n);
     scs.set_system_active(n, true);
@@ -139,6 +146,7 @@ pub fn take<C: V7mChip, B: V7mBus<Chip = C>>(
         Ok(fpcar) => {
             C::Core::finish_entry(scs, capture, fpcar);
             activate(scs, n);
+            trace(scs, bus, 1, n);
             Ok(())
         }
         Err(failure) => {
@@ -170,6 +178,7 @@ pub fn take<C: V7mChip, B: V7mBus<Chip = C>>(
             let (target, vector) = vector(bus, scs, target)?;
             enter_after_failed_stacking(cpu, &failure, target, vector);
             activate(scs, target);
+            trace(scs, bus, 1, target);
             Ok(())
         }
     }
@@ -219,6 +228,8 @@ pub fn return_from<C: V7mChip, B: V7mBus<Chip = C>>(
             .unwrap_or(instruction_pc);
         enter_tail_chained(cpu, next, handler, value, return_pc, true);
         activate(scs, next);
+        trace(scs, bus, 2, current);
+        trace(scs, bus, 1, next);
         return Ok(());
     }
     let stkalign = scs.stkalign();
@@ -274,6 +285,8 @@ pub fn return_from<C: V7mChip, B: V7mBus<Chip = C>>(
                 return fault(cpu, bus, scs, 6, 1 << 18, None);
             }
             scs.set_vectactive(cpu.exception_number);
+            trace(scs, bus, 2, current);
+            trace(scs, bus, 3, cpu.exception_number);
             Ok(())
         }
         Ok(false) => Ok(()),
@@ -299,6 +312,8 @@ pub fn return_from<C: V7mChip, B: V7mBus<Chip = C>>(
                 .unwrap_or(instruction_pc);
             enter_tail_chained(cpu, target, handler, value, return_pc, false);
             activate(scs, target);
+            trace(scs, bus, 2, current);
+            trace(scs, bus, 1, target);
             Ok(())
         }
     }

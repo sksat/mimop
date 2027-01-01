@@ -535,6 +535,19 @@ impl<C: V7mChip> Scs<C> {
         self.systick.advance(now);
         self.systick.pause(now);
     }
+    fn write_dwt_ctrl(&mut self, value: u32) -> Result<(), BusError> {
+        let mask = if C::DWT_COMPARATORS { 0x10001 } else { 1 };
+        if C::DWT_COMPARATORS && value & 0x007f_ffff & !mask != 0 {
+            return Err(BusError::Unmapped {
+                address: 0xe0001000,
+            });
+        }
+        self.dwt_ctrl = value & mask;
+        Ok(())
+    }
+    pub(crate) fn trace_exceptions(&self) -> bool {
+        C::DWT_COMPARATORS && self.trace_enabled() && self.dwt_ctrl & 0x10000 != 0
+    }
     /// CYCCNT is lazy. Its origin must move with virtual time while HCLK is gated.
     pub fn skip_dwt_ticks(&mut self, ticks: u64) {
         self.dwt_cycle_tick = self.dwt_cycle_tick.saturating_add(ticks);
@@ -604,7 +617,7 @@ impl<C: V7mChip> Scs<C> {
             };
             self.dwt_cycle_tick = now;
             match address {
-                0xe000_1000 => self.dwt_ctrl = value & 1,
+                0xe000_1000 => self.write_dwt_ctrl(value)?,
                 0xe000_edfc => self.demcr = value & (1 << 24),
                 _ => {}
             }
@@ -1046,7 +1059,7 @@ impl<C: V7mChip> Scs<C> {
             _ if C::DWT_COMPARATORS && (0xe0001020..0xe0001060).contains(&address) => {
                 self.dwt.write(address, value)?
             }
-            _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
+            _ if address == 0xe000_1000 => self.write_dwt_ctrl(value)?,
             _ if address == 0xe000_1004 => self.dwt_cycle_base = value,
             _ => {
                 self.read(address)?;
