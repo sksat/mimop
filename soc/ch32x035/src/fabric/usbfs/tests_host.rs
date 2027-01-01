@@ -322,3 +322,22 @@ fn pioc_host_dma() {
     write(&mut s, 0x2c, 3);
     assert!(s.bus.access(BASE + 0x28, 1, Some(0x12)).is_err());
 }
+
+// CH32X035 RM §18.2.3.1–9. A hub and the LS function have separate addresses.
+#[test]
+fn enumerate_hub_and_keyboard() {
+    let mut s = connected(Peer::hub(mimop::usb::Speed::Full, vec![Peer::keyboard()]).unwrap());
+    configure(&mut s);
+    for f in [8, 4] {
+        setup(&mut s, [35, 3, f, 0, 1, 0, 0, 0]);
+        assert_eq!(transaction(&mut s, 0x90), 0x4b);
+    }
+    s.run_until(s.now + 480001).unwrap();
+    write(&mut s, 3, 0);
+    write(&mut s, 0, 0xc9);
+    write(&mut s, 1, 5);
+    write(&mut s, 0x26, 192);
+    setup(&mut s, [128, 6, 0, 1, 0, 0, 8, 0]);
+    assert_eq!(transaction(&mut s, 0x90), 0x4b);
+    assert_eq!(&s.bus.ram[256..258], &[18, 1]);
+}

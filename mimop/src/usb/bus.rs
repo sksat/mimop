@@ -307,3 +307,33 @@ impl<D: UsbDevicePort> Bus<D> {
 #[cfg(test)]
 #[path = "bus_tests.rs"]
 mod tests;
+
+/// Narrow only at the 64-byte controller boundary.
+pub fn fs_transaction(
+    d: &mut dyn UsbDevicePort,
+    at: u64,
+    e: Endpoint,
+    t: super::Token,
+) -> super::Answer {
+    let kind = match t.kind {
+        super::Kind::In => Kind::In,
+        super::Kind::Setup(pid, b) => Kind::Setup(pid, b),
+        super::Kind::Out(pid, p) => Kind::Out(pid, Packet::new(p.bytes()).unwrap()),
+    };
+    match d.transaction(
+        at,
+        e,
+        Token {
+            kind,
+            address: t.address,
+            ep: t.ep,
+        },
+    ) {
+        Answer::Data(pid, p) => super::Packet::new(p.bytes())
+            .map_or(super::Answer::Silent, |p| super::Answer::Data(pid, p)),
+        Answer::Ack => super::Answer::Ack,
+        Answer::Nak => super::Answer::Nak,
+        Answer::Stall => super::Answer::Stall,
+        Answer::Silent => super::Answer::Silent,
+    }
+}
