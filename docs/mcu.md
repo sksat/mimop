@@ -276,11 +276,28 @@ before each data byte. The default is zero.
 
 | Function | RP2040 (§2.6.3, §4.10) | RP2350 (§4.4, §12.14) |
 | --- | --- | --- |
-| Serial controller | 🟡 SSI FIFO and timed transfers, limited enhanced frame formats | 🟡 QMI direct CS0 and common SDR formats, no DTR or CS1 device |
-| Mapped reads | 🟡 Four aliases share live storage, no lookup or allocation distinction | 🟡 Cached and bypass aliases, incomplete ATRANS bounds and permissions |
-| XIP_CTRL and maintenance | ❌ Immediate flush, no tag invalidation or hit accounting | ❌ Maintenance changes a generation only, no dirty lines or hit accounting |
-| Cache as SRAM | ❌ No disabled-cache RAM | 🟡 Fixed 16 KiB region without physical pin selection |
+| Serial controller | 🟡 Timed SSI, dual and quad transfers, addresses up to 32 bits | 🟡 Direct CS0 and CS1, selected SDR formats, no DTR or bus timing |
+| Mapped reads | 🟡 Lookup and bypass aliases, clean fills omitted | 🟡 ATRANS and bypass, incomplete access controls |
+| XIP_CTRL and maintenance | 🟡 Timed FLUSH_READY and line invalidation, no stall or hit accounting | 🟡 Pin, invalidate and clean, no hit accounting or Non-secure routing |
+| Cache as SRAM | 🟡 Mirrored RAM while disabled, no consecutive access penalty | 🟡 Physical pin replacement, untracked clean fills leave RAM unchanged |
 | NOR programming | 🟡 Immediate program and erase | 🟡 Immediate program and erase |
+
+The default model skips clean flash fills. After an SSI or QMI program or
+erase it treats **every changed eight-byte line** as resident until invalidated.
+Hardware only retains old bytes on a hit. This makes a missing flush reproducible.
+The first stale read prints its address. Direct boot ROM shortcuts still update
+the array immediately. While stale data needs lookup, the entire flash mapping
+uses the slower bus path. A manual RP2040 flush clears tags immediately and
+reports ready after 1,025 ticks, approximating the specified “just over 1024”
+cycles. Reads of 0x12 refresh a stale line. Reads of 0x13 leave it untouched.
+
+On RP2350, use `--component aps6404` for 8 MiB of PSRAM on QMI CS1.
+Select CS1 in direct mode, send 0x35 to enter QPI, then configure M1 for
+quad reads (0xeb) and writes (0x38) and set WRITABLE_M1. Clean a dirty line
+before reading its contents through an uncached alias. Invalidation discards
+dirty bytes. Cached write misses alternate ways within each set. Clean reads
+do not advance replacement, so eviction order differs from silicon. Pinning
+selects a physical way with bit 13 and preserves the bytes in that slot.
 
 ### DMA and PIO
 

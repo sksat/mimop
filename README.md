@@ -115,7 +115,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | SD card (SDIO, SDMMC) | · | · | · | · | · | ❌ | ❌ | ❌ | · | · |
 | Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | · / ❌ | ❌ | ❌ | · | · |
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][mcu-nrf52840] |
-| Flash controller | ✅ | 🟡 | 🟡 | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Flash controller | ✅ | [🟡][mcu-xip] | [🟡][mcu-xip] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
@@ -495,6 +495,7 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-ch32x035]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#ch32x035
 [mcu-dma-and-pio]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-and-pio
 [mcu-dma-memory-and-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-memory-and-other-peripherals
+[mcu-xip]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-controller-and-xip
 [mcu-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
 [mcu-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
 [mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
