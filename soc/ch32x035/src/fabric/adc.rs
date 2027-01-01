@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) const ADC: u32 = 512;
+const TKEY: u32 = 1 << 24;
 const START: u32 = 1 << 22;
 const DIVIDERS: [u32; 16] = [
     0, 1, 257, 19, 20, 53, 38, 55, 56, 73, 74, 91, 92, 109, 110, 127,
@@ -15,6 +16,8 @@ const JEOC: u32 = 4;
 const CONT: u32 = 2;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Adc {
+    charge_offset: u8,
+    charging: bool,
     status: u32,
     ctl: u32,
     config: u32,
@@ -36,6 +39,8 @@ pub(crate) struct Adc {
 impl Default for Adc {
     fn default() -> Self {
         Self {
+            charge_offset: 0,
+            charging: false,
             status: 0,
             ctl: 0,
             config: 0,
@@ -116,8 +121,9 @@ impl Adc {
             && Self::valid_sequence(self.injected, 4)
             && (0..2).all(|i| self.rank[i] < self.length(i))
             && (self.clock & 511 == 3 || DIVIDERS.contains(&(self.clock & 511)))
+            && (!self.charging || self.pending.is_some() && self.ctl & TKEY != 0 && self.group == 0)
             && self.status & !31 == 0
-            && self.ctl & !0xc0ffef == 0
+            && self.ctl & !(TKEY | 0xc0ffef) == 0
             && self.config & !0x1ef903 == 0
             && self.clock & !0x111ff == 0
             && self.high <= 4095
@@ -228,6 +234,13 @@ impl Fabric {
         if a.due() > self.cycles {
             return false;
         }
+        if a.charging {
+            a.charging = false;
+            let end = a.due() + 13 * a.divider();
+            self.adc_begin(0, false);
+            self.adc.pending.as_mut().unwrap().0 = end;
+            return false;
+        }
         let (_, value) = a.pending.take().unwrap();
         let g = a.group;
         if a.ctl & (0x800000 >> g) != 0
@@ -275,7 +288,37 @@ impl Fabric {
     pub(super) fn adc_access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or_default();
         let adc = &mut self.adc;
+        if adc.charging && w.is_some() && a != 0 {
+            return Err("ADC1 configuration during touch sampling".into());
+        }
         let reg = match a {
+            60 if w.is_some() && v <= 255 => {
+                adc.charge_offset = v as u8;
+                return Ok(0);
+            }
+            76 if w.is_some() && v <= 255 && adc.ctl & TKEY != 0 => {
+                if adc.pending.is_some()
+                    || adc.config & (CONT | 1 | 0x108000) != 1
+                    || adc.ctl & (SCAN | DISC | JDISC | AUTO) != 0
+                {
+                    return Err("TKEY requires idle single-channel ADC1".into());
+                }
+                let channel = (adc.regular[0] & 31) as usize;
+                if channel >= 14 {
+                    return Err("TKEY requires an external channel".into());
+                }
+                let code = (adc.sample[channel / 10] >> (3 * (channel % 10))) & 7;
+                let charge = [4, 6, 8, 10, 5, 7, 9, 11][code as usize];
+                adc.group = 0;
+                adc.charging = true;
+                adc.pending = Some((
+                    self.cycles
+                        + u64::from(v + charge) * adc.divider()
+                        + u64::from(adc.charge_offset),
+                    0,
+                ));
+                return Ok(0);
+            }
             0 => {
                 if w.is_some() {
                     adc.status &= v;
@@ -285,7 +328,7 @@ impl Fabric {
                 }
                 return Ok(adc.status);
             }
-            4 if v & !0xc0ffef == 0 && (v & (AUTO | DISC | JDISC)).count_ones() <= 1 => {
+            4 if v & !(TKEY | 0xc0ffef) == 0 && (v & (AUTO | DISC | JDISC)).count_ones() <= 1 => {
                 if w.is_some() {
                     if v & AUTO != 0 && adc.config & 0x8000 != 0
                         || v & (DISC | JDISC) != 0 && adc.config & CONT != 0

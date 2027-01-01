@@ -2113,3 +2113,39 @@ fn adc_increment_to_ctlr3() {
     assert_eq!(s, r);
     assert_eq!(s.peek(elf::SRAM + 2, 2), Some(3));
 }
+
+// RM §§10.2, 11.1–11.3. TKCG=001 charges for six ADC clocks.
+#[test]
+fn touch_charge_and_conversion() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(1, 1650).unwrap();
+    s.bus.access(0x40021018, 4, Some(512)).unwrap();
+    for (off, v) in [
+        (8, 1),
+        (4, 1 << 24),
+        (52, 1),
+        (16, 1 << 3),
+        (60, 8),
+        (76, 5),
+    ] {
+        s.bus.access(0x40012400 + off, 4, Some(v)).unwrap();
+    }
+    assert_eq!(s.bus.access(0x4001243c, 4, None).unwrap(), 0);
+    s.run_until(120).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 12345u32;
+    while s.now < 624 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..(1 + seed % 11).min(((624 - s.now) / 6) as u32) {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(s.bus.access(0x40012400, 4, None).unwrap() & 2, 0);
+    s.step_one().unwrap();
+    assert_eq!(s.bus.access(0x40012400, 4, None).unwrap() & 2, 2);
+    assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), 2048);
+    assert_eq!(s.bus.access(0x40012400, 4, None).unwrap() & 2, 0);
+}

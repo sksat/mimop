@@ -14,7 +14,7 @@ All crates in the workspace share one version and are released together.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).
 - CH32X035: the remaining timer modes (one-pulse, encoder, external clock, complementary PWM
-  with dead time and break), ADC scans with hardware triggers and the analog watchdog, DMA
+  with dead time and break), ADC scans with hardware triggers, touch-key sampling and the analog watchdog, DMA
   memory copies and timer bursts, SPI and I2C slaves, synchronous, half-duplex, smart-card
   and RTS/CTS serial modes, flash sector, first 32 KiB and mass erase, option bytes and write protection, PVD, Stop and
   Standby, and isochronous USB transfers. GDB data watchpoints include XW and atomic accesses. USART1–4 use the SIR transceiver pin

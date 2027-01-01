@@ -1015,7 +1015,7 @@ CPU cycle when the divider changes.
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 | Programmable protocol I/O (PIOC) | ❌ | |
-| Touch key detection (TKEY) | ❌ | |
+| Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | ❌ | |
 | USB PD | ❌ | |
 
@@ -1064,6 +1064,12 @@ discontinuous and automatic injected conversions, timer and EXTI triggers, signe
 offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
 1.2 V value. The register encoding for DISCNUM takes precedence over the conflicting
 examples in RM §10.2.4.
+
+TKEY uses the first regular rank. Write CHGOFFSET and ACT_DCG, then read
+RDATAR after EOC. The model samples the voltage supplied through `set_adc_mv`
+at the end of charging. RM §11 gives no electrode capacitance curve. Discharge
+and TKCG use ADC clocks. CHGOFFSET uses system clocks per §11.3.3, although
+§11.1 describes the sum in ADC clocks.
 
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
