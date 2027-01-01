@@ -153,12 +153,31 @@ macro_rules! scalar {
         #[inline(always)]
         fn $read(&mut self, ctx: &(), addr: u32) -> Result<$ty, BusError> {
             self.check(addr, size_of::<$ty>() as u64, BusAccessKind::Read, false)?;
+            if self.sram.direct_words && addr.is_multiple_of(size_of::<$ty>() as u32) {
+                let offset = addr.wrapping_sub(self.sram.base) as usize;
+                let ram = self.inner.inner().bus.sram().as_slice();
+                return Ok(<$ty>::from_le_bytes(
+                    ram[offset..offset + size_of::<$ty>()].try_into().unwrap(),
+                ));
+            }
             self.inner.$read(ctx, addr)
         }
         #[inline(always)]
         fn $write(&mut self, ctx: &(), addr: u32, value: $ty) -> Result<(), BusError> {
             self.check(addr, size_of::<$ty>() as u64, BusAccessKind::Write, false)?;
-            self.inner.$write(ctx, addr, value)?;
+            if self.sram.direct_words && addr.is_multiple_of(size_of::<$ty>() as u32) {
+                let offset = addr.wrapping_sub(self.sram.base) as usize;
+                let system = self.inner.inner_mut();
+                let ram = system.bus.sram_mut().as_mut_slice();
+                ram[offset..offset + size_of::<$ty>()].copy_from_slice(&value.to_le_bytes());
+                system.observe_core_write(
+                    system.local.core(ctx).core_id,
+                    addr,
+                    size_of::<$ty>() as u32,
+                );
+            } else {
+                self.inner.$write(ctx, addr, value)?;
+            }
             self.written(addr, size_of::<$ty>() as u32);
             Ok(())
         }
