@@ -72,7 +72,16 @@ impl Definition {
         if source.len() > 512 * 1024 {
             return Err(format!("{file}: board exceeds 512 KiB"));
         }
-        let mut board: Self = toml::from_str(source).map_err(|e| format!("{file}: {e}"))?;
+        let mut board: Self = toml::from_str(source).map_err(|e: toml::de::Error| {
+            let line = e.span().map_or(1, |span| {
+                source.as_bytes()[..span.start]
+                    .iter()
+                    .filter(|&&c| c == b'\n')
+                    .count()
+                    + 1
+            });
+            format!("{file}: line {line}: {}", e.message())
+        })?;
         board
             .resolve_layout()
             .and_then(|_| board.route())
@@ -264,16 +273,34 @@ impl Definition {
                 return Err("clocks.external_hz: must be positive".into());
             }
         }
+        let finite = |p: &Point| p.x.is_finite() && p.y.is_finite();
+        if let Some(look) = &self.look {
+            if look.first.is_some_and(|x| !x.is_finite()) {
+                return Err("look.first: expected a finite offset".into());
+            }
+            if look.pitch.is_some_and(|p| !p.is_finite() || p <= 0.) {
+                return Err("look.pitch: expected a positive spacing".into());
+            }
+        }
         let mut headers = HashSet::new();
         for h in &self.connectors {
             if !valid(&h.id) || !headers.insert(&h.id) {
                 return Err(format!("connectors.{}: invalid or duplicate id", h.id));
+            }
+            if h.at.as_ref().is_some_and(|p| !finite(p)) {
+                return Err(format!("connectors.{}.at: invalid coordinates", h.id));
             }
             let mut positions = HashSet::new();
             for p in &h.pads {
                 let key = format!("{}:{}", h.id, p.position);
                 if p.position == 0 || !positions.insert(p.position) {
                     return Err(format!("{key}: invalid or duplicate position"));
+                }
+                if p.at.as_ref().is_some_and(|p| !finite(p)) {
+                    return Err(format!("{key}.at: invalid coordinates"));
+                }
+                if p.label.as_deref().is_some_and(|s| !valid(s)) {
+                    return Err(format!("{key}.label: invalid label"));
                 }
                 match (&p.signal, &p.rail) {
                     (Some(s), None) if valid(s) => check(&key, s)?,
@@ -318,9 +345,14 @@ impl Definition {
                     name: p.label.or(p.signal).or(p.rail).unwrap(),
                     gpio,
                     kind: kind.into(),
-                    at: p.at.ok_or("missing pad.at")?,
+                    at: p
+                        .at
+                        .ok_or_else(|| format!("{}:{}: missing at", h.id, p.position))?,
                     number: p.number.unwrap_or(p.position).to_string(),
-                    side: h.side.clone().ok_or("missing connector.side")?,
+                    side: h
+                        .side
+                        .clone()
+                        .ok_or_else(|| format!("{}: missing side", h.id))?,
                 });
             }
         }

@@ -60,7 +60,7 @@ fn load(file: &str, source: &str) -> Result<(Arc<BoardConfig>, Factory), String>
     if b.look.is_some() {
         let view = b
             .into_view()
-            .and_then(|v| super::view::validate(v, (factory.web)().as_ref()))
+            .and_then(|v| mimop::board_view::validate(v, (factory.web)().as_ref()))
             .map_err(|e| format!("{file}: {e}"))?;
         factory.view = Some(view);
     }

@@ -113,3 +113,12 @@ fn solder_bridge_selects_one_route() {
     assert_eq!(alternate.pin("D22"), Some(21));
     assert!(parse(&src.replace("CN7:14", "CN7:99")).is_err());
 }
+
+#[test]
+fn malformed_geometry_names_the_pad() {
+    for extra in ["at = { x = nan, y = 2 }", "label = ''"] {
+        let source = UNO.replace("position = 2", &format!("position = 2, {extra}"));
+        let err = Definition::parse("header.toml", &source).unwrap_err();
+        assert!(err.contains("header.toml: IOH:2"), "{err}");
+    }
+}
