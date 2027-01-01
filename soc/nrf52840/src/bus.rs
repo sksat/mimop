@@ -326,6 +326,7 @@ impl Bus {
     }
     pub fn sample(&mut self, nvic: &mut Nvic<Chip>) -> Action {
         let mut changed = Action::None;
+        nvic.set_line(42, self.cc310.irq());
         nvic.set_line(32, self.mwu.events.irq());
         nvic.set_line(0, self.clock.events.irq());
         nvic.set_line(6, self.gpiote.events.irq());

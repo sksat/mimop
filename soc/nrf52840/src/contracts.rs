@@ -2136,3 +2136,35 @@ fn trace_mux_clock() {
     b.soft_reset();
     assert_eq!(b.read32(&(), 0x4000055c).unwrap(), 0x20001);
 }
+
+// PS §6.6 and nRF52840 SVD CC_RNG.EHR_DATA, CC_HOST_RGF.IRR.
+#[test]
+fn cc310_entropy_interrupt() {
+    let mut b = Bus::default();
+    let c = 0x5002a000;
+    assert!(!b.supply_cc310_entropy([0; 6]));
+    writes(
+        &mut b,
+        c,
+        &[
+            (0x500, 1),
+            (0x11c4, 1),
+            (0x1130, 528),
+            (0x1100, 62),
+            (0x112c, 1),
+        ],
+    );
+    assert_eq!(b.cc310_sampling(), Some((0, 528)));
+    assert!(b.supply_cc310_entropy([1, 2, 3, 4, 5, 6]));
+    for (o, v) in [
+        (0x1104, 1),
+        (0x1110, 1),
+        (0x1a00, 1024),
+        (0x1114, 1),
+        (0x1128, 6),
+    ] {
+        assert_eq!(b.read32(&(), c + o).unwrap(), v);
+    }
+    writes(&mut b, c, &[(0x1108, 1), (0x1a08, 1024)]);
+    assert_eq!(b.read32(&(), c + 0x1a00).unwrap(), 0);
+}
