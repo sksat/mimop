@@ -4986,7 +4986,7 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        if self.periph.busctrl.active() {
+        if self.periph.busctrl.active() || self.periph.syscfg.memory.until > self.current_tick.0 {
             return None;
         }
         let off = if GATED { self.periph.clocks.off } else { 0 };
@@ -5168,6 +5168,25 @@ impl Rp2040System {
     fn step_cpu(&mut self, core_id: usize) {
         if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
             return;
+        }
+        if self.periph.syscfg.memory.until > self.current_tick.0 {
+            let pc = if core_id == 0 {
+                self.core0.cpu.pc
+            } else {
+                self.core1.cpu.pc
+            };
+            if self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(pc, self.current_tick.0)
+            {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "instruction fetch from powered-down memory at {pc:#x}"
+                ));
+                return;
+            }
         }
         debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
         if self.bus.attention() != 0 && self.step_attention(core_id) {
@@ -6544,6 +6563,10 @@ impl Rp2040System {
             self.sample_gpio_irq();
         }
         let pin_levels = self.gpio_pin_level();
+        self.periph
+            .syscfg
+            .inputs
+            .edge(self.current_tick.0, previous.into(), pin_levels.into());
         self.periph.sio.gpio.set_input(pin_levels);
         let p = &mut self.periph;
         p.io_bank0
@@ -6972,9 +6995,6 @@ impl Rp2040System {
         match decode_mmio(address) {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
-            MmioRegion::Sio { offset: 4 } => {
-                Some(self.periph.peripheral_input(self.periph.sio.gpio.input()))
-            }
             MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
             MmioRegion::Ppb => self
                 .core0
@@ -7681,8 +7701,21 @@ impl<'a> SystemBus<'a> {
             self.effects.poll_timer = true;
         }
         match region {
-            MmioRegion::Sio { offset: 4 } => {
-                Some(self.periph.peripheral_input(self.periph.sio.gpio.input()))
+            MmioRegion::Sio { offset: 4 | 8 } => {
+                let shift = if address & 8 != 0 { 32 } else { 0 };
+                let cfg = &self.periph.syscfg;
+                let live = if shift == 0 {
+                    self.periph.peripheral_input(self.periph.sio.gpio.input())
+                } else {
+                    self.periph.sio.read(self.core_id, 8)
+                };
+                Some(
+                    (cfg.inputs.sample(
+                        self.current_tick.0,
+                        (live as u64) << shift,
+                        (cfg.read(8 + (address & 0xfff)) as u64) << shift,
+                    ) >> shift) as u32,
+                )
             }
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => {
@@ -8046,6 +8079,15 @@ impl SystemBus<'_> {
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
+        if self.periph.syscfg.memory.until > self.current_tick.0
+            && self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.busctrl.active() {
             self.periph.busctrl.access(
                 self.current_tick.0,
@@ -8073,6 +8115,15 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop::bus::BusError> {
+        if self.periph.syscfg.memory.until > self.current_tick.0
+            && self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.busctrl.active() {
             self.periph.busctrl.access(
                 self.current_tick.0,
@@ -8101,6 +8152,15 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     // depend on how large the peripheral route is.
     #[inline(always)]
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
+        if self.periph.syscfg.memory.until > self.current_tick.0
+            && self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.busctrl.active() {
             self.periph.busctrl.access(
                 self.current_tick.0,
@@ -8128,6 +8188,15 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u8,
     ) -> Result<(), mimop::bus::BusError> {
+        if self.periph.syscfg.memory.until > self.current_tick.0
+            && self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.busctrl.active() {
             self.periph.busctrl.access(
                 self.current_tick.0,
@@ -8153,6 +8222,15 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u16,
     ) -> Result<(), mimop::bus::BusError> {
+        if self.periph.syscfg.memory.until > self.current_tick.0
+            && self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.busctrl.active() {
             self.periph.busctrl.access(
                 self.current_tick.0,
@@ -8177,6 +8255,15 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u32,
     ) -> Result<(), mimop::bus::BusError> {
+        if self.periph.syscfg.memory.until > self.current_tick.0
+            && self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.busctrl.active() {
             self.periph.busctrl.access(
                 self.current_tick.0,

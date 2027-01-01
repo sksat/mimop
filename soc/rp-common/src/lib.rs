@@ -5,6 +5,7 @@
 pub mod adc;
 pub mod bus;
 pub mod busctrl;
+pub mod syscfg;
 pub mod clock_gates;
 pub mod dma;
 pub mod elf;

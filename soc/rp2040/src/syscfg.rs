@@ -4,12 +4,16 @@ use crate::bus::WriteKind;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Syscfg {
+    pub(crate) memory: mimop_rp_common::syscfg::Retention,
+    pub(crate) inputs: mimop_rp_common::syscfg::Synchronizer,
     registers: [u32; 8],
 }
 
 impl Default for Syscfg {
     fn default() -> Self {
         Self {
+            memory: Default::default(),
+            inputs: Default::default(),
             registers: [0, 0, 0x1000_0000, 0, 0, 0x66, 0, 0],
         }
     }
@@ -39,7 +43,8 @@ impl Syscfg {
         let offset = addr & 0xfff;
         if offset < 0x20 {
             let index = (offset / 4) as usize;
-            self.registers[index] = kind.apply(self.registers[index], value);
+            let mask = [u32::MAX, u32::MAX, 0xff000000, 0x3fffffff, 63, 0xee, 255, 0][index];
+            self.registers[index] = kind.apply(self.registers[index], value) & mask;
         }
     }
 }

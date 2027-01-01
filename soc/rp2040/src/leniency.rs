@@ -4,6 +4,7 @@
 #[repr(u8)]
 pub enum Leniency {
     MissingGpin,
+    DebugPins,
     BusTiming,
     ClockGate,
     UsbPhy,
@@ -27,6 +28,9 @@ impl Leniency {
             }
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
+            }
+            Self::DebugPins => {
+                "SYSCFG debug pin drive is latched. SWD wire transfers and SWDO are unavailable"
             }
             Self::BusTiming => {
                 "BUSCTRL samples bus transactions. Fetch cache hits, downstream waits and grant timing are not modelled"
@@ -79,6 +83,7 @@ impl LeniencyBits {
             Leniency::UnreliableCount,
             Leniency::RoscStub,
             Leniency::FrequencyCounter,
+            Leniency::DebugPins,
             Leniency::BusTiming,
             Leniency::ClockGate,
             Leniency::UsbPhy,

@@ -486,7 +486,15 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                     s.leniency.record(crate::leniency::Leniency::BusTiming);
                 }
             }
-            syscfg::BASE => s.syscfg.write(off, value, kind),
+            syscfg::BASE => {
+                let cfg = &mut s.syscfg;
+                let old = cfg.read(16);
+                cfg.write(off, value, kind);
+                cfg.memory.write(old, cfg.read(16), now);
+                if cfg.read(12) & 8 != 0 {
+                    s.leniency.record(Leniency::DebugPins);
+                }
+            }
             watchdog::BASE => s.watchdog.write(off, value, kind, now),
             psm::BASE => s.psm.write(off, value, kind),
             USB_REGS => {

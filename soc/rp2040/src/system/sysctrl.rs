@@ -272,7 +272,14 @@ pub(super) fn write(
             }
             effects.batch_break = true;
         } else if Syscfg::contains(addr) {
-            periph.syscfg.write(addr, value, kind);
+            let cfg = &mut periph.syscfg;
+            let old = cfg.read(24);
+            cfg.write(addr, value, kind);
+            cfg.memory.write(old, cfg.read(24), now);
+            if cfg.read(20) & 0x88 != 0 || cfg.read(8) != 0x10000000 {
+                periph.leniency.record(Leniency::DebugPins);
+            }
+            effects.batch_break = true;
         } else if Tbman::contains(addr) {
             // PLATFORM is read-only.
         } else if needs_storage {

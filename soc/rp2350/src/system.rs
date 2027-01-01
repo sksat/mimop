@@ -2959,6 +2959,11 @@ impl Rp2350System {
             .pads
             .external(mask & ((1 << 48) - 1), levels);
         let levels = self.periph.io_bank0.pads.floating(previous);
+        self.periph
+            .sysctrl
+            .syscfg
+            .inputs
+            .edge(self.current_tick.0, previous, levels);
         self.periph.sio.set_host_input(levels);
         self.periph
             .record_pio_inputs(self.current_tick.0.saturating_add(1));
@@ -4445,6 +4450,25 @@ impl Rp2350System {
             return true;
         }
 
+        if self.periph.sysctrl.syscfg.memory.until > self.current_tick.0 {
+            let pc = match if CORE == 0 { &self.core0 } else { &self.core1 } {
+                CpuCore::Arm(c) => c.reg.pc(),
+                CpuCore::RiscV(h) => h.pc(),
+            };
+            if self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(pc, self.current_tick.0)
+            {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "instruction fetch from powered-down memory at {pc:#x}"
+                ));
+                return false;
+            }
+        }
         let (state, nvic, scs, mpu, bus, periph, dma, rcp, monitor) = {
             // Borrow split by core_id so we hand a single mutable slot per
             // peripheral to the SystemBus without aliasing.
@@ -6916,7 +6940,9 @@ impl Rp2350System {
         &mut self,
         limit: Tick,
     ) -> Option<(Tick, bool, bool, bool)> {
-        if self.periph.sysctrl.busctrl.active() {
+        if self.periph.sysctrl.busctrl.active()
+            || self.periph.sysctrl.syscfg.memory.until > self.current_tick.0
+        {
             return None;
         }
         if self.bus.xip().size() == 0
@@ -7896,6 +7922,21 @@ impl<'a, L> SystemBus<'a, L> {
                 if !self.periph.sio.permits(local.core_id, offset, ns) {
                     return None;
                 }
+                if matches!(offset, 4 | 8) {
+                    let live = self.periph.sio_debug_read(local.core_id, offset);
+                    let cfg = &self.periph.sysctrl.syscfg;
+                    let shift = if offset == 8 { 32 } else { 0 };
+                    let v = (cfg.inputs.sample(
+                        self.tick.0,
+                        (live as u64) << shift,
+                        (cfg.read(offset) as u64) << shift,
+                    ) >> shift) as u32;
+                    return Some(if ns {
+                        v & self.periph.sysctrl.rom.accessctrl.read(offset + 8)
+                    } else {
+                        v
+                    });
+                }
                 if ns && !(0x80..=0xff).contains(&offset) {
                     if (4..=0x4c).contains(&offset) {
                         let mask = self.periph.sysctrl.rom.accessctrl.read(
@@ -7928,12 +7969,7 @@ impl<'a, L> SystemBus<'a, L> {
                 } else if offset >= 0x1a0 {
                     self.periph.sio.interrupts.advance(self.tick.0);
                 }
-                let value = match offset & !3 {
-                    0x004 => sio_pad_input(self.periph, offset)
-                        .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset)),
-                    0x008 => self.periph.sio_debug_read(local.core_id, 0x008),
-                    _ => self.periph.sio.read(local.core_id, offset),
-                };
+                let value = self.periph.sio.read(local.core_id, offset);
                 Some(value)
             }
             // SysTick: reads advance the counter to the current tick and
@@ -8962,7 +8998,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         Some(self.local.core(ctx).core_id as usize)
     }
     fn read_words_fast(&mut self, _ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
-        if self.periph.sysctrl.busctrl.active() {
+        if self.periph.sysctrl.busctrl.active()
+            || self.periph.sysctrl.syscfg.memory.until > self.tick.0
+        {
             return false;
         }
         debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
@@ -8983,7 +9021,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     }
 
     fn write_words_fast(&mut self, ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
-        if self.periph.sysctrl.busctrl.active() {
+        if self.periph.sysctrl.busctrl.active()
+            || self.periph.sysctrl.syscfg.memory.until > self.tick.0
+        {
             return false;
         }
         debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
@@ -9078,6 +9118,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
+        if self.periph.sysctrl.syscfg.memory.until > self.tick.0
+            && self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(address, self.tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
                 self.tick.0,
@@ -9096,6 +9146,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
+        if self.periph.sysctrl.syscfg.memory.until > self.tick.0
+            && self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(address, self.tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
                 self.tick.0,
@@ -9120,7 +9180,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
-        if self.periph.sysctrl.busctrl.active() {
+        if self.periph.sysctrl.busctrl.active()
+            || self.periph.sysctrl.syscfg.memory.until > self.tick.0
+        {
             return None;
         }
         // Parked lines are resolved at window refill or through the checked bus.
@@ -9129,6 +9191,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        if self.periph.sysctrl.syscfg.memory.until > self.tick.0
+            && self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(address, self.tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
                 self.tick.0,
@@ -9173,6 +9245,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
+        if self.periph.sysctrl.syscfg.memory.until > self.tick.0
+            && self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(address, self.tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
                 self.tick.0,
@@ -9192,6 +9274,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
+        if self.periph.sysctrl.syscfg.memory.until > self.tick.0
+            && self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(address, self.tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
                 self.tick.0,
@@ -9211,6 +9303,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
+        if self.periph.sysctrl.syscfg.memory.until > self.tick.0
+            && self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(address, self.tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
                 self.tick.0,

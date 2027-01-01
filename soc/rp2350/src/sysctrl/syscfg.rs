@@ -6,12 +6,16 @@ pub const BASE: u32 = 0x4000_8000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Syscfg {
+    pub(crate) memory: mimop_rp_common::syscfg::Retention,
+    pub(crate) inputs: mimop_rp_common::syscfg::Synchronizer,
     regs: [u32; 6],
 }
 
 impl Default for Syscfg {
     fn default() -> Self {
         Self {
+            memory: Default::default(),
+            inputs: Default::default(),
             regs: [0, 0, 0, 6, 0, 0],
         }
     }
