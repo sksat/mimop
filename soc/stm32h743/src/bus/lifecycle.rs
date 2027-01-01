@@ -145,7 +145,10 @@ impl Stm32h743Bus {
             self.deadline.set(Some(t));
             return t;
         }
-        let other = self.non_adc_deadline();
+        let mut other = self.non_adc_deadline();
+        if let Some(nand) = &self.nand {
+            other = mimop_stm32_common::boundary::earliest(other, nand.deadline());
+        }
         if self.adc.next.is_some() {
             self.adc
                 .batch_end

@@ -34,6 +34,9 @@ impl Stm32h743Bus {
         v: u32,
         lanes: u32,
     ) -> Result<(), &'static str> {
+        if off == 0x84 {
+            self.lines_dirty = true;
+        }
         if matches!(off, 0x150 | 0x154) && self.sdram.iter().any(Option::is_some) {
             if self.fmc.read(0).unwrap() >> 31 == 0 {
                 return Err("disabled FMC controller");
@@ -98,16 +101,107 @@ impl Stm32h743Bus {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct NandDevice {
+    chip: mimop::components::parallel::Nand,
+    delays: [u64; 3],
+    pending: Option<(u64, u8)>,
+    status: bool,
+}
+
+impl NandDevice {
+    pub(super) fn valid(&self) -> bool {
+        self.chip.valid()
+            && self
+                .pending
+                .is_none_or(|(_, cmd)| matches!(cmd, 0x30 | 0x10 | 0xd0))
+    }
+    pub(super) fn deadline(&self) -> Option<Tick> {
+        self.pending.map(|(at, _)| Tick(at))
+    }
+    fn cycle(&mut self, now: u64, section: u32, byte: Option<u8>) -> Result<u8, &'static str> {
+        if section == 1 && byte == Some(0x70) {
+            self.status = true;
+            return Ok(0);
+        }
+        if self.status && section == 0 && byte.is_none() {
+            return Ok(if self.pending.is_some() { 0x80 } else { 0xc0 });
+        }
+        if section == 1 && byte == Some(0xff) {
+            self.pending = None;
+        }
+        if self.pending.is_some() {
+            return Err("NAND access while busy");
+        }
+        if section == 1
+            && let Some(cmd) = byte
+        {
+            self.status = false;
+            let delay = match cmd {
+                0x30 => self.delays[0],
+                0x10 => self.delays[1],
+                0xd0 => self.delays[2],
+                _ => 0,
+            };
+            if delay != 0 {
+                self.pending = Some((now.saturating_add(delay), cmd));
+                return Ok(0);
+            }
+        }
+        self.chip.cycle(section, byte)
+    }
+}
+
 impl Stm32h743Bus {
+    fn nand_edge(&mut self, ready: bool) {
+        self.deadline.set(None);
+        if self.rcc.fmc_enabled() && self.af12(103) && self.fmc.read(0x80).unwrap() & 4 != 0 {
+            let flags = if ready { 3 } else { 4 };
+            self.fmc.write(0x84, flags, flags).unwrap();
+            self.lines_dirty = true;
+        }
+    }
+    pub(super) fn complete_nand(&mut self, now: Tick) {
+        let Some(nand) = self.nand.as_mut() else {
+            return;
+        };
+        if let Some((at, cmd)) = nand.pending
+            && at <= now.0
+        {
+            nand.pending = None;
+            if let Err(reason) = nand.chip.cycle(1, Some(cmd)) {
+                self.attention
+                    .set_unsupported(format!("unsupported STM32H7 FMC {reason}"));
+            }
+            self.nand_edge(true);
+        }
+    }
+
     pub fn attach_nand(&mut self, image: Vec<u8>) -> Result<(), &'static str> {
+        self.attach_timed_nand(image, 0, 0, 0)
+    }
+
+    /// Busy intervals are device inputs in virtual ticks. PG7 carries R/B# to FMC_INT.
+    pub fn attach_timed_nand(
+        &mut self,
+        image: Vec<u8>,
+        read: u64,
+        program: u64,
+        erase: u64,
+    ) -> Result<(), &'static str> {
         if self.nand.is_some() {
             return Err("NAND already attached");
         }
-        self.nand = Some(Box::new(mimop::components::parallel::Nand::new(image)?));
+        self.nand = Some(Box::new(NandDevice {
+            chip: mimop::components::parallel::Nand::new(image)?,
+            delays: [read, program, erase],
+            pending: None,
+            status: false,
+        }));
         Ok(())
     }
     pub fn nand_image(&self) -> Option<&[u8]> {
-        Some(self.nand.as_ref()?.bytes())
+        Some(self.nand.as_ref()?.chip.bytes())
     }
     fn nand_access(
         &mut self,
@@ -135,17 +229,17 @@ impl Stm32h743Bus {
         let mut value = 0;
         for i in 0..n {
             let byte = write.map(|v| (v >> (8 * i)) as u8);
-            let read = self
-                .nand
-                .as_mut()
-                .ok_or_else(fault)?
-                .cycle(section, byte)
-                .map_err(|e| {
-                    self.attention
-                        .set_unsupported(format!("unsupported STM32H7 FMC {e}"));
-                    fault()
-                })?;
-            if section == 0 {
+            let nand = self.nand.as_mut().ok_or_else(fault)?;
+            let busy = nand.pending.is_some();
+            let read = nand.cycle(self.now.0, section, byte).map_err(|e| {
+                self.attention
+                    .set_unsupported(format!("unsupported STM32H7 FMC {e}"));
+                fault()
+            })?;
+            if busy != nand.pending.is_some() {
+                self.nand_edge(busy);
+            }
+            if section == 0 && !self.nand.as_ref().unwrap().status {
                 self.fmc.nand_data(byte.unwrap_or(read));
             }
             value |= u32::from(read) << (8 * i);

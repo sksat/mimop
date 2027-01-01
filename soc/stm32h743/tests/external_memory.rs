@@ -241,3 +241,49 @@ fn external_cache_visibility() {
     s.cpu_write32(0xc0000000, 33).unwrap();
     assert_eq!(s.peek(0xc0000000, 4), Some(33));
 }
+
+// RM0433 §22.8 FMC_SR, STM32H743ZITx PG7 AF12. Latencies belong to the attached part.
+#[test]
+fn nand_ready_interrupt() {
+    use mimop::time::Tick;
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    b.attach_timed_nand(vec![255; 131072], 5, 20, 45).unwrap();
+    init(b);
+    route(b, 3, &[11, 12]);
+    route(b, 6, &[7, 9]);
+    w(b, FMC, 0x800030db);
+    w(b, FMC + 0x80, 12);
+    w(b, FMC + 0x84, 0x28);
+    let data = 0x80000000;
+    let cmd = data + 65536;
+    b.write8(&(), cmd, 0x80).unwrap();
+    for _ in 0..5 {
+        b.write8(&(), cmd + 65536, 0).unwrap();
+    }
+    b.write8(&(), data, 42).unwrap();
+    b.write8(&(), cmd, 0x10).unwrap();
+    assert_eq!(b.next_event(), Some(Tick(20)));
+    assert!(b.irq_line(48));
+    assert_eq!(r(b, FMC + 0x84) & 7, 4);
+    w(b, FMC + 0x84, 8);
+    b.write8(&(), cmd, 0x70).unwrap();
+    assert_eq!(b.read8(&(), data), Ok(0x80));
+    s.run_until(Tick(10));
+    let mut copy = s.fork().unwrap();
+    copy.run_until(Tick(19));
+    assert_eq!(copy.bus_mut().nand_image().unwrap()[0], 255);
+    assert!(!copy.bus_mut().irq_line(48));
+    copy.run_until(Tick(20));
+    for _ in 0..10 {
+        assert!(s.step_one());
+    }
+    for b in [s.bus_mut(), copy.bus_mut()] {
+        assert_eq!(b.nand_image().unwrap()[0], 42);
+        assert_eq!(b.read8(&(), data), Ok(0xc0));
+        assert_eq!(r(b, FMC + 0x84) & 7, 3);
+        assert!(b.irq_line(48));
+        w(b, FMC + 0x84, 8);
+        assert!(!b.irq_line(48));
+    }
+}

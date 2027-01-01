@@ -170,7 +170,7 @@ pub struct Stm32h743Bus {
     pub(crate) mux: Dmamux<16, 8>,
     sdram: [Option<Vec<u8>>; 2],
     sd: mimop_stm32_common::ip::fmc::Sdram,
-    nand: Option<Box<mimop::components::parallel::Nand>>,
+    nand: Option<Box<fmc::NandDevice>>,
     external: [Option<ExternalMemory>; 4],
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
@@ -541,6 +541,9 @@ impl Stm32h743Bus {
 
     fn sync_inner(&mut self, now: Tick, service: bool) {
         assert!(now >= self.now);
+        if self.nand.is_some() {
+            self.complete_nand(now);
+        }
         if self.power.deep() {
             self.advance_stop(now);
             return;
@@ -736,7 +739,11 @@ impl Stm32h743Bus {
         }
     }
     pub(crate) fn fmc_irq(&self) -> bool {
-        self.rcc.fmc_enabled() && self.sd.irq(&self.fmc)
+        if !self.rcc.fmc_enabled() {
+            return false;
+        }
+        let sr = self.fmc.read(0x84).unwrap();
+        sr & (sr >> 3) & 7 != 0 || self.sd.irq(&self.fmc)
     }
 
     pub fn irq_line(&self, irq: usize) -> bool {
