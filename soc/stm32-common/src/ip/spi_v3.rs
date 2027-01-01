@@ -360,6 +360,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
 
+    #[inline]
     fn status(&self) -> u32 {
         let mut sr = self.flags | (u32::from(self.remaining) << SR_CTSIZE_SHIFT);
         // While polling a single frame, neither FIFO needs packet or packing arithmetic.
@@ -408,8 +409,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn tx_dma_request(&self) -> bool {
-        self.transmit()
-            && self.cfg1 & CFG1_TXDMAEN != 0
+        self.cfg1 & CFG1_TXDMAEN != 0
+            && self.transmit()
             && self.status() & SR_TXP != 0
             && !self.filled()
             && (self.size() == 0 || self.flags & SR_EOT == 0)
@@ -680,6 +681,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
     fn comm(&self) -> u32 {
         (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT
     }
+    #[inline(always)]
     fn receive(&self) -> bool {
         if self.is_audio() {
             return matches!(self.audio_mode(), 1 | 3 | 4 | 5);
@@ -690,6 +692,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             _ => true,
         }
     }
+    #[inline(always)]
     fn transmit(&self) -> bool {
         if self.is_audio() {
             return matches!(self.audio_mode(), 0 | 2 | 4 | 5);
