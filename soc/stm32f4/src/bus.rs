@@ -628,6 +628,13 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
 }
 
 impl<C: F4Chip> Stm32f4Bus<C> {
+    fn check_adc_clock(&mut self) {
+        let hz = self.rcc.clocks().hclk_hz;
+        if hz > 72_000_000 && self.adcs().any(|adc| adc.overclocked(hz)) {
+            self.attention
+                .push_op_limit(("ADC clock exceeds 36 MHz".into(), format!("HCLK {hz} Hz")));
+        }
+    }
     fn check_flash_voltage_limits(&mut self) {
         let hclk = self.rcc.clocks().hclk_hz;
         let latency = self.flash_if.read(crate::flash_interface::reg::ACR) & 0xf;
@@ -2434,6 +2441,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.rcc.clock_enabled(PeripheralId::Adc1) && !self.rcc.in_reset(PeripheralId::Adc1),
             self.now,
         );
+        self.check_adc_clock();
         self.refresh_analog_timers();
         self.invalidate_adc_deadline();
         self.invalidate_all_tim_deadlines();
@@ -2811,6 +2819,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.adc
                         .set_clock(self.rcc.clocks().apb2_div as u64, self.now);
                 }
+                self.check_adc_clock();
                 self.propagate_adc();
                 self.invalidate_adc_deadline();
                 self.service_dma();

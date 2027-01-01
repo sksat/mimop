@@ -482,3 +482,14 @@ fn tim8_trgo_starts_adc() {
         s.halt_reason()
     );
 }
+
+// STM32F446xx table 74, STM32F411xC/E table 65. VDDA = 3.3 V.
+#[test]
+fn adc_clock_limit_at_apb2_div_two() {
+    for (mhz, over) in [(144, false), (146, true)] {
+        let mut s = clock(false, mhz, 3, true, 5);
+        s.cpu_write32(RCC + 0x44, 1 << 8).unwrap();
+        s.cpu_write32(0x40012008, 1).unwrap();
+        assert_eq!(s.bus().has_op_limits() || s.is_halted(), over);
+    }
+}

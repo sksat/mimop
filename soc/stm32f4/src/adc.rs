@@ -280,6 +280,11 @@ impl Adc {
         self.clock_enabled = enabled;
         self.last_tick = now;
     }
+    pub(crate) fn overclocked(&self, hclk: u32) -> bool {
+        self.clock_enabled
+            && self.regs[2] & bit::ADON != 0
+            && u64::from(hclk) > 36_000_000 * self.clock_div
+    }
     pub fn set_clock(&mut self, apb_div: u64, now: Tick) {
         self.advance(now, |_| 0, |_| {});
         let divider = apb_div * (2 + 2 * ((self.ccr >> 16) & 3) as u64);

@@ -726,3 +726,16 @@ fn comp_capture() {
     b.set_analog_input(1, Some(2000));
     assert_eq!(b.read32(&(), tim + 16).unwrap() & 2, 2);
 }
+
+// STM32G071x8/xB table 58, range 1.
+#[test]
+fn adc_clock_limit_stops_calibration() {
+    for (hz, over) in [(35_000_000, false), (35_000_001, true)] {
+        let mut a = Adc::new();
+        for (t, cmd) in [(0, 1 << 28), (1000, 1 << 28 | 1 << 31)] {
+            a.write(8, cmd, !0, t, hz, hz, hz, 0);
+        }
+        assert_eq!(a.unsupported().is_some(), over);
+        assert_eq!(a.next_event().is_none(), over);
+    }
+}

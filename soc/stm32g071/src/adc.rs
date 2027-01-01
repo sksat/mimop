@@ -414,6 +414,10 @@ impl Adc {
             self.halted = Some("ADC clock selection");
             return None;
         };
+        if clock > 35_000_000 {
+            self.halted = Some("ADC clock exceeds 35 MHz");
+            return None;
+        }
         Some(
             (u64::from(half_cycles) * u64::from(hclk))
                 .div_ceil(2 * u64::from(clock))
