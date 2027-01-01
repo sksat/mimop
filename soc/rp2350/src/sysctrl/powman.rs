@@ -90,8 +90,8 @@ impl Default for Powman {
 }
 impl Powman {
     pub(crate) fn check_sources(&self, xosc: bool, low_power: bool) -> Option<&'static str> {
-        if self.config[19] & 16 != 0 {
-            return Some("POWMAN EXT_TIME_REF GPIO 32 kHz LPCK unsupported");
+        if self.config[19] & 16 != 0 && self.timer & 0x2000 != 0 {
+            return Some("POWMAN LPCK and 1 Hz sync share one pin");
         }
         if self.pwrup.iter().any(|w| w & 64 != 0 && w & 63 >= 48) {
             return Some("POWMAN PWRUP source outside GPIO 0..47");
@@ -101,7 +101,9 @@ impl Powman {
         }
         match self.source {
             Source::Xosc if !xosc || low_power => Some("POWMAN TIMER XOSC unavailable"),
-            Source::Lposc if low_power && self.config[13] & 256 == 0 => {
+            Source::Lposc
+                if low_power && self.config[19] & 16 == 0 && self.config[13] & 256 == 0 =>
+            {
                 Some("POWMAN TIMER LPOSC disabled in P1")
             }
             Source::Lposc if self.config[20] == 0 => Some("POWMAN LPOSC divider below one"),
@@ -167,7 +169,12 @@ impl Powman {
     pub(crate) fn sample(&mut self, pins: u64) {
         let pin = [12, 20, 14, 22][(self.config[19] & 3) as usize];
         if self.timer & 2 != 0 && pins & !self.pins & (1 << pin) != 0 {
-            if self.source == Source::Gpio {
+            if self.source == Source::Lposc && self.config[19] & 16 != 0 {
+                let den = self.rate().1;
+                let elapsed = self.phase as u128 + (MS << 16);
+                self.phase = (elapsed % den) as u64;
+                self.increment((elapsed / den) as u64);
+            } else if self.source == Source::Gpio {
                 self.increment(1);
             } else if self.timer & 0x2000 != 0 {
                 self.increment(1000 - self.ms % 1000);
@@ -228,6 +235,7 @@ impl Powman {
         self.reset_keep_scratch_boot();
         self.config[11] = flags;
         self.record_reset(bit);
+        self.last = 1;
         self.epoch = now;
     }
 
@@ -245,6 +253,7 @@ impl Powman {
     }
     fn rate(&self) -> (u128, u128) {
         let (i, freq) = match self.source {
+            Source::Lposc if self.config[19] & 16 != 0 => (20, 0),
             Source::Lposc => (20, LP),
             Source::Xosc => (22, XTAL),
             Source::Gpio => return (0, 1),
@@ -460,6 +469,31 @@ mod tests {
         assert_eq!(p.read(0xe0), 2);
         p.write(0x88, 0x5afe0040, WriteKind::Clr);
         assert_eq!(p.read(0xe0), 0);
+    }
+    #[test]
+    fn external_lpck_drives_alarm_in_p1() {
+        // RP2350 §12.10.5.2 and Table 529.
+        let mut p = Powman::default();
+        for (off, v) in [
+            (0x4c, 17),
+            (0x50, 32),
+            (0x54, 0x8000),
+            (0x84, 2),
+            (0x88, 0x132),
+        ] {
+            p.write(off, 0x5afe0000 | v, WriteKind::Normal);
+        }
+        p.request(8);
+        assert_eq!(p.transition(true), Some(8));
+        p.advance(150000000);
+        assert_eq!(p.read(0x74), 0);
+        for i in 1..=65 {
+            p.sample(1 << 20);
+            p.sample(0);
+            assert_eq!(p.wake(), if i < 65 { 0 } else { 64 });
+        }
+        p.power_up();
+        assert_eq!(p.read(0xa0), 64);
     }
     #[test]
     fn gpio_clock_and_wake() {
