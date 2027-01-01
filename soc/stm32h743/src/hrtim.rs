@@ -449,6 +449,10 @@ impl Hrtim {
             return self.outputs;
         }
         let i = (off / 128) as usize;
+        if i > 0 && i < 6 && off % 128 == 32 {
+            let r = &self.units[i].regs;
+            return r[6] << 16 | r[7];
+        }
         if i > 0 && i < 6 && off % 128 == 4 {
             return self.units[i].regs[1]
                 | (u32::from(self.drive(2 * i - 2).unwrap_or(false)) << 18)
@@ -571,6 +575,10 @@ impl Hrtim {
                 u.regs[w] = v & if i == 0 { 0x005f005f } else { 0x3fdf3fdf };
             }
             4 => u.regs[w] = v & 65535,
+            8 if i != 0 => {
+                self.write(off - 4, v & 65535)?;
+                self.units[i].regs[6] = (v >> 16) & 255;
+            }
             5 | 7 | 9..=11 => {
                 let value = v & 65535;
                 if !(3..=0xffdf).contains(&value) && (w == 5 || value != 0) {

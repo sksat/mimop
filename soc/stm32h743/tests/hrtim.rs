@@ -607,3 +607,20 @@ fn burst_after_external_event_restores_mid_period() {
     }
     assert!(s.save_state().unwrap() == copy.save_state().unwrap());
 }
+
+// RM0433 §§37.3.13, 37.5.20. CMP1CxR addresses REP and CMP1 together.
+#[test]
+fn compound_compare_aliases_both_registers() {
+    let mut b = bus();
+    w(&mut b, R + 0xf0, 1 << 29);
+    for unit in 1..=5 {
+        let t = H + 128 * unit;
+        w(&mut b, t + 32, 0xff45000a);
+        assert_eq!(r(&mut b, t + 24), 0x45);
+        assert_eq!(r(&mut b, t + 28), 10);
+        w(&mut b, t + 24, 2);
+        w(&mut b, t + 28, 0);
+        assert_eq!(r(&mut b, t + 32), 2 << 16);
+    }
+    assert_eq!(b.take_unsupported(), None);
+}
