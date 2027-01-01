@@ -140,7 +140,7 @@ impl Qmi {
             return true;
         }
         let offset = a & 0x3ffffff;
-        if a >> 24 == 0x11 && self.xip_ctrl & 9 == 1 {
+        if a >> 24 == 0x11 && self.cache_enabled() {
             let Some(mut line) = self.psram_read::<8>(a & !7) else {
                 return false;
             };

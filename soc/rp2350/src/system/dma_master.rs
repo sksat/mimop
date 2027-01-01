@@ -48,6 +48,16 @@ impl Rp2350System {
         {
             return Err(None);
         }
+        if address >> 28 == 1
+            && let Some(q) = self.periph.qmi.as_mut()
+        {
+            return match width {
+                1 => q.dma_xip::<1>(&mut self.bus, address, write, level < 2),
+                2 => q.dma_xip::<2>(&mut self.bus, address, write, level < 2),
+                _ => q.dma_xip::<4>(&mut self.bus, address, write, level < 2),
+            }
+            .ok_or(None);
+        }
         if let MmioRegion::Dma { offset, write_kind } = decode_mmio(address) {
             let off = offset & !3;
             if !self.dma.register_allowed(off, level, write.is_some()) {
@@ -225,6 +235,34 @@ mod tests {
     use super::*;
     type System = Rp2350System;
     const RAM: u32 = 0x2000_0100;
+    /// RP2350 §4.4 XIP_CTRL and §10.7 ACCESSCTRL. DMA channel 0 is Non-secure privileged.
+    #[test]
+    fn nonsecure_xip_windows() {
+        let mut s = System::new();
+        s.dma.write_reg(0x480, 1, WriteKind::Normal);
+        assert_eq!(s.dma.level(0), 1);
+        s.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0x18, 0xacce_00ff, WriteKind::Normal);
+        s.bus.xip_mut().load(0x10000000, &42u32.to_le_bytes());
+        assert_eq!(s.dma_access(0, 0x14000000, 4, None), Ok(42));
+        assert!(s.dma_access(0, 0x1c000000, 4, None).is_err());
+        assert!(s.dma_access(0, 0x18000007, 1, Some(0)).is_err());
+        let q = s.periph.qmi.as_mut().unwrap();
+        q.write_xip_ctrl_mapped(&mut s.bus, 0, 0x223);
+        q.maintain(&mut s.bus, 0x18000007);
+        assert_eq!(s.dma_access(0, 0x10000000, 4, None), Ok(42));
+        assert!(s.dma_access(0, 0x14000000, 4, None).is_err());
+        assert_eq!(s.dma_access(0, 0x1c000000, 4, None), Ok(42));
+        s.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0x18, 0xacce_00fc, WriteKind::Normal);
+        assert!(s.dma_access(0, 0x10000000, 4, None).is_err());
+    }
     fn beat(sys: &mut System, read: u32, write: u32, size: u32) {
         for (offset, value) in [
             (0, read),

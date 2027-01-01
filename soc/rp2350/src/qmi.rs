@@ -85,6 +85,8 @@ pub struct Qmi {
     pub(crate) e11: bool,
     flash_override: bool,
     warned_stale: bool,
+    #[serde(skip)]
+    nonsecure: bool,
 }
 
 impl Default for Qmi {
@@ -121,6 +123,7 @@ impl Default for Qmi {
             e11: false,
             flash_override: false,
             warned_stale: false,
+            nonsecure: false,
         }
     }
 }
@@ -167,20 +170,63 @@ impl Qmi {
         self.sync_xip(bus);
     }
 
+    pub(crate) fn dma_xip<const N: usize>(
+        &mut self,
+        bus: &mut SimpleBus,
+        address: u32,
+        write: Option<u32>,
+        nonsecure: bool,
+    ) -> Option<u32> {
+        if !address.is_multiple_of(N as u32) {
+            return None;
+        }
+        self.nonsecure = nonsecure;
+        let result = if let Some(value) = write {
+            if address >> 26 == 6 {
+                if self.allowed(address) {
+                    self.maintain(bus, address);
+                    Some(0)
+                } else {
+                    None
+                }
+            } else {
+                self.write_alias(
+                    bus,
+                    address,
+                    *value.to_le_bytes().first_chunk::<N>().unwrap(),
+                )
+                .then_some(0)
+            }
+        } else {
+            self.read_alias::<N>(bus, address).map(|bytes| {
+                let mut word = [0; 4];
+                word[..N].copy_from_slice(&bytes);
+                u32::from_le_bytes(word)
+            })
+        };
+        self.nonsecure = false;
+        result
+    }
+
+    fn cache_enabled(&self) -> bool {
+        self.xip_ctrl & (1 << u32::from(self.nonsecure)) != 0
+    }
+
     fn way(&self) -> Option<bool> {
-        (self.xip_ctrl & 512 != 0).then_some(false)
+        (self.xip_ctrl & 512 != 0).then_some(self.nonsecure)
     }
 
     fn allowed(&self, address: u32) -> bool {
         match address >> 26 {
-            5 => self.xip_ctrl & 16 == 0,
-            7 => self.xip_ctrl & 64 == 0,
+            5 => self.xip_ctrl & (16 << u32::from(self.nonsecure)) == 0,
+            6 => !self.nonsecure || self.xip_ctrl & 256 != 0,
+            7 => self.xip_ctrl & (64 << u32::from(self.nonsecure)) == 0,
             _ => true,
         }
     }
 
     pub fn read_cache_ram<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
-        if address >> 26 != 4 || self.xip_ctrl & 9 != 1 {
+        if address >> 26 != 4 || !self.cache_enabled() {
             return None;
         }
         let bytes = self.cache.lookup(address & 0x3ffffff, self.way())?;
@@ -214,7 +260,7 @@ impl Qmi {
     }
 
     pub fn write_cache_ram<const N: usize>(&mut self, address: u32, bytes: [u8; N]) -> bool {
-        if address >> 26 != 4 || self.xip_ctrl & 9 != 1 {
+        if address >> 26 != 4 || !self.cache_enabled() {
             return self.psram_write(address, &bytes);
         }
         let a = address & 0x3ffffff;
@@ -405,7 +451,7 @@ impl Qmi {
             }
             return Some(bytes);
         }
-        if self.cache.exact && address >> 26 == 4 && self.xip_ctrl & 9 == 1 {
+        if self.cache.exact && address >> 26 == 4 && self.cache_enabled() {
             let line = self.downstream::<8>(bus, address & !7)?;
             self.cache.record(false);
             let victim = self.cache.fill(address & 0x3ffffff, line, self.way(), true);
@@ -450,7 +496,7 @@ impl Qmi {
         }
         if !self.cache.exact
             && address >> 24 == 0x10
-            && self.xip_ctrl & 9 == 1
+            && self.cache_enabled()
             && let Some(old) = self
                 .flash
                 .changed_lines
