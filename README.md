@@ -127,8 +127,6 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | 🟡 | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-On RP2040 and RP2350, [byte and halfword IO writes](https://github.com/sksat/mimop/blob/main/docs/rp-narrow-writes.md) repeat across the register. The RP2350 `+0x4000` alias zeros the other lanes.
-
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
 
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).

@@ -117,8 +117,6 @@ Hello from mimop!
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | 🟡 | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-RP2040 と RP2350 では、[IO への 8・16 ビット書き込み](docs/rp-narrow-writes.md)で値を 32 ビット幅に複製します。RP2350 の `+0x4000` エイリアスでは、指定した位置以外は 0 になります。
-
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
 
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。

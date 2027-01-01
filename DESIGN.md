@@ -256,7 +256,17 @@ strict mode の費用 (2026-12-08、Callgrind の Ir / tick、icount gate の 52
 
 #### メモリモデルとバスファブリック
 
-RP2040 (§2.1.4) と RP2350 (§2.1.5) は CPU・DMA・デバッガの IO 書き込み値を 32 ビット幅に複製してから XOR・SET・CLR を適用する。FIFO や補間器の POP を誤って進めないよう、書き込み時にバス読み出しを発行しない。RP2350 の +0x4000 では転送対象外を 0 にする。[領域別の扱い](docs/rp-narrow-writes.md)を参照。
+RP2040 (§2.1.4) と RP2350 (§2.1.5) は CPU・DMA・デバッガの IO 書き込み値を 32 ビット幅に複製してから XOR・SET・CLR を適用する。FIFO や補間器の POP を誤って進めないよう、書き込み時にバス読み出しを発行しない。RP2350 の +0x4000 では転送対象外を 0 にする。領域別の扱いは次のとおり。
+
+| 書き込み先 | 扱い |
+|---|---|
+| APB / AHB のレジスタ、PIO と HSTX の FIFO、SIO | 32 bit の値 1 つ。FIFO への push は 1 回 |
+| UART DR、SPI SSPDR、I2C DATA_CMD | 32 bit に複製してからフィールドを取り出す |
+| USB DPSRAM、SRAM、書き込み可能な XIP 領域 | 指定した byte だけ |
+| RP2350 の SHA-256 WDATA | 転送した byte だけを消費する (§12.13.3) |
+| RP2350 の boot RAM | 指定した byte だけ。狭い書き込みは §4.3 に記載がない |
+| Cortex の PPB | M0+ は 32 bit のみ (狭い書き込みは未対応として止める)。M33 は対応する箇所で byte ごと |
+| CoreSight、OTP のデータ領域 | 独自のアドレス割り当て。bit 14 を alias として扱わない (§2.2) |
 
 RP2040 は AHB-Lite バスファブリックを持ち、CPU0、CPU1、DMA の各マスターからのアクセスを調停する。メモリマップの主要領域は以下の通りである。
 

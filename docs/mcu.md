@@ -103,7 +103,7 @@ uses one of the missing features.
 
 ## RP2040 and RP2350
 
-Byte and halfword stores to [IO registers](rp-narrow-writes.md) drive the full word before XOR, SET or CLR. For example, writing byte `0x3c` to PWM CC at offset 1 writes `0x3c3c3c3c`. On RP2350 the same store at offset `0x4001` writes `0x00003c00`. CPU, DMA and debugger stores use the same rule. USB DPSRAM retains its other bytes. RP2350 SHA-256 WDATA consumes only the transferred bytes.
+Byte and halfword stores to IO registers drive the full word before XOR, SET or CLR. For example, writing byte `0x3c` to PWM CC at offset 1 writes `0x3c3c3c3c`. On RP2350 the same store at offset `0x4001` writes `0x00003c00`. CPU, DMA and debugger stores use the same rule. USB DPSRAM retains its other bytes. RP2350 SHA-256 WDATA consumes only the transferred bytes.
 
 Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
 
