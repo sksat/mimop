@@ -4437,7 +4437,10 @@ impl Rp2040System {
                     sys_bus.profile.inc_timer_settles();
                 }
                 sys_bus.profile.inc_irq_checks();
-                sys_bus.bus.reset_banks();
+                // Only memory instructions and DMA can acquire SRAM banks.
+                if INLINE_DMA || full {
+                    sys_bus.bus.reset_banks();
+                }
                 tick.advance_one();
                 if INLINE_DMA && sys_bus.bus.attention() != attention {
                     break;

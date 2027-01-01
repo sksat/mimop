@@ -12,6 +12,7 @@ struct Tag {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct XipCache {
     data: Vec<u8>,
+    #[serde(serialize_with = "save_tags")]
     tags: Vec<Tag>,
     pub exact: bool,
     pub strict: bool,
@@ -26,7 +27,7 @@ impl Default for XipCache {
     fn default() -> Self {
         Self {
             data: vec![0; 16384],
-            tags: vec![Tag::default(); 2048],
+            tags: Vec::new(),
             exact: false,
             strict: false,
             fault: None,
@@ -40,7 +41,22 @@ impl Default for XipCache {
 
 pub type Writeback = (u32, [u8; 8]);
 
+// Keep the snapshot independent of whether a cache operation has materialised the tags.
+fn save_tags<S: serde::Serializer>(tags: &[Tag], serializer: S) -> Result<S::Ok, S::Error> {
+    if tags.is_empty() {
+        vec![Tag::default(); 2048].serialize(serializer)
+    } else {
+        tags.serialize(serializer)
+    }
+}
+
 impl XipCache {
+    fn allocate_tags(&mut self) {
+        if self.tags.is_empty() {
+            self.tags.resize(2048, Tag::default());
+        }
+    }
+
     pub fn record(&mut self, hit: bool) {
         if self.exact {
             self.counts[0] = self.counts[0].saturating_add(u32::from(hit));
@@ -60,7 +76,7 @@ impl XipCache {
 
     pub fn valid(&self) -> bool {
         self.data.len() == 16384
-            && self.tags.len() == 2048
+            && matches!(self.tags.len(), 0 | 2048)
             && self.next.len() == 1024
             && self.rng != 0
     }
@@ -70,6 +86,9 @@ impl XipCache {
     }
 
     fn index(&self, a: u32, way: Option<bool>) -> Option<usize> {
+        if self.tags.is_empty() {
+            return None;
+        }
         let set = (a as usize >> 3) & 1023;
         [set, set + 1024]
             .into_iter()
@@ -86,6 +105,7 @@ impl XipCache {
 
     /// RP2350-E11 changes the clean line's tag after the old tag was used for write-back.
     pub fn retag_after_clean(&mut self, a: u32) {
+        self.allocate_tags();
         let tag = &mut self.tags[(a as usize >> 3) & 2047];
         tag.address = Some(a & 0x3fffff8);
         tag.retagged = true;
@@ -131,6 +151,7 @@ impl XipCache {
         random: bool,
     ) -> Option<Writeback> {
         let set = (a as usize >> 3) & 1023;
+        self.allocate_tags();
         let i = self.index(a, way).unwrap_or_else(|| {
             let high = way.unwrap_or_else(|| {
                 if random {
@@ -162,6 +183,7 @@ impl XipCache {
     }
 
     pub fn maintain(&mut self, a: u32, way: Option<bool>) -> Option<Writeback> {
+        self.allocate_tags();
         let physical = (a as usize >> 3) & 2047;
         match a & 7 {
             0 | 1 if way.is_none_or(|w| w == (physical >= 1024)) => {

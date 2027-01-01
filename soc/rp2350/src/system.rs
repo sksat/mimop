@@ -8912,11 +8912,8 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
-        self.bus.read16_memory(address).or_else(|| {
-            let q = self.periph.qmi.as_ref()?;
-            q.fetch_range(self.bus, address)?;
-            self.bus.memory(SimpleBus::PARKED).read16(address)
-        })
+        // Parked lines are resolved at window refill or through the checked bus.
+        self.bus.read16_memory(address)
     }
 
     #[inline(always)]
