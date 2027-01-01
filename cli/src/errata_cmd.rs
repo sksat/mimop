@@ -212,3 +212,23 @@ fn registries_are_consistent() {
         }
     }
 }
+
+// CH32X035 RM §19 identifies capacity and UID only. QingKe's generic
+// version field does not establish a set of revisions for this chip.
+#[test]
+fn ch32_has_no_documented_silicon_selection() {
+    let board = Board::XiaoCh32x035;
+    assert!(resolve(board, &VariantArgs::default()).unwrap().is_none());
+    for args in [
+        VariantArgs {
+            revision: Some("A".into()),
+            ..Default::default()
+        },
+        VariantArgs {
+            overrides: vec!["unknown=on".parse().unwrap()],
+            ..Default::default()
+        },
+    ] {
+        assert!(resolve(board, &args).is_err());
+    }
+}

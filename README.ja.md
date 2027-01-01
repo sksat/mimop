@@ -114,8 +114,8 @@ Hello from mimop!
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | トレース (ITM、ETM) | · | · | [🟡](docs/mcu.md#rp2040-and-rp2350) | · | ❌ | ❌ | ❌ | ❌ | · | [🟡](docs/mcu.md#nrf52840) |
-| Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
+| Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
 

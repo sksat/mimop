@@ -1116,6 +1116,11 @@ CPU cycle when the divider changes.
 
 ## CH32X035
 
+CH32X035 DS V2.3 and RM V2.0 list no silicon revisions, revision-specific
+limits or errata. RM §19 identifies flash capacity and the unique device ID.
+The generic QingKe version field gives no CH32X035 revision mapping.
+The CLI rejects `--revision` and `--errata` for this board.
+
 | Feature | Mark | Missing |
 |---|:-:|---|
 | GDB | ✅ | CPU data watchpoints include XW, LR, SC and read-modify-write atomics |
