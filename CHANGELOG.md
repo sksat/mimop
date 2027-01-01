@@ -36,6 +36,7 @@ All crates in the workspace share one version and are released together.
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including
   reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
+- RP2040 and RP2350: SIO interpolators.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.
 - RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.

@@ -1,4 +1,5 @@
 pub use mimop_rp_common::gpio::GpioState;
+use mimop_rp_common::interp::{Interp, Shift};
 
 /// Per-core hardware divider state.
 ///
@@ -263,6 +264,7 @@ pub enum SioWriteEffect {
 ///   DIV_SDIVIDEND (0x068), DIV_SDIVISOR (0x06C),
 ///   DIV_QUOTIENT (0x070), DIV_REMAINDER (0x074),
 ///   DIV_CSR (0x078)
+/// - Interpolators INTERP0 and INTERP1 (per-core, 0x080-0x0FC)
 /// - SPINLOCK_ST (0x05C): Bitmask of held spinlocks (read-only)
 /// - Spinlocks: SPINLOCK0-31 (0x100-0x17C)
 ///   Read: acquire (returns non-zero if acquired, 0 if already locked)
@@ -275,6 +277,7 @@ pub struct Sio {
     pub(crate) gpio_hi: GpioState,
     /// Per-core HW divider state (core 0 and core 1 have independent dividers).
     divider: [HwDivider; 2],
+    interp: [[Interp; 2]; 2],
     /// Inter-core FIFO for core-to-core communication.
     pub fifo: InterCoreFifo,
     // Spinlocks: bit N = 1 means lock N is held (shared between cores)
@@ -288,6 +291,7 @@ impl Default for Sio {
             gpio_hi_in: 2,
             gpio_hi: GpioState::new(),
             divider: Default::default(),
+            interp: Default::default(),
             fifo: InterCoreFifo::default(),
             spinlocks: 0,
         }
@@ -295,6 +299,17 @@ impl Default for Sio {
 }
 
 impl Sio {
+    // Out of line: the FIFO, GPIO and spinlock accesses share the callers and are hot.
+    #[inline(never)]
+    fn interp_read(&mut self, core_id: u32, offset: u32) -> u32 {
+        self.interp[core_id as usize][((offset >> 6) & 1) as usize].read(offset, Shift::Logical)
+    }
+
+    #[inline(never)]
+    fn interp_write(&mut self, core_id: u32, offset: u32, value: u32) {
+        self.interp[core_id as usize][((offset >> 6) & 1) as usize].write(offset, value);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -321,6 +336,8 @@ impl Sio {
             0x058 => self.fifo.peek_rd(core_id).unwrap_or(0), // peek, no pop
             0x05C => self.spinlocks,
             0x078 => 1 | if div.dirty { 2 } else { 0 },
+            0x080..=0x0ff => self.interp[core_id as usize][((offset >> 6) & 1) as usize]
+                .peek(offset, Shift::Logical),
             // Spinlock debug reads: return held state without acquiring.
             // 0 = free, mask = held by someone. Note: normal read semantics
             // are different (read = acquire attempt, 0 = failed, mask = success).
@@ -362,6 +379,7 @@ impl Sio {
                 //          bit 1 = DIRTY
                 1 | if div.dirty { 2 } else { 0 }
             }
+            0x080..=0x0ff => self.interp_read(core_id, offset),
             // Spinlocks (0x100-0x17C): read = attempt acquire
             offset @ 0x100..=0x17C if (offset & 3) == 0 => {
                 let lock_num = (offset - 0x100) / 4;
@@ -469,6 +487,7 @@ impl Sio {
                 div.remainder = value;
                 div.dirty = false;
             }
+            0x080..=0x0ff => self.interp_write(core_id, offset, value),
             // Spinlocks (0x100-0x17C): any write releases the lock
             offset @ 0x100..=0x17C if (offset & 3) == 0 => {
                 let lock_num = (offset - 0x100) / 4;

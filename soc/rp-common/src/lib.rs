@@ -9,6 +9,7 @@ pub mod dma;
 pub mod elf;
 pub use mimop::errata;
 pub mod gpio;
+pub mod interp;
 pub mod io_bank;
 pub mod lenient_mmio;
 pub mod memory;

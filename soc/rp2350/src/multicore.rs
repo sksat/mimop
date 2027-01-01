@@ -19,7 +19,7 @@
 //! pico-sdk drains core 0's RX FIFO before every 0 it sends, so launch
 //! code depends on neither.
 //!
-//! Doorbells, TMDS and interp0/1 are out of scope here (SIO spinlocks: see
+//! The rest of SIO is not handled here (SIO spinlocks: see
 //! `crate::sio`).
 
 pub use mimop_rp_common::multicore::{BootAction, Core1BootProtocol};

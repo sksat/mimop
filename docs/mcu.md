@@ -156,6 +156,16 @@ On the RP2040, `SLEEPONEXIT` and `SEVONPEND` have no effect, `AIRCR.SYSRESETREQ`
 only the core that requests it, and a bus error on an address without a peripheral halts
 instead of raising HardFault.
 
+### SIO on the RP2040 and RP2350
+
+| | RP2040 | RP2350 |
+|---|:-:|:-:|
+| GPIO access, FIFO between the cores, spinlocks | ✅ | ✅ |
+| Integer divider | ✅ | · |
+| Interpolators, with blend and clamp mode | ✅ | ✅ |
+| Doorbells, RISC-V software interrupts and timer | · | ✅ |
+| TMDS encoder | · | ❌ |
+
 ### RP2350 RISC-V
 
 A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.

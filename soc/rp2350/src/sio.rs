@@ -56,8 +56,10 @@
 //! implemented. The Cortex-M33 has hardware divide, so RP2040's SIO
 //! divider has no RP2350 counterpart at all.
 
-mod interp;
+#[cfg(test)]
+mod interp_tests;
 use mimop_rp_common::gpio::GpioState;
+use mimop_rp_common::interp::{Interp, Shift};
 
 /// Capacity of each inter-core FIFO direction. The hardware spec (and the
 /// RP2040 sibling implementation) both fix this at 4 words.
@@ -239,7 +241,7 @@ pub struct Sio {
     e2_alias: bool,
     #[serde(skip)]
     pub(crate) e1: bool,
-    interp: [[interp::Interp; 2]; 2],
+    interp: [[Interp; 2]; 2],
     pub(crate) interrupts: Interrupts,
 }
 
@@ -430,6 +432,14 @@ impl Sio {
         }
     }
 
+    fn shift(&self) -> Shift {
+        if self.e1 {
+            Shift::RotateIntoOverflow
+        } else {
+            Shift::Rotate
+        }
+    }
+
     /// Read an SIO register. FIFO_RD pops the local RX FIFO and SPINLOCKn
     /// claims the lock (side-effecting); every other read is pure.
     pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
@@ -443,9 +453,8 @@ impl Sio {
             0x034 => self.gpio_hi.oe(),
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.read_rd(core_id),
-            0x80..=0xff => {
-                self.interp[core_id as usize][((offset >> 6) & 1) as usize].read(offset, self.e1)
-            }
+            0x80..=0xff => self.interp[core_id as usize][((offset >> 6) & 1) as usize]
+                .read(offset, self.shift()),
             SPINLOCK_ST => self.spinlocks,
             0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
             _ => match spinlock_read_index(offset) {
@@ -468,9 +477,8 @@ impl Sio {
             0x034 => self.gpio_hi.oe(),
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.peek_rd(core_id).unwrap_or(0),
-            0x80..=0xff => {
-                self.interp[core_id as usize][((offset >> 6) & 1) as usize].peek(offset, self.e1)
-            }
+            0x80..=0xff => self.interp[core_id as usize][((offset >> 6) & 1) as usize]
+                .peek(offset, self.shift()),
             SPINLOCK_ST => self.spinlocks,
             0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
             // What a claim would return, without claiming.
