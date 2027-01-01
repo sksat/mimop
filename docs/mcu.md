@@ -379,7 +379,9 @@ Both options are saved. In a
 The system API is `configure_xip_cache(exact, strict)` after loading the image,
 before the first instruction.
 
-For timed serial transactions the status register uses typical program and
+For RP2040 and RP2350, poll the external NOR status register to wait for
+program or erase completion. XIP cache invalidation is a separate operation.
+Timed serial transactions use typical program and
 erase durations from the [W25Q16JV](https://akizukidenshi.com/goodsaffix/w25q16jv.pdf#page=63)
 and [W25Q32JV](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5059/W25Q32JV_RevI_5-4-21.pdf#page=64)
 AC characteristics. Array bytes change before BUSY clears. Direct boot ROM
@@ -789,23 +791,88 @@ DMA, wave generation, calibration and sample-and-hold halt.
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Programming and erasing | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Fast row programming | ❌ | · | · | ❌ | · |
-| Write protection | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Other option bytes | ❌ | ❌ | ❌ | ❌ | ❌ |
-| ECC errors | ❌ | · | · | ❌ | ✅ |
-| Bank swap, CRC of the flash | · | · | · | ❌ | ❌ |
+| Fast row programming | 🟡 | · | · | 🟡 | · |
+| Write protection | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Option programming and reload | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Read protection and debug access | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| Watchdog, reset and boot options | 🟡 | ✅ | ✅ | 🟡 | 🟡 |
+| PCROP | ✅ | · | ✅ | ✅ | 🟡 |
+| Secure-only regions | · | · | · | · | 🟡 |
+| ECC error reporting | ✅ | · | · | ✅ | ✅ |
+| Bank swap | · | · | · | ✅ | ✅ |
+| Flash CRC | · | · | · | · | 🟡 |
 
 | | Programs | Erases |
 |---|---|---|
 | F103C8 | halfwords | 1 KiB pages |
 | F411RE, F446RE | bytes, halfwords or words | sectors |
-| G071RB, L476RG | aligned double words | 2 KiB pages |
+| G071RB, L476RG | aligned double words or 256-byte rows | 2 KiB pages |
 | H743, H753 | 256-bit flash words | sectors in both banks |
 
-On the H743 and H753, operations take the typical times of the datasheet, and code or
-data in a busy bank waits until it is done. Programming a word twice without an erase
-makes it unreadable (a double ECC error), which real chips may or may not do. DMA into
-flash or from a busy bank halts.
+Instructions and CPU data reads wait for a busy bank. Code in SRAM or another
+bank can keep running. A second programming store can set a sequence error.
+The H7 has a queue and stalls when it fills. DMA into H7 flash or from a busy
+H7 bank halts. The H7 model treats a second, different write to a programmed
+word as a double ECC error. Silicon may produce a different result.
+
+**Option bytes.** On F103, unlock KEYR and OPTKEYR, erase with OPTER and
+program halfwords at `0x1fff_f800` with OPTPG. The controller supplies the
+complement. Reset loads OBR and WRPR. Each WRP bit covers four pages.
+On F4, unlock OPTCR and set OPTSTRT. Reset applies the programmed sector
+mask. SPRMOD changes the mask to active-high execute-only protection.
+G071 and L476 take the two OPTKEYR keys after the main unlock. Set OPTSTRT,
+wait for completion, then set OBL_LAUNCH to reset and load the options.
+A pin reset alone leaves the active options unchanged on these two devices.
+
+Write protection blocks programming and erasure and sets WRPRTERR or WRPERR.
+A data read of execute-only code sets RDERR or H7 RDPERR. RDP blocks debugger
+access to main flash. Returning to level 0 erases user flash, subject to
+PCROP and H7 secure-area retention. Level 2, where available, disables debug
+access and cannot be reversed by firmware or reset. Saved states include
+the programmed options and operations in progress. This models firmware
+behavior only. Host image loading and state files remain accessible.
+
+The models apply hardware watchdog start and low-power entry reset options.
+L476 also clears SRAM2 on reset when SRAM2_RST is clear.
+BOOT pins default low. G071 can select the SRAM vector table and halts on
+system ROM boot. L476RG has two fixed banks. DUALBANK applies only to smaller
+parts (RM0351 §3.7.8). BFB2 selects the second image directly and FB_MODE
+exchanges both aliases. H7 loads BOOT_ADD0 and applies SWAP_BANK_OPT on
+reset, including the bank-specific register windows (RM0433 Table 20).
+The models omit the ROM bootloader, its fallback checks, analog brownout
+thresholds, debug attachment history and RDP restrictions on code booted
+outside flash. H7 models nonsecure access restrictions and warns on SECURITY.
+The ST secure library and secure execution transitions are unavailable.
+
+**Rows and ECC.** Run the writer at 8 MHz or faster. Erase the page or bank on
+G071, or the bank on L476, then issue 64 consecutive word stores with FSTPG.
+The model commits the row at completion. On error it keeps complete double
+words already accepted. It omits concurrent reads at launch and analog voltage
+ramping. `system.inject_flash_ecc(address, double)` on G071 and L476 reports
+an error at a main flash byte address. The first failing double word stays
+latched until software clears the flag. Single errors can request the flash
+interrupt. Double errors pend NMI. Injection reports the event directly,
+without corrupting storage or simulating cache-dependent repeat reads.
+RM0444 §3.3.3 specifies three zero low address bits, while the ECCR
+register description calls the field a double-word offset. G071 exposes
+the low 16 bits of the aligned byte address, so the two 64 KiB halves alias.
+
+**Timing.** The F103 uses 40 µs per halfword and 20 ms per erase.
+F4 uses 16 µs per store and the parallelism-dependent erase times in
+[F411 Table 45](https://www.st.com/resource/en/datasheet/stm32f411re.pdf#page=93)
+and [F446 Table 48](https://www.st.com/resource/en/datasheet/stm32f446re.pdf#page=112).
+[G071 §5.3.10](https://media.digikey.com/pdf/Data%20Sheets/ST%20Microelectronics%20PDFS/STM32G071_Rev1_DS.pdf#page=76)
+and [L476 §6.3.10](https://www.stmcu.jp/wp/wp-content/uploads/2017/08/DS10198_Rev8.pdf#page=164)
+give typical row times of 1.70 and 1.91 ms. H7 uses DS12110 Table 140.
+Option programming has no separate calibrated timing in these models.
+F4 uses a word interval, G0 and L4 use a page erase plus a programming
+interval, and H7 retains its 100 ms estimate.
+
+**H7 CRC.** Enable CRC_EN and select an address interval, sectors or a whole
+bank. Both windows expose the same CRCDATAR. Burst rounding, word order and
+the unloaded clock count follow [AN5507 Rev 3](https://www.st.com/resource/en/application_note/an5507-how-to-use-crc-to-check-the-integrity-of-the-internal-flash-memory-on-stm32h7-mcus-stmicroelectronics.pdf#page=7).
+The model samples the data at launch and omits extra arbitration delays.
+It halts on protected or faulty inputs and conflicting CRC requests.
 
 ### DMA, memory and other peripherals
 

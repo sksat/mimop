@@ -109,6 +109,10 @@ All crates in the workspace share one version and are released together.
   L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
   capture, complementary outputs, interrupts and DMA requests.
+  F103 adds option halfword programming, write protection and readout regression.
+  F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
+  G071 adds option loading, page protection, fast rows and ECC interrupts.
+  L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
   G071 honors the IWDG Stop and Standby option bits.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
@@ -117,6 +121,7 @@ All crates in the workspace share one version and are released together.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
+  Flash adds bank swap, boot addresses, protected regions and burst CRC.
 
 ## [0.1.0] - 2026-12-31
 
