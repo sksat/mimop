@@ -292,6 +292,9 @@ impl Stm32h743Bus {
 
 impl DmaPort for Stm32h743Bus {
     const DMA1_M2M: bool = true;
+    fn source_busy(&self, address: u32) -> bool {
+        matches!(m::window(address,1),Some((0,pos)) if self.flash_if.bank_busy(pos))
+    }
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
         let request = self.mux.selected_request(c * 8 + s)?;
         if !self.mux.open(c * 8 + s) {

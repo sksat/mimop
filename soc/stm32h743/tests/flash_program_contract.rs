@@ -301,7 +301,7 @@ fn imprecise_store() {
     }
 }
 #[test]
-fn dma_halts() {
+fn dma_busy_read_waits_and_unarmed_program_sets_pgs() {
     for (src, dst) in [(A, 0x24000000), (0x24000000, B)] {
         let mut b = bus();
         start(&mut b, A);
@@ -309,7 +309,15 @@ fn dma_halts() {
         for (o, v) in [(4, 4), (8, src), (12, dst), (0, 0x691)] {
             w(&mut b, 0x40020010 + o, v);
         }
-        halt(&mut b, "FLASH");
+        assert_eq!(b.take_unsupported(), None);
+        if src == A {
+            assert_eq!(r(&mut b, 0x40020014), 4);
+            b.sync(Tick(6400));
+            assert_eq!(r(&mut b, dst), 0x1234);
+        } else {
+            assert_ne!(r(&mut b, SR + 256) & PGS, 0);
+        }
+        assert_eq!(r(&mut b, 0x40020014), 0);
     }
 }
 
@@ -1037,4 +1045,43 @@ fn flash_double_error_break() {
     w(&mut b, SR + 4, 1 << 26);
     w(&mut b, 0x40010044, 0x8000);
     assert_eq!(r(&mut b, 0x40010044), 0x8000);
+}
+
+#[test]
+fn dma_programs_complete_flash_word() {
+    // RM0433 §§2.1, 4.3 and 4.4. Both masters feed the same 256-bit programming buffer.
+    for mdma in [false, true] {
+        let mut b = bus();
+        unlock(&mut b, F);
+        w(&mut b, CR, 0x32 | EOP);
+        let src = 0x24000000;
+        for n in 0..8 {
+            w(&mut b, src + 4 * n, 0x12340000 + n);
+        }
+        if mdma {
+            w(&mut b, R + 0xd4, 1);
+            for (o, v) in [
+                (16, 0x507c0aaa),
+                (20, 32),
+                (24, src),
+                (28, A),
+                (12, 0x10001),
+            ] {
+                w(&mut b, 0x52000040 + o, v);
+            }
+            assert_eq!(r(&mut b, 0x52000040) & 3, 2);
+        } else {
+            w(&mut b, R + 0xd8, 1);
+            for (o, v) in [(4, 8), (8, src), (12, A), (20, 7), (0, 0x5681)] {
+                w(&mut b, 0x40020010 + o, v);
+            }
+            assert_eq!(r(&mut b, 0x40020000) & 40, 32);
+        }
+        assert_eq!(b.take_unsupported(), None);
+        b.sync(Tick(6400));
+        assert_ne!(r(&mut b, SR) & EOP, 0);
+        for n in 0..8 {
+            assert_eq!(r(&mut b, A + 4 * n), 0x12340000 + n);
+        }
+    }
 }

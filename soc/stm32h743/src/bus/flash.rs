@@ -50,16 +50,8 @@ impl Stm32h743Bus {
         Ok(())
     }
     pub(super) fn master_allowed(&mut self, a: u32, n: usize, write: bool) -> bool {
-        if let Some((0, index)) = m::window(a, n as u32)
-            && (write || !self.flash_if.readable(index, n))
-        {
-            self.attention.set_unsupported_if_absent(|| {
-                format!(
-                    "unsupported: DMA FLASH {} at {a:#010x}",
-                    if write { "write" } else { "busy or ECC error" }
-                )
-            });
-            return false;
+        if !write && let Some((0, index)) = m::window(a, n as u32) {
+            return self.flash_if.readable(index, n);
         }
         true
     }

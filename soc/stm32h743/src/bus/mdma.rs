@@ -279,8 +279,22 @@ impl Stm32h743Bus {
             return Err(Error::Fault((1 << 10) | ((write as u32) << 7)));
         }
         if let Some((i, pos)) = m::window(a, size) {
-            if i == 0 && (write || !self.flash_if.readable(pos, size as usize)) {
-                return Err(Error::Unsupported("FLASH write, busy or ECC error"));
+            if i == 0
+                && let Some(value) = data
+            {
+                if ahb {
+                    return Err(fault(a, true));
+                }
+                let bytes = value.to_le_bytes();
+                self.flash_write::<false>(
+                    a,
+                    crate::flash_interface::Write::Memory(pos, &bytes[..size as usize]),
+                )
+                .map_err(|_| fault(a, true))?;
+                return Ok(0);
+            }
+            if i == 0 && !self.flash_if.readable(pos, size as usize) {
+                return Err(Error::Unsupported("FLASH busy or ECC error"));
             }
             if (i == 6 && self.rtc.sram_locked) || ahb != matches!(i, 1 | 2) {
                 return Err(fault(a, write));

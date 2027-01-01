@@ -2220,7 +2220,7 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 - 内容は操作を受け付けた時点で最終値に変える。その bank を CPU が読む経路 (命令、データ、vector) は、queue が空になる時刻まで命令の完了を遅らせるので、途中の値は見えない。遅れは 1 命令の中で一度に進むため、`run_until` は指定した tick を超えて返ることがある。もう一方の bank は止まらずに読める。I-cache を模擬しないので、実機なら cache から動き続ける code も止まる。
 - 消去していない word に違う値を書くと、内容は AND になり、その word に 2 bit の ECC error を記録する。§4.3.9 は ECC が合わなくなる可能性を述べるだけで、ST は符号を公開していないので、最も悪い場合に固定した近似である。CPU が読むと BusFault になり、DBECCERR と ECC_FAR を残す。消去、ELF の読み込み、debugger の書き込みで消える。
 - sector の書き込み保護 (WPSN) は option byte の変更手順ごと扱う。変更にかかる時間は ST の資料に無いので 100 ms とした。ほかの option byte の変更、bank swap、CRC unit は停止する。bank swap と CRC は ES0392 が使わないよう求めている (§2.2.9、§2.2.18)。
-- DMA、BDMA、MDMA、Ethernet による flash への書き込みと、操作中の bank や ECC error のある word の読み出しは停止する。
+- DMA1・2 と MDMA の flash 書き込みは CPU と同じ書き込みバッファを使う。DMA1・2 の読み出しは対象 bank の処理完了まで待つ。D3 外の flash に対する BDMA は TEIF を立てる。
 - 操作中に Stop / Standby に入る命令は、完了まで待つ (§4.6.2)。書きかけの buffer (WBNE) が残っていると実機は低電力に入れないので、停止して知らせる。
 - system reset は register と queue を初期化し、受け付けた書き込みと消去は完了したものとして残す。RM は中断した word や sector の内容を保証しない。中断した option byte の変更は元の値に戻る。
 

@@ -589,6 +589,11 @@ impl FlashInterface {
     pub fn read(&self, offset: u32) -> Option<u32> {
         self.state.read(offset)
     }
+    pub(crate) fn bank_busy(&self, pos: usize) -> bool {
+        self.attention()
+            && (self.state.pending.is_some()
+                || self.state.banks[(pos / SIZE) ^ self.state.swap].busy())
+    }
     pub(crate) fn readable(&self, pos: usize, n: usize) -> bool {
         !self.attention() || self.state.readable(pos, n, false)
     }

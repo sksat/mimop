@@ -346,7 +346,12 @@ fn flash_master_restrictions() {
         }
         setup(&mut b, C, WORD | BLOCK, 4, src, dst, 0);
         w(&mut b, C + 12, GO | 2);
-        halt(&mut b, "FLASH");
+        if dst == A {
+            halt(&mut b, "FLASH");
+        } else {
+            assert_eq!(b.take_unsupported(), None);
+            assert_ne!(r(&mut b, F + 16) & (1 << 18), 0);
+        }
     }
 }
 

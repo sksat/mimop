@@ -198,15 +198,9 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         Ok(())
     }
     fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
-        if !self.master_allowed(a, size, false) {
-            return Err(DmaPortError);
-        }
         self.read(a, d3(a, size)?).map_err(|_| DmaPortError)
     }
     fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), DmaPortError> {
-        if !self.master_allowed(a, size, true) {
-            return Err(DmaPortError);
-        }
         self.write(a, d3(a, size)?, v).map_err(|_| DmaPortError)
     }
     fn item_transferred(&mut self, _: usize, i: usize) {

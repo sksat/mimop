@@ -99,11 +99,7 @@ fn d3_only() {
             assert_eq!(r(&mut b, D), 9);
             assert_eq!(r(&mut b, D + 8) & 1, 0);
             assert!(b.irq_line(129));
-            if dst == 0x08000000 {
-                halt(&mut b, "FLASH");
-            } else {
-                assert_eq!(b.take_unsupported(), None);
-            }
+            assert_eq!(b.take_unsupported(), None);
         }
     }
 }
@@ -199,7 +195,7 @@ fn generated_transfer() {
 }
 
 #[test]
-fn flash_master_halts() {
+fn flash_outside_d3_signals_teif() {
     for (src, dst) in [(0x08000000, S), (S, 0x08000000)] {
         let mut b = bus();
         enable(&mut b);
@@ -207,7 +203,8 @@ fn flash_master_halts() {
             w(&mut b, F + o, v);
         }
         start(&mut b, 0, src, dst, 4, 0x40c6);
-        halt(&mut b, "FLASH");
+        assert_eq!(r(&mut b, D) & 8, 8);
+        assert_eq!(b.take_unsupported(), None);
     }
 }
 
