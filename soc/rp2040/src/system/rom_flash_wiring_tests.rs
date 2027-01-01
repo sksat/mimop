@@ -487,3 +487,18 @@ fn snapshot_keeps_rom_identity_and_flash_protocol_state() {
     assert_eq!(snapshots[0].qspi.flash, sys.periph.qspi.flash);
     assert!(snapshots[0].qspi.flash.write_enabled());
 }
+
+/// RP2040 §2.6.3.2. Reset invalidates the tags. The selected model stays in force.
+#[test]
+fn reset_keeps_exact_lookup_and_reopens_flushed_direct_flash() {
+    use mimop::debug::DebugTarget;
+    let mut sys = Rp2040System::new();
+    sys.configure_xip_cache(true, true);
+    sys.reset();
+    assert!(sys.periph.qspi.exact());
+    assert_eq!(sys.bus.xip().size(), 0);
+    sys.run_pin_reset();
+    assert_eq!(sys.bus.xip().size(), 0);
+    sys.configure_xip_cache(false, false);
+    assert_ne!(sys.bus.xip().size(), 0);
+}
