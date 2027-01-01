@@ -131,6 +131,7 @@ All crates in the workspace share one version and are released together.
   F411 routes duplex audio through I2S2ext and I2S3ext. F446 links two I2S components through CK and WS.
   F446 and L476 accept SAI block and pin declarations and preserve queued samples across reset.
   F446 recovers SPDIFRX signals from GPIO with parity checks, channel status, DMA and interrupts.
+  F446 and H7 SPDIFRX stop on misplaced preambles and invalid pulse intervals.
   Both F446 SAI instances support timed slots, DMA2 and interrupts. SAI1 can use I2S_CKIN.
   F411, F446 and G071 accept I2S audio components through alternate-function pins.
   G071 and L476 use a single receive buffer for receive-only SPI with CRC.
@@ -155,6 +156,8 @@ All crates in the workspace share one version and are released together.
   further reception until firmware clears OVR. SPI slaves can shift Motorola
   frames on external clock edges with hardware or software slave selection.
   Wired SPI masters drive SCK and MOSI, sample MISO on clock edges and pulse NSS according to SSOM and MIDI.
+  NSS pulses retain their timing while SPI waits for a FIFO refill.
+  SPI, I2S and SAI preserve divider progress when switching away from PC9.
   TI transfers use fixed bit order and a synchronization pulse before each word.
   TI slaves time MISO release from the last falling edge. SPI1–3 accept PC9 as the SPI or I2S kernel clock.
   SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and

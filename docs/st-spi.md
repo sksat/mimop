@@ -78,9 +78,11 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   RM0433 §50.5 Fig. 625 gives no exact cycle count for propagation or
   clearing. Clearing UDR between words sends one more underrun pattern
   before consuming queued data. The cutoff for a clear near the last bit
-  is unspecified. Overrun inhibits reception until cleared. Queued Motorola
-  words use SSOM and MIDI for the NSS pulse (Fig. 620). NSS pulse timing
-  after a late Motorola refill remains unverified. TI sends a fresh sync
+  is unspecified. Overrun inhibits reception until cleared. Observed Motorola
+  transfers use SSOM and MIDI for the NSS pulse (Fig. 620). When TXDR is
+  empty, the model keeps the same pulse and waits for data before clocking
+  the next word. The figure does not explicitly show starvation. Both CPHA
+  settings are tested with refills before, during and after the pulse. TI sends a fresh sync
   clock after starvation or MASRX, including a refill at the same tick
   after the last edge has settled. TI slave MISO release
   uses half a baud period plus three kernel clocks from the final falling
@@ -92,9 +94,12 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   F411, F446, G071 and H7 can use I2S_CKIN. A rising input advances the
   divider. With the source stopped, the phase holds without a timer.
   H7 SPI1–3 masters also accept PC9 in SPI mode. Both observed SCK
-  and TI slave MISO release advance on external kernel edges. Changing
-  sources during a transfer and switching away from a stopped external
-  source remain unverified (RM0433 RCC_D2CCIP1R.SPI123SEL).
+  and TI slave MISO release advance on external kernel edges. SPI, I2S and SAI
+  retain divider progress when switching clocks. A pending switch away
+  from stopped PC9 waits for a rising edge and a live target. That edge
+  completes the switch. RM0433 Fig. 61 bounds the gating delay without
+  specifying an exact latency. Internal PLL startup and arbitrary clock
+  phase offsets during switching remain approximate.
   H7 I2S supports both bit orders, realigns at WS, flags early sync
   through TIFRE and detects late sync with FIXCH. Variable channel lengths
   exclude right-justified data (RM0433 §50.9). Slave stop uses SPE only
@@ -136,8 +141,10 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   DR. Both DMA enables are writable while active (RM0390 Table 172 and
   RM0433 Table 446). Packed data uses the upper halfword for the earlier
   sample. An overrun drops the incoming subframe and, in stereo, its partner
-  (RM0433 Figs. 681–682). Jitter tolerance and exact buffer timing still
-  need validation. Some unmodeled options lack an explicit diagnostic.
+  (RM0433 Figs. 681–682). Misplaced block markers and invalid pulse sequences
+  stop reception before the next payload. Tests cover one-tick jitter,
+  threshold crossings and a sample rate change. Exact buffer propagation
+  delays and behavior with sustained noise remain unverified.
 
 ## Audio component declarations
 
@@ -221,7 +228,8 @@ can use the public GPIO output levels and enables to supply their own wires.
   H743. H7 also checks fractional kernel timing, batched edges, another
   sync pulse, snapshot replay and external clock stalls. SPI1–3 resume
   after seven PC9 pulses and finish on pulse sixteen at MBR=0. H743 and
-  MB1364 use snapshot schema 36 for the software stop and pending underrun pattern.
+  MB1364 use snapshot schema 37 for the pending clock switch,
+  NSS pulse, software stop and pending underrun pattern.
 - External clock contracts cover all four I2S parts and all three SAI
   families. H743 replay restores SPI1 and SAI1 mid-transfer with different
   dividers on PC9 and compares step and batch state. Both PDM instances
