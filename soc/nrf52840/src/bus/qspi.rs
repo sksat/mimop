@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 struct Flash {
     chip: SpiNor,
     storage: Vec<u8>,
+    program_ticks: u64,
+    erase_ticks: [u64; 3],
+    pending: Option<(u64, u32, u32, bool)>,
 }
 impl Flash {
     fn shift(&mut self, b: u8) -> u8 {
@@ -19,7 +22,7 @@ impl Flash {
         self.chip.set_selected(on, &mut self.storage);
     }
     fn begin(&mut self, cmd: u8) {
-        if self.storage.is_empty() && matches!(cmd, 2 | 0x32 | 0x38 | 0xa2) {
+        if self.storage.is_empty() && matches!(cmd, 2 | 0x12 | 0x32 | 0x38 | 0xa2) {
             self.storage.resize(self.chip.capacity, 255)
         }
         self.select(true);
@@ -29,10 +32,24 @@ impl Flash {
         self.begin(cmd);
         self.select(false)
     }
-    fn address(&mut self, a: u32) {
-        for b in &a.to_be_bytes()[1..] {
+    fn address(&mut self, a: u32, wide: bool) {
+        for b in &a.to_be_bytes()[usize::from(!wide)..] {
             self.shift(*b);
         }
+    }
+    fn erase(&mut self, addr: u32, kind: u32, wide: bool) {
+        self.command(6);
+        self.begin(
+            if wide {
+                [0x21, 0xdc, 0xc7]
+            } else {
+                [0x20, 0xd8, 0xc7]
+            }[kind as usize],
+        );
+        if kind != 2 {
+            self.address(addr, wide)
+        }
+        self.select(false)
     }
     fn read(&self, i: usize) -> u8 {
         self.storage.get(i).copied().unwrap_or(255)
@@ -92,7 +109,23 @@ impl Bus {
         self.qspi.flash = Some(Flash {
             chip,
             storage: vec![],
+            program_ticks: 0,
+            erase_ticks: [0; 3],
+            pending: None,
         });
+    }
+    /// External flash busy times in CPU ticks per program page and per sector, block and chip erase.
+    pub fn set_nor_timings(&mut self, program: u64, erase: [u64; 3]) {
+        let f = self.qspi.flash.as_mut().expect("no QSPI flash attached");
+        f.program_ticks = program;
+        f.erase_ticks = erase;
+    }
+    pub(super) fn finish_erase(&mut self) {
+        let f = self.qspi.flash.as_mut().unwrap();
+        let (_, addr, kind, wide) = f.pending.take().unwrap();
+        f.erase(addr, kind, wide);
+        self.irq_dirty |= 1 << 15;
+        self.schedule();
     }
     pub(crate) fn nor_id(&self) -> Option<[u8; 3]> {
         self.qspi.flash.as_ref().map(|f| f.chip.jedec_id)
@@ -100,19 +133,25 @@ impl Bus {
     pub(crate) fn keep_nor(&mut self, old: &mut Self) {
         self.qspi.flash = old.qspi.flash.take();
         if let Some(f) = &mut self.qspi.flash {
-            f.select(false)
+            f.select(false);
+            self.schedule();
         }
     }
 }
 impl Qspi {
+    pub(crate) fn erase_due(&self) -> Option<u64> {
+        Some(self.flash.as_ref()?.pending?.0)
+    }
     pub fn valid(&self) -> bool {
         self.signal.valid(1)
             && self.erase[1] <= 2
             && self.config & 7 <= 4
             && (self.config >> 3) & 7 <= 3
             && self.flash.as_ref().is_none_or(|f| {
-                f.chip.validate_restored().is_ok()
-                    && matches!(f.chip.jedec_id[2], 21 | 23)
+                f.pending
+                    .is_none_or(|(_, a, k, _)| k <= 2 && (a as usize) < f.chip.capacity)
+                    && f.chip.validate_restored().is_ok()
+                    && matches!(f.chip.jedec_id[2], 21 | 23 | 25)
                     && f.chip.capacity == 1 << f.chip.jedec_id[2]
                     && (f.storage.is_empty() || f.storage.len() == f.chip.capacity)
             })
@@ -139,8 +178,22 @@ impl Qspi {
         {
             return None;
         }
+        let wide = self.config & 64 != 0;
+        let overhead = if wide { 48 } else { 40 };
         let mut extra = 0;
+        if let Some((due, ..)) = f.pending {
+            if job != 0x634 || self.instr & 0x4000 != 0 {
+                extra = due.saturating_sub(now)
+            } else if self.instr as u8 != 5 {
+                return None;
+            }
+        }
         let clocks = match job {
+            0 if wide => match self.addr >> 24 {
+                0 => 16,
+                1 if self.addr as u8 == 0xb7 => 24,
+                _ => return None,
+            },
             0 => 16,
             4 | 8 => {
                 let [a, b, n] = if job == 4 { self.read } else { self.write };
@@ -161,10 +214,16 @@ impl Qspi {
                 } else {
                     ((a & 255) + n).div_ceil(256)
                 };
-                40 * frames + 8 * n / lanes
+                if job == 8 {
+                    if wide && lanes != 1 {
+                        return None;
+                    }
+                    extra = extra.checked_add(f.program_ticks.checked_mul(frames.into())?)?;
+                }
+                overhead * frames + 8 * n / lanes
             }
             12 if self.erase[0] & 3 == 0 && (self.erase[0] as usize) < f.chip.capacity => {
-                if self.erase[1] == 2 { 16 } else { 40 }
+                if self.erase[1] == 2 { 16 } else { overhead }
             }
             16 => 1,
             0x600 => {
@@ -186,10 +245,9 @@ impl Qspi {
             _ => return None,
         };
         self.job = job;
-        self.signal.due = Some(
-            now + extra
-                + u64::from((self.clock & 255) * 4 + clocks.max(1) * 2 * ((self.clock >> 28) + 1)),
-        );
+        self.signal.due = Some(now.checked_add(extra)?.checked_add(u64::from(
+            (self.clock & 255) * 4 + clocks.max(1) * 2 * ((self.clock >> 28) + 1),
+        ))?);
         Some(())
     }
     pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
@@ -217,7 +275,7 @@ impl Qspi {
             }
             (0x540, Some(v)) if v & 3 != 0 => return None,
             (0x540, _) => return register(&mut self.offset, w, !0),
-            (0x544, Some(v)) if v & !0xbf != 0 || v & 7 > 4 || v >> 3 & 7 > 3 => return None,
+            (0x544, Some(v)) if v & !0xff != 0 || v & 7 > 4 || v >> 3 & 7 > 3 => return None,
             (0x544, _) => return register(&mut self.config, w, !0),
             (0x600, Some(v)) => {
                 let changed = (v ^ self.clock) & (1 << 24) != 0;
@@ -254,7 +312,9 @@ impl Qspi {
         Some(0)
     }
     pub fn finish(&mut self, ram: &mut [u8]) -> Option<()> {
-        self.signal.due = None;
+        let now = self.signal.due.take()?;
+        // The board NOR only needs three address bytes after the controller has checked the full address.
+        let wide = self.config & 64 != 0 && self.flash.as_ref()?.chip.capacity > 1 << 24;
         let f = self.flash.as_mut()?;
         let unsupported = f.chip.unsupported_count;
         match self.job {
@@ -274,8 +334,12 @@ impl Qspi {
                         let (page, tail) =
                             remaining.split_at(remaining.len().min(256 - (a as usize & 255)));
                         f.command(6);
-                        f.begin([2, 0xa2, 0x32, 0x38][(self.config >> 3 & 7) as usize]);
-                        f.address(a);
+                        f.begin(if wide {
+                            0x12
+                        } else {
+                            [2, 0xa2, 0x32, 0x38][(self.config >> 3 & 7) as usize]
+                        });
+                        f.address(a, wide);
                         for &v in page {
                             f.shift(v);
                         }
@@ -286,12 +350,13 @@ impl Qspi {
                 }
             }
             12 => {
-                f.command(6);
-                f.begin([0x20, 0xd8, 0xc7][self.erase[1] as usize]);
-                if self.erase[1] != 2 {
-                    f.address(self.erase[0])
+                let [a, k] = self.erase;
+                let ticks = f.erase_ticks[k as usize];
+                if ticks == 0 {
+                    f.erase(a, k, wide)
+                } else {
+                    f.pending = Some((now.checked_add(ticks)?, a, k, wide))
                 }
-                f.select(false);
             }
             0x600 => f.command(if self.clock & (1 << 24) != 0 {
                 0xb9
@@ -308,7 +373,10 @@ impl Qspi {
                 let n = (self.instr >> 8 & 15).checked_sub(1)? as usize;
                 let mut bytes = [self.data[0].to_le_bytes(), self.data[1].to_le_bytes()];
                 for v in bytes.as_flattened_mut().get_mut(..n)? {
-                    *v = f.shift(*v)
+                    *v = f.shift(*v);
+                    if self.instr as u8 == 5 && f.pending.is_some() {
+                        *v |= 1
+                    }
                 }
                 self.data = bytes.map(u32::from_le_bytes);
                 self.long = self.instr & 0x30000 == 0x10000;

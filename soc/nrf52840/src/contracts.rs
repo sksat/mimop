@@ -2216,3 +2216,41 @@ fn cca_correlator() {
     assert_eq!(b.read32(&(), r + 0x148).unwrap(), 1);
     assert_eq!(b.next_event(), None);
 }
+
+// PS §§6.19.2–4, 6.19.10.30–31. ERASESTART asserts READY before NOR WIP clears.
+#[test]
+fn qspi_wip_and_extended_address() {
+    let mut b = Bus::default();
+    b.attach_qspi([0xc2, 0x28, 0x19]);
+    b.set_nor_timings(100, [10000, 20000, 30000]);
+    let q = 0x40029000;
+    writes(
+        &mut b,
+        q,
+        &[(0x544, 64), (0x624, 0x10000b7), (0x500, 1), (0, 1)],
+    );
+    next(&mut b);
+    b.write32(&(), 0x20000000, 0).unwrap();
+    writes(
+        &mut b,
+        q,
+        &[
+            (0x510, 0x1000000),
+            (0x51c, 0x1000000),
+            (0x540, 0x1000000),
+            (0x514, 0x20000000),
+            (0x518, 4),
+            (8, 1),
+        ],
+    );
+    next(&mut b);
+    assert_eq!(b.read32(&(), 0x12000000).unwrap(), 0);
+    writes(&mut b, q, &[(12, 1)]);
+    next(&mut b);
+    let done = b.next_event().unwrap();
+    writes(&mut b, q, &[(0x634, 0x205)]);
+    next(&mut b);
+    assert_eq!(b.read32(&(), q + 0x638).unwrap() & 1, 1);
+    b.set_now(done);
+    assert_eq!(b.read32(&(), 0x12000000).unwrap(), !0);
+}

@@ -202,6 +202,9 @@ impl Bus {
             }
             self.finish_device(30, PDM);
         }
+        if self.qspi.erase_due() == Some(now) {
+            self.finish_erase()
+        }
         if self.qspi.signal.due == Some(now) {
             if self.qspi.finish(&mut self.ram).is_none() {
                 self.failure = Some("QSPI invalid transfer or unsupported flash command".into());

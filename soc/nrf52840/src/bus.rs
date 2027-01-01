@@ -248,6 +248,7 @@ impl Bus {
             self.crypto.signal.due,
             self.radio.signal.due,
             self.qspi.signal.due,
+            self.qspi.erase_due(),
             self.pdm.signal.due,
             self.nfct.signal.due,
             self.i2s.signal.due,
