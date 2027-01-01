@@ -67,6 +67,8 @@ All crates in the workspace share one version and are released together.
   G0, L4 and H7 sample RX on asynchronous and synchronous transfers and respect
   the LPUART driver enable delays. LPUART samples retain the BRR fraction through the final stop vote.
   Auto baud checks intermediate 0x55 edges and reports failed measurements through ABRF, ABRE, FE and RXNE.
+  Smartcard mode times fractional stops, parity NACK and guard time. On v2 it also tracks
+  block length, character and block timeouts, inverse convention and automatic retries.
   Half-duplex receivers sample both local and external drives on the shared TX line.
   L476 UART4 and UART5 support DMA2, interrupts, Stop wakeup and alternate-function pins.
   F446 adds USART3 and UART4/5 with DMA1, interrupts and alternate-function pins.

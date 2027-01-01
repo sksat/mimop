@@ -606,9 +606,9 @@ reports a broken operating condition.
 |---|:-:|:-:|:-:|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART flow control (RTS and CTS) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART synchronous mode, half-duplex | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| UART LIN, IrDA, smartcard | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| UART RS-485 driver enable, auto baud rate | 🟡 | · | · | 🟡 | 🟡 |
+| UART synchronous mode, half-duplex | ✅ | ✅ | ✅ | ✅ | ✅ |
+| UART LIN, IrDA, smartcard | ✅ | ✅ | ✅ | ✅ | ✅ |
+| UART RS-485 driver enable, auto baud rate | ✅ | · | · | ✅ | ✅ |
 | **SPI**: master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SPI slave | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | SPI half-duplex, receive-only | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
@@ -675,7 +675,8 @@ UART4 and UART5 lack synchronous and smartcard modes on these chips.
 | RS-485 driver enable, receiver timeout, auto baud rate | On equipped v2 instances. RX edge measurements support all four patterns. Mode 3 checks intermediate edges against the adjacent vote windows at BR0. RM0444 §33.5.9, RM0351 §40.5.6 and RM0433 §48.5.9 leave the exact synchronization margin unspecified |
 | Half-duplex | Local and external low levels share the same pad sampler, including LPUART. Decoded frames are injected past the pad and model equal-period overlap only |
 | Synchronous mode | Master CK samples RX. G071 and H7 slave RX and TX follow CK and NSS pads. LBCL applies only to the master |
-| Smartcard | 🟡 Guard time, observed CK edges and NACK sampling on TX. Automatic retries on v2 only. Parity rejection drives TX |
+| Smartcard | CK follows GTPR.PSC. The TX pad carries data and parity NACK in both directions. A half stop skips the stop vote. A 1.5-bit stop is checked one bit after the parity slot. TC waits for guard time on success |
+| Smartcard on v2 | SCARCNT controls retries. TCBGT precedes TC where available. Receiver timeout covers block and character waits. EOBF counts BLEN + 4 characters. MSBFIRST and DATAINV select inverse convention and keep parity in the final slot |
 | IrDA | TX pulse timing on the observed wire. RX accepts SIR pulses or decoded frames |
 | Sampling | `push_timed_rx` samples a sender with a different bit period. GPIO events can cause noise and framing errors. No analog noise or clock jitter |
 
@@ -684,10 +685,10 @@ rate, LIN, synchronous mode, IrDA or smartcard mode, and UART4, UART5, UART7 and
 the H743 and H753 have no clock output or smartcard mode. Reserved word lengths, an
 invalid `PRESC`, and `BRR` bit 3 with `OVER8` set halt the emulator.
 
-Sampling snapshots
-at intervals longer than a pulse can miss transitions.
-A terminal and the UART track of a VCD show only the bytes. To test the other signals,
-use the USART type in Rust:
+LPUART schedules samples from the falling edge using the full BRR/256 divisor.
+The VCD GPIO tracks and logic view use the board snapshots. Choose a sampling
+interval shorter than the shortest pulse to see it. A terminal and the UART
+track of a VCD show only the bytes. Rust tests can also use the USART directly.
 
 | Method | Purpose |
 |---|---|
