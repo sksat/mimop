@@ -202,7 +202,9 @@ fn rom_and_reset() {
     }
     f.pioc.sfr[3] = 47;
     f.pioc.sfr[4] = 45;
+    f.pioc.decoded = true;
     f.reset().unwrap();
+    assert_eq!(f.pioc_access(11, 1, None).unwrap() & 64, 64);
     assert_eq!((f.pioc.sfr[3], f.pioc.sfr[4]), (10, 45));
     assert_eq!(f.access(SRAM + 0x4000, 2, None).unwrap(), 0xffff);
 }

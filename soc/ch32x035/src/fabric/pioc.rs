@@ -46,6 +46,7 @@ impl Pioc {
         fresh.sfr[3] = self.sfr[3] & 10;
         fresh.sfr[28] = self.sfr[28] & 31;
         fresh.sfr[4] = self.sfr[4];
+        fresh.decoded = self.decoded;
         *self = fresh;
     }
     fn address(&self, r: u8) -> Result<u8, String> {
