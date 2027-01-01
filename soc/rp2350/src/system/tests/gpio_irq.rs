@@ -495,3 +495,38 @@ fn usb_dm_dormant_wake() {
     assert!(!s.is_dormant());
     assert_ne!(sysbus_read32(&mut s, 0xd000_0008) & (1 << 25), 0);
 }
+
+// RP2350 §§9.5, 12.7.3.10. VBUS_DETECT is a level source.
+#[test]
+fn usb_vbus_override_and_interrupt() {
+    let mut s = gpio_sleep();
+    enable_pads(&mut s, &[1]);
+    sysbus_write32(&mut s, 0x4002_800c, 10);
+    sysbus_write32(&mut s, 0x5011_0090, 1 << 11);
+    s.set_external_gpio_input(2);
+    assert_eq!(sysbus_read32(&mut s, 0x5011_0098), 1 << 11);
+    sysbus_write32(&mut s, 0x5011_0078, 8);
+    assert_eq!(sysbus_read32(&mut s, 0x5011_0098), 0);
+    sysbus_write32(&mut s, 0x5011_0078, 0);
+    assert_eq!(sysbus_read32(&mut s, 0x5011_0098), 1 << 11);
+    s.set_external_gpio_input(0);
+    assert_eq!(sysbus_read32(&mut s, 0x5011_0098), 0);
+}
+
+// RP2350 §§9.5 and 12.7.5. USBCTRL_IRQ (14) wakes WFI through the NVIC.
+#[test]
+fn usb_vbus_wakes_sleep() {
+    let mut s = gpio_sleep();
+    enable_pads(&mut s, &[1]);
+    sysbus_write32(&mut s, 0x4002_800c, 10);
+    sysbus_write32(&mut s, 0x5011_0090, 1 << 11);
+    s.bus
+        .sram_mut()
+        .load(F3_VTOR + 4 * (16 + 14), &(F3_HANDLER | 1).to_le_bytes());
+    s.nvic0.write_reg(0x100, 1 << 14);
+    s.run_until(Tick(4));
+    assert!(s.is_wfi_sleeping(0));
+    s.set_external_gpio_input(2);
+    s.run_until(Tick(5));
+    assert_eq!(s.scs0.vectactive(), 30);
+}

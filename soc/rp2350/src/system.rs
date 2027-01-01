@@ -2979,6 +2979,9 @@ impl Rp2350System {
             self.periph.sync_i2c(self.current_tick.0);
         }
         self.periph.sample_usb_power();
+        if self.periph.sysctrl.usb.irq {
+            self.periph.refresh_irq_poll();
+        }
     }
     #[inline]
     pub fn new() -> Self {

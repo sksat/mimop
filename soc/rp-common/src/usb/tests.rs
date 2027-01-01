@@ -565,3 +565,45 @@ fn warn_on_unmodelled_usb_configuration() {
         assert!(d.needs_warning());
     }
 }
+
+// RP2040 §§4.1.2.8, 4.1.4 and RP2350 §§12.7.3.8, 12.7.5.
+#[test]
+fn reset_between_token_and_completion() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        for token in [input(0), out(0, Pid::Data0, &[3]), setup()] {
+            let mut d = device(v);
+            word(&mut d, 128, 0x8401);
+            word(&mut d, 132, 0x0401);
+            d.suspend(1);
+            d.bus_reset(2);
+            assert_eq!(d.read(0x50, 2) & 16, 0);
+            d.token(3, token);
+            let mut d: Controller = restore(&d);
+            d.bus_reset(4);
+            d.handshake(5, true);
+            assert_eq!(d.read(0x58, 5), 0);
+            assert_eq!(d.read(0x50, 5) & SIE_STATUS_SETUP_REC, 0);
+            assert_eq!(d.ram[256], 0);
+            assert_eq!(d.ram[129], 0x84);
+            assert_eq!(d.ram[133], 4);
+        }
+    }
+}
+
+// RP2350 §12.7.2.2.3. K and SE0 wake the device without qualified resume.
+#[test]
+fn wake_fix_observes_rx_override() {
+    for bits in [0, 2] {
+        for enabled in [false, true] {
+            let mut d = device(Variant::Rp2350);
+            if !enabled {
+                d.write(0x88, 128, WriteKind::Clr).unwrap()
+            }
+            d.suspend(0);
+            d.write(0x7c, bits << 24, Normal).unwrap();
+            d.write(0x80, 6 << 16, Normal).unwrap();
+            assert_eq!(d.read(0x50, 0) & 16 == 0, enabled);
+            assert_eq!(d.read(0x50, 0) & SIE_STATUS_RESUME, 0);
+        }
+    }
+}

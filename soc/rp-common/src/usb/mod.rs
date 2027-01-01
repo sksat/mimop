@@ -496,7 +496,17 @@ impl Controller {
                 self.registers[i] &= !((value | value >> 1) & 0x55555555).wrapping_mul(3)
             }
             _ if self.mask(offset) != 0 => {
+                let watch_lines = matches!(i, USBPHY_DIRECT | USBPHY_DIRECT_OVERRIDE)
+                    && self.registers[LINESTATE_TUNING] & LINESTATE_TUNING_DEV_LS_WAKE_FIX != 0
+                    && self.registers[SIE_STATUS] & SIE_STATUS_SUSPENDED != 0;
+                let previous = watch_lines.then(|| self.rx() & 6);
                 self.registers[i] = x;
+                if let Some(old) = previous {
+                    let new = self.rx() & 6;
+                    if old != new && matches!(new, 0 | 4) {
+                        self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
+                    }
+                }
                 if i == SIE_CTRL
                     && value & SIE_CTRL_RESUME != 0
                     && kind != WriteKind::Clr
