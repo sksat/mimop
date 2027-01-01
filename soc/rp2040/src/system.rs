@@ -628,38 +628,13 @@ fn dma_transfer_stays_local(
         (address.is_multiple_of(width) && address.wrapping_sub(0x2000_0000) <= 264 * 1024 - width)
             || bus.is_memory_access(address, width, is_write)
     };
-    let access = |address, width, is_write| {
-        memory(address, width, is_write) || dma_access_stays_local(periph, address, is_write)
-    };
-    let read = transfer.read_addr;
-    let write = transfer.write_addr;
     let size = transfer.data_size;
-    let read_local = memory(read, size, false)
-        || dma_access_stays_local(periph, if size < 4 { read & !3 } else { read }, false);
-    let write_memory = memory(write, size, true);
-    let native = size < 4
-        && !write_memory
-        && (matches!(decode_mmio(write),
-            MmioRegion::Pio { offset: 0x010..=0x01c, .. } if write.is_multiple_of(4))
-            || matches!(
-                decode_mmio(write),
-                MmioRegion::Uart { offset: 0, .. }
-                    | MmioRegion::Spi {
-                        offset: SPI_DR_OFFSET,
-                        ..
-                    }
-                    | MmioRegion::I2c {
-                        offset: IC_DATA_CMD,
-                        ..
-                    }
-            ));
-    let write_local = if write_memory {
-        true
-    } else if size == 4 || native {
-        dma_access_stays_local(periph, write, true)
-    } else {
-        access(write & !3, 4, false) && access(write & !3, 4, true)
+    let local = |addr: u32, write| {
+        memory(addr, size, write)
+            || dma_access_stays_local(periph, if size < 4 { addr & !3 } else { addr }, write)
     };
+    let read_local = local(transfer.read_addr, false);
+    let write_local = local(transfer.write_addr, true);
     read_local && write_local && !dma.completion_escapes_inline(channel)
 }
 

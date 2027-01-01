@@ -888,23 +888,9 @@ fn dma_endpoints_stay_local(bus: &SimpleBus, periph: &Peripherals, transfer: &Dm
     let access = |address, width, is_write| {
         memory(address, width, is_write) || dma_access_stays_local(periph, address, is_write)
     };
-    let write_memory = memory(write, size, true);
-    let native = size < 4
-        && !write_memory
-        && matches!(
-            decode_mmio(write),
-            MmioRegion::Pio {
-                offset: PIO_TXF0..=0x01f,
-                ..
-            } | MmioRegion::Uart { offset: 0..=3, .. }
-        );
     (size < 4 || (read | write).is_multiple_of(4))
         && access(read, size, false)
-        && (write_memory || dma_access_stays_local(periph, write, true))
-        && (size == 4
-            || write_memory
-            || native
-            || access(write & !3, 4, false) && access(write & !3, 4, true))
+        && access(write, size, true)
 }
 
 /// Each channel can issue at most once per tick. Arbitration and DREQ stalls
