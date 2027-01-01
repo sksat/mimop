@@ -13,6 +13,9 @@ RAILS = {"GND": "Gnd", "RUN": "Run", "3V3": "Power3v3", "VSYS": "PowerVsys",
          "ADC_VREF": "AdcVref", "3V3_EN": "Power3v3En", "VBUS": "Vbus", "5V": "Vbus"}
 
 
+# Raise the number when the saved state of a board with the chip changes.
+STM32F4_STATE = {"f411": 20, "f446": 21}
+
 def load_chips():
     chips = {}
     for path in sorted(ROOT.glob("soc/*/pads.toml")):
@@ -312,7 +315,7 @@ def rust(board, name):
     elif info["mcu"].startswith("stm32f4"):
         chip = info["mcu"][5:9]
         out += f"    type Chip = mimop_stm32f4::{chip}::Stm32{chip};\n"
-        out += "    const SCHEMA_VERSION: u32 = 20;\n"
+        out += f"    const SCHEMA_VERSION: u32 = {STM32F4_STATE[chip]};\n"
         out += "    const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;\n"
         out += f'    const BUTTON_PIN: u8 = {gpio[e["buttons"][0]["signal"]]};\n'
     else:
