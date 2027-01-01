@@ -38,6 +38,7 @@ fn narrow_apb_control_and_read_lanes() {
             s.restore_state(&state).unwrap();
         }
     }
+    assert!(s.save_state().unwrap() == stepped.save_state().unwrap());
     assert!(s.bus_mut().read32(&(), WWDG).unwrap() < 0xc3);
 }
 

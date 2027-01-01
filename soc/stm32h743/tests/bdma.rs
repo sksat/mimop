@@ -227,3 +227,16 @@ fn flash_master_halts() {
         halt(&mut b, "FLASH");
     }
 }
+
+// RM0433 §§16.4.6, 49.7. The bridge drives all 20 LPUART_BRR bits.
+#[test]
+fn bdma_apb4_write_widths() {
+    for (mode, value, expected) in [(0, 0x35, 0x53535), (0x500, 0x4321, 0x14321)] {
+        let mut b = bus();
+        enable(&mut b);
+        w(&mut b, S, value);
+        start(&mut b, 0, S, L + 12, 1, 0x4000 | mode);
+        assert_eq!(r(&mut b, L + 12), expected);
+        assert_eq!(r(&mut b, D) & 0xa, 2);
+    }
+}

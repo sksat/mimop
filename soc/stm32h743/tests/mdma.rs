@@ -342,3 +342,15 @@ fn flash_master_restrictions() {
         halt(&mut b, "FLASH");
     }
 }
+
+// RM0433 §§2.1.3, 14.5, 49.7. Send one byte to the same APB4 port as BDMA.
+#[test]
+fn mdma_apb4_byte_write() {
+    let mut b = bus();
+    const BRR: u32 = 0x5800_0c0c;
+    w(&mut b, R + 0xf4, 8);
+    w(&mut b, A, 0x35);
+    setup(&mut b, C, 0x4000_0000 | BLOCK, 1, A, BRR, 0);
+    w(&mut b, C + 12, GO);
+    assert_eq!(r(&mut b, BRR), 0x53535);
+}

@@ -874,3 +874,18 @@ fn gated_usart_raises_no_dma_request() {
     bus.set_now(Tick(1_200));
     assert_eq!(bus.take_tx_on_pin(PortId::A, 2).len(), 2);
 }
+
+// RM0383 §§2.1.7, 9.3.6, 19.6. A DMA2 byte write reaches both BRR bytes.
+#[test]
+fn dma2_byte_to_apb() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, m::RCC_BASE + reg::AHB1ENR, 1 << 22);
+    write(&mut bus, m::RCC_BASE + reg::APB1ENR, 1 << 17);
+    let brr = m::USART2_BASE + 8;
+    write(&mut bus, m::SRAM_BASE, 0x35);
+    write(&mut bus, m::DMA2_BASE + 0x14, 1);
+    write(&mut bus, m::DMA2_BASE + 0x18, m::SRAM_BASE);
+    write(&mut bus, m::DMA2_BASE + 0x1c, brr);
+    write(&mut bus, m::DMA2_BASE + 0x10, 2 << 6 | 1);
+    assert_eq!(read(&mut bus, brr), 0x3535);
+}
