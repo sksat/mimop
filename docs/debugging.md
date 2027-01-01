@@ -213,3 +213,22 @@ Booting over USB is not possible.
 
 The image has to match the [chip revision](../README.md#chip-revisions-and-errata):
 `--revision`, and for the RP2350 also `--package qfn60` or `qfn80`.
+
+### RP2350 debug audit
+
+* GDB exposes two Arm threads but only Secure registers. Arm data watchpoints
+  and Hazard3 atomic accesses need coverage. On RP2040, peripheral writes
+  through GDB cover fewer registers than MEM-AP writes.
+* The Arm probe has per-core FPB comparators. DWT reports no cycle counter
+  through the probe even though firmware can count cycles. DEMCR and DSCSR
+  readback does not imply trace, vector catch on both cores or bank selection.
+  Check reset catch, sleeping cores and the RP-AP rescue sequence (§3.5).
+* The Hazard3 probe has basic register transfers and bus access. It lacks
+  the two-word program buffer, abstract autoexec, hart array selection,
+  independent hart reset and instruction triggers. Direct abstract CSR
+  transfers differ from §3.8.5.4. Flash programming is unverified.
+  §3.8.5 specifies four instruction breakpoints only.
+* Secure-only execution prevents testing Non-secure debug and the two
+  register banks. Do not rely on OTP debug restrictions in the emulator.
+* Trace generation and transport (ITM, DWT packets, ETM, funnel, TPIU),
+  CTI cross-triggering and CORESIGHT_TRACE FIFO and DMA are missing.
