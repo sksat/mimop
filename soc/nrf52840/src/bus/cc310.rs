@@ -1,5 +1,6 @@
 mod chacha;
 mod hash;
+mod pka;
 use super::{Bus, V7mBus, ecb, power::Power, register};
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +9,7 @@ pub(super) struct Host {
     enabled: u32,
     rng: Entropy,
     dma: Dma,
+    pka: pka::Pka,
     unmasked: u32,
     pending: u32,
     key: u32,
@@ -26,6 +28,14 @@ impl Host {
         match (o, w) {
             (0x500, _) => register(&mut self.enabled, w, 1),
             _ if self.enabled == 0 => None,
+            (0x181c, _) => register(&mut self.pka.clock, w, 1),
+            (0x1000..=0x10ff, _) => {
+                let v = self.pka.access(o - 0x1000, w)?;
+                if o == 0x1080 && w.is_some_and(|v| v >> 27 == 0) {
+                    self.pending |= 1 << 9;
+                }
+                Some(v)
+            }
             (0x1c2c, Some(n)) => {
                 self.dma.transfer(n, ram, power)?;
                 self.pending |= if matches!(self.dma.engine, 7) || self.dma.mac() {
