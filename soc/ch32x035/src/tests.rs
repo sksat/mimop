@@ -2493,3 +2493,32 @@ fn pd_reset_frames() {
         }
     }
 }
+
+// RM §§2.4, 4.3, 20.3 and DS table 3-10.
+#[test]
+fn flash_sleep_and_awu_restart() {
+    let mut s = System::default();
+    for (a, v) in [
+        (0x4002101c, 1 << 28),
+        (0x40007000, 0x600),
+        (0x40026404, 0),
+        (0x40026400, 2),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    for b in [&mut s.bus, &mut r.bus] {
+        assert_eq!(b.access(0x40007004, 4, None).unwrap() & 512, 512);
+        b.access(0x40007000, 4, Some(512)).unwrap();
+        assert_eq!(b.access(0x40007004, 4, None).unwrap() & 512, 0);
+        assert_eq!(b.access(0x4002200c, 4, None).unwrap() & 64, 64);
+        b.access(0x4002200c, 4, Some(0)).unwrap();
+        assert_eq!(b.access(0x4002200c, 4, None).unwrap() & 64, 0);
+        b.now = 123;
+        b.access(0x40026400, 4, Some(0)).unwrap();
+        b.access(0x40026400, 4, Some(2)).unwrap();
+        assert_eq!(b.deep_until(), 1147);
+    }
+    assert_eq!(s, r);
+}

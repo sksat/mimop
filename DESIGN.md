@@ -2494,6 +2494,8 @@ NVMC の処理中は flash からの命令取得を待たせる。書き込み�
 
 ### 10.22 CH32X035F7P6・G8U6 と QingKe V4C
 
+FLASH のソフトウェアスリープ解除で IRQ18 の要因を立てる。AWU は再開時に分周器とカウンタを初期化する。
+
 対象は ch32-hal の `examples/ch32x035` が選ぶ F7P6。ボードを介さず ELF32 の
 `PT_LOAD` の物理アドレスにロードし、M mode で entry から実行する。62 KiB の
 Flash を 0 と 0x08000000 で共有し、20 KiB の SRAM への .data の転送は起動コードが行う。

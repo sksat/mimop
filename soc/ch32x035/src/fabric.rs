@@ -228,6 +228,7 @@ impl Fabric {
         p.line(47, self.pioc.irq());
         p.line(49, self.ahb & pd::GATE != 0 && self.pd.irq());
         p.line(16, self.watch_irq());
+        p.line(18, self.program.wake_irq());
         if self.exti.pulses != 0 {
             p.signal_event()
         }

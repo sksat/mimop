@@ -1,5 +1,7 @@
 //! Fast programming uses a page buffer separate from both executable aliases.
 use super::*;
+const FWAKEIE: u32 = 1 << 13;
+const FWAKE: u32 = 64;
 const OBWRE: u32 = 512;
 const OBER: u32 = 32;
 const MER: u32 = 4;
@@ -119,8 +121,10 @@ impl Fabric {
                     _ => return Err("FLASH invalid unlock sequence".into()),
                 }
             }
-            12 if v & !0xb030 == 0 => {
-                f.status &= !(v & 0x30);
+            12 if v & !0xb070 == 0 => {
+                if w.is_some() {
+                    f.status &= !((v & 0x30) | (!v & FWAKE));
+                }
                 return Ok(f.status | u32::from(f.due.is_some()));
             }
             16 if w.is_none() => return Ok(f.ctl),
@@ -128,7 +132,7 @@ impl Fabric {
             32 if w.is_none() => return Ok(f.wpr),
             16 if v == LOCK | FAST_LOCK => f.ctl = v,
             16 if f.ctl & LOCK == 0 => {
-                let mode = v & !(FAST_LOCK | LOCK | OBWRE | START | CLEAR | LOAD);
+                let mode = v & !(FAST_LOCK | LOCK | OBWRE | FWAKEIE | START | CLEAR | LOAD);
                 let flags = (v & (LOCK | FAST_LOCK)) | (f.ctl & FAST_LOCK) | (f.ctl & v & OBWRE);
                 if !matches!(mode, 0 | PROGRAM | ERASE | PER | OBER | MER | BER32)
                     || matches!(mode, PROGRAM | ERASE | BER32) && flags & FAST_LOCK != 0
@@ -137,7 +141,7 @@ impl Fabric {
                     return Err(format!("unsupported FLASH CTLR {v:#x}"));
                 }
                 let old = f.mode();
-                f.ctl = flags | mode;
+                f.ctl = flags | mode | (v & FWAKEIE);
                 match v & (START | CLEAR | LOAD) {
                     0 => {}
                     CLEAR if mode == PROGRAM => {
@@ -197,8 +201,14 @@ impl Flash {
             | u32::from(o[4]) << 10
             | u32::from(o[6]) << 18;
     }
+    pub(super) fn wake(&mut self) {
+        self.status |= FWAKE;
+    }
+    pub(super) fn wake_irq(&self) -> bool {
+        self.status & FWAKE != 0 && self.ctl & FWAKEIE != 0
+    }
     fn mode(&self) -> u32 {
-        self.ctl & !(OBWRE | FAST_LOCK | LOCK)
+        self.ctl & !(OBWRE | FAST_LOCK | LOCK | FWAKEIE)
     }
     fn range(&self) -> Option<(usize, usize)> {
         let mode = self.mode();

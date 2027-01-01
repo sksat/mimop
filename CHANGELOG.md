@@ -16,7 +16,7 @@ All crates in the workspace share one version and are released together.
 - CH32X035 adds one-pulse, encoder, external clock and complementary PWM modes,
   dead time, CSS break, commutation, timer DMA bursts and memory copies. ADC scans support hardware
   triggers and the analog watchdog. Touch sampling, PGA and comparator routing,
-  PVD, Stop and Standby are available. SPI supports single-wire slave transfers
+  PVD, Stop, Standby and software flash sleep with wake interrupts are available. SPI supports single-wire slave transfers
   and CRC. Other additions include I2C slave mode and byte arbitration, a PIOC
   instruction subset with pin I/O, flash sector, first 32 KiB and mass erase,
   option bytes, write protection, USB PD CC comparators, BMC frames with DMA and

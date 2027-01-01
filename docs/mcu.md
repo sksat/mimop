@@ -1049,7 +1049,7 @@ CPU cycle when the divider changes.
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
 | DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
-| Sleep, Stop and Standby | 🟡 | Software flash sleep and AWU counter phase across restarts |
+| Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 | Programmable protocol I/O (PIOC) | 🟡 | Partial RISC8B instruction set, Timer0, codec and indirect addressing |
@@ -1173,8 +1173,9 @@ Wake-up takes the typical DS table 3-10 interval, rounded to an HCLK boundary
 (1 µs for Sleep and 10 µs for Stop or Standby). Sleep leaves peripheral clocks running.
 Stop and Standby retain GPIO, registers and
 SRAM while HCLK stops. EXTI can wake the hart. IWDG and AWU continue on HSI/1024.
+LP_REG with LP=x1 asserts Flash_ack immediately. Clearing the request sets FWAKE_FLAG and raises IRQ18 if enabled. The RM gives no software wake latency.
 AWU uses the HAL period (APR + 1 counts) from enable. RM §4 does not say whether disabling AWU preserves the prescaler
-phase or the window counter. EXTI27 accepts the rising edge
+phase or the window counter. mimop restarts both, including APR=0 for a single count. EXTI27 accepts the rising edge
 in RM §4.2 and the falling edge used by ch32-hal.
 
 Flash supports 256-byte fast pages, 1 KiB sectors, first-block 32 KiB erase and

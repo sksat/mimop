@@ -23,6 +23,9 @@ impl Default for Power {
     }
 }
 impl Power {
+    fn flash_asleep(&self) -> bool {
+        self.ctl & 0x600 == 0x600
+    }
     fn period(&self) -> u64 {
         let scale = match self.prescaler {
             0 | 1 => 1,
@@ -33,7 +36,7 @@ impl Power {
         1024 * scale * (1 + u64::from(self.window))
     }
     pub(super) fn valid(&self) -> bool {
-        self.window < 64 && self.prescaler < 16 && self.ctl & !0xc62 == 0
+        self.window < 64 && self.prescaler < 16 && self.ctl & !0xe62 == 0
     }
 }
 impl Fabric {
@@ -53,17 +56,21 @@ impl Fabric {
     pub(super) fn power_access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or_default();
         let p = &mut self.power;
+        let asleep = p.flash_asleep();
         let reg = match a {
-            0x40007000 if self.apb1 & !self.rst1 & PWREN != 0 && v & !0xc62 == 0 => &mut p.ctl,
-            0x40007004 if w.is_none() => return Ok(u32::from(p.below) << 2),
+            0x40007000
+                if self.apb1 & !self.rst1 & PWREN != 0 && v & !0xe62 == 0 && v & 0xc00 != 0x800 =>
+            {
+                &mut p.ctl
+            }
+            0x40007004 if w.is_none() => {
+                return Ok((u32::from(p.below) << 2) | (u32::from(asleep) << 9));
+            }
             0x40026400 if v & !2 == 0 => {
                 if w.is_some() {
                     if v == 0 {
                         p.wake = None
                     } else if p.wake.is_none() {
-                        if p.window == 0 {
-                            return Err("unsupported AWU window zero".into());
-                        }
                         p.wake = Some(self.now + p.period());
                     }
                 }
@@ -78,6 +85,9 @@ impl Fabric {
         }
         let value = *reg;
         if a == 0x40007000 && w.is_some() {
+            if asleep && !p.flash_asleep() {
+                self.program.wake();
+            }
             self.update_pvd();
         }
         Ok(value)
