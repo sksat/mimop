@@ -95,6 +95,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing().peer = Some(peer);
     }
     pub fn clock_level(&self) -> Option<bool> {
+        if self.regs[2] & bit::CR3_SCEN != 0 {
+            let w = self.timing.as_ref()?;
+            return w
+                .pending
+                .iter()
+                .any(|e| matches!(e.1, Action::CardClock(_)))
+                .then_some(w.ck.unwrap_or(false));
+        }
         (self.tx_enabled() && self.regs[1] & bit::CR2_CLKEN != 0).then(|| {
             self.timing
                 .as_ref()
@@ -259,17 +267,18 @@ impl<I: UsartV2Instance> UsartV2<I> {
         )
     }
     pub(super) fn update_card_clock(&mut self) {
-        if self.timing.is_none() {
-            return;
-        }
-        let half = if self.tx_enabled()
+        let half = if self.clock_enabled
+            && self.regs[0] & bit::CR1_UE != 0
             && self.regs[2] & bit::CR3_SCEN != 0
             && self.regs[1] & bit::CR2_CLKEN != 0
         {
-            self.kernel_ticks(u64::from(self.regs[4] & 255))
+            self.kernel_ticks(u64::from(self.regs[4] & 31))
         } else {
             0
         };
+        if half == 0 && self.timing.is_none() {
+            return;
+        }
         let now = self.now;
         self.timing().card_clock(now, half);
     }

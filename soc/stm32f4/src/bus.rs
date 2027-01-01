@@ -1283,6 +1283,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         accepted
     }
 
+    pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
+        use PortId::*;
+        use UsartId::*;
+        if let Some(id) = self.routed(port, pin, crate::af::Signal::Tx) {
+            return self.usart(id).tx_pad_at(self.now);
+        }
+        let id = match (port, pin, Self::pad_af(self.gpio(port), pin)?) {
+            (A, 8, 7) => One,
+            (A, 4, 7) => Two,
+            (C, 8, 8) => Six,
+            _ => return None,
+        };
+        self.usart(id).clock_level()
+    }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
         self.routed(port, pin, crate::af::Signal::Rx)
             .filter(|id| !self.usart(*id).single_wire())

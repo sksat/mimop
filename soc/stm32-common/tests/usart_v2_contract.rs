@@ -1100,3 +1100,34 @@ fn shared_pad_local_start_and_remote_low() {
     assert_eq!(u.read(legacy::DR, Tick(640)), 0xf1);
     assert_eq!(u.read(legacy::SR, Tick(800)) & 0x2f, 0);
 }
+
+// RM0444 §33.8 USART_CR2.CLKEN and USART_GTPR.PSC, RM0008 §27.6.7.
+// CK runs during reception even without a TX frame or trace subscriber.
+#[test]
+fn card_clock_without_trace() {
+    let mut u = uart(Id::Full, 32, 0);
+    for (r, v) in [
+        (reg::CR3, 32),
+        (reg::GTPR, 0x23),
+        (reg::CR2, 0x3800),
+        (reg::CR1, 5),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    use mimop_stm32_common::ip::usart::{Usart, reg as legacy};
+    let mut old = Usart::new();
+    for (r, v) in [
+        (legacy::CR3, 32),
+        (legacy::GTPR, 0x23),
+        (legacy::CR2, 0x3800),
+        (legacy::CR1, 0x2004),
+    ] {
+        old.write(r, v, !0, Tick(0));
+    }
+    for (t, level) in [(2, false), (3, true), (6, false), (15, true)] {
+        u.sync(Tick(t));
+        old.sync(Tick(t));
+        assert_eq!(u.clock_level(), Some(level));
+        assert_eq!(old.clock_level(), Some(level));
+    }
+}

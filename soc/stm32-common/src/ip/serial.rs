@@ -132,7 +132,6 @@ impl Timing {
         self.pending
             .retain(|(_, a)| !matches!(a, Action::CardClock(_)));
         if half != 0
-            && self.trace.is_some()
             && let Some(next) = now.0.checked_add(half)
         {
             self.schedule(Tick(next), Action::CardClock(half));

@@ -533,7 +533,9 @@ impl Usart {
             reg::GTPR => self.gtpr = merge(self.gtpr, value, lanes, 0xffff),
             _ => {}
         }
-        if self.timing.is_some() && matches!(offset, reg::CR1 | reg::CR2 | reg::CR3 | reg::GTPR) {
+        if (self.timing.is_some() || self.cr3 & bit::CR3_SCEN != 0)
+            && matches!(offset, reg::CR1 | reg::CR2 | reg::CR3 | reg::GTPR)
+        {
             self.update_card_clock();
         }
     }

@@ -8,14 +8,18 @@ impl Usart {
         Some(self.timing.as_ref()?.pending.front()?.0)
     }
     pub(super) fn update_card_clock(&mut self) {
-        if self.timing.is_none() {
-            return;
-        }
-        let half = if self.tx_enabled() && self.cr3 & CR3_SCEN != 0 && self.cr2 & CR2_CLKEN != 0 {
-            u64::from(self.gtpr & 255) * u64::from(self.apb)
+        let half = if self.clock_enabled
+            && self.cr1 & bit::CR1_UE != 0
+            && self.cr3 & CR3_SCEN != 0
+            && self.cr2 & CR2_CLKEN != 0
+        {
+            u64::from(self.gtpr & 31) * u64::from(self.apb)
         } else {
             0
         };
+        if half == 0 && self.timing.is_none() {
+            return;
+        }
         let now = self.now;
         self.wire().card_clock(now, half);
     }
@@ -165,13 +169,51 @@ impl Usart {
             self.sr |= SR_RXNE;
         }
     }
-    pub(super) fn drive(&mut self, at: Tick, data: u16) {
+    fn encode_word(&self, data: u16) -> u16 {
         let mask = self.data_mask();
         let mut word = data & mask;
         if self.cr1 & CR1_PCE != 0 {
             word &= mask >> 1;
             word |= (((word.count_ones() ^ (self.cr1 >> 9)) & 1) as u16) * ((mask + 1) >> 1);
         }
+        word
+    }
+    pub fn tx_pad_at(&self, at: Tick) -> Option<bool> {
+        if self.timing.as_ref().is_some_and(|w| w.pulling_low) {
+            return Some(false);
+        }
+        if !self.tx_enabled() {
+            return None;
+        }
+        if self.timing.as_ref().is_some_and(|w| w.break_active) {
+            return Some(self.cr1 & CR1_SBK == 0);
+        }
+        let ir = self.cr3 & CR3_IREN != 0;
+        let Some(Shift {
+            data: Some(data),
+            end,
+        }) = self.shift
+        else {
+            return Some(!ir);
+        };
+        let elapsed = self.duration()?.saturating_sub(end.0.saturating_sub(at.0));
+        let period = self.period();
+        let slot = elapsed / period;
+        let level = slot > u64::from(self.data_mask().count_ones())
+            || (self.encode_word(data) << 1) & (1 << slot) != 0;
+        if ir {
+            let pulse = if self.cr3 & CR3_IRLP != 0 {
+                3 * u64::from(self.apb) * u64::from(self.gtpr & 255)
+            } else {
+                period * 3 / 16
+            };
+            return Some(!level && elapsed % period < pulse);
+        }
+        Some(level)
+    }
+    pub(super) fn drive(&mut self, at: Tick, data: u16) {
+        let mask = self.data_mask();
+        let word = self.encode_word(data);
         if self.single_wire()
             && let Some(r) = &self.rx_shift
         {
@@ -332,6 +374,14 @@ impl Usart {
 }
 impl Usart {
     pub fn clock_level(&self) -> Option<bool> {
+        if self.cr3 & bit::CR3_SCEN != 0 {
+            let w = self.timing.as_ref()?;
+            return w
+                .pending
+                .iter()
+                .any(|e| matches!(e.1, Action::CardClock(_)))
+                .then_some(w.ck.unwrap_or(false));
+        }
         (self.tx_enabled() && self.cr2 & CR2_CLKEN != 0).then(|| {
             self.timing
                 .as_ref()

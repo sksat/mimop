@@ -625,10 +625,18 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
             let moder = gpio.config(gpio_reg::MODER);
             let odr = gpio.config(gpio_reg::ODR);
             for pin in 0..16 {
-                if (moder >> (pin * 2)) & 3 == 1 {
+                let mode = moder >> (pin * 2) & 3;
+                let high = match mode {
+                    1 => Some(odr & (1 << pin) != 0),
+                    2 => self.system.bus().serial_output(port, pin),
+                    _ => None,
+                };
+                if let Some(high) = high {
                     let bit = 1u64 << (index * 16 + pin);
-                    output_enable |= bit;
-                    if odr & (1 << pin) != 0 {
+                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
+                        output_enable |= bit;
+                    }
+                    if high {
                         output |= bit;
                     }
                 }
@@ -645,14 +653,18 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     }
 
     fn gpio_pad_levels(&self) -> Option<u64> {
-        Some(
-            PORTS
-                .into_iter()
-                .enumerate()
-                .fold(0u64, |mask, (index, port)| {
-                    mask | (u64::from(self.system.bus().gpio(port).pad_levels()) << (index * 16))
-                }),
-        )
+        let bus = self.system.bus();
+        let mut levels = 0;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let mut gpio = bus.gpio(port).clone();
+            for pin in 0..16 {
+                if let Some(high) = bus.serial_output(port, pin) {
+                    gpio.set_af_output(pin, Some(high));
+                }
+            }
+            levels |= u64::from(gpio.pad_levels()) << (index * 16);
+        }
+        Some(levels)
     }
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive

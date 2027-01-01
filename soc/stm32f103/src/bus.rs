@@ -693,6 +693,21 @@ impl Stm32f103Bus {
         accepted
     }
 
+    pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
+        use PortId::*;
+        use UsartId::*;
+        if let Some(id) = self.routed(port, pin, crate::af::Signal::Tx) {
+            return self.usart(id).tx_pad_at(self.now);
+        }
+        let map = self.afio.read(crate::afio::reg::MAPR);
+        let id = match (port, pin) {
+            (A, 8) => One,
+            (A, 4) if map & 8 == 0 => Two,
+            (B, 12) if map & 48 == 0 => Three,
+            _ => return None,
+        };
+        self.usart(id).clock_level()
+    }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
         self.routed(port, pin, crate::af::Signal::Rx)
             .filter(|id| !self.usart(*id).single_wire())

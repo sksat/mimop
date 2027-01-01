@@ -8,6 +8,40 @@ impl Stm32l476Bus {
         g.config(MODER) >> (2 * pin) & 3 == 2
             && g.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
     }
+    pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
+        use PortId::*;
+        use UsartId::*;
+        for (id, p, tx, rx, af) in SERIAL {
+            let u = self.usart(id);
+            if port == p
+                && pin == if u.swapped() { rx } else { tx }
+                && self.alternate(port, pin, af)
+            {
+                return u.tx_pad_at(self.now);
+            }
+        }
+        if self.alternate(port, pin, 7) {
+            let ck = match (port, pin) {
+                (A, 8) | (B, 5) => Some(Usart1),
+                (A, 4) => Some(Usart2),
+                (B, 0 | 12) | (C, 12) => Some(Usart3),
+                _ => None,
+            };
+            if let Some(id) = ck {
+                return self.usart(id).clock_level();
+            }
+        }
+        let (id, af) = match (port, pin) {
+            (A, 12) | (B, 3) => (Usart1, 7),
+            (A, 1) => (Usart2, 7),
+            (B, 1 | 14) | (D, 2) => (Usart3, 7),
+            (B, 12) => (Lpuart1, 8),
+            _ => return None,
+        };
+        self.alternate(port, pin, af)
+            .then(|| self.usart(id).rts_high())
+            .flatten()
+    }
     pub(super) fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
         SERIAL.into_iter().find_map(|(id, p, tx, rx, af)| {
             let u = self.usart(id);

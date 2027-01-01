@@ -711,7 +711,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 self.refresh();
             }
         }
-        if self.timing.is_some() && matches!(offset, reg::CR1 | reg::CR2 | reg::CR3 | reg::GTPR) {
+        if (self.timing.is_some() || self.regs[2] & bit::CR3_SCEN != 0)
+            && matches!(offset, reg::CR1 | reg::CR2 | reg::CR3 | reg::GTPR)
+        {
             self.update_card_clock();
         }
     }

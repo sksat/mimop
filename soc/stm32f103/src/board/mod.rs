@@ -692,12 +692,22 @@ impl<W: Wiring> BoardSignals for Board<W> {
             let gpio = self.system.bus().gpio(port);
             let odr = gpio.config(gpio_reg::ODR);
             for pin in 0..16 {
-                if port.capabilities().pads & (1 << pin) != 0
-                    && matches!(gpio.pin_mode(pin), PinMode::OutputGp { .. })
-                {
+                if port.capabilities().pads & (1 << pin) == 0 {
+                    continue;
+                }
+                let (high, open) = match gpio.pin_mode(pin) {
+                    PinMode::OutputGp { .. } => (Some(odr & (1 << pin) != 0), false),
+                    PinMode::OutputAf { open_drain } => {
+                        (self.system.bus().serial_output(port, pin), open_drain)
+                    }
+                    _ => continue,
+                };
+                if let Some(high) = high {
                     let bit = 1u64 << (index * 16 + pin);
-                    output_enable |= bit;
-                    if odr & (1 << pin) != 0 {
+                    if !high || !open {
+                        output_enable |= bit;
+                    }
+                    if high {
                         output |= bit;
                     }
                 }
@@ -715,14 +725,18 @@ impl<W: Wiring> BoardSignals for Board<W> {
     }
 
     fn gpio_pad_levels(&self) -> Option<u64> {
-        Some(
-            PORTS
-                .into_iter()
-                .enumerate()
-                .fold(0u64, |mask, (index, port)| {
-                    mask | (u64::from(self.system.bus().gpio(port).pad_levels()) << (index * 16))
-                }),
-        )
+        let bus = self.system.bus();
+        let mut levels = 0;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let mut gpio = bus.gpio(port).clone();
+            for pin in 0..16 {
+                if let Some(high) = bus.serial_output(port, pin) {
+                    gpio.set_af_output(pin, Some(high));
+                }
+            }
+            levels |= u64::from(gpio.pad_levels()) << (index * 16);
+        }
+        Some(levels)
     }
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
