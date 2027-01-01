@@ -1564,9 +1564,7 @@ fn nfc_select_read() {
     assert_eq!(b.read32(&(), N + 0x14c).unwrap(), 1);
     writes(&mut b, N, &[(0x510, 0x20000000), (0x514, 16), (0x1c, 1)]);
     assert!(b.inject_nfc(&[0x30, 4, 0x26, 0xee], 32));
-    while b.next_event().is_some() {
-        next(&mut b)
-    }
+    next(&mut b);
     assert_eq!(b.ram[..4], [0x30, 4, 0x26, 0xee]);
     assert_eq!(b.read32(&(), N + 0x40c).unwrap(), 0);
     writes(&mut b, N, &[(0x51c, 16), (12, 1)]);
@@ -2215,7 +2213,7 @@ fn nfc_partial_select_grid() {
     next(&mut b);
     assert_eq!(
         b.next_event(),
-        Some(Tick(eof + (256u64 * 1600).div_ceil(339)))
+        Some(Tick(eof + ((256 + 84u64) * 1600).div_ceil(339)))
     );
     next(&mut b);
     next(&mut b);
@@ -2464,4 +2462,22 @@ fn radio_tx_samples_bytes_in_order() {
         next(&mut b)
     }
     assert_eq!(&b.take_transmissions().packets[0].bytes[5..], &[1, 4]);
+}
+
+// PS §6.14.7 figure 65. Compare the last significant bit of REQA and WUPA.
+#[test]
+fn nfc_delay_origin() {
+    for (request, offset) in [(0x26, 20u64), (0x52, 84)] {
+        let mut b = Bus::default();
+        b.set_nfc_field(true);
+        writes(&mut b, 0x40005000, &[(0x504, 128), (0, 1)]);
+        next(&mut b);
+        assert!(b.inject_nfc(&[request], 7));
+        let eof = b.next_event().unwrap().0;
+        next(&mut b);
+        assert_eq!(
+            b.next_event(),
+            Some(Tick(eof + ((128 + offset) * 1600).div_ceil(339)))
+        );
+    }
 }

@@ -76,6 +76,7 @@ pub(super) struct Tag {
     sens: u32,
     sel: u32,
     last: Option<u64>,
+    phase: u64,
     frame: Vec<u8>,
     bits: usize,
     output: VecDeque<(Vec<u8>, usize)>,
@@ -100,6 +101,7 @@ impl Default for Tag {
             sens: 1,
             sel: 0,
             last: None,
+            phase: 0,
             frame: vec![],
             bits: 0,
             output: VecDeque::new(),
@@ -136,8 +138,8 @@ impl Tag {
         let start = if let Some(last) = self.last
             && self.regs[2] != 0
         {
-            let max = last + ticks(self.regs[1].into());
-            let min = last + ticks(self.regs[0].into());
+            let max = last + ticks(self.phase + u64::from(self.regs[1]));
+            let min = last + ticks(self.phase + u64::from(self.regs[0]));
             if now > max || min > max {
                 self.error |= 1;
                 self.signal.raise(128);
@@ -146,14 +148,16 @@ impl Tag {
             match self.regs[2] {
                 2 => max,
                 3 => {
-                    let elapsed = (now - last) * 339 / 1600;
+                    let elapsed = ((now - last).saturating_sub(1) * 339 / 1600
+                        + u64::from(now > last))
+                    .saturating_sub(self.phase);
                     let grid = elapsed.max(self.regs[0].into()).div_ceil(128) * 128;
                     if grid > u64::from(self.regs[1]) {
                         self.error |= 1;
                         self.signal.raise(128);
                         return Some(());
                     }
-                    last + ticks(grid)
+                    last + ticks(self.phase + grid)
                 }
                 _ => now.max(min),
             }
@@ -255,8 +259,21 @@ impl Tag {
                 self.state = 3;
                 self.signal.raise(1)
             }
+            3 => {
+                self.error |= 1;
+                self.signal.raise(128);
+            }
             4 => {
                 self.state = 3;
+                let bit = self.bits.checked_sub(1)?;
+                self.phase = if self.frame[bit / 8] & (1 << (bit % 8)) == 0 {
+                    20
+                } else {
+                    84
+                };
+                if self.regs[2] != 0 {
+                    self.signal.due = Some(now + ticks(self.phase + u64::from(self.regs[1])));
+                }
                 self.last = Some(now);
                 if self.auto & 1 == 0 && (!self.selected || self.frame.starts_with(&[0x50, 0])) {
                     return self.resolve(now);
@@ -345,6 +362,7 @@ impl Tag {
             (0x420, None) => return Some(self.sleep as u32),
             (0x43c, None) => return Some(if self.field { 3 } else { 0 }),
             (0x524, None) => return Some(self.regs[8]),
+            (0x504..=0x50c, Some(_)) if self.state == 5 => return None,
             (0x504..=0x520, _) => {
                 let max = match o {
                     0x504 | 0x508 => 65535,
