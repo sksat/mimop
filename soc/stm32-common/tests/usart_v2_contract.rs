@@ -1203,3 +1203,63 @@ fn card_stop_and_character_timeout() {
         assert_ne!(u.read(reg::ISR, Tick(origin + 128)) & bit::ISR_RTOF, 0);
     }
 }
+
+// RM0444 §33.5.17, figure 331. The three NACK samples straddle the
+// stop decision. Exhausting SCARCNT leaves the next byte in TDR.
+#[test]
+fn smartcard_nack_vote_and_exhaustion() {
+    for (lo, hi, rejected) in [(367, 369, false), (365, 372, true)] {
+        let mut u = uart(Id::Full, 32, 0);
+        for (r, v) in [
+            (reg::GTPR, 5 << 8),
+            (reg::CR2, 0x3000),
+            (reg::CR3, 0x30),
+            (reg::CR1, 0x140d),
+            (reg::TDR, 1),
+        ] {
+            u.write(r, v, !0, Tick(0));
+        }
+        u.write(reg::TDR, 2, !0, Tick(64));
+        u.rx_pad(false, Tick(lo));
+        u.rx_pad(true, Tick(hi));
+        let flags = u.read(reg::ISR, Tick(384));
+        assert_eq!(
+            flags & (bit::ISR_TC | bit::ISR_FE),
+            if rejected { 66 } else { 0 }
+        );
+        u.sync(Tick(1100));
+        assert_eq!(u.take_tx().len(), if rejected { 1 } else { 2 });
+    }
+}
+
+// RM0444 §33.5.17. Firmware replaces BWT with CWT after reading the first
+// byte and can update BLEN after the first end-of-block interrupt.
+#[test]
+fn smartcard_reprogram_wait_and_length() {
+    let mut u = uart(Id::Full, 32, 0);
+    for (r, v) in [
+        (reg::RTOR, 40),
+        (reg::CR2, 0x3000 | bit::CR2_RTOEN),
+        (reg::CR3, 32),
+        (reg::CR1, 0x1405),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    u.inject_rx(0, Tick(100));
+    u.read(reg::RDR, Tick(101));
+    u.write(reg::RTOR, 3, !0, Tick(120));
+    assert_eq!(u.read(reg::ISR, Tick(195)) & bit::ISR_RTOF, 0);
+    assert_ne!(u.read(reg::ISR, Tick(196)) & bit::ISR_RTOF, 0);
+    for i in 2..=6 {
+        if i == 5 {
+            u.write(reg::ICR, bit::ISR_EOBF, !0, Tick(205));
+            u.write(reg::RTOR, 2 << 24 | 3, !0, Tick(205));
+        }
+        u.inject_rx(0, Tick(200 + i));
+        u.read(reg::RDR, Tick(200 + i));
+        assert_eq!(
+            u.read(reg::ISR, Tick(200 + i)) & bit::ISR_EOBF != 0,
+            i == 4 || i == 6
+        );
+    }
+}

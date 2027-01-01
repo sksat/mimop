@@ -271,6 +271,11 @@ impl Usart {
                 self.drive(at, data);
             }
             self.sr |= bit::SR_TXE;
+            if self.cr3 & bit::CR3_SCEN != 0 && self.cr2 >> 12 & 3 == 3 && self.enabled_rx() {
+                let period = self.period();
+                self.wire()
+                    .sample_nack(Tick(at.0.saturating_add(d)), period);
+            }
             self.shift = Some(Shift {
                 data: Some(data & self.data_mask()),
                 end: Tick(at.0 + d),

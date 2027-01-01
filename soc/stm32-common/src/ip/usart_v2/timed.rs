@@ -58,19 +58,20 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn card_byte(&mut self) {
         let len = (self.regs[5] >> 24) as u16 + 4;
         let w = self.timing();
-        w.block += 1;
-        if w.block >= len {
-            w.block = 0;
+        w.block = w.block.saturating_add(1);
+        if w.block == len {
             self.regs[7] |= bit::ISR_EOBF;
         }
     }
     fn card_end(&mut self, t: Tick, data: u16) {
+        let queued = !self.tx_fifo.is_empty();
         let limit = ((self.regs[2] >> 17) & 7) as u8;
         let w = self.timing();
         w.block = 0;
         if std::mem::take(&mut w.nack) {
             if w.retries >= limit {
                 w.retries = 0;
+                w.card_failed = queued;
                 self.regs[7] |= bit::ISR_FE | bit::ISR_TC;
                 return;
             }
@@ -238,7 +239,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing().pending.retain(|v| {
             !matches!(
                 v.1,
-                Action::Ready | Action::Disable | Action::Guard | Action::Edge(..) | Action::Tx(_)
+                Action::CardSample(_)
+                    | Action::CardReady
+                    | Action::Ready
+                    | Action::Disable
+                    | Action::Guard
+                    | Action::Edge(..)
+                    | Action::Tx(_)
             )
         });
         let w = self.timing();
@@ -248,6 +255,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         w.nack = false;
         w.retry = None;
         w.guard = false;
+        w.card_failed = false;
+        w.card_ready = false;
         w.retries = 0;
         w.waiting = false;
         if self.timing().driver {
@@ -342,21 +351,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             if self.timing().pulling_low {
                 return;
             }
-            if let Some(shift) = self.shift
-                && shift.data.is_some()
-            {
+            if self.shift.is_some_and(|s| s.data.is_some()) {
                 self.timing().card_low = !high;
-                let sample = Tick(shift.end.0.saturating_sub(self.bit_ticks(1, 2)));
-                if !high
-                    && sample >= at
-                    && !self
-                        .timing()
-                        .pending
-                        .iter()
-                        .any(|e| matches!(e.1, Action::CardSample))
-                {
-                    self.timing().schedule(sample, Action::CardSample);
-                }
                 return;
             }
         }
@@ -466,15 +462,19 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
     pub(super) fn arm_timeout(&mut self) {
         if self.regs[1] & bit::CR2_RTOEN != 0 {
-            let duration = self.bit_ticks((self.regs[5] & 0xffffff) as u64, 1);
-            self.timing().timeout = Some(Tick(self.now.0.saturating_add(duration).saturating_sub(
-                if self.regs[2] & 32 != 0 && self.regs[1] >> 12 & 3 == 1 {
-                    self.bit_ticks(1, 2)
-                } else {
-                    0
-                },
-            )));
+            let half = if self.regs[2] & bit::CR3_SCEN != 0 && self.regs[1] >> 12 & 3 == 1 {
+                self.bit_ticks(1, 2)
+            } else {
+                0
+            };
+            self.timing().timeout_start = Tick(self.now.0.saturating_sub(half));
+            self.update_timeout();
         }
+    }
+    pub(super) fn update_timeout(&mut self) {
+        let duration = self.bit_ticks((self.regs[5] & 0xffffff) as u64, 1);
+        let start = self.timing().timeout_start;
+        self.timing().timeout = Some(Tick(start.0.saturating_add(duration)).max(self.now));
     }
     pub(super) fn service_timing(&mut self, t: Tick) {
         let Some(w) = self.timing.as_mut() else {
@@ -496,10 +496,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 Action::Edge(level, sample, i, tx) => {
                     self.timing().clock_edge(t, level, sample, i, tx);
                 }
-                Action::CardSample
-                    if self.timing().card_low && self.shift.is_some_and(|s| s.data.is_some()) =>
-                {
-                    self.timing().schedule(t, Action::Nack);
+                Action::CardSample(last) => {
+                    if self.timing().vote_nack(last) && self.shift.is_some_and(|s| s.data.is_some())
+                    {
+                        self.timing().schedule(t, Action::Nack);
+                    }
                 }
                 Action::CardDrive(low) => {
                     self.timing().pulling_low = low;

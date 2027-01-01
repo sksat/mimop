@@ -81,21 +81,8 @@ impl Usart {
             if self.wire().pulling_low {
                 return;
             }
-            if let Some(shift) = self.shift
-                && shift.data.is_some()
-            {
+            if self.shift.is_some_and(|s| s.data.is_some()) {
                 self.wire().card_low = !high;
-                let sample = Tick(shift.end.0.saturating_sub(self.period() / 2));
-                if !high
-                    && sample >= at
-                    && !self
-                        .wire()
-                        .pending
-                        .iter()
-                        .any(|e| matches!(e.1, Action::CardSample))
-                {
-                    self.wire().schedule(sample, Action::CardSample);
-                }
                 return;
             }
         }
@@ -306,10 +293,10 @@ impl Usart {
                     }
                     self.start(t);
                 }
-                Action::CardSample
-                    if self.wire().card_low && self.shift.is_some_and(|s| s.data.is_some()) =>
-                {
-                    self.wire().schedule(t, Action::Nack);
+                Action::CardSample(last) => {
+                    if self.wire().vote_nack(last) && self.shift.is_some_and(|s| s.data.is_some()) {
+                        self.wire().schedule(t, Action::Nack);
+                    }
                 }
                 Action::CardDrive(low) => {
                     self.wire().pulling_low = low;

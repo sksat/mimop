@@ -281,7 +281,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.idle_pending = false;
             return;
         }
-        if self.timing.as_ref().is_some_and(|w| w.guard)
+        if self
+            .timing
+            .as_ref()
+            .is_some_and(|w| w.guard || w.card_failed)
             || self.shift.is_some()
             || !self.clock_enabled
             || !self.enabled_tx()
@@ -330,7 +333,16 @@ impl<I: UsartV2Instance> UsartV2<I> {
             .or_else(|| self.tx_fifo.pop_front())
         {
             if self.timing.is_some() || self.single_wire() || self.regs[1] & bit::CR2_CLKEN != 0 {
+                if self.regs[2] & bit::CR3_SCEN != 0 {
+                    self.timing().timeout = None;
+                }
                 self.drive_word(at, data);
+            }
+            if self.regs[2] & bit::CR3_SCEN != 0 && self.regs[1] >> 12 & 3 == 3 && self.enabled_rx()
+            {
+                let period = self.bit_ticks(1, 1);
+                self.timing()
+                    .sample_nack(Tick(at.0.saturating_add(d)), period);
             }
             self.shift = Some(Shift {
                 data: Some(data & self.data_mask()),
@@ -646,6 +658,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     self.rx_fifo.clear()
                 }
                 if written & bit::RQR_TXFRQ != 0 {
+                    if let Some(w) = self.timing.as_mut() {
+                        w.card_failed = false;
+                    }
                     self.tx_fifo.clear()
                 }
                 if written & bit::RQR_MMRQ != 0 && self.r(reg::CR1) & bit::CR1_MME != 0 {
@@ -703,6 +718,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
             _ => {
                 self.regs[(offset / 4) as usize] = merge(self.r(offset), value, lanes, mask);
+                if offset == reg::RTOR && self.timing.as_ref().is_some_and(|w| w.timeout.is_some())
+                {
+                    self.update_timeout();
+                }
                 if offset == reg::CR2
                     && self.regs[1] & bit::CR2_RTOEN == 0
                     && let Some(w) = self.timing.as_mut()

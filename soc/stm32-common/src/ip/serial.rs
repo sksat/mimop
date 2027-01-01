@@ -37,7 +37,7 @@ pub(crate) enum Action {
     Break(u64),
     Detect,
     Nack,
-    CardSample,
+    CardSample(bool),
     CardCheck,
     CardEnd,
     CardReady,
@@ -74,6 +74,8 @@ pub(crate) struct Timing {
     pub pulling_low: bool,
     pub rx_retries: u8,
     pub card_low: bool,
+    card_votes: u8,
+    pub card_failed: bool,
     pub block: u16,
     pub card_ready: bool,
     pub rejected: bool,
@@ -88,6 +90,7 @@ pub(crate) struct Timing {
     pub waiting: bool,
     pub pending: VecDeque<(Tick, Action)>,
     pub timeout: Option<Tick>,
+    pub timeout_start: Tick,
     #[serde(skip)]
     pub trace: Option<Vec<WireEvent>>,
 }
@@ -111,6 +114,7 @@ impl Timing {
         self.pending.insert(i, (t, event));
     }
     pub fn delay(&mut self, dt: u64) {
+        self.timeout_start.0 = self.timeout_start.0.saturating_add(dt);
         for t in self
             .timeout
             .iter_mut()
@@ -460,6 +464,19 @@ impl Timing {
         }
     }
 
+    pub fn sample_nack(&mut self, end: Tick, period: u64) {
+        self.card_votes = 0;
+        for n in [9, 8, 7] {
+            self.schedule(
+                Tick(end.0.saturating_sub(n * period / 16)),
+                Action::CardSample(n == 7),
+            );
+        }
+    }
+    pub fn vote_nack(&mut self, last: bool) -> bool {
+        self.card_votes += u8::from(self.card_low);
+        last && self.card_votes >= 2
+    }
     pub fn defer_card(&mut self, at: Tick, half: u64) -> bool {
         if std::mem::take(&mut self.card_ready) {
             return false;
