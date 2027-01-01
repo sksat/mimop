@@ -1817,7 +1817,7 @@ fn step_quiet_pio(
     quiet_gpio.settle(periph, resolved_gpio, profile);
 }
 
-fn count_quiet_cpu_ticks(bus: &mut SystemBus<'_>, skipped: u64) {
+fn count_quiet_cpu_ticks(bus: &mut QuietBus<'_>, skipped: u64) {
     bus.profile.add_total_steps(skipped);
     bus.profile.add_cpu_steps(skipped);
     bus.profile.add_irq_checks(skipped);
@@ -1831,7 +1831,7 @@ fn count_quiet_cpu_ticks(bus: &mut SystemBus<'_>, skipped: u64) {
 /// asleep or stopped, nothing can disturb the cached self-branch before end.
 #[inline(never)]
 fn idle_spin_fast_forward(
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     gpio: &mut GpioState,
     mut quiet: QuietGpioResolve,
     mut next_pio: u64,
@@ -1901,7 +1901,7 @@ const POLL_FF_MIN_TICKS: u64 = 16;
 fn poll_fast_forward_plain(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     mut quiet_gpio: QuietGpioResolve,
     next_pio: u64,
@@ -2010,7 +2010,7 @@ const TIMER_LAP_MAX_UNFIXED: u32 = 4;
 fn timer_fast_forward(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     mut quiet_gpio: QuietGpioResolve,
     mut next_pio: u64,
@@ -2170,7 +2170,7 @@ struct FfEventOutcome {
 #[cold]
 #[inline(never)]
 fn ff_event_tick(
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     quiet_gpio: &mut QuietGpioResolve,
     mut batch_dma_next: u64,
@@ -2257,7 +2257,7 @@ struct PollFfStop {
 fn poll_fast_forward_dma(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     mut quiet_gpio: QuietGpioResolve,
     mut next_pio: u64,
@@ -2397,7 +2397,7 @@ fn poll_fast_forward_dma(
 fn poll_fast_forward<const INLINE_DMA: bool>(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     quiet_gpio: QuietGpioResolve,
     next_pio: u64,
@@ -4258,7 +4258,7 @@ impl Rp2040System {
         end: Tick,
     ) -> bool
     where
-        for<'a> SystemBus<'a>: protection::CpuView<'a, CHECKED>,
+        for<'a> QuietBus<'a>: protection::CpuView<'a, CHECKED>,
     {
         use protection::CpuView;
 
@@ -4282,7 +4282,7 @@ impl Rp2040System {
                 &mut self.fused_dual_ticks
             };
             let (cpu, nvic, decode_cache) = core.as_parts_mut();
-            let sys_bus = SystemBus {
+            let sys_bus = QuietBus {
                 bus: &mut self.bus,
                 nvic,
                 ipsr: [cpu.ipsr; 2],
@@ -4293,9 +4293,9 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
-            let mut bus = <SystemBus as CpuView<CHECKED>>::open(sys_bus, cpu);
-            let system = <SystemBus as CpuView<CHECKED>>::system;
-            let decode = <SystemBus as CpuView<CHECKED>>::decode;
+            let mut bus = <QuietBus as CpuView<CHECKED>>::open(sys_bus, cpu);
+            let system = <QuietBus as CpuView<CHECKED>>::system;
+            let decode = <QuietBus as CpuView<CHECKED>>::decode;
             let sys_bus = system(&mut bus);
             sys_bus.effects.poll_hint = false;
             sys_bus.effects.poll_timer = false;
@@ -4626,7 +4626,7 @@ impl Rp2040System {
             // Swap references at each core boundary, including sleeping cores.
             // Every complete tick leaves the bus bound to CPU1 again.
             let mut next_nvic = nvic0;
-            let mut sys_bus = SystemBus {
+            let mut sys_bus = QuietBus {
                 bus: &mut self.bus,
                 nvic: nvic1,
                 ipsr: [cpu0.ipsr, cpu1.ipsr],
@@ -7624,10 +7624,10 @@ impl LocalDmaBus<'_> {
 /// resulting `code_dirty` flushes the entry inserted here before the next
 /// fetch.
 #[inline(always)]
-fn cached_decode<'c>(
+fn cached_decode<'c, const WATCH: bool>(
     cache: &'c mut DecodeCache,
     cpu: &CpuState,
-    bus: &mut SystemBus<'_>,
+    bus: &mut CpuBus<'_, WATCH>,
     master: &MasterId,
 ) -> Result<(&'c DecodedInsn, u32, bool), execute::CpuError> {
     let mut slot = cache.slot(cpu.pc);
@@ -7645,10 +7645,10 @@ fn cached_decode<'c>(
 /// Fetch errors leave the old slot untouched.
 #[cold]
 #[inline(never)]
-fn fill_decode_entry(
+fn fill_decode_entry<const WATCH: bool>(
     slot: &mut crate::cpu::decode_cache::Slot<'_>,
     cpu: &CpuState,
-    bus: &mut SystemBus<'_>,
+    bus: &mut CpuBus<'_, WATCH>,
     master: &MasterId,
 ) -> Result<(), execute::CpuError> {
     let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
@@ -7660,7 +7660,12 @@ fn fill_decode_entry(
 /// System bus wrapper that routes accesses to the correct peripheral.
 /// This implements `BusAccessor<MasterId>` to give the CPU access to
 /// all memory and peripherals.
-struct SystemBus<'a> {
+type SystemBus<'a> = CpuBus<'a, true>;
+// Window admission excludes bus observers. MMIO writes can arm them
+// during a multi-store, so its subsequent MMIO beats still check the deadline.
+type QuietBus<'a> = CpuBus<'a, false>;
+
+struct CpuBus<'a, const WATCH: bool> {
     bus: &'a mut ArbitratedBus,
     nvic: &'a mut RpScs,
     /// Per-core IPSR for ICSR.VECTACTIVE, captured when the bus is built. It
@@ -7677,7 +7682,7 @@ struct SystemBus<'a> {
     effects: &'a mut StepEffects,
 }
 
-impl<'a> SystemBus<'a> {
+impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     #[inline(always)]
     fn direct_pio_index(address: u32) -> Option<usize> {
         if (address & 0xFFEF_C000) == 0x5020_0000 {
@@ -8131,7 +8136,7 @@ impl<'a> SystemBus<'a> {
     }
 }
 
-impl SystemBus<'_> {
+impl<const WATCH: bool> CpuBus<'_, WATCH> {
     #[inline(never)]
     fn read32_mmio(&mut self, address: u32) -> Result<u32, mimop::bus::BusError> {
         self.route_read32(address)
@@ -8139,7 +8144,7 @@ impl SystemBus<'_> {
     }
 }
 
-impl SystemBus<'_> {
+impl<const WATCH: bool> CpuBus<'_, WATCH> {
     #[cold]
     fn check_bus(&mut self, ctx: &MasterId, address: u32, dma: u8) -> Result<(), BusError> {
         if self.periph.clocks.off & gate::INFRA != 0
@@ -8168,9 +8173,9 @@ impl SystemBus<'_> {
     }
 }
 
-impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
+impl<'a, const WATCH: bool> BusAccessor<MasterId> for CpuBus<'a, WATCH> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
-        if self.periph.clocks.bus_until > self.current_tick.0 {
+        if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
             self.check_bus(ctx, address, 2)?;
         }
         self.profile.inc_bus_reads();
@@ -8189,7 +8194,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop::bus::BusError> {
-        if self.periph.clocks.bus_until > self.current_tick.0 {
+        if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
             self.check_bus(ctx, address, 2)?;
         }
         self.profile.inc_bus_reads();
@@ -8209,7 +8214,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     // depend on how large the peripheral route is.
     #[inline(always)]
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
-        if self.periph.clocks.bus_until > self.current_tick.0 {
+        if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
             self.check_bus(ctx, address, 2)?;
         }
         self.profile.inc_bus_reads();
@@ -8228,7 +8233,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u8,
     ) -> Result<(), mimop::bus::BusError> {
-        if self.periph.clocks.bus_until > self.current_tick.0 {
+        if (WATCH || !Self::is_memory_candidate(address))
+            && self.periph.clocks.bus_until > self.current_tick.0
+        {
             self.check_bus(ctx, address, 3)?;
         }
         self.profile.inc_bus_writes();
@@ -8245,7 +8252,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u16,
     ) -> Result<(), mimop::bus::BusError> {
-        if self.periph.clocks.bus_until > self.current_tick.0 {
+        if (WATCH || !Self::is_memory_candidate(address))
+            && self.periph.clocks.bus_until > self.current_tick.0
+        {
             self.check_bus(ctx, address, 3)?;
         }
         self.profile.inc_bus_writes();
@@ -8261,7 +8270,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u32,
     ) -> Result<(), mimop::bus::BusError> {
-        if self.periph.clocks.bus_until > self.current_tick.0 {
+        if (WATCH || !Self::is_memory_candidate(address))
+            && self.periph.clocks.bus_until > self.current_tick.0
+        {
             self.check_bus(ctx, address, 3)?;
         }
         self.profile.inc_bus_writes();
