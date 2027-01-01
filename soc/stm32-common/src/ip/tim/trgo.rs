@@ -137,7 +137,7 @@ impl<I: TimInstance> Tim<I> {
             }
         });
         let master = match self.mms() {
-            1 => self.get(CR1) & 1 != 0,
+            1 => self.get(CR1) & 1 != 0 && (self.sms() != 5 || self.internal_clock()),
             m @ 4..=7 => refs & (1 << (m - 4)) != 0,
             _ => false,
         };
@@ -145,7 +145,7 @@ impl<I: TimInstance> Tim<I> {
         if self.six_channels() {
             levels |= u8::from(self.reference(4)) << 5 | u8::from(self.reference(5)) << 6;
             let high = match self.mms2() {
-                1 => self.get(CR1) & 1 != 0,
+                1 => self.get(CR1) & 1 != 0 && (self.sms() != 5 || self.internal_clock()),
                 m @ 4..=9 => levels & (1 << (m - 3)) != 0,
                 _ => false,
             };

@@ -128,6 +128,10 @@ pub trait TimInstance:
     fn itr(self, _ts: usize) -> Option<(usize, bool)> {
         None
     }
+    /// Bonded trigger from a peripheral without an event producer.
+    fn dormant_trigger(self, _ts: u32) -> bool {
+        false
+    }
     /// Static capability table of this instance.
     fn capabilities(self) -> TimCapabilities;
     /// Only integrations that consume request pulses may enable UDE/CCxDE.
@@ -861,11 +865,13 @@ impl<I: TimInstance> Tim<I> {
                 offset == reg::BDTR && old & 0x8000 == 0 || offset == reg::CCER,
             );
         }
-        let sm = self.get(reg::SMCR);
-        if self.sms() >= 4 && sm & 0x70 < 0x40 && self.itr().is_none() || self.sms() > 8 {
+        if self.sms() >= 4 && self.ts() < 4 && self.itr().is_none() || self.sms() > 8 {
             return Some("unsupported: TIM slave mode trigger source");
         }
-        if offset == reg::SMCR && value & lanes & 0x300000 != 0 {
+        if offset == reg::SMCR
+            && value & lanes & 0x300000 != 0
+            && !self.id.dormant_trigger(self.ts())
+        {
             return Some("unsupported: TIM extended trigger selection");
         }
         if (1..=3).contains(&self.sms()) && self.mask(reg::CR1) & 16 == 0 {

@@ -133,6 +133,13 @@ impl TimInstance for TimId {
         };
         row[ts]
     }
+    fn dormant_trigger(self, ts: u32) -> bool {
+        // RM0433 table 341. PPS, USB SOF and FDCAN SOC have no producer yet.
+        matches!(
+            (self, ts),
+            (Self::Tim2, 8..=10) | (Self::Tim3, 8) | (Self::Tim5, 10..=12)
+        )
+    }
     fn dma_supported(self) -> bool {
         !matches!(self, Self::Tim12 | Self::Tim13 | Self::Tim14)
     }
@@ -143,7 +150,7 @@ impl TimInstance for TimId {
             advanced: false,
             cr1: 0xbff,
             cr2: 0xf8,
-            smcr: 0x1fff7,
+            smcr: 0x31fff7,
             dier: 0x5f5f,
             sr: 0x1e5f,
             egr: 0x5f,
@@ -176,6 +183,7 @@ impl TimInstance for TimId {
         match self {
             Self::Tim1 | Self::Tim8 => TimCapabilities {
                 advanced: true,
+                smcr: 0x1fff7,
                 cr2: 0xf5_7ffd,
                 dier: 0x7fff,
                 sr: 0x31fff,

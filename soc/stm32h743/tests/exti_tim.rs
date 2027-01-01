@@ -363,3 +363,31 @@ fn swier_retriggers_after_event_without_pending_clear() {
     w(&mut b, X + 8, 1);
     assert_eq!(r(&mut b, X + 136), 1);
 }
+
+// RM0433 §§39.4.2–3, table 341. CNT_EN includes the gate, even with CEN high.
+#[test]
+fn gated_master_and_extended_itr_do_not_alias() {
+    let mut b = bus();
+    let t3 = T + 0x400;
+    let t4 = T + 0x800;
+    w(&mut b, R + 0xe8, 7);
+    w(&mut b, T + 4, 16);
+    w(&mut b, t3 + 4, 16);
+    w(&mut b, t3 + 8, 0x95);
+    w(&mut b, t4 + 8, 0x25);
+    w(&mut b, t4, 1);
+    w(&mut b, t3, 1);
+    b.sync(Tick(4));
+    assert_eq!(r(&mut b, t4 + 36), 0);
+    w(&mut b, T, 1);
+    b.sync(Tick(9));
+    assert_eq!(r(&mut b, t4 + 36), 5);
+    w(&mut b, T, 0);
+    w(&mut b, t3 + 8, 0);
+    w(&mut b, t3 + 8, 0x10_0005);
+    assert_eq!(r(&mut b, t3 + 8), 0x10_0005);
+    w(&mut b, T, 1);
+    b.sync(Tick(16));
+    assert_eq!(r(&mut b, t3 + 36), 5);
+    assert_eq!(b.take_unsupported(), None);
+}

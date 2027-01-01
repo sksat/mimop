@@ -22,8 +22,12 @@ impl<I: TimInstance> Tim<I> {
         let sm = self.get(reg::SMCR);
         sm & 7 | (sm >> 13 & 8)
     }
+    pub(super) fn ts(&self) -> u32 {
+        let sm = self.get(reg::SMCR);
+        sm >> 4 & 7 | sm >> 17 & 24
+    }
     fn trigger_pin(&self) -> Option<usize> {
-        match self.get(reg::SMCR) >> 4 & 7 {
+        match self.ts() {
             4 | 5 => Some(0),
             6 => Some(1),
             _ => None,
@@ -37,10 +41,8 @@ impl<I: TimInstance> Tim<I> {
             return false;
         }
         match self.sms() {
-            5 if self.get(reg::SMCR) & 0x70 < 0x40 => self.bridge.as_ref().is_some_and(|b| b.gate),
-            5 if self.get(reg::SMCR) & 0x70 == 0x70 => {
-                self.bridge.as_ref().is_some_and(|b| b.aux[0])
-            }
+            5 if self.ts() < 4 => self.bridge.as_ref().is_some_and(|b| b.gate),
+            5 if self.ts() == 7 => self.bridge.as_ref().is_some_and(|b| b.aux[0]),
             1..=3 | 7 => false,
             5 => self
                 .trigger_pin()
@@ -94,7 +96,7 @@ impl<I: TimInstance> Tim<I> {
         if sms < 4 || self.trigger_pin() != Some(source) {
             return false;
         }
-        let active = self.get(reg::SMCR) >> 4 & 7 == 4
+        let active = self.ts() == 4
             || self.get(reg::CCER) >> (4 * source) & 10 == 10
             || level ^ self.inverted(source);
         self.trigger(active)
@@ -104,7 +106,7 @@ impl<I: TimInstance> Tim<I> {
             && self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8) & 3 == 3
     }
     pub(super) fn itr(&self) -> Option<(usize, bool)> {
-        let ts = (self.get(reg::SMCR) >> 4 & 7) as usize;
+        let ts = self.ts() as usize;
         if ts < 4 && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))) {
             self.id.itr(ts)
         } else {
@@ -249,7 +251,7 @@ impl<I: TimInstance> Tim<I> {
             0 => {
                 self.etr_clear_mask() != 0
                     || self.get(reg::SMCR) & 0x4000 != 0
-                    || self.sms() >= 4 && self.get(reg::SMCR) & 0x70 == 0x70
+                    || self.sms() >= 4 && self.ts() == 7
             }
             1 => self.get(reg::BDTR) & 0x1000 != 0,
             2 => self.get(reg::BDTR) & 0x1000000 != 0,
@@ -323,7 +325,7 @@ impl<I: TimInstance> Tim<I> {
                 self.external_tick();
             }
         }
-        if self.sms() >= 4 && sm & 0x70 == 0x70 {
+        if self.sms() >= 4 && self.ts() == 7 {
             self.trigger(active);
         }
     }
@@ -447,7 +449,9 @@ impl<I: TimInstance> Tim<I> {
                 continue;
             }
             let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
-            if ccmr & 3 == 3 && (self.itr().is_none() || ccmr & 0xf0 != 0) {
+            if ccmr & 3 == 3
+                && (self.itr().is_none() && !self.id.dormant_trigger(self.ts()) || ccmr & 0xf0 != 0)
+            {
                 return Some("unsupported: TIM TRC input capture");
             }
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {
