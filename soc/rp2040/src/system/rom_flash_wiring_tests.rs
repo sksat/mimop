@@ -534,3 +534,41 @@ fn flush_stalls_and_resumes_across_batches() {
     }
     assert!(a.core0.cpu.r[2] > 0);
 }
+
+/// RP2040 §§2.6.3.1–3, 4.10.3. One 03h line fill, then a hit in the same line.
+#[test]
+fn exact_instruction_miss_then_hit() {
+    let mut s = Rp2040System::new();
+    s.load_flash_bytes(XIP, &[1, 0x30, 0xfd, 0xe7]).unwrap();
+    enable_xip(&mut s);
+    s.configure_xip_cache(true, false);
+    s.core0.cpu.pc = XIP;
+    s.run_until(Tick(192));
+    assert_eq!(s.periph.qspi.counter(16), 1);
+    assert_eq!(s.periph.qspi.counter(12), 0);
+    s.step_one().unwrap();
+    assert_eq!(s.periph.qspi.counter(16), 2);
+    assert_eq!(s.periph.qspi.counter(12), 1);
+    assert_eq!(s.core0.cpu.pc, XIP);
+    write(&mut s, 0x14000000, 0);
+    assert_eq!(
+        s.periph.qspi.ram_word(0x15000000).unwrap(),
+        &[1, 0x30, 0xfd, 0xe7]
+    );
+}
+
+/// RP2040 §2.6.3.1. A read immediately following a cache RAM write takes an extra cycle.
+#[test]
+fn cache_ram_turnaround() {
+    let mut s = Rp2040System::new();
+    write(&mut s, 0x14000000, 0);
+    s.bus.sram_mut().load(SRAM, &[8, 0x60, 10, 0x68, 1, 0x33]);
+    s.core0.cpu.pc = SRAM;
+    s.core0.cpu.r[0] = 42;
+    s.core0.cpu.r[1] = 0x15000000;
+    s.run_until(Tick(3));
+    assert_eq!(s.core0.cpu.r[2], 42);
+    assert_eq!(s.core0.cpu.r[3], 0);
+    s.step_one().unwrap();
+    assert_eq!(s.core0.cpu.r[3], 1);
+}

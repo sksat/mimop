@@ -318,7 +318,7 @@ pub struct ArbitratedBus {
     #[serde(skip)]
     code_lines: CodeLineMap,
     // Derived from cache invalidation (bit 0), core 0 MPU enable and nPRIV
-    // (bits 1–2), and core 1 MPU enable and nPRIV (bits 3–4).
+    // (bits 1–2), and core 1 MPU enable and nPRIV (bits 3–4), and an outstanding XIP transfer (bit 5).
     #[serde(with = "dirty_bit", rename = "code_dirty")]
     attention: u8,
     // Only meaningful while bit 0 is set. Cold caches need no invalidation.
@@ -354,11 +354,14 @@ impl ArbitratedBus {
     pub(crate) fn attention(&self) -> u8 {
         self.attention
     }
+    pub(crate) fn set_xip_wait(&mut self, waiting: bool) {
+        self.attention = (self.attention & !32) | (u8::from(waiting) << 5);
+    }
     pub(crate) fn protected(&self, core: usize) -> bool {
         self.attention & (6 << (2 * core)) != 0
     }
     pub(crate) fn set_protection(&mut self, bits: u8) {
-        self.attention = (self.attention & 1) | bits
+        self.attention = (self.attention & 33) | bits
     }
     pub(crate) fn set_mpu(&mut self, core: u32, enabled: bool) {
         let mask = 2 << (2 * core);
@@ -556,6 +559,12 @@ impl ArbitratedBus {
     /// Get the cumulative contention count.
     pub fn contention_count(&self) -> u64 {
         self.tracker.contention_count()
+    }
+
+    pub(crate) fn dma_blocked(&self, src: u32, dst: u32) -> bool {
+        self.tracker.dirty
+            && (!self.is_bank_available(src, &MasterId::Dma)
+                || !self.is_bank_available(dst, &MasterId::Dma))
     }
 
     /// Check if the bank for the given address is available for the given master.

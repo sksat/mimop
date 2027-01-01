@@ -682,9 +682,7 @@ fn step_dma_with(
         dma.settle();
         return DmaStepOutcome::default();
     };
-    let read_ok = bus.is_bank_available(transfer.read_addr, &MasterId::Dma);
-    let write_ok = bus.is_bank_available(transfer.write_addr, &MasterId::Dma);
-    if !read_ok || !write_ok {
+    if bus.dma_blocked(transfer.read_addr, transfer.write_addr) {
         profile.inc_dma_stalls();
         dma.settle();
         return DmaStepOutcome {
@@ -3002,6 +3000,14 @@ impl Rp2040System {
                 .map_err(|e| StateError::InvalidState(e.into()))?;
         }
         system.refresh_protection();
+        system.bus.set_xip_wait(
+            system
+                .periph
+                .qspi
+                .resume
+                .iter()
+                .any(|&t| t > system.current_tick.0),
+        );
         // Forking and ROM loading can leave a dirty bus, but both decode caches are cold.
         system.bus.clear_code_lines();
         system.bus.take_code_dirty();
@@ -3666,7 +3672,6 @@ impl Rp2040System {
         if RUN_CORE0
             && !self.core0.is_sleeping()
             && !self.debug_halted[0]
-            && self.current_tick.0 >= self.periph.qspi.resume[0]
             && !self.pending_exception_entry[0]
         {
             self.step_cpu(0);
@@ -3681,7 +3686,6 @@ impl Rp2040System {
             && self.core1.is_running()
             && !self.core1.is_sleeping()
             && !self.debug_halted[1]
-            && self.current_tick.0 >= self.periph.qspi.resume[1]
             && !self.pending_exception_entry[1]
         {
             self.step_cpu(1);
@@ -4115,7 +4119,7 @@ impl Rp2040System {
             let done = self.run_single_quiet::<0, P, D, false, true>(end);
             // Checked reads must not arm the poll fast-forward, which knows no MPU.
             self.effects.poll_hint = false;
-            debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+            debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
             Some(done)
         } else {
             Some(self.run_generic_ticks::<P, D, false>(end))
@@ -4233,7 +4237,7 @@ impl Rp2040System {
     {
         use protection::CpuView;
 
-        debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+        debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
         if !CHECKED
             && self.bus.attention() != 0
             && let Some(done) = self.window_attention::<INLINE_PIO, INLINE_DMA>(end)
@@ -4364,9 +4368,9 @@ impl Rp2040System {
                 debug_assert!(full || !sys_bus.effects.batch_break);
                 if full
                     && (sys_bus.effects.batch_break
-                        || sys_bus.effects.cpu_flags != 0
-                        || sys_bus.bus.attention() != attention
-                        || cpu.requests != 0)
+                        | (sys_bus.effects.cpu_flags != 0)
+                        | (sys_bus.bus.attention() != attention)
+                        | (cpu.requests != 0))
                 {
                     slow_result = Some(Ok(()));
                     break;
@@ -4582,7 +4586,7 @@ impl Rp2040System {
     ) -> bool {
         let inline_pio = INLINE_PIO;
         let inline_dma = INLINE_DMA;
-        debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+        debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
         if self.bus.attention() != 0
             && let Some(done) = self.window_attention::<INLINE_PIO, INLINE_DMA>(end)
         {
@@ -4998,14 +5002,7 @@ impl Rp2040System {
         let sleeping_dma = inline_dma && self.dma_alone();
         // Sleeping DMA resolves pads after each PIO step. PWM and GPIO IRQ
         // sampling still require the full tick tail.
-        if self.periph.qspi.io.bank.irq_enabled()
-            || self
-                .periph
-                .qspi
-                .resume
-                .iter()
-                .any(|&t| t > self.current_tick.0)
-        {
+        if self.periph.qspi.io.bank.irq_enabled() || self.bus.attention() & 32 != 0 {
             return None;
         }
         if sleeping_dma {
@@ -5173,7 +5170,7 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
-        debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+        debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
         if self.bus.attention() != 0 && self.step_attention(core_id) {
             return;
         }
@@ -5184,7 +5181,16 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn step_attention(&mut self, core_id: usize) -> bool {
-        self.flush_dirty();
+        if self.bus.attention() & 32 != 0 {
+            if self.periph.qspi.resume[core_id] > self.current_tick.0 {
+                return true;
+            }
+            self.bus
+                .set_xip_wait(self.periph.qspi.resume[1 - core_id] > self.current_tick.0);
+        }
+        if self.bus.is_code_dirty() {
+            self.flush_dirty();
+        }
         if !self.bus.protected(core_id) {
             return false;
         }
@@ -7868,6 +7874,9 @@ impl<'a> SystemBus<'a> {
                         self.current_tick.0,
                         offset,
                     );
+                    if self.periph.qspi.resume[self.core_id as usize] > self.current_tick.0 {
+                        self.bus.set_xip_wait(true);
+                    }
                 }
                 sysctrl::read_timed(self.periph, self.bus, addr, self.current_tick.0)
             }
