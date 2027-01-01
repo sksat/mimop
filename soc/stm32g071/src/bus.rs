@@ -2028,7 +2028,9 @@ impl Stm32g071Bus {
                         ) {
                             self.attention.set_unsupported(reason.into());
                         }
-                        if self.timer_requests.propagate(&mut self.tim, self.tick) || off == 8 {
+                        if self.timer_requests.propagate(&mut self.tim, self.tick)
+                            || matches!(off, 8 | 24 | 28 | 32)
+                        {
                             self.invalidate_event_cache();
                         }
                         if matches!(off, 8 | 68) {

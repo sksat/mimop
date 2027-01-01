@@ -679,9 +679,20 @@ impl<I: TimInstance> Tim<I> {
                     self.set(offset, n & !0x8000);
                 }
             }
-            reg::CR2 if (old ^ n) & 1 != 0 => {
+            reg::CR2 => {
+                if (old ^ n) & 128 != 0 {
+                    let b = self.bridge.get_or_insert_with(Default::default);
+                    if n & 128 != 0 {
+                        b.xor_pads.copy_from_slice(&self.ti_levels[..3]);
+                        self.ti_levels[0] ^= self.ti_levels[1] ^ self.ti_levels[2];
+                    } else {
+                        self.ti_levels[0] = b.xor_pads[0];
+                    }
+                }
                 self.set(offset, n);
-                self.transfer_controls();
+                if (old ^ n) & 1 != 0 {
+                    self.transfer_controls();
+                }
             }
             reg::DCR if (n & 31) + (n >> 8 & 31) > 17 => {
                 return Some("unsupported: TIM DMA burst outside CR1..BDTR");

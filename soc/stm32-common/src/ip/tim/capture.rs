@@ -53,6 +53,9 @@ impl<I: TimInstance> Tim<I> {
         if source >= 4 {
             return false;
         }
+        self.uses_ti(source) || source < 3 && self.get(reg::CR2) & 128 != 0 && self.uses_ti(0)
+    }
+    fn uses_ti(&self, source: usize) -> bool {
         match self.sms() {
             1..=3 if source < 2 => true,
             4..=8 if self.trigger_pin() == Some(source) => true,
@@ -96,9 +99,13 @@ impl<I: TimInstance> Tim<I> {
             || level ^ self.inverted(source);
         self.trigger(active)
     }
+    fn trc(&self, ch: usize) -> bool {
+        self.get(reg::CCER) & (1 << (ch * 4)) != 0
+            && self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8) & 3 == 3
+    }
     pub(super) fn itr(&self) -> Option<(usize, bool)> {
         let ts = (self.get(reg::SMCR) >> 4 & 7) as usize;
-        if ts < 4 && self.sms() >= 4 {
+        if ts < 4 && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))) {
             self.id.itr(ts)
         } else {
             None
@@ -142,8 +149,21 @@ impl<I: TimInstance> Tim<I> {
 
     /// SoC integration: seed a TI source in 0..4 before sampling routed edges.
     pub fn prime_input(&mut self, source: usize, level: bool) {
+        if source < 3 && self.get(reg::CR2) & 128 != 0 {
+            self.ti_levels[0] = self.xor_input(source, level);
+            self.cancel_filter(0);
+            if source == 0 {
+                return;
+            }
+        }
         self.ti_levels[source] = level;
         self.cancel_filter(source);
+    }
+
+    fn xor_input(&mut self, source: usize, level: bool) -> bool {
+        let pads = &mut self.bridge.get_or_insert_with(Default::default).xor_pads;
+        pads[source] = level;
+        pads[0] ^ pads[1] ^ pads[2]
     }
 
     /// SoC integration: sample a routed TI source in 0..4 at the current SoC tick; returns whether capture state changed.
@@ -159,9 +179,20 @@ impl<I: TimInstance> Tim<I> {
 
     /// Returns the channels that captured and whether TI1FP1 reset mode fired.
     pub(super) fn sample_edges(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
-        if (self.filter_due.is_none() && self.ti_levels[source] == level)
-            || !self.uses_input(source)
-        {
+        if source < 3 && self.get(reg::CR2) & 128 != 0 {
+            let combined = self.xor_input(source, level);
+            let (captured, reset) = self.sample_ti(0, combined, now);
+            if source == 0 {
+                return (captured, reset);
+            }
+            let other = self.sample_ti(source, level, now);
+            return (captured | other.0, reset || other.1);
+        }
+        self.sample_ti(source, level, now)
+    }
+
+    fn sample_ti(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
+        if (self.filter_due.is_none() && self.ti_levels[source] == level) || !self.uses_ti(source) {
             return (0, false);
         }
         self.sync(now);
@@ -335,9 +366,18 @@ impl<I: TimInstance> Tim<I> {
         if !self.enabled {
             return (0, false);
         }
+        let changed = self.capture_channels(Some(source), level);
+        let reset = self.slave_edge(source, level);
+        (changed, reset)
+    }
+
+    pub(super) fn capture_channels(&mut self, pin: Option<usize>, level: bool) -> u8 {
         let mut changed = 0;
         for ch in 0..self.id.capabilities().channels as usize {
-            if self.input_source(ch) != Some(source) {
+            if !match pin {
+                Some(source) => self.input_source(ch) == Some(source),
+                None => self.trc(ch),
+            } {
                 continue;
             }
             let polarity = self.get(reg::CCER) >> (ch * 4) & 0xa;
@@ -358,8 +398,7 @@ impl<I: TimInstance> Tim<I> {
                 }
             }
         }
-        let reset = self.slave_edge(source, level);
-        (changed, reset)
+        changed
     }
 
     pub(super) fn force_capture(&mut self, ch: usize) {
@@ -373,9 +412,6 @@ impl<I: TimInstance> Tim<I> {
     }
 
     pub(super) fn capture_unsupported(&self) -> Option<&'static str> {
-        if self.get(reg::CR2) & (1 << 7) != 0 {
-            return Some("unsupported: TIM TI1S XOR input");
-        }
         // TIM2 ITR1_RMP only feeds the slave-mode trigger, which is rejected on its own.
         // A TI remap matters only to a capture that reads the remapped TI.
         let remapped_source =
@@ -393,7 +429,7 @@ impl<I: TimInstance> Tim<I> {
                 continue;
             }
             let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
-            if ccmr & 3 == 3 {
+            if ccmr & 3 == 3 && (self.itr().is_none() || ccmr & 0xf0 != 0) {
                 return Some("unsupported: TIM TRC input capture");
             }
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {

@@ -180,13 +180,14 @@ impl Stm32l476Bus {
             self.adc
                 .timer_edges(i, t.write_edges(before, off, v & lanes), self.now);
         }
-        if self.timer_requests.propagate(&mut self.tim, self.now) || off == 8 {
+        if self.timer_requests.propagate(&mut self.tim, self.now) || matches!(off, 8 | 24 | 28 | 32)
+        {
             self.timer_cache.events.invalidate_all();
             for id in TimId::ALL {
                 self.dirty.tim.insert(id);
             }
         }
-        if matches!(off, CCMR1 | CCMR2 | CCER | SMCR) {
+        if matches!(off, CR2 | CCMR1 | CCMR2 | CCER | SMCR) {
             self.rebuild_timer_inputs();
         }
         self.route_timers();

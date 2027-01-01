@@ -2617,13 +2617,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 if matches!(
                     offset & !3,
                     crate::tim::reg::SMCR
+                        | crate::tim::reg::CR2
                         | crate::tim::reg::CCER
                         | crate::tim::reg::CCMR1
                         | crate::tim::reg::CCMR2
                 ) {
                     self.rebuild_capture_routes(self.timer_routes);
                 }
-                if self.timer_requests.propagate(&mut self.tim, self.now) || offset & !3 == 8 {
+                if self.timer_requests.propagate(&mut self.tim, self.now)
+                    || matches!(offset & !3, 8 | 24 | 28 | 32)
+                {
                     self.invalidate_all_tim_deadlines();
                 }
                 if matches!(offset & !3, 8 | 68) {

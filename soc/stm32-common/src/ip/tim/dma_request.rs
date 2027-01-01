@@ -200,7 +200,10 @@ impl<const N: usize> TimDmaRequests<N> {
                 for (bit, active) in [(1, true), (2, false)] {
                     if edge & bit != 0 {
                         t.bridge.get_or_insert_with(Default::default).gate = active;
-                        reset |= t.trigger(active);
+                        t.capture_channels(None, active);
+                        if t.sms() >= 4 {
+                            reset |= t.trigger(active);
+                        }
                     }
                 }
                 let flags = t.get(SR) & 127;
@@ -264,7 +267,13 @@ impl<const N: usize> TimDmaRequests<N> {
         if matches!(offset, SMCR | BDTR) {
             self.cache_inputs(i, t);
         }
-        if offset == SMCR && (self.linked() || t.itr().is_some()) {
+        if matches!(offset, SMCR | CCMR1 | CCMR2 | CCER)
+            && (self.linked() || t.itr().is_some())
+            && self
+                .1
+                .as_ref()
+                .is_none_or(|links| links.routes[i] != t.itr())
+        {
             let links = self.1.get_or_insert_with(Default::default);
             links.pending[i] = 0;
             let mut parent = t.itr();

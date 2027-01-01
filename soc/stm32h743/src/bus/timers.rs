@@ -457,7 +457,9 @@ impl Stm32h743Bus {
             return Err(reason.trim_start_matches("unsupported: "));
         }
 
-        if self.timer_requests.propagate(&mut self.tim, self.now) || offset == 8 {
+        if self.timer_requests.propagate(&mut self.tim, self.now)
+            || matches!(offset, 8 | 24 | 28 | 32)
+        {
             self.timer_events.invalidate_all();
             self.lines_dirty = true;
             self.deadline.set(None);
@@ -479,7 +481,7 @@ impl Stm32h743Bus {
         self.drive_timers();
         if matches!(
             offset,
-            tim::reg::SMCR | tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2
+            tim::reg::CR2 | tim::reg::SMCR | tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2
         ) {
             self.prime_inputs();
         }

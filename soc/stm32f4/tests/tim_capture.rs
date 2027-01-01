@@ -136,15 +136,6 @@ fn every_input_prescaler_division_selects_its_nth_edge() {
 #[test]
 fn unsupported_input_features_have_specific_reasons() {
     let mut t = Tim::new(TimId::Two);
-    t.write(tim::CCMR1, 3, !0, Tick(0));
-    assert!(t.write(tim::CCER, 1, !0, Tick(0)).unwrap().contains("TRC"));
-    let mut t = Tim::new(TimId::Two);
-    assert!(
-        t.write(tim::CR2, 1 << 7, !0, Tick(0))
-            .unwrap()
-            .contains("TI1S")
-    );
-    let mut t = Tim::new(TimId::Two);
     assert_eq!(t.write(tim::OR, 1 << 10, !0, Tick(0)), None);
     t.write(tim::CCMR1, 1, !0, Tick(0));
     assert_eq!(t.write(tim::CCER, 1, !0, Tick(0)), None);
@@ -430,4 +421,48 @@ fn itr_gate_starts_with_an_already_enabled_master() {
     write(&mut b, tim::CR1, 0);
     b.set_now(Tick(28));
     assert_eq!(b.read32(&(), m::TIM3_BASE + tim::CNT).unwrap(), 6);
+}
+
+// RM0383 §§13.4.3, 13.4.7 and table 53. ITR0 feeds IC1 independently of SMS.
+#[test]
+fn trc_prescales_master_pulses_and_captures_before_slave_reset() {
+    let mut b = setup(3 | 4, 1, 0);
+    b.write32(&(), m::RCC_BASE + 0x44, 1).unwrap();
+    for tick in [5, 11, 18, 23] {
+        b.set_now(Tick(tick));
+        if tick == 18 {
+            write(&mut b, tim::SMCR, 4);
+        }
+        b.write32(&(), m::TIM1_BASE + tim::EGR, 1).unwrap();
+        assert_eq!(
+            read(&mut b, tim::CCR1),
+            match tick {
+                5 => 0,
+                11 | 18 => 11,
+                _ => 5,
+            }
+        );
+    }
+    assert_eq!(read(&mut b, tim::CNT), 0);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0383 §13.4.2. XOR precedes the TI1 capture filter.
+#[test]
+fn ti1s_combines_three_pads_but_keeps_ti2_independent() {
+    let mut t = Tim::new(TimId::Two);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (tim::CR2, 128),
+        (tim::CCMR1, 0x101),
+        (tim::CCER, 0x1b),
+        (tim::CR1, 1),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    for (tick, pin) in [(5, 0), (8, 1), (12, 2)] {
+        t.sample_input(pin, true, Tick(tick));
+        assert_eq!(t.peek(tim::CCR1), tick as u32);
+    }
+    assert_eq!(t.peek(tim::CCR2), 8);
 }
