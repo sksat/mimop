@@ -144,3 +144,16 @@ fn hardware_overrides_on_enable() {
         }
     }
 }
+
+#[test]
+fn last_peripheral_request_flushes_without_zeroing_count() {
+    // RM0433 §§15.3.15–17. Both the single and burst LAST lines terminate PFCTRL.
+    for (burst, expected, count) in [(false, 0x11, 1), (true, 0x44332211, 4)] {
+        let mut s = start(0x204620, 7, 1);
+        s.bus_mut().dma_last_request(0, 0, burst);
+        assert_eq!(s.cpu_read32(B), Ok(expected));
+        assert_eq!(s.cpu_read32(S + 4), Ok(65535 - count));
+        assert_eq!(s.cpu_read32(S).unwrap() & 1, 0);
+        assert_eq!(s.cpu_read32(S - 16).unwrap() & 32, 32);
+    }
+}

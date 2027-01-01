@@ -1046,7 +1046,7 @@ The supply voltage is always sufficient, so the detectors never trigger.
 
 **DMA streams.** The F4 and H7 share a 16-byte FIFO per stream, priority arbitration,
 packing in both directions, double buffering and flushing on disable. Peripheral flow
-control starts at 65535 and can stop on disable or count exhaustion. SDIO cannot
+control starts at 65535. A routed last single or burst request flushes the stream. SDIO cannot
 supply a last-transfer signal yet. The bus grants requests immediately, so contention
 errors and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3 can send independent requests to DMA2. Multimode is unavailable.
 

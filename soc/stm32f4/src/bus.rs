@@ -2363,6 +2363,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_order = self.dma.each_ref().map(dma::service_order);
     }
 
+    /// Deliver a routed peripheral's last single or burst request (zero-based indices).
+    pub fn dma_last_request(&mut self, c: usize, i: usize, burst: bool) {
+        if self.dma_servicing {
+            return;
+        }
+        self.dma_servicing = true;
+        dma::last_request(self, c, i, burst);
+        self.dma_servicing = false;
+        self.refresh_i2c_dma();
+    }
+
     fn service_dma(&mut self) {
         if self.dma_servicing {
             return;

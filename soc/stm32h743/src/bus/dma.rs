@@ -262,6 +262,16 @@ impl Stm32h743Bus {
         Ok(())
     }
 
+    /// Deliver a routed peripheral's last single or burst request (zero-based indices).
+    pub fn dma_last_request(&mut self, c: usize, i: usize, burst: bool) {
+        if self.dma_servicing || c >= 2 || i >= 8 || !self.mux.open(8 * c + i) {
+            return;
+        }
+        self.dma_servicing = true;
+        dma::last_request(self, c, i, burst);
+        self.dma_servicing = false;
+    }
+
     pub(crate) fn service_dma(&mut self) {
         if self.dma_servicing {
             return;

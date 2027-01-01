@@ -307,6 +307,19 @@ pub fn service_order(dma: &Dma) -> u32 {
 
 /// SoC integration: service active requests until no stream progresses; the caller prevents reentry.
 pub fn service(port: &mut impl DmaPort) {
+    service_requests(port, None);
+}
+
+/// A peripheral asserts LAST together with its final single or burst request.
+/// The SoC supplies the stream selected by its request router (RM0433 §15.3.17).
+pub fn last_request(port: &mut impl DmaPort, c: usize, i: usize, burst: bool) {
+    if c < 2 && i < 8 && port.dma(c).streams[i].cr & CR_PFCTRL != 0 {
+        service_requests(port, Some((c, i, burst)));
+    }
+}
+
+#[inline(always)]
+fn service_requests(port: &mut impl DmaPort, last: Option<(usize, usize, bool)>) {
     // Timer pulses expire after the first pass. One pass can expose a new TXE request when DR starts shifting.
     let mut reloads = [0u8; 16];
     loop {
@@ -315,7 +328,14 @@ pub fn service(port: &mut impl DmaPort) {
             if !port.controller_clocked(controller) {
                 continue;
             }
-            let mut order = port.service_order(controller);
+            let mut order = if let Some((c, i, _)) = last {
+                if controller != c {
+                    continue;
+                }
+                1 << i
+            } else {
+                port.service_order(controller)
+            };
             while order != 0 {
                 let stream = order.trailing_zeros() as usize & 7;
                 order &= order - 1;
@@ -324,7 +344,8 @@ pub fn service(port: &mut impl DmaPort) {
                     continue;
                 }
                 let dir = s.direction();
-                let requested = dir == 2
+                let requested = last.is_some()
+                    || dir == 2
                     || port
                         .timer_request(controller, stream)
                         .or_else(|| port.request(controller, stream, s.channel(), dir))
@@ -333,7 +354,7 @@ pub fn service(port: &mut impl DmaPort) {
                     continue;
                 }
                 let par = s.par.wrapping_add(s.peripheral_offset);
-                let window = if dir != 2 && par & 0xff == 0x4c {
+                let window = if last.is_none() && dir != 2 && par & 0xff == 0x4c {
                     port.timer_burst(par).map(|(base, beats)| (base, beats, 4))
                 } else if dir == 1 {
                     Some((par, port.fixed_write_beats(par), 0)).filter(|w| w.1 > 1)
@@ -341,7 +362,12 @@ pub fn service(port: &mut impl DmaPort) {
                     None
                 };
                 let pb = burst(s.cr >> 21) as u32;
-                let len = if s.ndtr >= pb { pb } else { 1 };
+                let len = match last {
+                    Some((_, _, false)) => 1,
+                    Some((_, _, true)) => pb.min(s.ndtr),
+                    None if s.ndtr >= pb => pb,
+                    None => 1,
+                };
                 let (base, beats) = window.map_or((par, len), |(base, beats, _)| (base, beats));
                 let stride = if s.cr & CR_PINC == 0 {
                     0
@@ -393,7 +419,12 @@ pub fn service(port: &mut impl DmaPort) {
                         if dir != 2 && beat == 0 {
                             port.acknowledge(controller, stream);
                         }
-                        let done = port.dma_mut(controller).streams[stream].finish_item();
+                        let mut done = port.dma_mut(controller).streams[stream].finish_item();
+                        if last.is_some() && beat + 1 == beats && !done.complete {
+                            suspend(port, controller, stream);
+                            port.dma_mut(controller).streams[stream].cr &= !CR_EN;
+                            done.complete = true;
+                        }
                         if done.half {
                             port.dma_mut(controller).set_flag(stream, bit::HTIF);
                         }
@@ -415,6 +446,9 @@ pub fn service(port: &mut impl DmaPort) {
                     progressed = true;
                 }
             }
+        }
+        if last.is_some() {
+            return;
         }
         port.clear_timer_requests();
         if !progressed {
