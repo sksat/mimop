@@ -1,5 +1,6 @@
 //! External SPI and I2C wiring, independent of controller and pin numbering.
 use crate::board::push_json_str_escaped;
+use crate::components::st7789::PROFILE as ST7789;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -64,10 +65,10 @@ pub enum BusComponentModel {
 impl BusComponentModel {
     const NAMES: &'static [(&'static str, Self)] = &[
         (
-            "st7789",
+            ST7789.component,
             Self::St7789 {
-                width: 240,
-                height: 240,
+                width: ST7789.glass[0],
+                height: ST7789.glass[1],
                 offset: [0; 2],
             },
         ),
@@ -164,9 +165,10 @@ impl BusComponentSpec {
             height,
             offset,
         } = self.model
-            && !crate::components::st7789::fits(width, height, offset)
+            && !ST7789.fits(width, height, offset)
         {
-            return Err("ST7789 glass must fit in 240×320 memory".into());
+            let [w, h] = ST7789.memory;
+            return Err(format!("{} glass must fit in {w}×{h} memory", ST7789.name));
         }
         use BusSignal::*;
         if self.model == BusComponentModel::Aps6404 {
@@ -354,7 +356,7 @@ pub(crate) fn sai_block(id: u8) -> String {
 impl fmt::Display for BusComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if matches!(self.model, BusComponentModel::St7789 { .. }) {
-            f.write_str("st7789")?;
+            f.write_str(ST7789.component)?;
         } else if self.model == BusComponentModel::Sai {
             f.write_str("audio")?;
         } else if let BusComponentModel::AudioPeer { source } = self.model {
@@ -383,7 +385,7 @@ impl fmt::Display for BusComponentSpec {
             height,
             offset,
         } = self.model
-            && (width, height, offset) != (240, 240, [0; 2])
+            && ([width, height], offset) != (ST7789.glass, [0; 2])
         {
             write!(f, ",width={width},height={height}")?;
             if offset != [0; 2] {

@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod bus_wiring;
 pub mod component;
+pub mod dcs;
 pub mod ethernet;
 pub mod external;
 pub mod gpio;
