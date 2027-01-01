@@ -33,6 +33,13 @@ pub trait F4Chip:
     /// Strict halts also distinguish non-device silicon from bus holes.
     fn unmodelled_silicon(address: u32) -> bool;
 
+    type Fmc: Default
+        + Clone
+        + std::fmt::Debug
+        + serde::Serialize
+        + serde::de::DeserializeOwned
+        + AsRef<[mimop_stm32_common::ip::fmc::Fmc]>
+        + AsMut<[mimop_stm32_common::ip::fmc::Fmc]>;
     /// Use [`rcc::Registers`] with the die’s register count.
     type RccRegisters: std::ops::DerefMut<Target = [u32]>
         + Clone

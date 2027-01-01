@@ -110,6 +110,7 @@ enum Target {
     I2c(usize, u32),
     Usart(usize, u32),
     Rtc,
+    Fmc,
     Crc,
     Iwdg(u32),
     Wwdg(u32),
@@ -254,6 +255,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     rtc: Box<mimop_stm32_common::ip::rtc_clock::Domain>,
+    fmc: C::Fmc,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     #[serde(
@@ -790,6 +792,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             debug_hold: false,
             last_watchdog_reset: None,
             rtc: Default::default(),
+            fmc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F4),
             can: Box::new(mimop_stm32_common::ip::bxcan::BxCan::new(
@@ -2043,7 +2046,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.rcc
     }
 
+    fn fmc_enabled(&self) -> bool {
+        use crate::f446::rcc::reg::{AHB3ENR, AHB3RSTR};
+        self.rcc.read(AHB3ENR) & !self.rcc.read(AHB3RSTR) & 1 != 0
+    }
     fn write_rcc(&mut self, offset: u32, value: u32, lanes: u32) {
+        if offset == crate::f446::rcc::reg::AHB3RSTR && value & lanes & 1 != 0 {
+            self.fmc = Default::default();
+        }
         if offset == crate::rcc::reg::AHB1RSTR && value & lanes & 4096 != 0 {
             self.crc = Default::default();
         }
@@ -2154,6 +2164,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             0x4000_2800 => Some(Target::Rtc),
             0x4000_2c00 if off < 12 => Some(Target::Wwdg(off)),
             0x4000_3000 if off < 16 => Some(Target::Iwdg(off)),
+            0xa000_0000
+                if C::NAME == "Stm32f446"
+                    && mimop_stm32_common::ip::fmc::Fmc::implemented(off & !3, true) =>
+            {
+                Some(Target::Fmc)
+            }
             0x4002_3000 => Some(Target::Crc),
             0x5000_0000..=0x5000_ffff => Some(Target::Usb(address - 0x5000_0000)),
             _ => None,
@@ -2482,6 +2498,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.bump_boundary_generation();
                 self.rtc_access(address, lanes, None)
             }
+            Target::Fmc => {
+                if self.fmc_enabled() {
+                    self.fmc.as_ref()[0].read(address & 0x3fc).unwrap()
+                } else {
+                    0
+                }
+            }
             Target::Crc => {
                 self.bump_boundary_generation();
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
@@ -2744,6 +2767,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::Rtc => {
                 self.rtc_access(address, lanes, Some(value));
+            }
+            Target::Fmc => {
+                if self.fmc_enabled()
+                    && let Err(reason) =
+                        self.fmc.as_mut()[0].write_unbonded(address & 0x3fc, value, lanes)
+                {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32F4 {reason} at {address:#x}"));
+                }
             }
             Target::Crc => {
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
@@ -3121,6 +3153,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             debug_hold: _,
             last_watchdog_reset: _,
             rtc: _,
+            fmc: _,
             crc: _,
             iwdg: _,
             wwdg: _,
@@ -3199,6 +3232,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             debug_hold: _,
             last_watchdog_reset: _,
             rtc: _,
+            fmc: _,
             crc: _,
             iwdg: _,
             wwdg: _,

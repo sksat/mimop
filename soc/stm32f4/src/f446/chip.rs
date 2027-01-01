@@ -53,6 +53,7 @@ impl F4Chip for Stm32f446 {
         crate::f446::silicon_map::unmodelled_silicon(address)
     }
 
+    type Fmc = [mimop_stm32_common::ip::fmc::Fmc; 1];
     type RccRegisters = Registers<38>;
     const RCC_RESET: Self::RccRegisters = rcc::RESET;
     fn rcc_writable_mask(offset: u32) -> u32 {

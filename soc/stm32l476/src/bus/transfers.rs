@@ -22,6 +22,7 @@ enum Target {
     Acr,
     FlashIf,
     Rtc,
+    Fmc,
     Crc,
     Iwdg,
     Lptim(usize),
@@ -77,6 +78,7 @@ impl Stm32l476Bus {
         Some(match a & !1023 {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
             m::RTC_BASE => Target::Rtc,
+            m::FMC_BASE if mimop_stm32_common::ip::fmc::Fmc::implemented(off, false) => Target::Fmc,
             m::CRC_BASE => Target::Crc,
             m::LPTIM1_BASE | m::LPTIM2_BASE if off < 36 => {
                 Target::Lptim(usize::from(a >= m::LPTIM2_BASE))
@@ -121,6 +123,7 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Fmc => self.rcc.gate(AHB3ENR, 0),
             Target::Rtc => self.rcc.read(APB1ENR1) & 1024 != 0,
             Target::Usb(_) => self.usb_enabled(),
             Target::Spi(id) => self.clocked(id.gate()),
@@ -223,6 +226,7 @@ impl Stm32l476Bus {
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
             Target::Rtc => self.rtc_access(address, lanes, None),
+            Target::Fmc => self.fmc.read(off).unwrap(),
             Target::Crc => {
                 if self.rcc.gate(AHB1ENR, 12) {
                     self.crc
@@ -335,6 +339,12 @@ impl Stm32l476Bus {
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
             Target::Rtc => {
                 self.rtc_access(address, lanes, Some(v));
+            }
+            Target::Fmc => {
+                if let Err(reason) = self.fmc.write_unbonded(off, v, lanes) {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32L476 {reason} at {address:#x}"));
+                }
             }
             Target::Crc => {
                 if self.rcc.gate(AHB1ENR, 12)

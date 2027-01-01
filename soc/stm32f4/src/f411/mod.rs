@@ -39,6 +39,7 @@ impl F4Chip for Stm32f411 {
         silicon_map::unmodelled_silicon(address)
     }
 
+    type Fmc = [mimop_stm32_common::ip::fmc::Fmc; 0];
     type RccRegisters = rcc::Registers<36>;
     const RCC_RESET: Self::RccRegisters = rcc::F411_RESET;
     fn rcc_writable_mask(offset: u32) -> u32 {

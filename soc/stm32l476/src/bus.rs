@@ -50,6 +50,7 @@ pub struct Stm32l476Bus {
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     rtc: Box<mimop_stm32_common::ip::rtc_clock::Domain>,
+    fmc: mimop_stm32_common::ip::fmc::Fmc,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) lptim: mimop_stm32_common::ip::lptim::Lptim,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
@@ -207,6 +208,7 @@ impl Stm32l476Bus {
             debug_hold: false,
             last_watchdog_reset: None,
             rtc: Default::default(),
+            fmc: Default::default(),
             crc: Default::default(),
             lptim: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
@@ -777,6 +779,9 @@ impl Stm32l476Bus {
             return;
         }
         self.sync_rtc();
+        if off == AHB3RSTR && v & lanes & 1 != 0 {
+            self.fmc = Default::default();
+        }
         self.rcc.write(off, v, lanes);
         if off == BDCR && self.rcc.read(BDCR) & 65536 != 0 {
             let old = self.rtc_lines();

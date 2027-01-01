@@ -16,6 +16,7 @@ pub mod dma_cselr;
 pub mod dmamux;
 pub mod dwc2;
 pub mod eth;
+pub mod fmc;
 pub mod gpio;
 pub mod gpio_f1;
 pub mod hash;
