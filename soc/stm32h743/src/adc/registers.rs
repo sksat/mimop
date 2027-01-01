@@ -211,6 +211,13 @@ impl Adc {
                     (lo & 65535) | (hi << 16)
                 })
             }
+            CDR2 if b as usize == 0 && self.cdr2_enabled() => {
+                let i = usize::from(c.cdr2_slave);
+                if self.units[i].r[ISR] & EOC != 0 {
+                    self.common[0].cdr2_slave = i == 0;
+                }
+                Ok(self.units[i].data_read(DR))
+            }
             CDR | CDR2 => Err("unsupported ADC dual data"),
             _ => {
                 let (i, k) = decode(b, o)?;
@@ -242,7 +249,12 @@ impl Adc {
                 }
                 locked
             });
-            return Ok(update(&mut c.ccr, v, lanes & CCR_MASK, locked));
+            let old = c.ccr;
+            let limit = update(&mut c.ccr, v, lanes & CCR_MASK, locked);
+            if (old ^ c.ccr) & (DUAL | DAMDF) != 0 {
+                c.cdr2_slave = false;
+            }
+            return Ok(limit);
         }
         if matches!(o, CSR | CDR | CDR2) {
             return Ok(None);

@@ -1078,3 +1078,52 @@ fn comp_capture() {
     b.set_adc_pad(Pad::Pb0, Some(2000)).unwrap();
     assert_eq!(r(&mut b, tim + 16) & 2, 2);
 }
+
+// RM0433 §§25.4.32 and 25.7.4. CDR2 preserves each converter's full shifted result.
+#[test]
+fn dual_cdr2_alternates_master_and_slave_for_cpu_and_dma() {
+    for dma in [false, true] {
+        let mut s = program(&[0xe7fe]);
+        let b = s.bus_mut();
+        b.set_adc_pad(Pad::Pa0C, Some(825)).unwrap();
+        b.set_adc_pad(Pad::Pa1C, Some(1650)).unwrap();
+        w(b, R + 0xd8, 33);
+        w(b, A + 0x308, 1 << 16 | 2 << 14 | 6);
+        for a in [A, A + 256] {
+            w(b, a + 8, ON);
+        }
+        s.run_until(Tick(640));
+        let b = s.bus_mut();
+        for (a, ch) in [(A, 0), (A + 256, 1)] {
+            w(b, a + 12, 1 << 31 | u32::from(dma && a == A));
+            w(b, a + 16, 4 << 28);
+            w(b, a + 28, 1 << ch);
+            w(b, a + 48, ch << 6);
+            w(b, a + 8, ON | 1);
+        }
+        s.run_until(Tick(660));
+        let b = s.bus_mut();
+        if dma {
+            w(b, 0x40020800, 9);
+            w(b, 0x40020014, 2);
+            w(b, 0x40020018, A + 0x310);
+            w(b, 0x4002001c, 0x24000000);
+            w(b, 0x40020010, 0x5401);
+        }
+        w(b, A + 8, ON | 5);
+        s.run_until(Tick(700));
+        let b = s.bus_mut();
+        assert_eq!(b.take_unsupported(), None);
+        if dma {
+            assert_eq!(r(b, 0x40020014), 0);
+            assert_eq!(r(b, 0x24000000), 0x40000);
+            assert_eq!(r(b, 0x24000004), 0x80000);
+        } else {
+            assert_eq!(r(b, A + 0x310), 0x40000);
+            let mut restored = s.fork().unwrap();
+            for s in [&mut s, &mut restored] {
+                assert_eq!(r(s.bus_mut(), A + 0x310), 0x80000);
+            }
+        }
+    }
+}

@@ -18,11 +18,22 @@ pub(super) struct Scan {
     last_jdr: usize,
 }
 impl Adc {
-    /// Zero-based converter index. Single-transfer request, for each unread word.
     pub(crate) fn packed(&self) -> bool {
         let ccr = self.common[0].ccr;
         matches!(ccr & DUAL, 1..=3 | 6 | 7) && ccr & (2 << 14) != 0
     }
+    pub(crate) fn cdr2_enabled(&self) -> bool {
+        self.packed() && self.common[0].ccr & DAMDF == 2 << 14
+    }
+    pub(crate) fn cdr2_request(&self) -> bool {
+        let master = &self.units[0];
+        let source = &self.units[usize::from(self.common[0].cdr2_slave)];
+        self.common[0].clocks.bus
+            && matches!(master.r[CFGR] & DMNGT, DMA_ONE_SHOT | DMA_CIRCULAR)
+            && !master.scan.frozen
+            && source.r[ISR] & (EOC | OVR) == EOC
+    }
+    /// Zero-based converter index. Single-transfer request, for each unread word.
     pub fn request(&self, i: usize) -> bool {
         if i < 2 && self.packed() && (i == 1 || self.units[1].r[ISR] & (EOC | OVR) != EOC) {
             return false;

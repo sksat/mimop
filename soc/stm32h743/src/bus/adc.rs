@@ -279,7 +279,9 @@ impl Stm32h743Bus {
                 .push_op_limit((text.into(), format!("at {address:#010x}")));
         }
         // Clearing OVR can immediately expose unread FIFO entries.
-        if (0..3).any(|i| self.adc.model.request(i)) {
+        if (0..3).any(|i| self.adc.model.request(i))
+            || self.adc.model.cdr2_enabled() && self.adc.model.cdr2_request()
+        {
             self.service_dma();
         }
         Ok(())

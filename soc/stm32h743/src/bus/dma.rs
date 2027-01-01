@@ -179,6 +179,13 @@ impl Stm32h743Bus {
                     && self
                         .rcc
                         .sleep_gate((crate::rcc::registers::AHB1ENR, c as u32));
+            // RM0433 §25.4.32 uses DAMDF=10 for both CDR and CDR2.
+            if unit == 0 && stream.par == 0x4002_2310 && self.adc.model.cdr2_enabled() {
+                if stream.peripheral_size() != Some(4) || stream.cr & bit::CR_PBURST != 0 {
+                    return None;
+                }
+                return Some((stream.par, running && self.adc.model.cdr2_request()));
+            }
             let dr = if unit == 0 && self.adc.model.packed() {
                 0x4002_230c
             } else {
