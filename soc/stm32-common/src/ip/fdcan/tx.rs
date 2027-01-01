@@ -152,6 +152,13 @@ impl Tx {
     fn withdraw(&mut self, v: u32) -> u32 {
         let mut flags = 0;
         let requested = v & self.pending;
+        // §56.5.41: cancelling a buffer without a request finishes at once.
+        let configured = ((1u64 << (self.dedicated() + self.shared())) - 1) as u32;
+        let idle = v & configured & !self.pending;
+        self.finished |= idle;
+        if idle & self.notify[1] != 0 {
+            flags |= ir::TCF
+        }
         for i in (0..32).filter(|i| requested >> i & 1 != 0) {
             if self.current.is_some_and(|c| c.buffer == i) {
                 self.cancel |= 1 << i

@@ -197,13 +197,15 @@ impl Ccu {
             at += length;
         }
         if e.kind == Kind::Delivered && !waiting {
-            if quartz && self.state != NOT_CALIBRATED {
-                let field = self.field();
+            let field = self.field();
+            // RM0433 §56.4.6: a field of 32 or 64 bits needs 2 or 6 bytes of data.
+            let long = e.frame.data.len() as u64 >= field / 8 - 2;
+            if quartz && long && self.state != NOT_CALIBRATED {
                 self.ocpc = (scale(e.timing.bit * field).max(1) as u32).min(0x3ffff);
                 self.tqc = (field * self.quanta()) as u32;
                 self.change(PRECISION);
                 self.restart(e.end);
-            } else if self.state != PRECISION {
+            } else if self.state == NOT_CALIBRATED {
                 self.change(BASIC);
                 self.restart(e.end);
             }

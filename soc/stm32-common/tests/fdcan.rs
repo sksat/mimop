@@ -430,6 +430,12 @@ fn cancellation_and_single_shot() {
     d.run(t + 1000);
     assert_eq!([0xcc, 0xd8, 0xdc].map(|o| d.rd(0, o)), [4, 0, 3]);
     assert_eq!(d.rd(0, PSR) & 7, 3);
+    // §56.5.41. An idle buffer finishes at once, one outside TXBC never.
+    d.wr(0, IR, !0);
+    let outside = 1 << (d.rd(0, 0xc0) >> 16 & 63) + (d.rd(0, 0xc0) >> 24 & 63);
+    d.wr(0, 0xd4, 8 | outside);
+    assert_eq!(d.rd(0, 0xdc), 11);
+    assert_eq!(d.rd(0, IR) >> 10 & 1, 1);
 
     // §56.4.1. DAR reports success as an event in spite of cancellation.
     let mut d = looped(1 << 6);
@@ -830,8 +836,16 @@ fn clock_calibration() {
     net.d.wr(1, 0xe0, 1);
     net.run(42_000);
     assert_eq!(net.d.rd(1, 0xcc), 1);
-    net.bus.inject(net.quartz, 42_000, frame(1)).unwrap();
-    net.run(60_000);
+    // §56.4.6. Five bytes are too short for a field of 64 bits.
+    let short = CanFrame::data(1, false, &[0xaa; 5]).unwrap();
+    let left = net.d.rd(2, 12) >> 16;
+    net.bus.inject(net.quartz, 42_000, short).unwrap();
+    net.run(55_000);
+    assert_eq!(net.d.rd(2, 8) >> 30, 1);
+    assert!(net.d.rd(2, 12) >> 16 < left, "waits for a quartz message");
+    net.d.wr(0, 0x98, 1);
+    net.bus.inject(net.quartz, 55_000, frame(1)).unwrap();
+    net.run(73_000);
     assert_eq!(net.d.rd(2, 8), 2 << 30 | 640 << 18 | (83 * 64));
     assert_eq!(net.d.rd(2, 16), 2);
     assert_eq!(net.d.rd(0, CCCR) & 4, 0);
@@ -839,12 +853,12 @@ fn clock_calibration() {
     // The watchdog counts bit times after the last quartz message.
     let left = net.d.rd(2, 12) >> 16;
     assert!((1870..1910).contains(&left), "{left}");
-    net.run(60_000 + 83 * (u64::from(left) - 2));
+    net.run(73_000 + 83 * (u64::from(left) - 2));
     assert_eq!(net.d.rd(2, 16), 2);
-    net.run(60_000 + 83 * u64::from(left));
+    net.run(73_000 + 83 * u64::from(left));
     assert_eq!(net.d.rd(2, 16), 3);
     assert_eq!(net.d.rd(2, 8) >> 30, 1);
     assert_eq!(net.d.rd(1, CCCR) & 4, 4);
-    net.run(60_000 + 83 * u64::from(left + 2000));
+    net.run(73_000 + 83 * u64::from(left + 2000));
     assert_eq!(net.d.rd(2, 8) >> 30, 0);
 }
