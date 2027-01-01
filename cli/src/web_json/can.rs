@@ -85,9 +85,11 @@ pub fn run(s: &mut CanSession, json: &str) -> Result<Vec<Event>, String> {
 fn run_spec(s: &mut CanSession, spec: Spec) -> Result<Vec<Event>, String> {
     for input in spec.inject {
         let at = picoseconds(&input.at)?;
-        let node = s
-            .bus
-            .source(1_000_000_000_000 / u64::from(input.bitrate.get()), at);
+        let bitrate = input.bitrate.get();
+        if bitrate > 1_000_000 {
+            return Err(format!("bitrate {bitrate}: CAN has at most 1000000 bit/s"));
+        }
+        let node = s.bus.source(1_000_000_000_000 / u64::from(bitrate), at);
         s.bus.inject(node, at, input.frame.frame()?)?;
     }
     let events = s.run_until(picoseconds(&spec.until)?)?;
@@ -169,6 +171,7 @@ mod tests {
             r#"{"until":"5"}"#,
             r#"{"until":"5ms","injects":[]}"#,
             r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":0,"frame":{"id":1}}]}"#,
+            r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":1000001,"frame":{"id":1}}]}"#,
             r#"{"until":"5ms","expect":[{"id":1}]}"#,
         ] {
             assert!(run(&mut s, json).is_err(), "{json}");
