@@ -137,6 +137,8 @@ struct Cell {
     external: bool,
     log: VecDeque<Event>,
 }
+/// The controller on its private wire. Node 1 is the host.
+const OWN: Node = 0;
 impl Default for Cell {
     fn default() -> Self {
         let mut wire = CanBus::default();
@@ -803,7 +805,13 @@ impl CanHost for BxCan {
         self.ack(n, on);
         Ok(())
     }
-    fn take(&mut self, n: usize) -> Option<Event> {
-        self.cells.get_mut(n)?.log.pop_front()
+    fn take_sent(&mut self, n: usize) -> Option<CanFrame> {
+        let log = &mut self.cells.get_mut(n)?.log;
+        while let Some(e) = log.pop_front() {
+            if e.kind == Kind::Delivered && e.transmitters.contains(&OWN) {
+                return Some(e.frame);
+            }
+        }
+        None
     }
 }

@@ -12,6 +12,7 @@ pub struct BoardTypeInfo {
     pub uart_ports: Vec<u8>,
     pub buttons: Vec<String>,
     pub ethernet: bool,
+    pub can: u8,
     pub fault: FaultCapabilities,
 }
 
@@ -44,6 +45,7 @@ impl BoardTypeInfo {
                 .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
                 .collect(),
             ethernet: caps.ethernet,
+            can: caps.can,
             fault: board.fault_capabilities(),
         }
     }
@@ -183,6 +185,13 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
                 .collect(),
         ),
         (
+            "CanMap",
+            boards
+                .iter()
+                .map(|b| (b.name.as_str(), union((0..b.can).map(|n| n.to_string()))))
+                .collect(),
+        ),
+        (
             "EthernetMap",
             boards
                 .iter()
@@ -280,7 +289,23 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
   /** Boards without an Ethernet port. `never` would be accepted wherever `Ethernet` is. */
   export interface NoEthernet { readonly __noEthernet: unique symbol }
-  export interface CanFrame { id: number; extended?: boolean; remote?: boolean; dlc: number; data?: number[] }
+  export type CanOf<B extends BoardName> = CanMap[B];
+  export interface CanFrame {
+    /** 11 bits, or 29 bits if extended. */
+    id: number; extended?: boolean; data?: Bytes;
+    /** A remote frame has no data and asks for dlc bytes. */
+    remote?: boolean; dlc?: number;
+  }
+  export interface CanEvent extends ScenarioEvent { readonly kind: "can"; readonly controller: number; readonly id: number; readonly extended: boolean; readonly remote: boolean; readonly dlc: number; readonly data: Uint8Array }
+  /** The other node on the cable of a CAN controller. */
+  export interface Can {
+    /** Starts off. Without a node that acknowledges, the firmware gets an error and retries. */
+    acknowledge(on?: boolean): void;
+    /** Needs a firmware that has set up its bit timing and pins. */
+    send(frame: CanFrame): void;
+    /** Matches only acknowledged firmware frames that finish after registration. */
+    frame(match?: { id?: number; extended?: boolean; remote?: boolean; data?: Bytes }): Cond<CanEvent>;
+  }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
   export interface FrameMatch {
@@ -359,7 +384,8 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
-    can(request: { controller?: number } & ({ send: CanFrame } | { ack: boolean } | { expect: CanFrame })): void;
+    /** Counts from 0: CAN1 is 0. */
+    can(controller: CanOf<B>): Can;
     ethernet: EthernetOf<B>;
     net: Net;
     fault: FaultMap[B];

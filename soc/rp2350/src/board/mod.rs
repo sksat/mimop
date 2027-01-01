@@ -449,6 +449,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             paced_uart_ports: 0b11,
             ethernet: false,
             usb: true,
+            can: 0,
             reset: true,
         }
     }

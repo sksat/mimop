@@ -422,7 +422,8 @@ pub trait CanHost {
     fn observe(&mut self, controller: usize, node: Node, event: &Event);
     fn send(&mut self, controller: usize, frame: CanFrame) -> Result<(), &'static str>;
     fn acknowledge(&mut self, controller: usize, on: bool) -> Result<(), &'static str>;
-    fn take(&mut self, controller: usize) -> Option<Event>;
+    /// The next frame that the firmware has sent and another node has acknowledged.
+    fn take_sent(&mut self, controller: usize) -> Option<CanFrame>;
 }
 
 pub struct PortState {
@@ -628,11 +629,10 @@ pub struct CanInput {
 pub enum Command {
     Send(CanFrame),
     Ack(bool),
-    Expect(CanFrame),
 }
 impl CanInput {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if let Command::Send(f) | Command::Expect(f) = &self.action {
+        if let Command::Send(f) = &self.action {
             f.validate()?;
             if f.fd {
                 return Err("CAN FD wire encoding requires FDCAN");
@@ -645,15 +645,6 @@ impl CanInput {
         match &self.action {
             Command::Ack(on) => host.acknowledge(n, *on)?,
             Command::Send(f) => host.send(n, f.clone())?,
-            Command::Expect(f) => {
-                let got = host.take(n);
-                if got
-                    .as_ref()
-                    .is_none_or(|e| e.kind != Kind::Delivered || e.frame != *f)
-                {
-                    return Err(format!("expected CAN frame {f:?}, got {got:?}"));
-                }
-            }
         }
         Ok(())
     }

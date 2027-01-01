@@ -28,6 +28,8 @@ pub struct InputCapabilities {
     pub reset: bool,
     pub ethernet: bool,
     pub usb: bool,
+    /// Number of CAN controllers.
+    pub can: u8,
 }
 impl InputCapabilities {
     pub fn can_drive(&self, pin: u8) -> bool {

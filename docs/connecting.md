@@ -427,33 +427,59 @@ PORT is 0 for a device without a hub.
 
 ## CAN
 
-The STM32F103, F446 and L476 boards have classical CAN controllers. `controllers` counts
-from 0, and the F446 has two.
+The STM32F103, F446 and L476 boards have classical CAN controllers.
 
-`mimop can` joins several boards to one cable. It reads a JSON file, whose paths are relative
-to the file, and prints each frame as a line of JSON:
+### One board
 
-```json
-{
-  "boards": [
-    { "board": "nucleo-f446re", "firmware": "sender.elf", "controllers": [0] },
-    { "board": "nucleo-l476rg", "firmware": "receiver.elf", "controllers": [0] }
-  ],
-  "inject": [
-    { "at_ps": 5000000000, "bit_ps": 2000000, "frame": { "id": 291, "dlc": 1, "data": [42] } }
-  ],
-  "expect": [{ "id": 291, "dlc": 1, "data": [42] }],
-  "until_ps": 10000000000
-}
+In a [scenario](testing.md), `s.can(0)` is the other node on the cable of CAN1, and
+`s.can(1)` that of CAN2:
+
+```ts
+const can = s.can(0);
+can.acknowledge();
+can.send({ id: 0x123, data: [1, 2] });
+const reply = await s.wait(can.frame({ id: 0x456 }), { within: "5ms" });
 ```
+
+| Function | Use |
+|---|---|
+| `acknowledge()` | Acknowledges what the firmware sends. Without it, the firmware gets an error and retries. |
+| `send(frame)` | Sends a frame at the bit rate of the firmware, which must have set up the controller. `extended` selects a 29-bit identifier, and `remote` with `dlc` a remote frame. |
+| `frame(match)` | Waits for a frame of the firmware. `id`, `extended`, `remote` and `data` are optional. |
+
+[nucleo_can_reply.ts](../examples/scenarios/nucleo_can_reply.ts) is a complete example. In
+Rust, `Scenario::can` has the same functions.
+
+### Several boards
+
+`mimop can` joins boards to one cable and prints each frame as a line of JSON.
 
 ```sh
 mimop can bus.json --vcd bus.vcd
 ```
 
-Times are in picoseconds: `bit_ps` 2000000 is 500 kbit/s. Injected frames come from a node
-outside the boards, which also acknowledges the boards. `expect` lists all delivered frames
-in order, and a difference fails the run. `--vcd` records the level of the bus.
+```json
+{
+  "boards": [
+    { "board": "nucleo-f446re", "firmware": "sender.elf", "controllers": [0] },
+    { "board": "nucleo-l476rg", "firmware": "receiver.elf" }
+  ],
+  "inject": [
+    { "at": "5ms", "bitrate": 500000, "frame": { "id": 291, "data": [42] } }
+  ],
+  "expect": [{ "id": 291, "data": [42] }],
+  "until": "10ms"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `boards` | The boards on the cable. `firmware` is relative to the JSON file. `controllers` counts from 0 and is `[0]` by default. |
+| `inject` | Frames from a node outside the boards. This node also acknowledges the boards. |
+| `expect` | All delivered frames in order. A difference fails the run. |
+| `until` | End of the run |
+
+The times in the output are in picoseconds. `--vcd` records the level of the bus.
 
 ## Ethernet
 

@@ -2741,7 +2741,7 @@ VCD stimulus は board の `pin_by_name` で信号名を自動対応する。mim
 `CanSession` は 1 本の仮想バスと各ボードの HCLK の端数を保持し、同時刻ではバスのイベント、ボードの登録順に処理する。時刻は ps 単位で、既定の伝搬遅延は 0。ホストの CAN デバイスには接続しない。
 `CanBus` は識別子、SRR、IDE、RTR を送信順に比較し、CRC とスタッフビットを含むフレーム長から完了時刻を求める。受信フィルタと ACK は独立で、監視だけのノードは ACK を返さない。
 STM32 のメールボックス、フィルタ RAM、FIFO、割り込みは共通の bxCAN モデルが持つ。ボードの状態とバスの送信中のフレーム、入力待ち行列を一緒に保存する。
-`mimop can file.json --vcd bus.vcd` は `boards` の各要素に `board`、`firmware`、0 始まりの `controllers` を指定し、`until_ps` まで実行する。例として `"inject":[{"at_ps":5000000000,"bit_ps":8000000,"frame":{"id":291,"dlc":1,"data":[42]}}]` で 125 kbit/s のフレームを送る。`expect` は成功したフレームの列を照合する。
+`mimop can file.json --vcd bus.vcd` は複数のボードを 1 本のバスにつなぐ (docs/connecting.md)。`inject` のフレームはビット時間ごとに 1 つの送信元のノードから送る。フレームごとにノードを作ると、先に注入したノードが後のフレームに ACK を返してしまう。1 台のボードでは、シナリオの `s.can(n)` が相手のノードになる。ファームウェアが送り、ACK を受けたフレームは、ステップの境界で UART の行、Ethernet のフレームに続いて観測する。
 
 #### Ethernet の接続
 

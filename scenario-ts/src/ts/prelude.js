@@ -13,7 +13,7 @@ const __events = new WeakSet();
 globalThis.__scenario_parse_event = text => {
   const e = JSON.parse(text);
   e.tick = BigInt(e.tick);
-  if (e.kind === 'frame') e.data = new Uint8Array(e.data);
+  if (e.kind === 'frame' || e.kind === 'can') e.data = new Uint8Array(e.data);
   __events.add(e);
   return e;
 };
@@ -91,8 +91,19 @@ function __ethernet() {
     frame
   } : {plug: unsupportedEthernet, unplug: unsupportedEthernet, send: unsupportedEthernet, frame: unsupportedEthernet};
 }
+function can(controller = 0) {
+  const input = request => invoke('input', {kind: 'can', request: {controller, ...request}, site: site()});
+  return {
+    acknowledge: (on = true) => input({ack: on}),
+    send: frame => {
+      const data = Array.from(frame.data ?? []);
+      input({send: {...frame, data, dlc: frame.dlc ?? data.length}});
+    },
+    frame: (match = {}) => ({kind: 'can', controller, match: {...match, data: match.data && Array.from(match.data)}})
+  };
+}
 const s = {
-  can: request => invoke('input', {kind: 'can', request, site: site()}),
+  can,
   gpio, uart, ethernet: __ethernet(), net: __packet.net,
   fault: {
     sramXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'sram-xor', addr, xor, site: site() }),

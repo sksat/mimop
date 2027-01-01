@@ -2,6 +2,7 @@
 
 use crate::board::Board;
 use crate::board_io::BoardInput;
+use crate::can::CanFrame;
 use crate::record::input::{Action, EthernetInput};
 use crate::record::session::{
     CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
@@ -56,6 +57,8 @@ pub struct ScenarioRun<'a> {
     completed: Vec<Event>,
     input_sites: Vec<Option<crate::scenario::report::SourceSite>>,
     frames: FrameHistory,
+    can: u8,
+    can_frames: Vec<(u8, CanFrame)>,
     cable: Option<CableLog>,
     recent_gpio: Vec<RecentGpioEdge>,
     shared: Rc<RefCell<rust_api::Shared>>,
@@ -304,6 +307,7 @@ impl<'a> ScenarioRun<'a> {
         let hz = board.sys_clk_hz();
         let caps = board.input_capabilities();
         let ethernet = caps.ethernet;
+        let can = caps.can;
         let gpio_count = board
             .gpio_upper_state()
             .map_or_else(|| board.gpio_output_state().pin_count, |s| 64 + s.pin_count);
@@ -331,6 +335,8 @@ impl<'a> ScenarioRun<'a> {
             completed: vec![],
             input_sites: vec![],
             frames: FrameHistory::default(),
+            can,
+            can_frames: vec![],
             cable: None,
             recent_gpio: vec![],
             shared: shared.clone(),
@@ -469,6 +475,11 @@ impl<'a> ScenarioRun<'a> {
         }
         self.frames
             .finish_boundary(tick, &mut self.events, &mut self.completed, frames);
+        self.events
+            .extend(self.can_frames.drain(..).map(|(n, f)| Event {
+                tick,
+                kind: EventKind::Can(n, f),
+            }));
     }
     fn collect_inputs(&mut self, outcome: &mut ScenarioOutcome) -> Option<(String, usize)> {
         let mut first_drop = None;
@@ -752,10 +763,20 @@ impl<'a> ScenarioRun<'a> {
             let pads = self.sample(board);
             let total = self.session.uart_tx_total();
             let due = self.session.next_stop().is_some_and(|due| due <= tick);
+            if self.can != 0
+                && let Some(host) = board.can()
+            {
+                for n in 0..self.can {
+                    while let Some(frame) = host.take_sent(n.into()) {
+                        self.can_frames.push((n, frame));
+                    }
+                }
+            }
             let observed = !board.gpio_step_edges().is_empty()
                 || pads != self.pads
                 || total != self.observed_tx_total
-                || self.session.has_observed_frames();
+                || self.session.has_observed_frames()
+                || !self.can_frames.is_empty();
             if !observed && tick <= self.earliest && !due {
                 continue;
             }

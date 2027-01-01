@@ -1,34 +1,8 @@
 //! One deterministic cable per session. Board images are supplied by the client.
 use super::Emulator;
 use mimop::can::{CanFrame, CanSession, Event, Kind};
-
-#[test]
-fn injection_and_monitor() {
-    let mut s = CanSession::default();
-    let trace=run(&mut s,r#"{"until_ps":1000000000,"inject":[{"at_ps":1,"bit_ps":2000000,"frame":{"id":1,"dlc":0}}]}"#).unwrap();
-    assert_eq!(
-        trace.last().unwrap().kind,
-        Kind::Error(mimop::can::Fault::Ack)
-    );
-}
-
-#[test]
-fn injected_frames_do_not_acknowledge_each_other() {
-    let mut s = CanSession::default();
-    let kinds = |trace: &[Event]| trace.iter().map(|e| e.kind).collect::<Vec<_>>();
-    let apart = r#"{"until_ps":1000000000,"inject":[
-        {"at_ps":1,"bit_ps":2000000,"frame":{"id":1,"dlc":0}},
-        {"at_ps":500000000,"bit_ps":2000000,"frame":{"id":2,"dlc":0}}]}"#;
-    let unanswered = [Kind::Start, Kind::Error(mimop::can::Fault::Ack)];
-    assert_eq!(kinds(&run(&mut s, apart).unwrap()), unanswered.repeat(2));
-
-    let together = r#"{"until_ps":2000000000,"inject":[
-        {"at_ps":1500000000,"bit_ps":2000000,"frame":{"id":1,"dlc":0}},
-        {"at_ps":1500000000,"bit_ps":2000000,"frame":{"id":2,"dlc":0}}]}"#;
-    let trace = run(&mut s, together).unwrap();
-    assert_eq!(trace[0].lost.len(), 1);
-    assert_eq!(trace[1].kind, Kind::Delivered);
-}
+use mimop::record::time::parse_time_fs;
+use serde::Deserialize;
 
 pub fn add(
     s: &mut CanSession,
@@ -41,31 +15,89 @@ pub fn add(
     s.add(b, controllers).map_err(String::from)
 }
 
-pub fn run(s: &mut CanSession, json: &str) -> Result<Vec<Event>, String> {
-    let spec: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let until = spec["until_ps"].as_u64().ok_or("missing until_ps")?;
-    if let Some(inputs) = spec.get("inject") {
-        for input in inputs.as_array().ok_or("expected inject array")? {
-            let t = input["at_ps"].as_u64().ok_or("missing at_ps")?;
-            let bit = input["bit_ps"]
-                .as_u64()
-                .filter(|n| *n > 0)
-                .ok_or("expected positive bit_ps")?;
-            let f = serde_json::from_value(input["frame"].clone()).map_err(|e| e.to_string())?;
-            let node = s.bus.source(bit, t);
-            s.bus.inject(node, t, f)?;
-        }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Spec {
+    #[cfg_attr(not(feature = "cli"), allow(dead_code))]
+    #[serde(default)]
+    boards: Vec<BoardSpec>,
+    #[serde(default)]
+    inject: Vec<Injection>,
+    expect: Option<Vec<FrameSpec>>,
+    until: String,
+}
+#[cfg_attr(not(feature = "cli"), allow(dead_code))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoardSpec {
+    board: String,
+    firmware: std::path::PathBuf,
+    #[serde(default = "first_controller")]
+    controllers: Vec<usize>,
+}
+fn first_controller() -> Vec<usize> {
+    vec![0]
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Injection {
+    at: String,
+    bitrate: std::num::NonZeroU32,
+    frame: FrameSpec,
+}
+/// The length of the data decides the DLC, except in a remote frame.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrameSpec {
+    id: u32,
+    #[serde(default)]
+    extended: bool,
+    #[serde(default)]
+    remote: bool,
+    dlc: Option<u8>,
+    #[serde(default)]
+    data: Vec<u8>,
+}
+impl FrameSpec {
+    fn frame(self) -> Result<CanFrame, String> {
+        let f = CanFrame {
+            remote: self.remote,
+            dlc: self.dlc.unwrap_or(self.data.len().min(15) as u8),
+            ..CanFrame::data(self.id, self.extended, &[])?
+        };
+        let f = CanFrame {
+            data: self.data,
+            ..f
+        };
+        f.validate()?;
+        Ok(f)
     }
-    let events = s.run_until(until)?;
-    if let Some(value) = spec.get("expect") {
-        let frames: Vec<CanFrame> =
-            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if !events
-            .iter()
-            .filter(|e| e.kind == Kind::Delivered)
-            .map(|e| &e.frame)
-            .eq(&frames)
-        {
+}
+fn picoseconds(time: &str) -> Result<u64, String> {
+    let fs = parse_time_fs(time).map_err(|e| format!("{time:?}: {e}"))?;
+    u64::try_from(fs / 1000).map_err(|_| format!("{time:?}: time overflow"))
+}
+
+pub fn run(s: &mut CanSession, json: &str) -> Result<Vec<Event>, String> {
+    run_spec(s, serde_json::from_str(json).map_err(|e| e.to_string())?)
+}
+
+fn run_spec(s: &mut CanSession, spec: Spec) -> Result<Vec<Event>, String> {
+    for input in spec.inject {
+        let at = picoseconds(&input.at)?;
+        let node = s
+            .bus
+            .source(1_000_000_000_000 / u64::from(input.bitrate.get()), at);
+        s.bus.inject(node, at, input.frame.frame()?)?;
+    }
+    let events = s.run_until(picoseconds(&spec.until)?)?;
+    if let Some(expect) = spec.expect {
+        let expect = expect
+            .into_iter()
+            .map(FrameSpec::frame)
+            .collect::<Result<Vec<_>, _>>()?;
+        let delivered = events.iter().filter(|e| e.kind == Kind::Delivered);
+        if !delivered.map(|e| &e.frame).eq(&expect) {
             return Err(format!("CAN trace differs from expectation: {events:?}"));
         }
     }
@@ -75,18 +107,15 @@ pub fn run(s: &mut CanSession, json: &str) -> Result<Vec<Event>, String> {
 #[cfg(feature = "cli")]
 pub(crate) fn command(path: &std::path::Path, vcd: Option<&std::path::Path>) -> Result<(), String> {
     let json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let spec: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let mut spec: Spec = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     let mut session = CanSession::default();
-    for board in spec["boards"].as_array().ok_or("missing boards")? {
-        let name = board["board"].as_str().ok_or("missing board name")?;
-        let firmware = board["firmware"].as_str().ok_or("missing firmware")?;
-        let data = std::fs::read(path.parent().ok_or("invalid scenario path")?.join(firmware))
-            .map_err(|e| e.to_string())?;
-        let controllers: Vec<usize> =
-            serde_json::from_value(board["controllers"].clone()).map_err(|e| e.to_string())?;
-        add(&mut session, name, &controllers, &data)?;
+    let dir = path.parent().ok_or("invalid scenario path")?;
+    for board in std::mem::take(&mut spec.boards) {
+        let firmware = dir.join(&board.firmware);
+        let data = std::fs::read(&firmware).map_err(|e| format!("{}: {e}", firmware.display()))?;
+        add(&mut session, &board.board, &board.controllers, &data)?;
     }
-    let trace = run(&mut session, &json)?;
+    let trace = run_spec(&mut session, spec)?;
     if let Some(out) = vcd {
         std::fs::write(out, mimop::can::vcd(&trace)).map_err(|e| e.to_string())?;
     }
@@ -94,4 +123,55 @@ pub(crate) fn command(path: &std::path::Path, vcd: Option<&std::path::Path>) -> 
         println!("{}", serde_json::to_string(&e).map_err(|e| e.to_string())?)
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mimop::can::Fault;
+
+    const UNANSWERED: [Kind; 2] = [Kind::Start, Kind::Error(Fault::Ack)];
+
+    fn kinds(trace: &[Event]) -> Vec<Kind> {
+        trace.iter().map(|e| e.kind).collect()
+    }
+
+    #[test]
+    fn injected_frames_do_not_acknowledge_each_other() {
+        let mut s = CanSession::default();
+        let apart = r#"{"until":"1ms","inject":[
+            {"at":"0us","bitrate":500000,"frame":{"id":1}},
+            {"at":"500us","bitrate":500000,"frame":{"id":2}}]}"#;
+        assert_eq!(kinds(&run(&mut s, apart).unwrap()), UNANSWERED.repeat(2));
+
+        let together = r#"{"until":"2ms","inject":[
+            {"at":"1.5ms","bitrate":500000,"frame":{"id":1}},
+            {"at":"1.5ms","bitrate":500000,"frame":{"id":2}}]}"#;
+        let trace = run(&mut s, together).unwrap();
+        assert_eq!(trace[0].lost.len(), 1);
+        assert_eq!(trace[1].kind, Kind::Delivered);
+    }
+
+    #[test]
+    fn frames_take_their_length_from_the_data() {
+        let frame = |json: &str| serde_json::from_str::<FrameSpec>(json).unwrap().frame();
+        assert_eq!(frame(r#"{"id":1,"data":[1,2]}"#).unwrap().dlc, 2);
+        assert_eq!(frame(r#"{"id":1,"remote":true,"dlc":4}"#).unwrap().dlc, 4);
+        assert!(frame(r#"{"id":1,"data":[1,2,3,4,5,6,7,8,9]}"#).is_err());
+        assert!(frame(r#"{"id":1,"data":[1],"dlc":2}"#).is_err());
+        assert!(frame(r#"{"id":4096}"#).is_err());
+    }
+
+    #[test]
+    fn mistakes_are_errors() {
+        let mut s = CanSession::default();
+        for json in [
+            r#"{"until":"5"}"#,
+            r#"{"until":"5ms","injects":[]}"#,
+            r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":0,"frame":{"id":1}}]}"#,
+            r#"{"until":"5ms","expect":[{"id":1}]}"#,
+        ] {
+            assert!(run(&mut s, json).is_err(), "{json}");
+        }
+    }
 }

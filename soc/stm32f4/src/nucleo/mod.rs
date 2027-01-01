@@ -577,6 +577,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
+            can: if B::Chip::NAME == "Stm32f446" { 2 } else { 0 },
             reset: true,
         }
     }

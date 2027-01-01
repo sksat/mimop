@@ -1,3 +1,4 @@
+use crate::can::CanFrame;
 use crate::record::session::{CableFrame, FrameSource};
 use crate::scenario::engine::{Event, EventKind};
 use crate::scenario::report::RecentFrame;
@@ -19,6 +20,40 @@ impl FramePattern {
         let mut text = String::from("ethernet frame");
         for (offset, bytes) in &self.0 {
             write!(text, " [{offset}]={}", hex(bytes)).unwrap();
+        }
+        text
+    }
+}
+
+/// Fields that are absent match any frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanPattern {
+    pub id: Option<u32>,
+    pub extended: Option<bool>,
+    pub remote: Option<bool>,
+    pub data: Option<Vec<u8>>,
+}
+
+impl CanPattern {
+    pub fn matches(&self, f: &CanFrame) -> bool {
+        self.id.is_none_or(|id| id == f.id)
+            && self.extended.is_none_or(|v| v == f.extended)
+            && self.remote.is_none_or(|v| v == f.remote)
+            && self.data.as_ref().is_none_or(|data| *data == f.data)
+    }
+    pub fn describe(&self) -> String {
+        let mut text = String::from("frame");
+        if let Some(id) = self.id {
+            write!(text, " 0x{id:x}").unwrap();
+        }
+        for (name, value) in [("extended", self.extended), ("remote", self.remote)] {
+            if let Some(value) = value {
+                write!(text, " {name}={value}").unwrap();
+            }
+        }
+        if let Some(data) = &self.data {
+            write!(text, " data={}", hex(data)).unwrap();
         }
         text
     }

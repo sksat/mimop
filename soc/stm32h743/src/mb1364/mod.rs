@@ -621,6 +621,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
             paced_uart_ports: 1,
             ethernet: self.system.bus().ethernet_pads().is_some(),
             usb: true,
+            can: 0,
             reset: true,
         }
     }

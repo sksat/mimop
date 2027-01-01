@@ -55,6 +55,7 @@ fn declarations_are_stable_and_include_board_maps() {
             uart_ports: vec![0, 1],
             buttons: vec!["bootsel".into()],
             ethernet: false,
+            can: 0,
             fault: Default::default(),
         },
         BoardTypeInfo {
@@ -65,6 +66,7 @@ fn declarations_are_stable_and_include_board_maps() {
             uart_ports: vec![0],
             buttons: vec![],
             ethernet: false,
+            can: 0,
             fault: Default::default(),
         },
     ];

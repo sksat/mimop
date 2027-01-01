@@ -592,6 +592,7 @@ impl<W: Wiring> BoardInput for Board<W> {
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
+            can: 0,
             reset: true,
         }
     }

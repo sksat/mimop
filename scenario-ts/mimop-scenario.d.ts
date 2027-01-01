@@ -292,6 +292,23 @@ declare module "mimop-scenario" {
     "xiao-rp2040": never;
     "xiao-rp2350": never;
   }
+  export interface CanMap {
+    "arduino-uno": never;
+    "blue-pill": 0;
+    "nrf52840-dk": never;
+    "nucleo-f411re": never;
+    "nucleo-f446re": 0 | 1;
+    "nucleo-g071rb": never;
+    "nucleo-h743zi2": never;
+    "nucleo-h753zi": never;
+    "nucleo-l476rg": 0;
+    "pico": never;
+    "pico2": never;
+    "xiao-ch32x035": never;
+    "xiao-nrf52840": never;
+    "xiao-rp2040": never;
+    "xiao-rp2350": never;
+  }
   export interface EthernetMap {
     "arduino-uno": NoEthernet;
     "blue-pill": NoEthernet;
@@ -525,7 +542,23 @@ declare module "mimop-scenario" {
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
   /** Boards without an Ethernet port. `never` would be accepted wherever `Ethernet` is. */
   export interface NoEthernet { readonly __noEthernet: unique symbol }
-  export interface CanFrame { id: number; extended?: boolean; remote?: boolean; dlc: number; data?: number[] }
+  export type CanOf<B extends BoardName> = CanMap[B];
+  export interface CanFrame {
+    /** 11 bits, or 29 bits if extended. */
+    id: number; extended?: boolean; data?: Bytes;
+    /** A remote frame has no data and asks for dlc bytes. */
+    remote?: boolean; dlc?: number;
+  }
+  export interface CanEvent extends ScenarioEvent { readonly kind: "can"; readonly controller: number; readonly id: number; readonly extended: boolean; readonly remote: boolean; readonly dlc: number; readonly data: Uint8Array }
+  /** The other node on the cable of a CAN controller. */
+  export interface Can {
+    /** Starts off. Without a node that acknowledges, the firmware gets an error and retries. */
+    acknowledge(on?: boolean): void;
+    /** Needs a firmware that has set up its bit timing and pins. */
+    send(frame: CanFrame): void;
+    /** Matches only acknowledged firmware frames that finish after registration. */
+    frame(match?: { id?: number; extended?: boolean; remote?: boolean; data?: Bytes }): Cond<CanEvent>;
+  }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
   export interface FrameMatch {
@@ -604,7 +637,8 @@ declare module "mimop-scenario" {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
-    can(request: { controller?: number } & ({ send: CanFrame } | { ack: boolean } | { expect: CanFrame })): void;
+    /** Counts from 0: CAN1 is 0. */
+    can(controller: CanOf<B>): Can;
     ethernet: EthernetOf<B>;
     net: Net;
     fault: FaultMap[B];

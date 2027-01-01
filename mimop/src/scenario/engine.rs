@@ -1,8 +1,9 @@
 //! Boundary-local wait, monitor, counter, and input state.
 #![allow(clippy::result_large_err)]
+use crate::can::CanFrame;
 use crate::record::input::Action;
 use crate::record::time::Timeline;
-pub use crate::scenario::frames::FramePattern;
+pub use crate::scenario::frames::{CanPattern, FramePattern};
 use crate::scenario::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
 use crate::scenario::rng::{Rng, Streams};
 use regex::Regex;
@@ -12,6 +13,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
     Frame(Rc<[u8]>),
+    Can(u8, CanFrame),
     Rise(u8),
     Fall(u8),
     Level(u8, bool),
@@ -22,6 +24,7 @@ impl EventKind {
     pub fn describe(&self) -> String {
         match self {
             Self::Frame(data) => format!("ethernet frame of {} bytes", data.len()),
+            Self::Can(n, f) => format!("can{n} frame 0x{:x}", f.id),
             Self::Rise(p) => format!("rise(gpio{p})"),
             Self::Fall(p) => format!("fall(gpio{p})"),
             Self::Level(p, high) => format!("gpio{p} {}", if *high { "high" } else { "low" }),
@@ -38,6 +41,7 @@ pub struct Event {
 #[derive(Clone, Debug)]
 pub enum Condition {
     Frame(FramePattern),
+    Can(u8, CanPattern),
     Rise(u8),
     Fall(u8),
     Edge(u8),
@@ -50,6 +54,7 @@ impl Condition {
     pub fn matches(&self, event: &Event) -> bool {
         match (self, &event.kind) {
             (Self::Frame(pattern), EventKind::Frame(data)) => pattern.matches(data),
+            (Self::Can(n, pattern), EventKind::Can(m, f)) => n == m && pattern.matches(f),
             (Self::Rise(p), EventKind::Rise(q))
             | (Self::Fall(p), EventKind::Fall(q))
             | (Self::Edge(p), EventKind::Rise(q) | EventKind::Fall(q)) => p == q,
@@ -64,6 +69,7 @@ impl Condition {
             Self::Rise(p) => format!("rise(gpio{p})"),
             Self::Fall(p) => format!("fall(gpio{p})"),
             Self::Frame(pattern) => pattern.describe(),
+            Self::Can(n, pattern) => format!("can{n} {}", pattern.describe()),
             Self::Edge(p) => format!("edge(gpio{p})"),
             Self::Level(p, high) => format!("gpio{p} {}", if *high { "high" } else { "low" }),
             Self::UartLine(p, s) => format!("uart{p} line {s:?}"),

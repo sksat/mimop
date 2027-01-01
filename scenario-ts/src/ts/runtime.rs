@@ -5,7 +5,7 @@ use mimop::ethernet::{FRAME_LENGTH, PushError};
 use mimop::fault::{DmaBusErrorKind, Fault, UartLineError};
 use mimop::record::input::{Action, EthernetInput, Level, PinRef};
 use mimop::record::session::Session;
-use mimop::scenario::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
+use mimop::scenario::engine::{CanPattern, Condition, EventKind, FramePattern, ReadyResult, State};
 use mimop::scenario::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
 use mimop::scenario::rng::Rng;
 use mimop::scenario::runner::DriverContext;
@@ -126,6 +126,14 @@ fn cond(host: &Host, v: &Value) -> Result<Condition, String> {
             }
             let runs = Vec::deserialize(field(v, "runs")?).map_err(|e| e.to_string())?;
             Ok(Condition::Frame(FramePattern(runs)))
+        }
+        "can" => {
+            let n = small(v, "controller")?;
+            if n >= host.shared.capabilities().can {
+                return Err(format!("unsupported CAN controller {n}"));
+            }
+            let pattern = CanPattern::deserialize(field(v, "match")?).map_err(|e| e.to_string())?;
+            Ok(Condition::Can(n, pattern))
         }
         "rise" => Ok(Condition::Rise(watched_pin(host, field(v, "pin")?)?)),
         "fall" => Ok(Condition::Fall(watched_pin(host, field(v, "pin")?)?)),
@@ -327,6 +335,9 @@ impl Host {
             "can" => {
                 let x = mimop::can::CanInput::deserialize(field(v, "request")?)
                     .map_err(|e| e.to_string())?;
+                if x.controller >= usize::from(caps.can) {
+                    return Err(format!("unsupported CAN controller {}", x.controller));
+                }
                 x.validate()?;
                 Action::Can(x)
             }
@@ -689,6 +700,19 @@ impl JsDriver {
                     "at": mimop::scenario::time::format_tick(event.tick, hz),
                     "kind": "frame",
                     "data": data.as_ref(),
+                });
+            }
+            EventKind::Can(controller, f) => {
+                return json!({
+                    "tick": event.tick.to_string(),
+                    "at": mimop::scenario::time::format_tick(event.tick, hz),
+                    "kind": "can",
+                    "controller": controller,
+                    "id": f.id,
+                    "extended": f.extended,
+                    "remote": f.remote,
+                    "dlc": f.dlc,
+                    "data": f.data,
                 });
             }
             EventKind::UartByte(port, _) => ("byte", None, None, Some(port), None),

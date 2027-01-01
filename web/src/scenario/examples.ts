@@ -26,7 +26,7 @@ export function parseExample(path: string, source: string): Omit<ScenarioExample
   const typeArgument = source.match(/Scenario<([^>]+)>/)?.[1] ?? "";
   const boards = [...typeArgument.matchAll(/"([a-z0-9-]+)"/g)]
     .map((match) => match[1] as Board);
-  const fixture = source.match(/^\/\/ .*?\b(s[0-9]+\.c|uno\.S|irq_demo\.s|eth_ping\.elf|udp_echo)(?::| --board)/m)?.[1];
+  const fixture = source.match(/^\/\/ .*?\b(s[0-9]+\.c|uno\.S|irq_demo\.s|eth_ping\.elf|can_reply\.elf|udp_echo)(?::| --board)/m)?.[1];
   if (!id || boards.length === 0 || !boards.every((board) =>
     BOARDS.some((entry) => entry.id === board)) || !fixture) {
     throw new Error(`Invalid scenario example ${path}`);
@@ -37,7 +37,7 @@ export function parseExample(path: string, source: string): Omit<ScenarioExample
     id,
     title,
     boards,
-    sampleId: fixture === "udp_echo" ? undefined : sampleByFixture[fixture] ?? `scenario-${fixture.replace(/\.c$/, "")}`,
+    sampleId: ["udp_echo", "can_reply.elf"].includes(fixture) ? undefined : sampleByFixture[fixture] ?? `scenario-${fixture.replace(/\.c$/, "")}`,
   };
 }
 

@@ -29,3 +29,39 @@ fn two_clock_domains_and_interrupt() {
         .collect();
     assert_eq!(frames, [(0x123, vec![42]), (0x456, vec![42])], "{trace:?}");
 }
+
+#[test]
+fn scenario_answers_as_the_other_node() {
+    let Some(firmware) = build_l476_hal(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let dir = mimop_testkit::scratch::ScratchDir::new("can-scenario");
+    let run = |elf: &[u8], scenario: &str, args: &[&str]| {
+        std::fs::write(dir.join("fw.elf"), elf).unwrap();
+        std::fs::write(dir.join("test.ts"), scenario).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .current_dir(dir.path())
+            .args(["run", "fw.elf", "--board", "nucleo-l476rg"])
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), text)
+    };
+    let example = include_str!("../../examples/scenarios/nucleo_can_reply.ts");
+    let scenario = ["--scenario", "test.ts"];
+    let (ok, text) = run(&firmware.can, example, &scenario);
+    assert!(ok, "{text}");
+
+    // Without an acknowledgement the reply never succeeds.
+    let silent = example.replace("can.acknowledge();", "");
+    let (ok, text) = run(&firmware.can, &silent, &scenario);
+    assert!(!ok && text.contains("can0 frame 0x456"), "{text}");
+
+    let second = example.replace("s.can(0)", "s.can(1 as 0)");
+    let (ok, text) = run(&firmware.can, &second, &scenario);
+    assert!(
+        !ok && text.contains("unsupported CAN controller 1"),
+        "{text}"
+    );
+}
