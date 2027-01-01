@@ -187,6 +187,7 @@ struct Port {
     enabled: bool,
     retry: bool,
     passive: bool,
+    source: bool,
 }
 
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
@@ -206,8 +207,21 @@ impl CanBus {
             enabled: true,
             retry: false,
             passive: false,
+            source: false,
         });
         id
+    }
+    /// The node outside the boards that sends at this bit time. It is one node for all
+    /// frames, so they do not acknowledge each other, unless frames start together.
+    pub fn source(&mut self, bit: u64, at: u64) -> Node {
+        let free = self.ports.iter().enumerate().position(|(id, p)| {
+            p.source && p.timing == Timing::new(bit) && !self.queue.contains_key(&(at, id))
+        });
+        free.unwrap_or_else(|| {
+            let id = self.attach(Timing::new(bit), false);
+            self.ports[id].source = true;
+            id
+        })
     }
     pub fn configure(
         &mut self,
@@ -426,6 +440,8 @@ struct Phase {
     hz: u64,
 }
 const PS: u64 = 1_000_000_000_000;
+/// A node that nobody acknowledges retries for as long as the run lasts.
+const MAX_EVENTS: usize = 1 << 20;
 
 #[derive(Default)]
 pub struct CanSession {
@@ -567,6 +583,11 @@ impl CanSession {
         let mut events = Vec::new();
         while self.next().is_some_and(|at| at <= limit) {
             if let Some(e) = self.step_one()? {
+                if events.len() == MAX_EVENTS {
+                    return Err(format!(
+                        "more than {MAX_EVENTS} CAN events before the limit"
+                    ));
+                }
                 events.push(e)
             }
         }

@@ -1,6 +1,6 @@
 //! One deterministic cable per session. Board images are supplied by the client.
 use super::Emulator;
-use mimop::can::{CanFrame, CanSession, Event, Kind, Timing};
+use mimop::can::{CanFrame, CanSession, Event, Kind};
 
 #[test]
 fn injection_and_monitor() {
@@ -10,6 +10,24 @@ fn injection_and_monitor() {
         trace.last().unwrap().kind,
         Kind::Error(mimop::can::Fault::Ack)
     );
+}
+
+#[test]
+fn injected_frames_do_not_acknowledge_each_other() {
+    let mut s = CanSession::default();
+    let kinds = |trace: &[Event]| trace.iter().map(|e| e.kind).collect::<Vec<_>>();
+    let apart = r#"{"until_ps":1000000000,"inject":[
+        {"at_ps":1,"bit_ps":2000000,"frame":{"id":1,"dlc":0}},
+        {"at_ps":500000000,"bit_ps":2000000,"frame":{"id":2,"dlc":0}}]}"#;
+    let unanswered = [Kind::Start, Kind::Error(mimop::can::Fault::Ack)];
+    assert_eq!(kinds(&run(&mut s, apart).unwrap()), unanswered.repeat(2));
+
+    let together = r#"{"until_ps":2000000000,"inject":[
+        {"at_ps":1500000000,"bit_ps":2000000,"frame":{"id":1,"dlc":0}},
+        {"at_ps":1500000000,"bit_ps":2000000,"frame":{"id":2,"dlc":0}}]}"#;
+    let trace = run(&mut s, together).unwrap();
+    assert_eq!(trace[0].lost.len(), 1);
+    assert_eq!(trace[1].kind, Kind::Delivered);
 }
 
 pub fn add(
@@ -34,7 +52,7 @@ pub fn run(s: &mut CanSession, json: &str) -> Result<Vec<Event>, String> {
                 .filter(|n| *n > 0)
                 .ok_or("expected positive bit_ps")?;
             let f = serde_json::from_value(input["frame"].clone()).map_err(|e| e.to_string())?;
-            let node = s.bus.attach(Timing::new(bit), false);
+            let node = s.bus.source(bit, t);
             s.bus.inject(node, t, f)?;
         }
     }
