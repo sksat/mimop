@@ -144,7 +144,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | RP2350-E2: SIO の上位レジスタに書き込むと対応するスピンロックも解放される | A2, A3, A4 | ✅ |
 | RP2350-E3: QFN60 パッドを制御する GPIO_NSMASK のビットがずれる | A2 | 🟡 |
 | RP2350-E5: DMA channel を abort しても `CHAIN_TO` が発火することがある | A2, A3, A4 | 🟡 |
-| RP2350-E6: Hazard3 の PMP の R、W、X bit の並びが逆になっている | A2, A3, A4 | 🟡 |
+| RP2350-E6: Hazard3 の PMP の R、W、X bit の並びが逆になっている | A2, A3, A4 | ✅ |
 | RP2350-E7: Hazard3 は U-mode でも mstatus.MIE を確認する | A2, A3, A4 | ✅ |
 | RP2350-E8: 長さ 0 の転送で `CHAIN_TO` が発火しないことがある | A2, A3, A4 | ✅ |
 | RP2350-E17: ECC の guarded read が隣接行も検査する | A2, A3, A4 | 🟡 |

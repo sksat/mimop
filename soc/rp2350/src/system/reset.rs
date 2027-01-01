@@ -29,10 +29,6 @@ impl Rp2350System {
             self.periph.sysctrl.psm = Default::default();
             self.periph.sysctrl.watchdog = Default::default();
         }
-        let e19_hang = matches!(self.boot_mode, bootrom::BootMode::DirectElf)
-            && self.e19_watchdog_hang
-            && domains & ((1 << 0) | (1 << 23)) != 0
-            && self.periph.sysctrl.psm.read(4) & !(1 << 24) != 0;
         let peripherals = self.periph.sysctrl.resets.read(4);
         if domains & (1 << 4) == 0 {
             self.periph.sysctrl.resets.assert_watchdog_selected();
@@ -41,10 +37,6 @@ impl Rp2350System {
             store.clear_values();
         }
         self.apply_reset_domains(domains, peripherals);
-        if e19_hang {
-            self.halted = true;
-            self.halt_reason = Some("RP2350-E19 boot ROM hang".into());
-        }
     }
 
     #[cold]
@@ -370,6 +362,11 @@ impl Rp2350System {
                 self.halt_riscv(0, pc, "unsupported watchdog boot target");
             }
         }
+        // D.2.6 checks the retained PSM state on every core 0 boot path.
+        if proc0 && self.e19_watchdog_hang && self.periph.sysctrl.psm.read(4) & !(1 << 24) != 0 {
+            self.halted = true;
+            self.halt_reason = Some("RP2350-E19 boot ROM hang".into());
+        }
         // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];
         // Preserve the MMIO batch break so a ROM reset ends its window.
@@ -448,6 +445,31 @@ mod tests {
         sys.inject_watchdog_reset();
         assert_eq!(sys.periph.sysctrl.watchdog.read(8, sys.current_tick.0), 1);
         assert_eq!(sys.halt_reason(), Some("RP2350-E19 boot ROM hang"));
+    }
+
+    // RP2350 D.2.6. SYSRESETREQ re-enters the boot path without a watchdog event.
+    #[test]
+    fn e19_core_reset_in_rom() {
+        for (rev, byte, off, hang) in [
+            ("A2", 2, false, true),
+            ("A2", 2, true, false),
+            ("A3", 3, false, false),
+        ] {
+            let mut c = ErrataConfig::new(crate::errata::REGISTRY.variant(rev, "QFN60").unwrap());
+            if off {
+                c = c.with_override("RP2350-E19", Override::ForceOff);
+            }
+            let mut s = Rp2350System::with_errata(c).unwrap();
+            let mut image = bootrom::ROM_IMAGE;
+            image[0x13] = byte;
+            image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+            image[0x10..0x13].copy_from_slice(b"Mu\x02");
+            let rom = bootrom::BootRom::new(image).unwrap();
+            s.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
+            s.periph.sysctrl.psm.write(4, 1 << 21, WriteKind::Normal);
+            s.apply_reset_domains(1 << 23, 0);
+            assert_eq!(s.halt_reason() == Some("RP2350-E19 boot ROM hang"), hang);
+        }
     }
 
     #[test]

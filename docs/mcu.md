@@ -63,6 +63,8 @@ RP2350-E28 applies page 62 and 63 read keys to lock words 0–31 and 32–63 res
 
 RP2350-E29 applies the CSR write at a Hazard3 GDB hardware breakpoint and again on resume. Software breakpoints and single stepping are unaffected. Guest Trigger Unit programming is unsupported.
 
+RP2350-E6 reverses PMP R and X bits in Hazard3. E19 stops core 0 on A2 boot re-entry if any FRCE_OFF bit except PROC1 remains set, including watchdog and POWMAN resets that retain those bits.
+
 RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. E1 requires the unimplemented SIO interpolators. D.6.5 does not specify the incorrect mepc value for E31.
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33

@@ -162,7 +162,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.2",
         fixed_by: "Documentation",
-        model: ModelStatus::Partial("PMP bit order modelled for Hazard3 DirectElf"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E7",
@@ -322,8 +322,6 @@ pub const ERRATA: &[ErratumInfo] = &[
     },
     ErratumInfo {
         id: "RP2350-E19",
-        // Real A2 ROM re-entry needs FRCE_OFF power gating and core release ordering;
-        // otherwise core 1 faults before the ROM hang can be observed.
         summary: "RP2350 reboot hangs if certain bits are set in FRCE_OFF when rebooting.",
         affects: Affects {
             revisions: &["A2"],
@@ -333,7 +331,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         source: "RP2350 datasheet D.2.6",
         fixed_by: "RP2350 A3 bootrom, Documentation",
         model: ModelStatus::Partial(
-            "DirectElf: watchdog core 0 reboot hang modelled; RomFlash: real ROM runs, E19 hang not reproduced",
+            "hang at core 0 boot entry, without simulating the ROM assertion sequence",
         ),
     },
     ErratumInfo {
@@ -545,7 +543,10 @@ mod tests {
             assert!(entry.id.starts_with("RP2350-"));
             assert!(!entry.affects.revisions.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
-                assert!(matches!(entry.id, "RP2350-E2" | "RP2350-E7" | "RP2350-E8"));
+                assert!(matches!(
+                    entry.id,
+                    "RP2350-E2" | "RP2350-E6" | "RP2350-E7" | "RP2350-E8"
+                ));
             }
             if entry.id == "RP2350-E5" {
                 assert_eq!(
