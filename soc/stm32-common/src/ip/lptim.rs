@@ -71,8 +71,14 @@ impl Lptim {
         t.gate = gate;
     }
     /// Earliest unasserted interrupt or output transition.
+    #[inline]
     pub fn deadline(&self) -> Option<Tick> {
-        self.0.as_ref()?.iter().filter_map(Timer::deadline).min()
+        self.0.as_deref().and_then(Self::earliest)
+    }
+    // Most firmware leaves the LPTIMs unused, and every boundary asks for the deadline.
+    #[cold]
+    fn earliest(timers: &[Timer; 5]) -> Option<Tick> {
+        timers.iter().filter_map(Timer::deadline).min()
     }
     /// Interrupt line after IER masking.
     pub fn irq(&self, i: usize) -> bool {
