@@ -327,9 +327,8 @@ impl Cell {
             8 => {
                 for i in 0..3 {
                     let b = v >> (8 * i);
-                    if b & 1 != 0 {
-                        self.tsr &= !(15 << (8 * i))
-                    }
+                    let clear = if b & 1 != 0 { 15 } else { b & 14 };
+                    self.tsr &= !(clear << (8 * i));
                     if b & 128 != 0 && self.pending(i) {
                         if self.current == Some(i) {
                             self.abort = true

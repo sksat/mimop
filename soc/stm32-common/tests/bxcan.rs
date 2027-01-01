@@ -75,6 +75,9 @@ fn priorities_abort_and_no_ack() {
     wr(&mut c, 0, 16);
     run(&mut c, 1000);
     assert_eq!(rd(&mut c, 8) & 0xffff, 0x909);
+    // RM0390 §30.9.2. TERR is rc_w1 and RQCP clears the whole group.
+    wr(&mut c, 8, 0x108);
+    assert_eq!(rd(&mut c, 8) & 0xffff, 1);
     assert_eq!(rd(&mut c, 24), 0x100030);
 }
 #[test]
