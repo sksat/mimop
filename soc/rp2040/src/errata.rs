@@ -138,7 +138,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.4.1",
         fixed_by: "RP2040B2 bootrom. Fixed on RP2040B0 and RP2040B1 in Pico SDK. Custom user code should disable these inputs early on.",
-        model: ModelStatus::NeedsRom,
+        model: ModelStatus::Partial("DirectElf ADC pad handoff, rom-flash uses the supplied ROM"),
     },
     ErratumInfo {
         id: "RP2040-E7",

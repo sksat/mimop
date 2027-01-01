@@ -61,6 +61,7 @@ uses one of the missing features.
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
+| RP2040-E6: Direct boot leaves GPIO26–29 digital inputs enabled | B0, B1 | 🟡 |
 | RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
 | RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
@@ -84,7 +85,7 @@ Use `Rp2040System::corrupt_usb_in_ack()` while an IN packet awaits its handshake
 
 RP2040 E7 and E10 record a model warning on register reads. No error value is specified. XOSC COUNT uses the nominal 12 MHz rate from the write, without modelling interruptions to the clock. ROSC remains register storage only, even with overrides.
 
-RP2040 E6, E9 and E14 and RP2350 E10, E13–E15, E18, E22, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
+RP2040 E9 and E14 and RP2350 E10, E13–E15, E18, E22, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
 
 RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on A2. Denied registers read zero and ignore writes. DMA filtering remains unsupported.
 

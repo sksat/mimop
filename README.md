@@ -151,7 +151,7 @@ Use `mimop errata --board pico2` to list the revisions and packages available on
 | MCU | Errata coverage |
 |---|---|
 | ATmega328P | OSC32K, TWI-SETUP, ACME-MUX |
-| RP2040 | E1, E2, E5, E7, E10, E15 |
+| RP2040 | E1, E2, E5–E7, E10, E15 |
 | RP2350 | E1–E3, E5–E9, E17, E19, E28, E29 |
 
 `mimop errata` lists all errata of the chip and says what is missing. `--errata` turns

@@ -3439,11 +3439,7 @@ impl Rp2040System {
         self.core0
             .scs
             .write(0xE000ED08, result.vtor, self.current_tick.0);
-        self.boot_params = Some(BootParams {
-            entry_point: result.entry_point,
-            initial_sp: result.initial_sp,
-            vtor: result.vtor,
-        });
+        self.set_boot_params(result.entry_point, result.initial_sp, result.vtor);
         self.refresh_system_deadline();
         Ok(result)
     }
@@ -3465,6 +3461,10 @@ impl Rp2040System {
             return Err("a system with a mapped boot ROM must be recreated for DirectElf".into());
         }
         if let crate::bootrom::BootMode::RomFlash(rom) = &mode {
+            let index = crate::errata::RP2040_E6;
+            if self.errata.has(index) != ERRATA[index.0 as usize].applies_to(self.variant) {
+                return Err("RP2040-E6 cannot override the mask ROM image".into());
+            }
             let selected = crate::errata::Stepping::from(self.variant).bootrom_version();
             if rom.version() != selected {
                 let stepping = |version| match version {
@@ -3575,6 +3575,7 @@ impl Rp2040System {
         if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
             return;
         }
+        self.periph.direct_adc_pads(self.errata);
         self.boot_params = Some(BootParams {
             entry_point,
             initial_sp,
@@ -7111,6 +7112,7 @@ impl DebugTarget for Rp2040System {
 
         // Restore boot parameters (entry point, SP, VTOR)
         if let Some(params) = &boot_params {
+            self.periph.direct_adc_pads(self.errata);
             self.core0.cpu.pc = params.entry_point;
             self.core0.cpu.sp_main = params.initial_sp;
             self.core0
@@ -9775,6 +9777,31 @@ mod tests {
         assert_eq!(sys.current_tick.0, end.0 - 1);
         assert_eq!(sys.core0.cpu.ipsr, 3);
         assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 1); // The FIFO word is still there.
+    }
+
+    // RP2040 B.4.1. Only the B2 mask ROM clears IE before handoff.
+    #[test]
+    fn e6_adc_pad_handoff() {
+        use crate::errata::{Override, REGISTRY};
+        for (rev, action, enabled) in [
+            ("B0", None, true),
+            ("B1", Some(Override::ForceOff), false),
+            ("B2", None, false),
+            ("B2", Some(Override::ForceOn), true),
+        ] {
+            let mut c = ErrataConfig::new(REGISTRY.variant(rev, "QFN56").unwrap());
+            if let Some(a) = action {
+                c = c.with_override("RP2040-E6", a);
+            }
+            let mut sys = Rp2040System::with_errata(c).unwrap();
+            sys.set_boot_params(0x20000000, 0x20004000, 0);
+            for pin in 25..30 {
+                assert_eq!(
+                    sys.debug_read_peripheral(0x4001c004 + pin * 4).unwrap() & 64 != 0,
+                    pin == 25 || enabled
+                );
+            }
+        }
     }
 
     fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {

@@ -200,6 +200,7 @@ impl Rp2040System {
                 self.core0.cpu.sp_main = p.watchdog.scratch(6);
                 self.core0.cpu.pc = p.watchdog.scratch(7) & !1;
             } else if let Some(params) = &self.boot_params {
+                p.direct_adc_pads(self.errata);
                 self.core0.cpu.pc = params.entry_point;
                 self.core0.cpu.sp_main = params.initial_sp;
                 self.core0.scs.write(0xE000_ED08, params.vtor, now.0);

@@ -12,6 +12,24 @@ use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
 use mimop_rp_common::dw_apb_ssi::XipReadiness;
 
+impl Peripherals {
+    pub(super) fn direct_adc_pads(&mut self, errata: crate::errata::ErrataSet) {
+        if errata.has(crate::errata::RP2040_E6) {
+            return;
+        }
+        let pads = self
+            .stubs
+            .iter_mut()
+            .find(|s| s.contains(0x4001_c000))
+            .expect("PADS_BANK0");
+        for pin in 26..30 {
+            let addr = 0x4001_c004 + 4 * pin;
+            let cfg = pads.read(addr) & !64;
+            pads.write(addr, cfg);
+            self.io_bank0.pads.configure(pin, cfg, 0, 0, 0);
+        }
+    }
+}
 fn flash_register(periph: &Peripherals, addr: u32) -> bool {
     (crate::qspi::Qspi::contains(addr)
         && (periph.rom_flash || !(0x1400_0020..0x1400_4000).contains(&addr)))
