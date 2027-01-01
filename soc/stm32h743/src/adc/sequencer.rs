@@ -71,6 +71,19 @@ impl Unit {
             field(self.r[JSQR], JEXTEN)
         }
     }
+    pub(super) fn flush_injected(&mut self) {
+        if self.r[CFGR] & JQDIS == 0 {
+            let empty = self.r[CFGR] & JQM != 0;
+            self.queue.flush(&mut self.r[JSQR], empty);
+        }
+    }
+    pub(super) fn check_context(&self, i: usize, c: &Common) -> Result<bool, &'static str> {
+        let mut missing = false;
+        for rank in 0..=self.last(1) {
+            missing |= self.check_input(i, self.channel(1, rank), c.ccr)?;
+        }
+        Ok(missing)
+    }
     pub(super) fn arm(&mut self, i: usize, c: &Common, cmd: u32) -> Write {
         let cfg = self.r[CFGR];
         if i < 2 && c.ccr & DUAL != 0 {
@@ -79,18 +92,29 @@ impl Unit {
         if cfg & DMNGT == DFSDM {
             return Err("unsupported ADC DFSDM");
         }
-        if cfg & JAUTO != 0 {
-            return Err("unsupported ADC JAUTO");
-        }
-        if cfg & JQDIS == 0 {
-            return Err("unsupported ADC injected queue");
+        let auto = cfg & JAUTO != 0;
+        if auto
+            && (cfg & (DISCEN | JDISCEN | JQDIS) != JQDIS
+                || self.external(1)
+                || cmd & JADSTART != 0)
+        {
+            return Err("unsupported ADC JAUTO with injected trigger, queue or discontinuous mode");
         }
         self.check_format()?;
         self.scan.bits = self.bits()?;
-        let mut missing = false;
+        let mut missing = auto && self.check_context(i, c)?;
         for (j, &bit) in START.iter().enumerate() {
             if cmd & bit == 0 {
                 continue;
+            }
+            if j == 1 && cfg & JQDIS == 0 {
+                self.r[CR] |= JADSTART;
+                if self.queue.empty() {
+                    continue;
+                }
+                let mut trial = self.clone();
+                trial.queue.complete(&mut trial.r[JSQR], false);
+                missing |= trial.check_context(i, c)?;
             }
             for rank in 0..=self.last(j) {
                 missing |= self.check_input(i, self.channel(j, rank), c.ccr)?;
@@ -226,7 +250,17 @@ impl Unit {
             self.scan.last_jdr = JDR1 + rank as usize;
             self.r[self.scan.last_jdr] = value;
             self.r[ISR] |= if end { JEOC | JEOS } else { JEOC };
-            if end || cfg & JDISCEN != 0 {
+            if end && cfg & JQDIS == 0 {
+                self.queue.complete(&mut self.r[JSQR], cfg & JQM != 0);
+                self.idle_or_resume();
+            } else if end && cfg & JAUTO != 0 {
+                if cfg & CONT != 0 {
+                    self.scan.group = 0;
+                    self.sampling();
+                } else {
+                    self.pause(0);
+                }
+            } else if end || cfg & JDISCEN != 0 {
                 self.pause(j)
             } else {
                 self.sampling()
@@ -239,7 +273,10 @@ impl Unit {
         if end || disc || triggered {
             self.scan.subgroup = 0
         }
-        if triggered || disc || end && cfg & (DISCEN | CONT) != CONT {
+        if end && cfg & JAUTO != 0 {
+            self.scan.group = 1;
+            self.sampling();
+        } else if triggered || disc || end && cfg & (DISCEN | CONT) != CONT {
             self.pause(j)
         } else if cfg & AUTDLY != 0 && self.r[ISR] & EOC != 0 {
             self.scan.wait = true;
@@ -350,6 +387,12 @@ impl Unit {
             if s.count[j] >= 1024 || s.sum[j] > u32::from(s.count[j]) * 65535 {
                 return false;
             }
+            if j == 1 && self.r[CFGR] & JQDIS == 0 && self.queue.empty() {
+                if s.rank[1] != 0 {
+                    return false;
+                }
+                continue;
+            }
             if self.r[CR] & bit != 0
                 && (self.bits() != Ok(s.bits)
                     || s.rank[j] > self.last(j)
@@ -361,7 +404,10 @@ impl Unit {
             }
         }
         !matches!(self.phase, Phase::Latency | Phase::Sample | Phase::Sar)
-            || (self.r[CR] & START[s.group] != 0 && (s.group != 0 || !s.frozen))
+            || (s.group == 1 && self.r[CFGR] & JAUTO != 0 && self.r[CR] & ADSTART != 0)
+            || (self.r[CR] & START[s.group] != 0
+                && (s.group != 0 || !s.frozen)
+                && !(s.group == 1 && self.r[CFGR] & JQDIS == 0 && self.queue.empty()))
     }
 
     pub(super) fn sequence_boundary(&self) -> bool {

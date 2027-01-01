@@ -243,8 +243,25 @@ impl Adc {
         let cr = u.r[CR];
         let reg = cr & ADSTART != 0;
         let inj = cr & JADSTART != 0;
-        if k == JSQR && !inj && u.r[CFGR] & JQDIS == 0 && (v ^ u.r[JSQR]) & lanes & mask(k) != 0 {
-            return Err("unsupported ADC injected queue");
+        if k == JSQR && u.r[CFGR] & JQDIS == 0 {
+            if u.queue.full() {
+                u.r[ISR] |= JQOVF;
+                return Ok(None);
+            }
+            let mut context = u.r[JSQR];
+            update(&mut context, v, lanes & mask(k), 0);
+            if context & JEXTEN == 0 {
+                return Err("ADC injected queue requires hardware trigger");
+            }
+            let mut trial = u.clone();
+            trial.r[JSQR] = context;
+            trial.source(1)?;
+            let mut missing = false;
+            if inj {
+                missing = trial.check_context(i, c)?;
+            }
+            u.queue.push(&mut u.r[JSQR], context);
+            return Ok(missing.then_some(Limit::MissingPcsel));
         }
         let locked = match k {
             ISR => {
@@ -306,6 +323,10 @@ impl Adc {
             match k {
                 SQR1..=SQR4 => u.clear_rank(0),
                 JSQR => u.clear_rank(1),
+                CFGR if (old ^ u.r[k]) & JQDIS != 0 => {
+                    u.queue.flush(&mut u.r[JSQR], true);
+                    u.clear_rank(1);
+                }
                 CFGR2 if !reg => u.clear_rank(0),
                 _ => {}
             }
@@ -380,6 +401,7 @@ impl Unit {
                 return Ok(Some(Limit::Locked));
             }
             self.r[CR] &= !ADEN;
+            self.flush_injected();
             self.scan = Scan::default();
             self.r[DR] = 0;
             self.r[ISR] &= !(ADRDY | EOC);
@@ -391,6 +413,12 @@ impl Unit {
                 if old & START[j] == 0 {
                     limit = Some(Limit::Locked)
                 } else {
+                    if j == 0 && self.r[CFGR] & JAUTO != 0 {
+                        self.abort(1);
+                    }
+                    if j == 1 {
+                        self.flush_injected();
+                    }
                     self.abort(j);
                     self.r[CR] &= !START[j]
                 }
@@ -437,13 +465,18 @@ impl Unit {
     pub(super) fn valid_registers(&self) -> bool {
         self.r.iter().enumerate().all(|(k, v)| {
             let allowed = match k {
-                ISR => LDORDY | (INTERRUPTS & !JQOVF),
+                ISR => LDORDY | INTERRUPTS,
                 CR => mask(CR) & !(ADDIS | ADSTP | JADSTP),
                 DR | JDR1 | JDR2 | JDR3 | JDR4 => !0,
                 _ => mask(k),
             };
             v & !allowed == 0
-        }) && self.linear.iter().all(|&v| v < 1 << 30)
+        }) && self
+            .queue
+            .valid(self.r[JSQR], self.r[CFGR] & JQDIS == 0, |v| {
+                v & !mask(JSQR) == 0 && v & JEXTEN != 0 && field(v, JEXTSEL) <= 20
+            })
+            && self.linear.iter().all(|&v| v < 1 << 30)
             && self.linear[5] < 1024
     }
 }

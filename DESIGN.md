@@ -2139,7 +2139,8 @@ monazite-rt (fd090138) の SysTick 設定を H753 の単体試験で再現した
 - DR の幅: RM §25.4.5 は word アクセスだけを挙げるが、ST HAL、Zephyr、Embassy、stm32h7xx-hal はどれも 16 bit 幅の DMA で DR を読むので、DR の読み出しに限って 8、16、32 bit を受け付ける。ほかのレジスタは word だけとする。
 - 差動入力では、正側と負側の両方のチャネルを PCSEL で選んでおく必要がある (§25.4.12)。ST HAL は ADC1 と ADC2 では両方を選ぶが、H743 の ADC3 では負側の対応表を持たず、代わりにチャネル 0 を選ぶ。Zephyr の `adc_stm32.c` は正側しか選ばない。選んでいない側は 0 V として変換し、動作条件の違反として報告する。
 - 書き込みの制限: RM が禁じる状態での設定の変更は無視し、値が変わるはずだったときだけ動作条件の違反として報告する (既定は警告、`--op-limits strict` で停止)。BOOST の上限を超える ADC clock も同じ扱いとする。ADRDY の前の ADSTART のような、順序を誤った指令では停止する。
-- 停止するもの: dual mode、DFSDM への転送、JAUTO、注入変換の queue、HRTIM / LPTIM / TRGO2 のトリガー、予約値、RM が認めないオーバーサンプリングの組み合わせ。
+- 自動注入は通常列の末尾で開始する。JQDIS が 0 のとき JSQR と次の 1 枠を使い、3 件目は JQOVF を立てて捨てる。
+- 停止するもの: dual mode、DFSDM への転送、HRTIM / LPTIM / TRGO2 のトリガー、予約値、RM が認めないオーバーサンプリングの組み合わせ。
 - 入力: pad ごとに電圧を持ち、PA0_C などの直結 pad は SYSCFG_PMCR の switch で PA0 などとつながる。何もつながない pad は 0 V とする。VDDA と VREF+ は 3.3 V、VBAT / 4 は 825 mV、温度センサーは 620 mV (30 ℃)、VREFINT は 1216 mV とし、工場校正値 (0x1FF1_E820、E840、E860、線形性の 0x1FF1_EC00〜) も同じ定数から作る。したがって firmware の計算は 30 ℃、3300 mV になる。
 - 接続: IRQ 18 (ADC1 / 2) と 127 (ADC3)、DMAMUX1 の要求 9、10、115、DMAMUX2 の要求 17。ADC3 は D3 を動かしたままの Stop でも、D3AMR.ADC3AMEN と SRAM4AMEN を設定すれば BDMA とともに動き続ける。単発の DMA が終わると変換を打ち切り、ADSTP まで要求を出さない。
 - 基板の入力: Nucleo-H743ZI2 / H753ZI は、アナログ入力の 28 本のピンに ADC によらない通し番号を付ける。2〜19 は ADC1、22〜29 は ADC3 の 2〜9、30 と 31 は ADC2 だけが読める PF13 と PF14 である (対応表は `board/nucleo-h743zi2/README.md`)。

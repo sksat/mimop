@@ -652,7 +652,7 @@ macro_rules! regular_start_halts {
     };
 }
 regular_start_halts!(dfsdm, DFSDM, 0, "unsupported ADC DFSDM");
-regular_start_halts!(jauto, JAUTO, 0, "unsupported ADC JAUTO");
+
 regular_start_halts!(reserved_ovss, 0, 12 << OVSS_POS, "unsupported ADC OVSS");
 regular_start_halts!(
     joint_oversampling_requires_restart_mode,
@@ -682,17 +682,6 @@ write_halts!(
     CR,
     ADVREGEN | ADEN | ADSTART,
     "unsupported ADC offset format"
-);
-write_halts!(
-    injected_queue_write_halts,
-    {
-        let mut a = enabled_adc();
-        write_adc12(&mut a, CFGR, 0, 120);
-        a
-    },
-    JSQR,
-    1,
-    "unsupported ADC injected queue"
 );
 write_halts!(
     dual_mode_start_halts,
@@ -1352,4 +1341,44 @@ fn stopping_a_scan_preserves_only_completed_ranks() {
     assert_eq!(read_adc12(&mut a, DR, 200), 0);
     assert_eq!(read_adc12(&mut a, ISR, 200) & (EOC | EOS), 0);
     assert!(!a.request(0));
+}
+
+// RM0433 §25.4.22. Overflow discards only the incoming context.
+#[test]
+fn injected_queue_retains_or_exhausts_contexts() {
+    for empty in [false, true] {
+        let mut a = adc_with_half_scale_input(0, 0);
+        write_adc12(&mut a, CFGR, u32::from(empty) << 21, 120);
+        write_adc12(&mut a, IER, 1 << 10, 120);
+        let first = EXTI15_FALLING | 1;
+        let second = EXTI15_FALLING;
+        for v in [first, second, first] {
+            write_adc12(&mut a, JSQR, v, 120);
+        }
+        assert!(a.irq(Adc12));
+        write_adc12(&mut a, ISR, 1 << 10, 120);
+        assert!(!a.irq(Adc12));
+        write_adc12(&mut a, CR, ADVREGEN | ADEN | JADSTART, 120);
+        a.exti_edge(15, 2, Tick(120));
+        assert_eq!(read_adc12(&mut a, JSQR, 144), first);
+        assert_eq!(read_adc12(&mut a, JSQR, 164), second);
+        a.exti_edge(15, 2, Tick(164));
+        assert_eq!(
+            read_adc12(&mut a, JSQR, 188),
+            if empty { 0 } else { second }
+        );
+        a.exti_edge(15, 2, Tick(188));
+        assert_eq!(a.next_event().is_none(), empty);
+    }
+}
+
+// RM0433 §25.4.20. The injected group follows the regular group without a second trigger.
+#[test]
+fn automatic_injection_follows_regular_end() {
+    let mut a = adc_with_half_scale_input(JAUTO, 0);
+    start_regular(&mut a, 120);
+    assert_eq!(read_adc12(&mut a, ISR, 144) & (EOS | JEOS), EOS);
+    assert_eq!(read_adc12(&mut a, JDR1, 164), 32768);
+    assert_eq!(read_adc12(&mut a, ISR, 164) & JEOS, JEOS);
+    assert_eq!(a.next_event(), None);
 }

@@ -90,6 +90,7 @@ enum Phase {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Unit {
     scan: Scan,
+    queue: mimop_stm32_common::ip::adc::InjectedQueue,
     #[serde(with = "mimop::state::array")]
     r: [u32; 51],
     linear: [u32; 6],
@@ -110,6 +111,7 @@ impl Default for Unit {
             r,
             linear: [0; 6],
             scan: Scan::default(),
+            queue: Default::default(),
             phase: Phase::Idle,
             remaining: 0,
             credit: (0, 1),
@@ -162,7 +164,7 @@ impl Adc {
             }
             if u.r[IER] != 0
                 || u.r[CR] & (ADSTART | JADSTART) != ADSTART
-                || u.r[CFGR] & (CONT | DMNGT | EXTEN) != CONT | DMA_CIRCULAR
+                || u.r[CFGR] & (CONT | DMNGT | EXTEN | JAUTO) != CONT | DMA_CIRCULAR
             {
                 return None;
             }

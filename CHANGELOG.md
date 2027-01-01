@@ -116,6 +116,7 @@ All crates in the workspace share one version and are released together.
   L476 supports injected ADC queues, differential inputs, offsets, oversampling,
   discontinuous sequences, auto-delay and three watchdogs.
   L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
+  H743 and H753 support automatic injection and two queued ADC contexts.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
   capture, complementary outputs, interrupts and DMA requests.
   F103 supports discontinuous regular and injected ADC sequences on ADC1 and ADC2.
