@@ -1,5 +1,13 @@
 use super::*;
 impl<C: F4Chip> Stm32f4Bus<C> {
+    #[inline]
+    pub(super) fn can_deadline(&self) -> Option<Tick> {
+        if C::NAME == "Stm32f446" {
+            self.can.due()
+        } else {
+            None
+        }
+    }
     pub(crate) fn can_connector(&mut self) -> &mut dyn mimop::can::CanHost {
         self.schedule_can();
         &mut *self.can

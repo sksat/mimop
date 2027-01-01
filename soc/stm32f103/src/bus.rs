@@ -152,6 +152,8 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     gates: u32,
     #[serde(skip)]
+    can_clocked: bool,
+    #[serde(skip)]
     watchdog_idle: bool,
     #[serde(skip)]
     captures: timers::CaptureRoutes,
@@ -233,6 +235,9 @@ impl Drop for GpioMut<'_> {
         }
         let mode_change = self.modes != self.bus.gpio_modes(self.index);
         self.bus.finish_gpio(self.index, self.before, mode_change);
+        if mode_change && self.bus.can_clocked {
+            self.bus.schedule_can();
+        }
     }
 }
 
@@ -259,6 +264,8 @@ impl DerefMut for RccGuard<'_> {
 impl Drop for RccGuard<'_> {
     fn drop(&mut self) {
         self.bus.refresh_rcc();
+        self.bus.schedule_usb();
+        self.bus.schedule_can();
     }
 }
 
@@ -288,6 +295,7 @@ impl Stm32f103Bus {
             tim_events: Default::default(),
             usart_rtc_events: Default::default(),
             gates: 0,
+            can_clocked: false,
             watchdog_idle: false,
             captures: Default::default(),
             levels: [0; 5],
@@ -512,7 +520,11 @@ impl Stm32f103Bus {
             .chain(self.flash_if.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
-            .chain(self.can.due())
+            .chain(if self.can_clocked {
+                self.can.due()
+            } else {
+                None
+            })
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
@@ -623,7 +635,7 @@ impl Stm32f103Bus {
             if self.rtc.clock.next == Some(due) {
                 self.sync_rtc();
             }
-            if self.can.due() == Some(due) {
+            if self.can_clocked && self.can.due() == Some(due) {
                 self.can.service(due.0);
                 self.can_changed();
             }
@@ -1312,6 +1324,7 @@ impl Stm32f103Bus {
         self.gates & (1 << id as u32) != 0
     }
     fn rebuild_gates(&mut self) {
+        self.can_clocked = self.rcc.read(rcc::reg::APB1ENR) & (1 << 25) != 0;
         self.gates = 0;
         for id in PeripheralId::ALL {
             if self.rcc.clock_enabled(id) && !self.rcc.in_reset(id) {
@@ -1651,9 +1664,7 @@ impl Stm32f103Bus {
             }
             Target::Gpio(i, o) => {
                 self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes);
-                if o < 8 {
-                    self.schedule_can();
-                }
+
                 if i == 0 {
                     self.schedule_usb();
                 }

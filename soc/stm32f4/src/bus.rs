@@ -398,6 +398,7 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
         ];
         if routing_after != self.routing_before {
             self.bus.reroute_ports();
+            self.bus.schedule_can();
         }
         if let Some(before) = self.cs_levels_before {
             let after = self.bus.gpio[self.index].cs_levels();
@@ -472,6 +473,7 @@ impl<C: F4Chip> Drop for RccGuard<'_, C> {
     fn drop(&mut self) {
         self.bus.auxiliary.clock_initialized = false;
         self.bus.refresh_rcc();
+        self.bus.schedule_can();
     }
 }
 
@@ -1129,7 +1131,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             ),
             earliest(
                 self.next_adc_event.get(),
-                earliest(self.auxiliary.next, self.can.due()),
+                earliest(self.auxiliary.next, self.can_deadline()),
             ),
         );
         self.next_event.set(next);
@@ -1169,7 +1171,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if self.rtc.clock.next == Some(due) {
             self.sync_rtc();
         }
-        if self.can.due() == Some(due) {
+        if self.can_deadline() == Some(due) {
             self.can.service(due.0);
             self.can_changed();
         }
@@ -1193,7 +1195,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.now = due;
             let sof = (!self.auxiliary.clock_initialized
                 || self.auxiliary.next == Some(due)
-                || self.can.due() == Some(due))
+                || self.can_deadline() == Some(due))
                 && self.service_auxiliary(due);
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
