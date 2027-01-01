@@ -37,6 +37,30 @@ const FACTORY_CAL_BYTES: [u8; 58] = {
 };
 
 // Keep conformance assertions anchored to the same decisions as pad dispatch.
+const CTS_ROUTES: &[(usize, usize, usize, u32)] = &[
+    (0, 0, 11, 1),
+    (0, 1, 4, 4),
+    (1, 0, 0, 1),
+    (1, 3, 3, 0),
+    (2, 0, 6, 6),
+    (2, 1, 13, 1),
+    (3, 0, 6, 4),
+    (3, 1, 13, 4),
+    (4, 1, 7, 4),
+];
+const RTS_ROUTES: &[(usize, usize, usize, u32)] = &[
+    (0, 0, 12, 1),
+    (0, 1, 3, 4),
+    (1, 0, 1, 1),
+    (1, 3, 4, 0),
+    (2, 1, 1, 6),
+    (2, 1, 12, 1),
+    (3, 0, 15, 5),
+    (3, 1, 1, 4),
+    (3, 1, 14, 4),
+    (3, 3, 2, 0),
+    (4, 0, 15, 4),
+];
 const USART_TX_ROUTES: &[(usize, PortId, usize, u32)] = &[
     (0, PortId::A, 9, 1),
     (0, PortId::B, 6, 0),
@@ -158,6 +182,11 @@ pub struct GpioMut<'a> {
     port: PortId,
 }
 
+impl GpioMut<'_> {
+    pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
+        self.bus.set_external(self.port, pin, level);
+    }
+}
 impl std::ops::Deref for GpioMut<'_> {
     type Target = GpioPort;
     fn deref(&self) -> &Self::Target {
@@ -193,30 +222,8 @@ impl Stm32g071Bus {
         let changed = mimop_stm32_common::ip::usart_v2::route_flow(
             &mut self.usart,
             &mut self.gpio,
-            &[
-                (0, 0, 11, 1),
-                (0, 1, 4, 4),
-                (1, 0, 0, 1),
-                (1, 3, 3, 0),
-                (2, 0, 6, 6),
-                (2, 1, 13, 1),
-                (3, 0, 6, 4),
-                (3, 1, 13, 4),
-                (4, 1, 7, 4),
-            ],
-            &[
-                (0, 0, 12, 1),
-                (0, 1, 3, 4),
-                (1, 0, 1, 1),
-                (1, 3, 4, 0),
-                (2, 1, 1, 6),
-                (2, 1, 12, 1),
-                (3, 0, 15, 5),
-                (3, 1, 1, 4),
-                (3, 1, 14, 4),
-                (3, 3, 2, 0),
-                (4, 0, 15, 4),
-            ],
+            CTS_ROUTES,
+            RTS_ROUTES,
             self.tick,
             restore,
         );
@@ -512,6 +519,12 @@ impl Stm32g071Bus {
     pub fn set_external(&mut self, port: PortId, pin: usize, level: Option<bool>) {
         let before = self.wake_levels(port);
         self.gpio[port.index()].set_external(pin, level);
+        if let Some(i) = self.routed_rx(port, pin) {
+            let high = self.gpio[port.index()].pad_levels() & (1 << pin) != 0;
+            self.invalidate_usart(i);
+            self.usart[i].rx_pad(high, self.tick);
+        }
+        self.slave_input(port, pin);
         self.sample_wkup(port, before);
         self.next_due.set(None);
         self.pad_dirty = true;
@@ -551,6 +564,45 @@ impl Stm32g071Bus {
     }
     pub fn take_exti_event(&mut self) -> bool {
         self.exti.take_event()
+    }
+    // RM0444 §33.5.14. CK shares RTS and NSS shares CTS.
+    fn slave_input(&mut self, port: PortId, pin: usize) {
+        use crate::usart::{bit, reg};
+        let selected = |p: usize, n: usize, af: u32| {
+            let g = &self.gpio[p];
+            (g.config(0) >> (n * 2)) & 3 == 2
+                && (g.config(32 + 4 * (n / 8) as u32) >> (4 * (n % 8))) & 15 == af
+        };
+        let Some(&(i, p, n, _)) = RTS_ROUTES.iter().chain(CTS_ROUTES).find(|&&(i, p, n, af)| {
+            port.index() == p
+                && pin == n
+                && selected(p, n, af)
+                && self.usart[i].config(reg::CR2).unwrap_or(0) & bit::CR2_SLVEN != 0
+        }) else {
+            return;
+        };
+        let level = |p: usize, n: usize| self.gpio[p].pad_levels() & (1 << n) != 0;
+        let nss = CTS_ROUTES
+            .iter()
+            .any(|&(j, p, n, af)| i == j && selected(p, n, af) && level(p, n));
+        if !nss
+            && !RTS_ROUTES
+                .iter()
+                .any(|&(j, q, m, _)| (i, p, n) == (j, q, m))
+        {
+            return;
+        }
+        let data = if self.usart[i].swapped() {
+            USART_TX_ROUTES
+        } else {
+            USART_RX_ROUTES
+        };
+        let rx = data
+            .iter()
+            .any(|&(j, p, n, af)| i == j && selected(p.index(), n, af) && level(p.index(), n));
+        let ck = level(p, n);
+        self.invalidate_usart(i);
+        self.usart[i].slave_edge(self.tick, nss, ck, rx);
     }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<usize> {
         if pin >= 16 {

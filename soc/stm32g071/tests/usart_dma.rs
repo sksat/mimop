@@ -62,3 +62,101 @@ fn usart2_pa0_pa1_flow() {
     b.read32(&(), 0x40004424).unwrap();
     assert_eq!(b.gpio_mut(PortId::A).pad_levels() & 2, 0);
 }
+
+// RM0444 §33.5.6, figure 318 and §33.5.20. PA3 AF1 selects USART2_RX.
+#[test]
+fn rx_pad_at_unequal_rate() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x4002_1034, 1).unwrap();
+    b.write32(&(), 0x4002_103c, 1 << 17).unwrap();
+    b.write32(&(), 0x5000_0000, 2 << 6).unwrap();
+    b.write32(&(), 0x5000_0020, 1 << 12).unwrap();
+    b.write32(&(), 0x4000_440c, 64).unwrap();
+    b.write32(&(), 0x4000_4400, 5).unwrap();
+    b.set_external(PortId::A, 3, Some(true));
+    for slot in 0..10 {
+        b.set_tick(Tick(64 + slot * 65));
+        b.set_external(PortId::A, 3, Some((0x34a >> slot) & 1 != 0));
+    }
+    b.set_tick(Tick(720));
+    assert_eq!(b.read32(&(), 0x4000_441c).unwrap() & 0x2f, 0x20);
+    assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0xa5);
+}
+
+// RM0444 §33.5.6. A snapshot between votes preserves the partial word.
+#[test]
+fn pad_deadlines_match_single_steps() {
+    use mimop::state::SaveState;
+    use mimop_stm32g071::system::Stm32g071System;
+    let mut fast = Stm32g071System::new(None);
+    let mut flash = [0; 66];
+    flash[..4].copy_from_slice(&0x2000_1000u32.to_le_bytes());
+    flash[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    flash[64..].copy_from_slice(&0xe7feu16.to_le_bytes());
+    fast.bus_mut().load_flash(0, &flash);
+    fast.reset().unwrap();
+    for (address, value) in [
+        (0x4002_1034, 1),
+        (0x4002_103c, 1 << 17),
+        (0x5000_0000, 2 << 6),
+        (0x5000_0020, 1 << 12),
+        (0x4000_440c, 64),
+        (0x4000_4400, 5),
+    ] {
+        fast.cpu_write32(address, value).unwrap();
+    }
+    let mut slow = fast.fork().unwrap();
+    let mut seed = 12345u32;
+    for frame in 0..8 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let byte = seed >> 24;
+        let period = 63 + u64::from(seed % 3);
+        for slot in 0..=10 {
+            let at = Tick(64 + frame * 768 + slot * period);
+            fast.run_until(at);
+            while slow.current_tick() < at {
+                slow.step_one();
+            }
+            assert_eq!(fast.current_tick(), slow.current_tick());
+            let high = ((byte << 1 | 0x600) >> slot) & 1 != 0;
+            for s in [&mut fast, &mut slow] {
+                s.bus_mut().set_external(PortId::A, 3, Some(high));
+            }
+            if slot == 4 {
+                let state = fast.save_state().unwrap();
+                fast.restore_state(&state).unwrap();
+            }
+        }
+        for s in [&mut fast, &mut slow] {
+            assert_eq!(s.cpu_read32(0x4000_441c).unwrap() & 0x2f, 0x20);
+            assert_eq!(s.cpu_read32(0x4000_4424).unwrap(), byte);
+        }
+    }
+}
+
+// RM0444 §33.5.14. PA0 NSS gates the clock on PA1, PA3 supplies RX.
+#[test]
+fn slave_uses_selected_nss_ck_and_rx() {
+    let mut b = Stm32g071Bus::new(None);
+    for (address, value) in [
+        (0x4002_1034, 1),
+        (0x4002_103c, 1 << 17),
+        (0x5000_0000, 0xaa),
+        (0x5000_0020, 0x1111),
+        (0x4000_4404, 1),
+        (0x4000_4400, 5),
+    ] {
+        b.write32(&(), address, value).unwrap();
+    }
+    for nss in [true, false] {
+        b.set_external(PortId::A, 0, Some(nss));
+        for i in 0..8 {
+            b.set_external(PortId::A, 3, Some((0x93 >> i) & 1 != 0));
+            for ck in [true, false] {
+                b.set_external(PortId::A, 1, Some(ck));
+            }
+        }
+        assert_eq!(b.read32(&(), 0x4000_441c).unwrap() & 32 != 0, !nss);
+    }
+    assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0x93);
+}
