@@ -18,6 +18,7 @@ pub use adapter::*;
 mod tests;
 
 pub trait GdbDebuggee: DebugTarget {
+    fn mark_hardware(&mut self, _addr: u32, _enabled: bool) {}
     fn select_memory_core(&mut self, _core: u8) {}
     fn watches(&mut self) -> Option<&mut Vec<Watch>> {
         None

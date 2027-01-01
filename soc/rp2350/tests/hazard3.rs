@@ -1031,3 +1031,35 @@ j .",
     }
     reg(&fast, "a0", 42);
 }
+
+// RP2350 D.6.4, A2/A3/A4. A hardware trigger suppresses rd and PC updates.
+#[test]
+fn e29_trigger() {
+    use mimop::debug::DebugMachine;
+    use mimop_rp2350::{errata::*, system::ArchSel};
+    for rev in REGISTRY.revisions {
+        for on in [true, false] {
+            let c = ErrataConfig::new(REGISTRY.variant(rev, "QFN60").unwrap()).with_override(
+                "RP2350-E29",
+                if on {
+                    Override::ForceOn
+                } else {
+                    Override::ForceOff
+                },
+            );
+            let mut s = Rp2350System::with_arch_and_errata(
+                ArchSel {
+                    core0: Arch::RiscV,
+                    core1: Arch::RiscV,
+                },
+                c,
+            )
+            .unwrap();
+            s.put(0, 10, 7);
+            s.put(0, 11, 42);
+            s.hardware_breakpoint(0, 0x340515f3);
+            assert_eq!(s.reg(0, 0x340), Some(if on { 7 } else { 0 }));
+            assert_eq!(s.reg(0, 11), Some(42));
+        }
+    }
+}

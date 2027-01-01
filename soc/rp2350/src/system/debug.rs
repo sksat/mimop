@@ -429,6 +429,17 @@ impl Target {
 }
 
 impl mimop::debug::DebugMachine for Rp2350System {
+    fn hardware_breakpoint(&mut self, core: u8, raw: u32) {
+        if self.errata.has(crate::errata::RP2350_E29)
+            && let CpuCore::RiscV(h) = (match core {
+                0 => &mut self.core0,
+                1 => &mut self.core1,
+                _ => return,
+            })
+        {
+            h.breakpoint_csr_write(raw)
+        }
+    }
     fn cores(&self) -> u8 {
         2
     }

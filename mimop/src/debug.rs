@@ -179,6 +179,7 @@ pub mod arm_reg {
 
 /// A session owns the stop state. The machine supplies architectural boundaries.
 pub trait DebugMachine {
+    fn hardware_breakpoint(&mut self, _core: u8, _raw: u32) {}
     fn cores(&self) -> u8 {
         1
     }

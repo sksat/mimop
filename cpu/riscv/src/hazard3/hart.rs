@@ -449,6 +449,71 @@ impl Hart {
         )
     }
 
+    /// D.6.4 suppresses retirement, destination writes and interrupt claims.
+    pub fn breakpoint_csr_write(&mut self, raw: u32) {
+        if let Insn::Csr {
+            kind,
+            rd,
+            rs1,
+            addr,
+        } = crate::decode::decode(raw).insn
+        {
+            let _ = self.csr_effect(kind, rd, rs1, addr, &mut None);
+        }
+    }
+    fn csr_effect(
+        &mut self,
+        kind: CsrKind,
+        rd: u8,
+        rs1: u8,
+        addr: u16,
+        written_counter: &mut Option<u16>,
+    ) -> Result<(u32, Option<usize>), Fault> {
+        if !self.csr_accessible(addr) {
+            return Err(Fault::Trap(2));
+        }
+        if matches!(addr, 0x7a0..=0x7a2) {
+            return Err(Fault::UnsupportedTriggerCsr(addr));
+        }
+        let src = if matches!(
+            kind,
+            CsrKind::WriteImmediate | CsrKind::SetImmediate | CsrKind::ClearImmediate
+        ) {
+            rs1 as u32
+        } else {
+            self.reg(rs1 as usize)
+        };
+        let clearts = addr == 0xbe5
+            && src & 2 != 0
+            && !matches!(kind, CsrKind::Clear | CsrKind::ClearImmediate);
+        let old = self
+            .csr_read_indexed(addr, src, clearts)
+            .ok_or(Fault::Trap(2))?;
+        let write = matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
+        if write && !Self::csr_writable(addr) {
+            return Err(Fault::Trap(2));
+        };
+        // CSRRW(I) with rd = x0 does not read (hazard3_decode.v:396,399),
+        // so it has no MEINEXT claim side effect.
+        let reads = rd != 0 || !matches!(kind, CsrKind::Write | CsrKind::WriteImmediate);
+        let claim = if addr == 0xbe4 && reads {
+            self.irq.next_irq()
+        } else {
+            None
+        };
+        if write {
+            let value = match kind {
+                CsrKind::Write | CsrKind::WriteImmediate => src,
+                CsrKind::Set | CsrKind::SetImmediate => old | src,
+                CsrKind::Clear | CsrKind::ClearImmediate => old & !src,
+            };
+            self.csr_write_indexed(addr, value, src, clearts);
+            if matches!(addr, 0xb00 | 0xb80 | 0xb02 | 0xb82) {
+                *written_counter = Some(addr);
+            }
+        }
+        Ok((old, claim))
+    }
     fn interrupts_enabled(&self) -> bool {
         self.mstatus & 8 != 0 || (self.privilege == Priv::User && !self.cfg.user_requires_mie)
     }
@@ -771,51 +836,8 @@ impl Hart {
                     rs1,
                     addr,
                 } => {
-                    if !self.csr_accessible(addr) {
-                        return Err(Fault::Trap(2));
-                    }
-                    if matches!(addr, 0x7a0..=0x7a2) {
-                        return Err(Fault::UnsupportedTriggerCsr(addr));
-                    }
-                    let src = if matches!(
-                        kind,
-                        CsrKind::WriteImmediate | CsrKind::SetImmediate | CsrKind::ClearImmediate
-                    ) {
-                        rs1 as u32
-                    } else {
-                        self.reg(rs1 as usize)
-                    };
-                    let clearts = addr == 0xbe5
-                        && src & 2 != 0
-                        && !matches!(kind, CsrKind::Clear | CsrKind::ClearImmediate);
-                    let old = self
-                        .csr_read_indexed(addr, src, clearts)
-                        .ok_or(Fault::Trap(2))?;
-                    let write =
-                        matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
-                    if write && !Self::csr_writable(addr) {
-                        return Err(Fault::Trap(2));
-                    };
-                    // CSRRW(I) with rd = x0 does not read (hazard3_decode.v:396,399),
-                    // so it has no MEINEXT claim side effect.
-                    let reads =
-                        rd != 0 || !matches!(kind, CsrKind::Write | CsrKind::WriteImmediate);
-                    let claim = if addr == 0xbe4 && reads {
-                        self.irq.next_irq()
-                    } else {
-                        None
-                    };
-                    if write {
-                        let value = match kind {
-                            CsrKind::Write | CsrKind::WriteImmediate => src,
-                            CsrKind::Set | CsrKind::SetImmediate => old | src,
-                            CsrKind::Clear | CsrKind::ClearImmediate => old & !src,
-                        };
-                        self.csr_write_indexed(addr, value, src, clearts);
-                        if matches!(addr, 0xb00 | 0xb80 | 0xb02 | 0xb82) {
-                            written_counter = Some(addr);
-                        }
-                    }
+                    let (old, claim) =
+                        self.csr_effect(kind, rd, rs1, addr, &mut written_counter)?;
                     if claim.is_some() {
                         self.irq.claim_read(claim);
                         self.refresh_irq();

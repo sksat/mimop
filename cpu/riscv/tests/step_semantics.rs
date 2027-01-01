@@ -307,3 +307,15 @@ fn user_mie_and_quiet_entry() {
         assert_eq!(h.reg(10), batch.reg(10));
     }
 }
+
+// RP2350 D.6.4. Only the CSR write survives a Trigger Unit breakpoint.
+#[test]
+fn breakpoint_csr_write() {
+    let mut h = Hart::new(Hazard3Config::default());
+    h.set_reg(10, 7);
+    h.set_reg(11, 42);
+    h.breakpoint_csr_write(0x340515f3);
+    assert_eq!(h.csr_read_debug(0x340), Some(7));
+    assert_eq!(h.reg(11), 42);
+    assert_eq!(h.pc(), 0);
+}

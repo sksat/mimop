@@ -8619,9 +8619,7 @@ impl<'a, L> SystemBus<'a, L> {
         }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
-            return self
-                .guarded_otp(address, true)
-                .map(|v| (v >> ((address & 3) * 8)) as u32);
+            return self.guarded_otp(address, true);
         }
         self.route_read32(ctx, address)
             .ok_or_else(|| self.rejected_access(address))

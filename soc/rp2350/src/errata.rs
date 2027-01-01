@@ -460,7 +460,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.4",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("Hazard3 RISC-V debug core not integrated"),
+        model: ModelStatus::Partial("GDB hardware breakpoints, no guest Trigger Unit programming"),
     },
     ErratumInfo {
         id: "RP2350-E30",

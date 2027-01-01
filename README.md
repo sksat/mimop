@@ -163,6 +163,7 @@ These errata are reproduced on the revisions that have them:
 | RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
 | RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
 | RP2350-E28: Page 62 and 63 keys control lock-word reads | A2, A3, A4 | 🟡 |
+| RP2350-E29: A hardware breakpoint still allows a CSR write | A2, A3, A4 | 🟡 |
 
 `mimop errata` lists all errata of the chip and says what is missing. `--errata` turns
 single ones on or off:

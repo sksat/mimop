@@ -61,6 +61,8 @@ RP2350-E17 checks both rows on guarded CPU reads of a single ECC row. The emulat
 
 RP2350-E28 applies page 62 and 63 read keys to lock words 0–31 and 32–63 respectively. CPU reads check preloaded keys. OTP programming and its write permissions remain unsupported.
 
+RP2350-E29 applies the CSR write at a Hazard3 GDB hardware breakpoint and again on resume. Software breakpoints and single stepping are unaffected. Guest Trigger Unit programming is unsupported.
+
 RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. E1 requires the unimplemented SIO interpolators. D.6.5 does not specify the incorrect mepc value for E31.
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33

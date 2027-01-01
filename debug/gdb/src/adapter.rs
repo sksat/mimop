@@ -534,6 +534,7 @@ impl<T: GdbDebuggee> target::ext::breakpoints::HwBreakpoint for GdbTarget<T> {
             .copied()
             .or_else(|| self.sys.set_breakpoint(a))
         {
+            self.sys.mark_hardware(a, true);
             self.hardware.insert(a, id);
             Ok(true)
         } else {
@@ -548,6 +549,7 @@ impl<T: GdbDebuggee> target::ext::breakpoints::HwBreakpoint for GdbTarget<T> {
         let Some(id) = self.hardware.remove(&a) else {
             return Ok(false);
         };
+        self.sys.mark_hardware(a, false);
         if !self.gdb_breakpoints.contains_key(&a) {
             self.sys.clear_breakpoint(id);
         }

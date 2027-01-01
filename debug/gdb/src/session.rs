@@ -14,6 +14,7 @@ pub struct Session<M, P> {
     halted: [bool; 2],
     skip: [Option<u32>; 2],
     points: BTreeSet<u32>,
+    hardware: BTreeSet<u32>,
     watches: Vec<Watch>,
     hit: Option<(u8, Watch)>,
     profile: PhantomData<P>,
@@ -25,6 +26,7 @@ impl<M: DebugMachine, P: SessionProfile> Session<M, P> {
             halted: [false; 2],
             skip: [None; 2],
             points: Default::default(),
+            hardware: Default::default(),
             watches: vec![],
             hit: None,
             profile: PhantomData,
@@ -47,6 +49,9 @@ impl<M: DebugMachine, P: SessionProfile> Session<M, P> {
             let raw = u32::from_le_bytes(b);
             let skip = self.skip[i].take();
             if P::trap(raw) || (step.is_none() && skip != Some(pc) && self.points.contains(&pc)) {
+                if !P::trap(raw) && self.hardware.contains(&pc) {
+                    self.machine.hardware_breakpoint(c, raw);
+                }
                 self.skip[i] = Some(pc);
                 self.halted[i] = true;
                 return StopReason::Breakpoint(pc);
@@ -84,6 +89,13 @@ impl<M: DebugMachine, P: SessionProfile> Session<M, P> {
 }
 impl<M: DebugMachine, P: SessionProfile> GdbDebuggee for Session<M, P> {
     type Profile = P;
+    fn mark_hardware(&mut self, addr: u32, enabled: bool) {
+        if enabled {
+            self.hardware.insert(addr);
+        } else {
+            self.hardware.remove(&addr);
+        }
+    }
     fn watches(&mut self) -> Option<&mut Vec<Watch>> {
         (P::PC == 32).then_some(&mut self.watches)
     }
