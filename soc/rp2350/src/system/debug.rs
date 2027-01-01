@@ -1,4 +1,5 @@
 //! Halting debug is session-local. Normal execution needs no breakpoint checks.
+mod cti;
 mod dwt;
 use super::*;
 use mimop::arm::core_debug::*;
@@ -12,6 +13,7 @@ struct Core {
     halted: bool,
     regs: CoreDebugRegs,
     dfsr: u32,
+    cti: cti::Cti,
     dwt: dwt::Dwt,
     fp: bool,
     comp: [u32; 8],
@@ -40,6 +42,7 @@ impl Target {
     }
     fn stop(&mut self, i: usize, cause: u32) {
         let c = &mut self.cores[i];
+        let entering = !c.halted;
         c.halted = true;
         c.dfsr |= cause;
         if c.regs.debug_enabled() {
@@ -47,6 +50,9 @@ impl Target {
         }
         self.sys.wfe_sleeping[i] = false;
         self.sys.wfi_sleeping[i] = false;
+        if entering {
+            self.cti_event(i, 1)
+        }
     }
     fn execute(&mut self, i: usize, step: bool) -> Option<StopReason> {
         let pc = self.read_register(i as u8, 15)?;
@@ -90,8 +96,14 @@ impl Target {
             let c = &mut self.cores[i];
             let hit = armed && !exception && c.dwt.check(pc, access, value);
             c.dwt.tick(sleep, exception);
-            if hit && c.regs.debug_enabled() {
+            let events = c.dwt.events;
+            let stop = hit && c.regs.debug_enabled();
+            if armed && !exception && events != 0 {
+                self.cti_event(i, events)
+            }
+            if stop {
                 self.stop(i, 4);
+                self.sys.finish_tick();
                 return Some(StopReason::Breakpoint(pc));
             }
         }
@@ -160,7 +172,9 @@ impl DebugTarget for Target {
         }
     }
     fn resume(&mut self, c: u8) {
-        if let Some(c) = self.cores.get_mut(c as usize) {
+        if let Some(c) = self.cores.get_mut(c as usize)
+            && !c.cti.requesting()
+        {
             c.halted = false;
         }
     }
@@ -180,6 +194,9 @@ impl DebugTarget for Target {
         }
         if c > 1 {
             return StopReason::Error("invalid core".into());
+        }
+        if self.cores[c as usize].cti.requesting() {
+            return StopReason::HaltRequest;
         }
         self.halt(c);
         if let Some(reason) = self.execute(c as usize, true) {
@@ -244,9 +261,6 @@ impl DebugTarget for Target {
                 }
                 active = true;
                 if let Some(reason) = self.execute(i, false) {
-                    if self.cores[i].dfsr & 4 != 0 {
-                        self.sys.finish_tick();
-                    }
                     return reason;
                 }
             }
@@ -378,6 +392,7 @@ impl Target {
                 .sysctrl
                 .watchdog
                 .scratch(((a - 0x400d800c) / 4) as usize),
+            0xe0042000..=0xe0042fff => c.cti.read(a),
             0xe000ed00 => 0x411f_d210,
             DHCSR_ADDR => {
                 // Before its launch, core 1 sleeps in the boot ROM.
@@ -426,11 +441,17 @@ impl Target {
                     self.sys.current_tick.0,
                 );
             }
-            0xe000_ed08 if c.dscsr == 1 => {}
+            0xe000_ed08 if c.dscsr == 1 => eprintln!("warning: Non-secure VTOR unavailable"),
+            0xe0042000..=0xe0042fff => self.cti_write(i, a, v),
             0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
             0xe0001000..=0xe0001058 => c.dwt.write(a & 4095, v),
             DFSR_ADDR => c.dfsr &= !v,
-            DEMCR_ADDR => c.regs.write_demcr(v),
+            DEMCR_ADDR => {
+                if v & !(DEMCR_VC_CORERESET | DEMCR_TRCENA) != 0 {
+                    eprintln!("warning: only reset vector catch and TRCENA are supported in DEMCR")
+                }
+                c.regs.write_demcr(v)
+            }
             DCRDR_ADDR => c.regs.write_dcrdr(v),
             DHCSR_ADDR if v >> 16 == 0xa05f => {
                 let (changed, step) = c.regs.write_dhcsr(v);
@@ -469,6 +490,9 @@ impl Target {
                     &mut self.sys.scs1
                 })
                 .write(a & 4095, v);
+            }
+            0xe0000000..=0xe0000fff | 0xe0040000..=0xe0041fff => {
+                eprintln!("warning: unsupported trace write at {a:#x}")
             }
             _ => {}
         }

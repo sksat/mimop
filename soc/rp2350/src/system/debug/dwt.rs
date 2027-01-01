@@ -10,6 +10,7 @@ pub(super) struct Dwt {
     comp: [u32; 4],
     function: [u32; 4],
     matched: Cell<u8>,
+    pub events: u8,
 }
 
 impl Dwt {
@@ -74,7 +75,8 @@ impl Dwt {
             self.exception = self.exception.wrapping_add(1)
         }
     }
-    pub fn check(&self, pc: u32, access: Option<(u32, u32, bool)>, value: Option<u32>) -> bool {
+    pub fn check(&mut self, pc: u32, access: Option<(u32, u32, bool)>, value: Option<u32>) -> bool {
+        self.events = 0;
         let mut halt = false;
         for (i, &f) in self.function.iter().enumerate() {
             let mode = f & 15;
@@ -108,6 +110,7 @@ impl Dwt {
                 _ => false,
             };
             if hit {
+                self.events |= 1 << (i + 1);
                 self.matched.set(self.matched.get() | 1 << i);
                 halt |= f & 16 != 0;
             }
@@ -116,7 +119,7 @@ impl Dwt {
     }
 }
 
-// RP2350 §3.7.4.11 and tables 148–151. Count simulated cycles, including wrap.
+// RP2350 §3.7.4.11 and tables 149–151. Count simulated cycles, including wrap.
 #[test]
 fn counters() {
     let mut d = Dwt::default();
