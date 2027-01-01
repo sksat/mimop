@@ -4431,6 +4431,9 @@ impl Rp2350System {
     /// Returns `false` if a CPU error halted the system.
     fn step_core<const CORE: u32>(&mut self) -> bool {
         let core_id = CORE;
+        if self.periph.sysctrl.psm.held() & (1 << (23 + CORE)) != 0 {
+            return true;
+        }
         self.batch_break = false;
         if self
             .periph
@@ -4933,6 +4936,9 @@ impl Rp2350System {
         if effect.glitch_reset {
             self.chip_reset(26);
             return;
+        }
+        if effect.psm_reset != 0 {
+            self.apply_reset_domains(effect.psm_reset, 0);
         }
         if effect.proc1_hold {
             self.apply_proc1_psm_transition(true);
@@ -6962,7 +6968,8 @@ impl Rp2350System {
         {
             return None;
         }
-        if self.periph.sysctrl.busctrl.active()
+        if self.periph.sysctrl.psm.held() & 0xffffff != 0
+            || self.periph.sysctrl.busctrl.active()
             || self.periph.sysctrl.syscfg.memory.until > self.current_tick.0
         {
             return None;

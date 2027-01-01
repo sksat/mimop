@@ -12,8 +12,11 @@ pub struct Psm {
 }
 
 impl Psm {
+    pub fn held(&self) -> u32 {
+        0x01ffffff & self.regs[1].isolate_lowest_one().wrapping_neg()
+    }
     pub fn proc1_transition(&mut self) -> Option<bool> {
-        let held = self.regs[1] & (1 << 24) != 0;
+        let held = self.held() != 0;
         if held == self.proc1_held {
             return None;
         }
@@ -32,7 +35,7 @@ impl Psm {
     pub fn read(&self, off: u32) -> u32 {
         match off {
             0..=8 => self.regs[(off / 4) as usize],
-            0xc => 0x01ff_ffff,
+            0xc => 0x01ff_ffff & !self.held(),
             _ => 0,
         }
     }
@@ -52,6 +55,17 @@ impl Psm {
 mod tests {
     use super::*;
 
+    #[test]
+    fn force_off_holds_later_stages_on_production_parts() {
+        // RP2350 §§7.4.1–2.
+        let mut p = Psm::default();
+        p.write(4, 1 << 21, WriteKind::Set);
+        p.write(0, u32::MAX, WriteKind::Set);
+        assert_eq!(p.read(12), 0x1fffff);
+        assert_eq!(p.proc1_transition(), Some(true));
+        p.write(4, 1 << 21, WriteKind::Clr);
+        assert_eq!(p.proc1_transition(), Some(false));
+    }
     #[test]
     fn watchdog_selection_restarts_every_later_stage() {
         let mut psm = Psm::default();

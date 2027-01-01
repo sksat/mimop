@@ -496,7 +496,14 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 }
             }
             watchdog::BASE => s.watchdog.write(off, value, kind, now),
-            psm::BASE => s.psm.write(off, value, kind),
+            psm::BASE => {
+                let before = s.psm.held();
+                s.psm.write(off, value, kind);
+                let released = before & !s.psm.held();
+                if released & 0xffffff != 0 {
+                    s.rom.schedule_psm_reset(released);
+                }
+            }
             USB_REGS => {
                 if s.resets.reset & RESET_USBCTRL == 0 && s.usb.write(addr, value, kind).is_err() {
                     s.rom.schedule_halt("unsupported: USBCTRL host mode");

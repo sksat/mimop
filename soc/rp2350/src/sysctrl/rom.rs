@@ -7,6 +7,7 @@ use mimop_rp_common::write_kind::WriteKind;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PendingRomAction {
+    pub psm_reset: u32,
     pub proc1_hold: bool,
     pub proc1_release: bool,
     pub sysresetreq: bool,
@@ -57,6 +58,9 @@ pub struct RomMmio {
 impl RomMmio {
     pub(crate) fn schedule_halt(&mut self, reason: &'static str) {
         self.pending_action.halt_reason = Some(reason);
+    }
+    pub fn schedule_psm_reset(&mut self, mask: u32) {
+        self.pending_action.psm_reset |= mask;
     }
     pub fn schedule_proc1_transition(&mut self, held: bool) {
         if held {

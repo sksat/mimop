@@ -527,10 +527,10 @@ fn write_psm(
     if off & (1 << 16) != 0 {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
     }
-    if periph.rom_flash && off & (1 << 15) != 0 {
+    if off & (1 << 15) != 0 {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC0_RESET;
     }
-    if periph.rom_flash && !was_proc0_done && periph.psm.done(15) {
+    if !was_proc0_done && periph.psm.done(15) {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC0_RELEASE;
     }
     if !was_done && periph.psm.done(16) {
@@ -3662,6 +3662,7 @@ impl Rp2040System {
         // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
         // mid-exception-entry from a previous tick).
         if RUN_CORE0
+            && self.core0.is_running()
             && !self.core0.is_sleeping()
             && !self.debug_halted[0]
             && !self.pending_exception_entry[0]
@@ -4986,7 +4987,10 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        if self.periph.busctrl.active() || self.periph.syscfg.memory.until > self.current_tick.0 {
+        if !self.core0.is_running()
+            || self.periph.busctrl.active()
+            || self.periph.syscfg.memory.until > self.current_tick.0
+        {
             return None;
         }
         let off = if GATED { self.periph.clocks.off } else { 0 };
@@ -5844,15 +5848,21 @@ impl Rp2040System {
                 self.periph.sync_i2c(self.current_tick.0);
             }
         }
-        if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
-            && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
-        {
+        if flags & CPU_EFFECT_PSM_PROC0_RESET != 0 {
             if let Some(observe) = self.observe.as_deref_mut() {
                 observe.reset_commits[0] = observe.reset_commits[0].wrapping_add(1);
             }
             self.core0 = Core::new(false);
-            self.core0.cpu.pc = rom.reset_pc();
-            self.core0.cpu.sp_main = rom.initial_sp();
+            if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+                self.core0.cpu.pc = rom.reset_pc();
+                self.core0.cpu.sp_main = rom.initial_sp();
+            } else if let Some(params) = &self.boot_params {
+                self.core0.cpu.pc = params.entry_point;
+                self.core0.cpu.sp_main = params.initial_sp;
+                self.core0
+                    .scs
+                    .write(0xe000ed08, params.vtor, self.current_tick.0);
+            }
             self.pending_exception_entry[0] = false;
             self.flush_code_caches();
             self.refresh_protection();
@@ -10242,7 +10252,7 @@ mod tests {
         sys.core0.cpu.r[0] = 1 << 14;
         sys.step_one();
         assert_eq!(sys.periph.psm.read(0x0c) & (1 << 14), 0);
-        sys.core0.cpu.r[0] = 0;
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
         sys.step_one();
         assert_ne!(sys.periph.psm.read(0x0c) & (1 << 14), 0);
         // RP2040 SIO reset clears all hardware spinlocks.
@@ -10587,10 +10597,15 @@ mod tests {
     }
 
     #[test]
-    fn psm_proc0_leniency_follows_done_chain() {
+    fn psm_proc0_hold_follows_done_chain() {
+        // RP2040 §2.12, PSM FRCE_OFF and DONE.
         let mut sys = Rp2040System::new();
         assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 14));
-        assert!(sys.leniencies().contains(&Leniency::PsmProc0ResetIgnored));
+        sys.consume_step_effects();
+        assert!(!sys.core0.is_running());
+        assert!(sys.make_dma_bus().write32(0x4001_3004, 1 << 14));
+        sys.consume_step_effects();
+        assert!(sys.core0.is_running());
     }
 
     #[test]

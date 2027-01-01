@@ -12,7 +12,7 @@ pub enum Leniency {
     TimerWithoutWatchdogTick,
     SysTickWithoutWatchdogTick,
     HostDrainBypassedWire,
-    PsmProc0ResetIgnored,
+    PsmInfrastructure,
     ResetsAccessUngated,
     UnreliableBadwrite,
     UnreliableCount,
@@ -48,7 +48,7 @@ impl Leniency {
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
             }
-            Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
+            Self::PsmInfrastructure => "PSM infrastructure reset does not model individual power rail transitions",
             Self::FrequencyCounter => "FC0 waiting for an available source and nonzero FC0_REF_KHZ",
             Self::RoscStub => "ROSC COUNT and STATUS use register storage only",
             Self::UnreliableCount => {
@@ -77,7 +77,7 @@ impl LeniencyBits {
             Leniency::TimerWithoutWatchdogTick,
             Leniency::SysTickWithoutWatchdogTick,
             Leniency::HostDrainBypassedWire,
-            Leniency::PsmProc0ResetIgnored,
+            Leniency::PsmInfrastructure,
             Leniency::ResetsAccessUngated,
             Leniency::UnreliableBadwrite,
             Leniency::UnreliableCount,

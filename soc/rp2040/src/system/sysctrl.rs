@@ -338,8 +338,8 @@ pub(super) fn write(
     }
     if Psm::contains(addr) {
         write_psm(periph, effects, addr, value, kind);
-        if !periph.rom_flash && !periph.psm.done(15) {
-            periph.leniency.record(Leniency::PsmProc0ResetIgnored);
+        if periph.psm.read(4) & 0x3fff != 0 {
+            periph.leniency.record(Leniency::PsmInfrastructure);
         }
         return true;
     }
