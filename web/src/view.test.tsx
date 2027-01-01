@@ -29,6 +29,15 @@ it("renders isolated images and interactive headers", () => {
     expect(() => parseBoardView({ ...panel, ...patch })).toThrow();
 });
 
+it("exposes named LEDs to screen readers", () => {
+  const view = parseBoardView({
+    ...panel,
+    leds: panel.leds.map(led => ({ ...led, name: "LD1 green" })),
+  });
+  const ui = render(<Board view={view} state={{ ledOn: true }} />);
+  expect(ui.getByRole("img", { name: "LD1 green on" })).toBeInTheDocument();
+});
+
 it("distinguishes pin 64 from pins zero and 32", async () => {
   const { readPinState } = await import("@sksat/mimop-component-view/data");
   const gpio = { pinCount: 114, outputLo: 0, outputEnableLo: 0, upper: [1, 2], upperEnable: [1, 2] };

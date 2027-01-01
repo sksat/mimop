@@ -35,8 +35,14 @@ record!(Electrical {
     #[serde(default)] leds: Vec<Channel>,
     #[serde(default)] buttons: Vec<Switch>,
     clocks: Option<Clocks>, usb: Option<Usb>, serial_bridge: Option<Bridge>, flash: Option<Flash>,
+    boot: Option<Boot>,
+    supply: Option<Supply>,
     pixel: Option<Pixel>,
 });
+record!(Boot {
+    vector_fallback: u32
+});
+record!(Supply { vddh_mv: u16 });
 record!(Signal { gpio: u8, label: String, #[serde(default)] aliases: Vec<String> });
 record!(Channel { signal: String, #[serde(default)] active_low: bool, color: Option<String> });
 record!(Switch {
@@ -119,6 +125,7 @@ record!(Look {
     /// How far a connector stands over the top edge, in millimetres.
     overhang: Option<f64>,
     #[serde(default)] leds: Vec<Led>,
+    #[serde(default)] rgb_leds: Vec<u8>,
     #[serde(default)] buttons: Vec<Button>,
     #[serde(default)] connectors: Vec<Connector>,
     #[serde(default)] uarts: Vec<Uart>,
@@ -467,6 +474,24 @@ impl Definition {
             if e.clocks.as_ref().is_some_and(|c| c.external_hz == 0) {
                 return Err("clocks.external_hz: must be positive".into());
             }
+            if e.boot
+                .as_ref()
+                .is_some_and(|boot| boot.vector_fallback != 0x1000)
+            {
+                return Err("boot.vector_fallback: expected 0x1000".into());
+            }
+            if e.boot.is_some() && self.identity.mcu.as_deref() != Some("nrf52840") {
+                return Err("boot: only nRF52840 vector fallback is supported".into());
+            }
+            if e.supply
+                .as_ref()
+                .is_some_and(|supply| !(2500..=5500).contains(&supply.vddh_mv))
+            {
+                return Err("supply.vddh_mv: expected 2500 through 5500".into());
+            }
+            if e.supply.is_some() && self.identity.mcu.as_deref() != Some("nrf52840") {
+                return Err("supply: only nRF52840 VDDH is supported".into());
+            }
         }
         let finite = |p: &Point| p.x.is_finite() && p.y.is_finite();
         if let Some(look) = &self.look {
@@ -475,6 +500,20 @@ impl Definition {
             }
             if look.pitch.is_some_and(|p| !p.is_finite() || p <= 0.) {
                 return Err("look.pitch: expected a positive spacing".into());
+            }
+            if !look.rgb_leds.is_empty() {
+                let rgb = look.rgb_leds.iter().collect::<HashSet<_>>();
+                let leds = look
+                    .leds
+                    .iter()
+                    .map(|led| led.index)
+                    .collect::<HashSet<_>>();
+                if look.rgb_leds.len() != 3
+                    || rgb.len() != 3
+                    || look.rgb_leds.iter().any(|index| !leds.contains(index))
+                {
+                    return Err("look.rgb_leds: expected three distinct LED indices".into());
+                }
             }
         }
         let mut headers = HashSet::new();
@@ -515,6 +554,9 @@ impl Definition {
 
     pub fn into_view(self) -> Result<BoardView, String> {
         let look = self.look.ok_or("missing look")?;
+        if !look.rgb_leds.is_empty() {
+            return Err("look.rgb_leds: custom board views do not support RGB grouping".into());
+        }
         let mut pins = vec![];
         for h in self.connectors {
             for p in h.pins {

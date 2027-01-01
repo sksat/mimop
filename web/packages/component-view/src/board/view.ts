@@ -23,7 +23,7 @@ export interface BoardView {
     number: string;
     side: "left" | "right";
   }[];
-  leds: { index: number; color: string; shape: "circle" | "square"; at: Point }[];
+  leds: { index: number; name?: string; color: string; shape: "circle" | "square"; at: Point }[];
   buttons: (Box & { name: string })[];
   connectors: (Box & { kind: "usb" | "rj45" })[];
   uarts: { port: number; label?: string }[];
@@ -99,8 +99,9 @@ export function parseBoardView(value: unknown): BoardView {
     4,
     "index",
     (l) =>
-      fields(l, ["index", "at", "color", "shape"]) &&
+      fields(l, ["index", "name", "at", "color", "shape"]) &&
       index(l.index, 4) &&
+      (l.name === undefined || label(l.name)) &&
       point(l.at) &&
       color(l.color) &&
       ["circle", "square"].includes(l.shape),

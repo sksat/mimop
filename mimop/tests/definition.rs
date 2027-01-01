@@ -85,6 +85,32 @@ fn published_definitions() {
 }
 
 #[test]
+fn nrf52840_dongle_declares_its_application_vector_fallback() {
+    let source = include_str!("../../board/nrf52840-dongle/board.toml");
+    let board = parse_board("nrf52840-dongle.toml", source).unwrap();
+    let electrical = board.electrical.unwrap();
+    assert_eq!(electrical.boot.unwrap().vector_fallback, 0x1000);
+    assert_eq!(electrical.supply.unwrap().vddh_mv, 5000);
+    assert!(
+        parse_board("nrf52840-dongle.toml", &source.replace("0x1000", "0x2000"))
+            .unwrap_err()
+            .contains("boot.vector_fallback")
+    );
+    assert!(
+        parse_board("nrf52840-dongle.toml", &source.replace("5000", "6000"))
+            .unwrap_err()
+            .contains("supply.vddh_mv")
+    );
+    assert!(
+        parse_board("nrf52840-dongle.toml", source)
+            .unwrap()
+            .into_view()
+            .unwrap_err()
+            .contains("RGB grouping")
+    );
+}
+
+#[test]
 fn starter_boards() {
     // Pico datasheet §2.1, §3.1 and UNO A000066 §3.1, §5.4.
     use mimop::{

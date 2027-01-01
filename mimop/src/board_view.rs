@@ -45,6 +45,8 @@ pub struct Pin {
 #[serde(deny_unknown_fields)]
 pub struct Led {
     pub index: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub color: String,
     pub shape: String,
     pub at: Point,

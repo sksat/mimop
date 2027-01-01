@@ -71,11 +71,13 @@ export function Outline({
             </g>
           );
         })}
-        {view.leds.map(({ index, color, at, shape }) => (
+        {view.leds.map(({ index, name, color, at, shape }) => (
           <rect
             key={index}
             data-led={index}
             data-on={!!(mask & (1 << index))}
+            role="img"
+            aria-label={`${name ?? `LED ${index + 1}`} ${mask & (1 << index) ? "on" : "off"}`}
             x={at.x - 1.7}
             y={at.y - 1.7}
             width={3.4}
