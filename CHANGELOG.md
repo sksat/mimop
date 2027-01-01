@@ -131,19 +131,21 @@ All crates in the workspace share one version and are released together.
   F411, F446 and G071 accept I2S audio components through alternate-function pins.
   G071 preserves the transfer width for SPI data packing and CRC input.
   G071 adds SPI1 I2S slave transfers and master clocks from SYSCLK, PLLP, HSI16 or I2S_CKIN.
-  G071 and L476 report a split SPI CRC16 mismatch after the second byte and model NSSP between queued words.
+  G071 and L476 report a split SPI CRC16 mismatch after the second byte and release NSS after the last word in pulse mode.
   L476 adds both SAI instances, with PLL P clocks, external clock inputs and DMA channel selection.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
   SPI masters can extend transfers through TSER and signal each reload with TSERF.
+  SPI slaves follow external SCK with the kernel clock stopped. Half-duplex pairs share one data wire.
+  Suspending before the CRC preserves the checksum and transfer count.
   Active NSS inputs trigger a mode fault in multimaster SPI. An overrun blocks
   further reception until firmware clears OVR. SPI slaves can shift Motorola
   frames on external clock edges with hardware or software slave selection.
   Wired SPI masters drive SCK and MOSI, sample MISO on clock edges and pulse NSS according to SSOM and MIDI.
   TI transfers use fixed bit order and a synchronization pulse before each word.
   SPI1–3 support I2S_CKIN, I2S clock and data pins, full duplex, FIFO transfers and
-  timestamped samples through the Rust audio port.
+  timestamped samples through the Rust audio port. I2S honors bit order and resynchronizes variable-length slave slots on WS.
   SPDIFRX recovers biphase data from GPIO with channel status, DMAMUX and IRQ 97.
   SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
   SAI1 and SAI4 sample up to three PDM microphone pairs through GPIO or the Rust input API.
