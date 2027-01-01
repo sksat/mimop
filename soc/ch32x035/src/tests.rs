@@ -2371,12 +2371,12 @@ fn pioc_program_and_pins() {
         s.bus.access(base + 28, 1, Some(2)).unwrap();
         // Drive IO0 high, complement the command in a subroutine and report completion.
         for (i, word) in [
-            0x2801u16, 0x100a, 0x100b, 0x021e, 0x7007, 0x101d, 0x6006, 0x2bff, 0x1020, 0x0030,
+            0x2801u16, 0x100a, 0x100b, 0x021e, 0x7008, 0x101d, 0x6007, 0x2bff, 0x1020, 0x0030,
         ]
         .into_iter()
         .enumerate()
         {
-            s.bus.ram[0x4000 + i * 2..][..2].copy_from_slice(&word.to_le_bytes());
+            s.bus.ram[0x4002 + i * 2..][..2].copy_from_slice(&word.to_le_bytes());
         }
         s.bus.access(base + 28, 1, Some(5)).unwrap();
         s.bus.access(base + 30, 1, Some(0x5a)).unwrap();
@@ -2612,12 +2612,12 @@ fn pioc_timer_indirect_and_alu() {
     s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
     let base = 0x40026c00;
     for (i, word) in [
-        0x2220u16, 0x2421, 0x27ff, 0x1400, 0x300c, 0x2603, 0x1701, 0x6006, 0x2826, 0x1006, 0x0014,
+        0x2220u16, 0x2421, 0x27ff, 0x1400, 0x300d, 0x2603, 0x1701, 0x6007, 0x2826, 0x1006, 0x0014,
     ]
     .into_iter()
     .enumerate()
     {
-        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+        s.bus.ram[0x4002 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
     }
     s.bus.access(base + 28, 1, Some(5)).unwrap();
     s.run_until(97).unwrap();
@@ -2752,7 +2752,7 @@ fn pioc_bit_transfers() {
     .into_iter()
     .enumerate()
     {
-        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+        s.bus.ram[0x4002 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
     }
     s.bus.access(base + 28, 1, Some(5)).unwrap();
     s.run_until(97).unwrap();
@@ -2768,13 +2768,13 @@ fn pioc_read_code_and_dispatch() {
     s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
     let base = 0x40026c00;
     for (i, word) in [
-        0x2301u16, 0x2501, 0x471c, 0x2802, 0x2f20, 0x3807, 0x0030, 0x2201, 0x0018, 0x1020, 0x0204,
+        0x2301u16, 0x2501, 0x471c, 0x2802, 0x2f20, 0x3808, 0x0030, 0x2201, 0x0018, 0x1020, 0x0204,
         0x1021, 0x4f1c, 0x0014,
     ]
     .into_iter()
     .enumerate()
     {
-        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+        s.bus.ram[0x4002 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
     }
     s.bus.ram[0x4402..0x4404].copy_from_slice(&[0x34, 0x12]);
     s.bus.access(base + 28, 1, Some(5)).unwrap();
@@ -2802,7 +2802,7 @@ fn pioc_pwm_codec() {
     .into_iter()
     .enumerate()
     {
-        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+        s.bus.ram[0x4002 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
     }
     s.bus.access(base + 28, 1, Some(5)).unwrap();
     let mut high = Vec::new();
@@ -2835,4 +2835,38 @@ fn touch_response_table() {
         assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), expected);
     }
     assert!(s.bus.access(0x4001244c, 4, Some(6)).is_err());
+}
+
+// RM §22.1, PIOC §§3.4, 5.15–16. Restore while the first Manchester bit is on IO0.
+#[test]
+fn pioc_codec_resume() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (i, word) in [
+        0u16, 0x2301, 0x28c0, 0x100c, 0x288f, 0x1008, 0x11, 0x0c, 0x2842, 0x1020, 0x14,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+    }
+    s.bus.access(0x40026c1c, 1, Some(5)).unwrap();
+    s.run_until(55).unwrap();
+    assert!(s.pad(PortId::C, 18).unwrap().high);
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 41u32;
+    for _ in 0..10 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 6 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(s.bus.access(0x40026c20, 1, None).unwrap(), 0);
+    for v in [4, 5] {
+        s.bus.access(0x40026c1c, 1, Some(v)).unwrap();
+    }
+    s.run_until(s.now + 24).unwrap();
+    assert_eq!(s.bus.access(0x40026c20, 1, None).unwrap(), 0x42);
 }

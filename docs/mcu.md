@@ -1138,7 +1138,7 @@ The CLI rejects `--revision` and `--errata` for this board.
 | Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
 | USB host | ❌ | |
-| Programmable protocol I/O (PIOC) | 🟡 | Codec receive and alternate modulation, Timer0 output and level interrupts, sleep, nonzero code spaces and watchdog. RM §22 omits opcode and flag semantics |
+| Programmable protocol I/O (PIOC) | 🟡 | Which ROM do RCODE selectors 1–3 address? Does CLRWDT have a separate watchdog, and what clocks it and triggers expiry? Exact codec sample phase and SLEEPX mode differences are unspecified |
 | Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | ✅ | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
@@ -1223,13 +1223,20 @@ DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
 
-PIOC fetches from the top 4 KiB of SRAM at one word per HCLK. It handles
-direct and indirect transfers, arithmetic, rotates, bit operations, selected waits, conditional jumps,
-calls and returns with six stack levels. The CPU can exchange commands and
-data, acknowledge IRQ47 and remap IO0 from PC18 to PC7. IO1 uses PC19. RM
-§22 omits opcode encodings and flag effects. The model uses the pioc-core
-0.1.1 assembler encodings, ch32-data pioc_x0 registers and the ch32-hal host
-protocol. The pioc-programs 0.1.1 rgb1w fixture uses carry for borrow and reads a code word at ACC:PTR0 into PTR0:ACC. Fast literal moves set direction or output. The PWM codec buffers IO0 bits until rollover. For mode 0 it uses the quarter and three-quarter pulse widths from rgb1w.pio, rounded up, and treats period register zero as stopped. Timer0 uses the pioc_x0 divider table. The model counts up, reloads INIT on overflow in timer mode and wraps in free-running mode. A wait timeout with EN_TOUT_RST restarts at PC 0. RM §22 leaves these details open. Unknown operations stop execution.
+PIOC uses the last 4 KiB of SRAM, starting at word 1. RM §22 gives the
+clock and stack depth. The [PIOC supplement and instruction tables](https://gist.github.com/lhartmann/c75a084064932e3a8ce49a31ce69cc34)
+§§3, 5 specify sleep, Timer0, codec and flag behaviour. Encodings follow
+pioc-core 0.1.1. Taken jumps and program reads occupy two clocks. IO0
+uses PC18 or PC7 and IO1 uses PC19. Enabled pin changes request IRQ47
+and wake the core. A clock gate restart also wakes it. SLEEPX shares the
+documented sleep behaviour for all operands. Timer0 drives IO0 with a
+divided clock or PWM and can reset the core during WAITB.
+For PWM and Manchester the model samples at mid-bit, comparing with
+the initial level for Manchester, following [pioc-vm](https://github.com/ch32-rs/pioc/blob/main/pioc-vm/src/lib.rs).
+Manchester sends zero low and one high then low. Half-clock input
+sampling uses the previous HCLK sample. The exact phase and initial
+polarity are unverified. CLRWDT and nonzero RCODE selectors halt with
+a diagnostic. Only one program image is documented.
 
 USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
 resolved voltage with `set_cc_mv` and read the selected pull-up and drive

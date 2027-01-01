@@ -22,7 +22,7 @@ All crates in the workspace share one version and are released together.
   clocks, master MOSI, single-wire slave transfers and CRC. Other additions
   include I2C slave mode, clock synchronization, ARP address recognition and SMBus
   alert input, a PIOC instruction subset with indirect addressing, arithmetic,
-  Timer0, code reads and PWM output, flash sector, first 32 KiB and mass erase,
+  Timer0 output, code reads, sleep, pin interrupts and PWM and Manchester codecs, flash sector, first 32 KiB and mass erase,
   option bytes, read and write protection, PC3 reset, USB PD CC filtering, wake-up
   and per-bit RX flags, BMC frames with DMA and isochronous USB transfers, EP1–3
   double buffering and resume on host traffic. GDB data watchpoints include XW and
