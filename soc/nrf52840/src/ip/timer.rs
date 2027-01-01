@@ -9,7 +9,7 @@ const PRESCALER: u32 = 0x510;
 const STOP_SHIFT: u32 = 8;
 #[derive(Serialize, Deserialize)]
 pub struct Timer {
-    running: bool,
+    pub(crate) running: bool,
     mode: u32,
     bits: u32,
     prescaler: u32,

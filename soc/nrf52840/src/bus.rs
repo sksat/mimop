@@ -615,6 +615,12 @@ impl PollBus for Bus {
         None
     }
     fn next_event(&self) -> Option<Tick> {
+        if !self.clock.active[1]
+            && self.clock.due == [None; 2]
+            && !self.timers.iter().any(|t| t.running)
+        {
+            return self.next_due.map(Tick);
+        }
         let rtc = self
             .rtc
             .iter()

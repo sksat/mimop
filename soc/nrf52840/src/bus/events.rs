@@ -242,9 +242,11 @@ impl Bus {
             CLOCK_POWER + 0x100,
             self.clock.advance(now),
         );
-        for (i, timer) in self.timers.iter_mut().enumerate() {
-            let matches = timer.advance(elapsed, channels(i));
-            emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
+        if self.timers.iter().any(|t| t.running) {
+            for (i, timer) in self.timers.iter_mut().enumerate() {
+                let matches = timer.advance(elapsed, channels(i));
+                emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
+            }
         }
         if self.next_due == Some(now) {
             if self.device_due == Some(now) {
