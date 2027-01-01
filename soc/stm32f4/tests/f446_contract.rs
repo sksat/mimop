@@ -501,3 +501,38 @@ fn tim2_itr1_remap_disconnects_and_restores_tim8() {
         assert_eq!(s.cpu_read32(0x40000024), Ok(count));
     }
 }
+
+// RM0390 §17.3.3 and STM32_open_pin_data STM32F446RE. AF1 shares TIM2_CH1 and ETR.
+#[test]
+fn tim2_external_clock_on_every_etr_pad() {
+    let mut count = 0;
+    for &(pad, af, signals) in Chip::PIN_SIGNALS {
+        if !signals.contains(&"TIM2_ETR") {
+            continue;
+        }
+        count += 1;
+        let mut s = boot(None, 0xe7fe);
+        let port = if pad < 16 { A } else { B };
+        let pin = usize::from(pad % 16);
+        let gpio = 0x40020000 + u32::from(pad / 16) * 1024;
+        for (a, v) in [
+            (RCC + 0x30, 3),
+            (RCC + 0x40, 1),
+            (
+                gpio + 32 + (pin as u32 / 8) * 4,
+                u32::from(af) << (pin % 8 * 4),
+            ),
+            (gpio, 2 << (pin * 2)),
+            (0x4000002c, 99),
+            (0x40000008, 1 << 14),
+            (0x40000000, 1),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        for high in [false, true, false, true] {
+            s.bus_mut().gpio_mut(port).set_external(pin, Some(high));
+        }
+        assert_eq!(s.cpu_read32(0x40000024), Ok(2), "pad {pad}");
+    }
+    assert_eq!(count, 4);
+}

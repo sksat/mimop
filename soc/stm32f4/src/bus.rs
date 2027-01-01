@@ -1446,10 +1446,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             (PortId::A, 0, 1, TimId::Two, 0),
             (PortId::A, 15, 1, TimId::Two, 0),
             (PortId::A, 5, 1, TimId::Two, 0),
+            (PortId::B, 8, 1, TimId::Two446, 0),
             (PortId::D, 2, 2, TimId::Three, 0),
         ] {
             let index = port.index();
             let i = id.index();
+            if id == TimId::Two446 && C::TIMERS[i] != id {
+                continue;
+            }
             if self.tim[i].uses_aux(signal) && Self::pad_af(&self.gpio[index], pin) == Some(af) {
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
                 if self
