@@ -37,6 +37,12 @@ pub(crate) trait Reset: DebugMachine {
     fn machine_mode(&self, _: usize) -> bool {
         true
     }
+    fn bus_read(&mut self, a: u32, b: &mut [u8]) -> usize {
+        self.read(a, b)
+    }
+    fn bus_write(&mut self, a: u32, b: &[u8]) -> usize {
+        self.patch(a, b)
+    }
     fn restart(&mut self);
 }
 impl Reset for mimop_ch32x035::System {
@@ -48,6 +54,12 @@ impl Reset for mimop_ch32x035::System {
 }
 impl Reset for mimop_rp2350::system::Rp2350System {
     const HAZARD: bool = true;
+    fn bus_read(&mut self, a: u32, b: &mut [u8]) -> usize {
+        self.probe_read(a, b)
+    }
+    fn bus_write(&mut self, a: u32, b: &[u8]) -> usize {
+        self.probe_write(a, b)
+    }
     fn reset_harts(&mut self, mask: u32) {
         self.probe_reset_harts(mask)
     }
@@ -313,17 +325,24 @@ impl<M: Reset> RvProbe<M> {
         }
     }
     fn bus(&mut self, write: bool) {
+        if self.sb & 0x7000 != 0 {
+            return;
+        }
         let n = 1usize << ((self.sb >> 17) & 7);
         if n > 4 {
             self.sb |= 4 << 12;
             return;
         }
+        if !self.address.is_multiple_of(n as u32) {
+            self.sb |= 3 << 12;
+            return;
+        }
         let mut b = self.value.to_le_bytes();
         let len = if write {
-            self.machine.patch(self.address, &b[..n])
+            self.machine.bus_write(self.address, &b[..n])
         } else {
             b.fill(0);
-            self.machine.read(self.address, &mut b[..n])
+            self.machine.bus_read(self.address, &mut b[..n])
         };
         if len != n {
             self.sb |= 2 << 12;
@@ -754,4 +773,33 @@ fn hazard_group_and_trigger() {
     p.run(None);
     assert_eq!(p.h[0].dcsr >> 6 & 7, 2);
     assert_eq!(p.machine.reg(0, 32), Some(0x20000000));
+}
+
+// RP2350 §3.8.5, RISC-V Debug 0.13.2 §3.12.18. An SBA error inhibits transfers until cleared.
+#[test]
+fn hazard_sba() {
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let mut p = RvProbe::new(
+        Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        }),
+        u64::MAX,
+    );
+    p.dmi(0x10, Some(1));
+    p.dmi(0x38, Some(0x50000));
+    p.dmi(0x39, Some(0x20000001));
+    p.dmi(0x3c, Some(12));
+    assert_eq!(p.dmi(0x38, None) & 0x7000, 0x3000);
+    p.dmi(0x39, Some(0x20000000));
+    p.dmi(0x3c, Some(25));
+    assert_eq!(p.dmi(0x39, None), 0x20000000);
+    p.dmi(0x38, Some(0x57000));
+    p.dmi(0x3c, Some(30));
+    assert_eq!(p.dmi(0x39, None), 0x20000004);
+    p.dmi(0x38, Some(0x140000));
+    p.dmi(0x39, Some(0x20000000));
+    assert_eq!(p.dmi(0x3c, None), 30);
+    p.dmi(0x39, Some(0xd0000000));
+    assert_eq!(p.dmi(0x3c, None), 1);
 }

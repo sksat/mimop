@@ -591,6 +591,41 @@ impl Rp2350System {
         result.is_ok()
     }
 
+    pub fn probe_write(&mut self, a: u32, b: &[u8]) -> usize {
+        self.debug_store(1, a, b)
+    }
+    pub fn probe_read(&mut self, a: u32, b: &mut [u8]) -> usize {
+        if a < 0x40000000 {
+            return self.read_memory(a, b);
+        }
+        let mut effects = BusEffects::default();
+        let mut bus = SystemBus {
+            bus: &mut self.bus,
+            periph: &mut self.periph,
+            dma: &mut self.dma,
+            monitor: &mut self.global_monitor,
+            tick: self.current_tick,
+            local: CoreBusBinding {
+                nvic: &mut self.nvic1,
+                scs: &mut self.scs1,
+                core_id: 1,
+                arm_privileged: Some(true),
+                irq_mask: Default::default(),
+            },
+            effects: &mut effects,
+        };
+        let v = match b.len() {
+            1 => bus.read8(&(), a).map(u32::from),
+            2 => bus.read16(&(), a).map(u32::from),
+            4 => bus.read32(&(), a),
+            _ => return 0,
+        };
+        let Ok(v) = v else { return 0 };
+        self.handle_deferred_side_effects(1, effects.deferred, false);
+        self.gpio_dirty |= effects.gpio_dirty;
+        b.copy_from_slice(&v.to_le_bytes()[..b.len()]);
+        b.len()
+    }
     pub fn probe_reset_harts(&mut self, mask: u32) {
         self.apply_reset_domains((mask & 3) << 23, 0);
     }
