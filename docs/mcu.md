@@ -848,8 +848,8 @@ Arduino sketches built with PlatformIO run unmodified.
 | ADC: all seven interrupt flag triggers | ✅ |
 | Analog comparator, external interrupts, watchdog | ✅ |
 | EEPROM | ✅ |
-| Flash writing with SPM, lock bits, boot fuses | ✅ |
-| Clock fuses | ✅ |
+| Flash writing with SPM, lock bits, boot fuses | 🟡 Section 27 gives no result for duplicate buffer loads, reserved signature reads or blocked RWW accesses. |
+| Clock fuses | 🟡 CLKPR takes effect at the write boundary. The ripple counter phase is unspecified. |
 | `SLEEP`, SMCR, BODS and PRR | ✅ |
 
 ### AVR timers and PWM
@@ -978,8 +978,9 @@ The UNO has a 16 MHz resonator. Use `--lfuse 0xE2` for 8 MHz internal RC,
 `0x62` for the same source divided by eight or `0xE3` for 128 kHz. Missing
 sources, incompatible resonator ranges and reserved settings halt execution.
 CKDIV8 sets the initial divider. Write 0x80 to CLKPR, then write CLKPS within
-four CPU cycles. The divider changes at the write boundary. The model omits
-the ripple counter phase uncertainty. CKOUT drives PB0 (D8) even during reset.
+four CPU cycles. The divider changes at the write boundary. Hardware produces
+two active edges during the switch, which takes one old period plus one to two new
+periods. The datasheet leaves the exact ripple counter phase open. CKOUT drives PB0 (D8) even during reset.
 With CKOUT enabled the board counts two ticks per CPU cycle to capture both
 edges in VCD. The SoC always counts CPU cycles.
 
