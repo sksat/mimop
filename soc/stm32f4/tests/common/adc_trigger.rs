@@ -44,12 +44,21 @@ fn high(s: &mut System) {
 }
 
 #[test]
-fn unsupported_adc_selectors() {
-    for value in [1 << 20, 13 << 24 | 1 << 28, 14 << 24 | 1 << 28] {
+fn adc_selectors_follow_timer_availability() {
+    // RM0383 §11.12.3 and RM0390 §13. TIM1 is present on both parts, TIM8 only on F446.
+    let tim1_cc4 = 1 << 20;
+    for value in [
+        tim1_cc4,
+        12 << 16 | 1 << 20,
+        13 << 16 | 1 << 20,
+        14 << 16 | 1 << 20,
+        13 << 24 | 1 << 28,
+        14 << 24 | 1 << 28,
+    ] {
         let mut s = machine();
         write(&mut s, 0x40023844, 256);
         write(&mut s, ADC + 8, value);
-        if super::HAS_TIM8 && value >> 24 != 0 {
+        if super::HAS_TIM8 || value == tim1_cc4 {
             assert_eq!(s.bus_mut().take_unsupported(), None);
             continue;
         }
