@@ -110,6 +110,11 @@ impl SpiNor {
     // Keep the wire opcode in snapshots so address phase widths remain checkable.
     fn decoded_command(&self) -> (u8, u8) {
         match self.command {
+            0x32 | 0x38 | 0xa2
+                if matches!(self.jedec_id, [0xc2, 0x28, 0x17] | [0x85, 0x60, 0x15]) =>
+            {
+                (0x02, 24)
+            }
             0xbb | 0xeb => (self.command, 32), // Includes eight mode bits.
             0x03 | 0x0b | 0x3b | 0x6b | 0x02 | 0x20 | 0x52 | 0xd8 | 0x90 | 0x5a => {
                 (self.command, 24)
@@ -144,7 +149,11 @@ impl SpiNor {
     }
     #[inline]
     pub fn quad_enabled(&self) -> bool {
-        self.sr[1] & 2 != 0
+        if self.jedec_id == [0xc2, 0x28, 0x17] {
+            self.sr[0] & 0x40 != 0
+        } else {
+            self.sr[1] & 2 != 0
+        }
     }
     #[inline]
     pub fn powered_down(&self) -> bool {
@@ -531,6 +540,19 @@ mod tests {
             .collect();
         f.set_selected(false, data);
         out
+    }
+    #[test]
+    fn nordic_page_program() {
+        for opcode in [0x32, 0x38] {
+            let mut f = SpiNor {
+                jedec_id: [0xc2, 0x28, 0x17],
+                ..Default::default()
+            };
+            let mut data = [255; 8];
+            transaction(&mut f, &mut data, &[6]);
+            transaction(&mut f, &mut data, &[opcode, 0, 0, 1, 42]);
+            assert_eq!(data[1], 42);
+        }
     }
     #[test]
     fn four_byte_commands() {

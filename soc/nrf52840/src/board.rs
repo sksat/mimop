@@ -16,6 +16,7 @@ use mimop::{
 use mimop_cortex_m::v7m::{bus::PollBus, elf};
 use std::marker::PhantomData;
 pub trait Wiring: Sized {
+    const QSPI: Option<[u8; 3]> = None;
     const USB: bool = false;
     fn connect(_board: &mut Board<Self>) {}
     const ID: &'static str;
@@ -35,6 +36,9 @@ impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         let mut system = System::default();
         system.bus.usb.wired = W::USB;
+        if let Some(id) = W::QSPI {
+            system.bus.attach_qspi(id)
+        }
         system.bus.pullups = W::BUTTONS.iter().fold(0, |mask, p| mask | (1 << p));
         system.bus.inputs();
         let mut board = Self {
@@ -108,6 +112,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         system.bus.pullups = self.system.bus.pullups;
         system.bus.inherit_usb(&mut self.system.bus);
         system.bus.keep_components(&mut self.system.bus);
+        system.bus.keep_nor(&mut self.system.bus);
         system.bus.drive = self.system.bus.drive;
         system.bus.level = self.system.bus.level;
         system.bus.pressed = self.system.bus.pressed;
@@ -434,6 +439,7 @@ impl<W: Wiring> SaveState for Board<W> {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, mut system) = decode_state::<System>(bytes, W::ID, SCHEMA)?;
         if system.bus.usb.wired != W::USB
+            || system.bus.nor_id() != self.system.bus.nor_id()
             || !header.variant.is_empty()
             || system.bus.pullups != self.system.bus.pullups
         {
@@ -683,6 +689,22 @@ mod target_replay {
             b.restore_state(&save(&a)).unwrap();
             while a.current_tick()<Tick(1100) {assert!(a.step_one())}
             b.run_until(Tick(1100));
+            prop_assert!(save(&a)==save(&b));
+        }
+        #[test]
+        // PS v1.1 §6.19.
+        fn qspi_replay(cut in 1..500u64,key in any::<u32>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.attach_qspi([0x85,0x60,0x15]);bus.load_flash(0,&[0x30,0xbf]);
+            for (r,v) in [(RAM,key),(0x40029500,1),(0x40029000,1)]{bus.write32(&(),r,v).unwrap()}
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.system.bus.attach_qspi([0x85,0x60,0x15]);
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(600) {assert!(a.step_one())}
+            b.run_until(Tick(600));
             prop_assert!(save(&a)==save(&b));
         }
         #[test]

@@ -17,7 +17,9 @@ use mimop::usb::link::{Controller, Link};
 mod comparator;
 use comparator::COMP;
 mod crypto;
+mod qspi;
 mod radio;
+const QSPI: u32 = 0x40029000;
 const RADIO: u32 = 0x40001000;
 mod ecb;
 const CRYPTO: u32 = 0x4000f000;
@@ -89,6 +91,7 @@ pub struct Bus {
     temp: temp::Temp,
     egu: [Signal; 6],
     qdec: qdec::Qdec,
+    qspi: Box<qspi::Qspi>,
     radio: Box<radio::Radio>,
     crypto: crypto::Accelerator,
     ecb: ecb::Ecb,
@@ -145,6 +148,7 @@ impl Default for Bus {
             temp: Default::default(),
             egu: Default::default(),
             qdec: Default::default(),
+            qspi: Default::default(),
             radio: Default::default(),
             crypto: Default::default(),
             ecb: Default::default(),
@@ -203,6 +207,7 @@ impl Bus {
             self.ecb.signal.due,
             self.crypto.signal.due,
             self.radio.signal.due,
+            self.qspi.signal.due,
             self.i2s.signal.due,
             self.comp.signal.due,
         ]
@@ -239,6 +244,7 @@ impl Bus {
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
+        fresh.keep_nor(self);
         fresh.inherit_usb(self);
         fresh.resetreas = self.resetreas;
         fresh.analog = self.analog;
@@ -280,6 +286,7 @@ impl Bus {
                 26 => nvic.set_line(37, self.i2s.signal.events.irq()),
                 27 => nvic.set_line(15, self.crypto.signal.events.irq()),
                 28 => nvic.set_line(1, self.radio.signal.events.irq()),
+                29 => nvic.set_line(41, self.qspi.signal.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -308,7 +315,7 @@ impl Bus {
         }
         match base {
             0x40014000..=0x40019000 => return self.device(base, o, w),
-            ADC | WDT | RNG | TEMP | QDEC | COMP | RADIO | CRYPTO | ECB | I2S => {
+            ADC | WDT | RNG | TEMP | QDEC | COMP | QSPI | RADIO | CRYPTO | ECB | I2S => {
                 return self.device(base, o, w);
             }
             PPI => {
@@ -427,6 +434,9 @@ impl Bus {
 impl PollBus for Bus {
     type Chip = Chip;
     fn peek(&self, a: u32, width: usize) -> Option<u32> {
+        if (0x12000000..0x1a000000).contains(&a) {
+            return self.qspi.peek(a - 0x12000000, width);
+        }
         let (memory, i) = if a < RAM {
             (&self.flash, a as usize)
         } else {
@@ -561,6 +571,7 @@ impl Bus {
             && self.ecb.valid()
             && self.crypto.valid()
             && self.radio.valid()
+            && self.qspi.valid()
             && self.i2s.valid()
             && self.comp.valid()
             && self

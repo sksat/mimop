@@ -75,6 +75,7 @@ pub(crate) fn name(a: u32) -> &'static str {
         0x40025 => "I2S",
         0x40027 => "USBD",
         0x40028 => "UARTE1",
+        0x40029 => "QSPI",
         0x4002d => "PWM3",
         0x4002f => "SPIM3",
         0x50000 => "GPIO",

@@ -111,6 +111,8 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+nRF52840 DK と XIAO nRF52840 は QSPI フラッシュ上のコードを実行できます。
+
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載

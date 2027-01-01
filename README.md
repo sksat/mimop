@@ -121,6 +121,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+The nRF52840 DK and XIAO nRF52840 can execute code from QSPI flash.
+
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU

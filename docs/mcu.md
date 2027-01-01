@@ -822,7 +822,8 @@ because the bootloader and UF2 files are not supported.
 | QDEC with debounce and LED output | ✅ | |
 | COMP and LPCOMP | ✅ | |
 | ECB with EasyDMA | ✅ | |
-| QSPI, PDM, NFC, CryptoCell | ❌ | |
+| QSPI | 🟡 | EasyDMA, XIP at `0x12000000`, erase, custom instructions and deep power-down. The NOR model completes writes and erases immediately. No pin-level routing, XIP stalls or 32-bit addresses. |
+| PDM, NFC, CryptoCell | ❌ | |
 
 For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.
 Pass the resulting `mimop::air::Medium` to each peer with `bus.inject_air(batch.clone())`
@@ -839,6 +840,7 @@ SoftDevice or a bootloader.
 |---|---|---|
 | Terminal 0: UART0 or UARTE0 | TX P0.06, RX P0.08 | TX D6 (P1.11), RX D7 (P1.12) |
 | Terminal 1: UARTE1 | any pins | any pins |
+| QSPI flash | MX25R6435F (8 MiB) | P25Q16H (2 MiB) |
 
 - **USB** uses the CDC host by default. For endpoint 8 use `System::usb_iso_in` and
   `usb_iso_out`. Supply the idle delay and K pulse duration to `usb_suspend`, observe

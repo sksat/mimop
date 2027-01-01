@@ -1421,3 +1421,51 @@ fn coded_rates() {
         assert_eq!(b.ram[..4], a.ram[..4]);
     }
 }
+
+// PS v1.1 §§6.19.2–6.19.10. Program a Thumb function, execute from XIP and erase.
+#[test]
+fn qspi_xip() {
+    const Q: u32 = 0x40029000;
+    let mut s = crate::System::default();
+    let b = &mut s.bus;
+    b.attach_qspi([0xc2, 0x28, 0x17]);
+    writes(b, Q, &[(0x544, 128), (0x614, 0x10001), (0x500, 1), (0, 1)]);
+    next(b);
+    writes(b, Q, &[(0x634, 0x49f)]);
+    next(b);
+    assert_eq!(b.read32(&(), Q + 0x638).unwrap() & 0xffffff, 0x1728c2);
+    b.write32(&(), 0x20000000, 0xbf30202a).unwrap();
+    writes(
+        b,
+        Q,
+        &[(0x510, 256), (0x514, 0x20000000), (0x518, 4), (8, 1)],
+    );
+    next(b);
+    writes(
+        b,
+        Q,
+        &[
+            (0x540, 256),
+            (0x504, 256),
+            (0x508, 0x20000004),
+            (0x50c, 4),
+            (4, 1),
+        ],
+    );
+    next(b);
+    assert_eq!(b.read32(&(), 0x20000004).unwrap(), 0xbf30202a);
+    assert_eq!(b.read32(&(), 0x12000000).unwrap(), 0xbf30202a);
+    writes(b, Q, &[(0x600, 1 << 24)]);
+    next(b);
+    assert!(b.read32(&(), 0x12000000).is_err());
+    writes(b, Q, &[(0x600, 0)]);
+    next(b);
+    s.tick = Tick(100000);
+    s.cpu.set_pc(0x12000000);
+    s.run(Tick(s.tick.0 + 10), |_| {});
+    assert_eq!(s.halt, None);
+    assert_eq!(s.cpu.read_reg(0), 42);
+    writes(&mut s.bus, Q, &[(0x51c, 0), (0x520, 0), (12, 1)]);
+    next(&mut s.bus);
+    assert_eq!(s.bus.read32(&(), 0x12000000).unwrap(), !0);
+}

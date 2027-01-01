@@ -5,8 +5,6 @@ use mimop::board_io::PinFunction;
 
 /// Every pin can carry these: the peripherals select their pins with PSEL
 /// registers. An instance number would multiply the list, so it is left out.
-/// QSPI and PDM are listed because the chip offers them; mimop does not
-/// emulate them.
 const ROUTABLE: [&str; 17] = [
     "GPIOTE", "UART_TXD", "UART_RXD", "UART_RTS", "UART_CTS", "SPI_SCK", "SPI_MOSI", "SPI_MISO",
     "SPI_CSN", "SPI_DCX", "TWI_SCL", "TWI_SDA", "PWM", "QDEC", "I2S", "PDM", "QSPI",

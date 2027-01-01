@@ -7,6 +7,7 @@ pub type Nrf52840Dk = Board<Nrf52840DkWiring>;
 pub const LEDS: [u8; 4] = [13, 14, 15, 16];
 impl Wiring for Nrf52840DkWiring {
     const USB: bool = true;
+    const QSPI: Option<[u8; 3]> = Some([0xc2, 0x28, 0x17]);
     const ID: &'static str = "nrf52840-dk";
     const BUTTONS: &'static [u8] = &[11, 12, 24, 25];
     const ALIASES: &'static [(&'static str, u8)] =

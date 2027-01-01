@@ -44,6 +44,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
         I2S => Some((26, 3, 38)),
+        QSPI => Some((29, 31, 1)),
         RADIO => Some((28, 0x1fff, radio::MASK)),
         CRYPTO => Some((27, 15, 7)),
         ECB => Some((25, 3, 3)),
@@ -79,6 +80,7 @@ impl Bus {
             26 => &mut self.i2s.signal,
             27 => &mut self.crypto.signal,
             28 => &mut self.radio.signal,
+            29 => &mut self.qspi.signal,
             _ => unreachable!(),
         }
     }
@@ -103,6 +105,11 @@ impl Bus {
             self.failure = Some("SAADC and comparator share an analog input".into());
             return None;
         }
+        if base == QSPI && o == 0x300 {
+            let result = register(&mut self.qspi.signal.events.enabled, w, 1);
+            self.irq_dirty |= 1 << 29;
+            return result;
+        }
         let result = if (0x100..0x180).contains(&o) || matches!(o, 0x300 | 0x304 | 0x308) {
             self.signal(i).access(o, w, mask)
         } else {
@@ -120,6 +127,7 @@ impl Bus {
                     }
                     result
                 }
+                QSPI => self.qspi.access(self.now, o, w),
                 RADIO => self.radio.access(self.now, &self.ram, o, w),
                 CRYPTO => self.crypto.access(self.now, &self.ram, o, w),
                 ECB => self.ecb.access(self.now, &self.ram, o, w),
@@ -169,6 +177,13 @@ impl Bus {
             }
             self.resolve();
             self.finish_device(26, I2S);
+        }
+        if self.qspi.signal.due == Some(now) {
+            if self.qspi.finish(&mut self.ram).is_none() {
+                self.failure = Some("QSPI invalid transfer or unsupported flash command".into());
+            }
+            self.irq_dirty |= 1 << 15;
+            self.finish_device(29, QSPI);
         }
         if self.radio.signal.due == Some(now) {
             if self.radio.advance(now, &mut self.ram).is_none() {
