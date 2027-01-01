@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { Chips, Header, Hole, Led, Silk, Soic, type Chip } from "./nucleoArt";
-import { LEFT_ROWS, RIGHT_ROWS, UNO_OVERHANG, UNO_PITCH, headerRow } from "./arduinoUno";
+import { LEFT_ROWS, RIGHT_ROWS, UNO_OVERHANG, UNO_PITCH, headerRow } from "./arduinoUnoLayout";
 
 const LEFT_NAMES = ["", "IOREF", "RESET", "3.3V", "5V", "GND", "GND", "VIN", "A0", "A1", "A2", "A3", "A4", "A5"];
 const RIGHT_NAMES = ["", "", "AREF", "GND", "13", "12", "~11", "~10", "~9", "8", "7", "~6", "~5", "4", "~3", "2", "TX→1", "RX←0"];

@@ -1,6 +1,6 @@
 import type { GpioState } from "./pinState";
 import { ArduinoUnoArt } from "./ArduinoUnoArt";
-import { LEFT_ROWS, RIGHT_ROWS, UNO_HEIGHT, UNO_OVERHANG, UNO_WIDTH } from "./arduinoUno";
+import { LEFT_ROWS, RIGHT_ROWS, UNO_HEIGHT, UNO_OVERHANG, UNO_WIDTH } from "./arduinoUnoLayout";
 import type { BoardInput } from "./pinInput";
 import { UNO_PINS } from "./pinTables";
 import { BoardRenderer, type BoardConfig } from "./Renderer";
