@@ -115,6 +115,7 @@ pub struct Bus {
     wdt: wdt::Watchdog,
     resetreas: u32,
     pub(crate) supply: (u16, Option<u16>),
+    pub(crate) regulated: bool,
     pofcon: u32,
     low_supply: [bool; 2],
     pub(crate) identity: [u32; 5],
@@ -185,6 +186,7 @@ impl Default for Bus {
             wdt: Default::default(),
             resetreas: 0,
             supply: (3300, None),
+            regulated: false,
             pofcon: 0,
             low_supply: [false; 2],
             identity: [
@@ -309,6 +311,12 @@ impl Bus {
         fresh.identity = self.identity;
         fresh.clock.trace = self.clock.trace;
         fresh.supply = self.supply;
+        if self.regulated
+            && let Some(v) = self.supply.1
+            && let Err(e) = fresh.set_vddh_mv(v)
+        {
+            fresh.failure = Some(e.into());
+        }
         fresh.now = self.now;
         fresh.nfct.field = self.nfct.field;
         fresh.pdm.samples = std::mem::take(&mut self.pdm.samples);

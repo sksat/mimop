@@ -2276,3 +2276,19 @@ fn ccm_extended_scratch_range() {
     assert!(b.write32(&(), c, 1).is_err());
     writes(&mut b, c, &[(0x514, 0x2003ff70), (0, 1)]);
 }
+
+// PS §§4.5.1.8, 5.3.1.3 and 5.3.8.2. REG0 needs 300 mV headroom.
+#[test]
+fn high_voltage_regulator() {
+    let mut b = Bus::default();
+    b.set_vddh_mv(5000).unwrap();
+    assert_eq!(b.regulators(), (1800, Some(false), false));
+    writes(&mut b, 0x40000000, &[(0x578, 1), (0x580, 1)]);
+    assert_eq!(b.regulators(), (1800, Some(true), true));
+    b.write32(&(), 0x4001e504, 1).unwrap();
+    b.write32(&(), 0x10001304, 5).unwrap();
+    next(&mut b);
+    b.reset();
+    assert_eq!(b.regulators(), (3300, Some(false), false));
+    assert!(b.set_vddh_mv(3500).is_err());
+}

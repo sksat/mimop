@@ -25,7 +25,7 @@ pub struct Clock {
     debounce: Option<u8>,
     source: u32,
     copy: u32,
-    dcdc: [u32; 2],
+    pub dcdc: [u32; 2],
     disable: u32,
 }
 impl Clock {
@@ -111,6 +111,7 @@ impl Clock {
             }
             LFCLKSRC => &mut self.source,
             0x55c if w.is_none_or(|v| v & !0x30003 == 0 && v >> 16 < 3) => &mut self.trace,
+            DCDCEN | DCDCEN0 if w.is_some_and(|v| v > 1) => return None,
             DCDCEN => &mut self.dcdc[0],
             DCDCEN0 => &mut self.dcdc[1],
             APPROTECT_DISABLE => &mut self.disable,

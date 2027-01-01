@@ -111,6 +111,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         system.bus.analog = self.system.bus.analog;
         system.bus.identity = self.system.bus.identity;
         system.bus.supply = self.system.bus.supply;
+        system.bus.regulated = self.system.bus.regulated;
         system.bus.temperature = self.system.bus.temperature;
         system.bus.pullups = self.system.bus.pullups;
         system.bus.inherit_usb(&mut self.system.bus);

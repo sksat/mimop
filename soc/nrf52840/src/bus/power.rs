@@ -173,6 +173,7 @@ impl Bus {
     /// Supply measured at VDD, plus VDDH in high voltage mode (millivolts).
     pub fn set_supply_mv(&mut self, vdd: u16, vddh: Option<u16>) {
         self.supply = (vdd, vddh);
+        self.regulated = false;
         self.check_supply();
         self.analog_changed();
         self.propagate();
@@ -207,5 +208,30 @@ impl Bus {
         if !was_low && self.low_supply.contains(&true) {
             self.power_event(2)
         }
+    }
+}
+
+impl Bus {
+    /// Drive VDDH alone and use the nominal REG0 output for VDD.
+    pub fn set_vddh_mv(&mut self, mv: u16) -> Result<(), &'static str> {
+        let output = match self.uicr[0x304 / 4] & 7 {
+            7 => 1800,
+            v @ 0..=5 => 1800 + 300 * v as u16,
+            _ => return Err("reserved REGOUT0.VOUT"),
+        };
+        if mv < output + 300 {
+            return Err("VDDH below REGOUT0 plus 300 mV");
+        }
+        self.set_supply_mv(output, Some(mv));
+        self.regulated = true;
+        Ok(())
+    }
+    /// VDD in millivolts and DC/DC selection for REG0 (when present) and REG1.
+    pub fn regulators(&self) -> (u16, Option<bool>, bool) {
+        (
+            self.supply.0,
+            self.supply.1.map(|_| self.clock.dcdc[1] != 0),
+            self.clock.dcdc[0] != 0,
+        )
     }
 }
