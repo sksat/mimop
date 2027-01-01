@@ -66,7 +66,16 @@ impl System {
             .ok_or("invalid GPIO pin")? = drive;
         self.bus.now = self.now;
         self.bus.sync();
+        let reset =
+            port == PortId::C && pin == 3 && self.bus.reset_pad() && self.bus.pads[2][3].high;
         self.bus.resolve()?;
+        if reset && !self.bus.pads[2][3].high {
+            self.bus.pin_reset()?;
+            self.hart = Default::default();
+            self.hart.pc = self.entry;
+            self.next_cpu = self.now;
+            self.waking_until = None;
+        }
         self.bus.external_change(&mut self.hart.pfic);
         Ok(())
     }

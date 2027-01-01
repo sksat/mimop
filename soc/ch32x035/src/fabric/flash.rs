@@ -96,6 +96,10 @@ impl Fabric {
                     *dst &= *src;
                 }
             }
+            if offset == OPTIONS && mode == PROGRAM && f.obr & 2 != 0 && f.options[..2] == [165, 90]
+            {
+                self.flash.fill(255);
+            }
             f.due = None;
             f.status |= EOP;
         }
@@ -158,9 +162,11 @@ impl Fabric {
                     START => {
                         let (page, len) = f.range().ok_or("FLASH invalid page or mode")?;
                         if page != OPTIONS
+                            && mode != MER
                             && ((page / 2048..=(page + len - 1) / 2048)
                                 .any(|i| f.wpr & (1 << i) == 0)
-                                || page < 2048 && f.obr & 2 != 0)
+                                || f.obr & 2 != 0
+                                    && (page < 2048 || flash_offset(self.fallback.pc).is_none()))
                         {
                             f.status |= 16;
                         } else {
@@ -248,5 +254,37 @@ impl Flash {
                 .page
                 .is_none_or(|p| p <= OPTIONS && p % 256 == 0 && self.buffer.len() == 256)
             && (self.due.is_none() || self.range().is_some())
+    }
+}
+
+// RM §§20.1, 20.5.4 and DS alternate-function table note 2.
+#[test]
+fn option_reload_and_unprotect() {
+    for g8u6 in [false, true] {
+        let mut s = crate::System::default();
+        s.bus.g8u6 = g8u6;
+        s.bus.program.options[..4].copy_from_slice(&[0, 255, 7, !7]);
+        s.bus.reset().unwrap();
+        s.bus.flash.fill(0);
+        s.hart.x[1] = 42;
+        s.drive_pad(PortId::C, 3, Drive::Low).unwrap();
+        assert_eq!(s.hart.x[1] == 42, g8u6);
+        assert_eq!(s.peek(0, 1), None);
+        s.bus.program.options.fill(255);
+        let f = &mut s.bus.program;
+        f.ctl = PROGRAM | OBWRE;
+        f.buffer = vec![255; 256];
+        f.buffer[..2].copy_from_slice(&[165, 90]);
+        f.page = Some(OPTIONS);
+        f.addr = 0x1ffff800;
+        s.bus
+            .flash_access(16, Some(PROGRAM | OBWRE | START))
+            .unwrap();
+        s.bus.now = 72000;
+        s.bus.flash_event();
+        assert!(s.bus.flash.iter().all(|v| *v == 255));
+        assert_eq!(s.peek(0, 1), None);
+        s.bus.reset().unwrap();
+        assert_eq!(s.peek(0, 1), Some(255));
     }
 }

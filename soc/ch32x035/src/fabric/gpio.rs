@@ -118,6 +118,7 @@ impl Fabric {
                     _ => pin,
                 };
                 let drive = |n: usize| match af[bank][n] {
+                    _ if port == PortId::C && n == 3 && self.reset_pad() => Drive::PullUp,
                     Some(true) => Drive::High,
                     Some(false) => Drive::Low,
                     None => self.gpio[bank].drive(n),

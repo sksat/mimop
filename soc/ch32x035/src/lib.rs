@@ -245,6 +245,9 @@ impl System {
     /// Inspect flash or SRAM without bus side effects.
     pub fn peek(&self, addr: u32, n: usize) -> Option<u64> {
         let data = if let Some(i) = elf::flash_offset(addr) {
+            if self.bus.protected() {
+                return None;
+            }
             self.bus.flash.get(i..)?
         } else {
             self.bus.ram.get(addr.checked_sub(elf::SRAM)? as usize..)?
@@ -313,6 +316,9 @@ impl mimop::debug::DebugMachine for System {
     }
     fn patch(&mut self, a: u32, b: &[u8]) -> usize {
         let dst = if let Some(i) = elf::flash_offset(a) {
+            if self.bus.protected() {
+                return 0;
+            }
             self.bus.flash.get_mut(i..)
         } else {
             a.checked_sub(elf::SRAM)

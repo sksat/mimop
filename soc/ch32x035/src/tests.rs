@@ -1476,7 +1476,9 @@ fn option_reload_and_sector_protection() {
     s.run_until(260000).unwrap();
     assert_eq!(s.bus.access(O, 4, None).unwrap(), u32::MAX);
     let mut erased = s.clone();
-    assert!(erased.bus.reset().is_err());
+    erased.bus.reset().unwrap();
+    assert_eq!(erased.bus.access(F + 28, 4, None).unwrap() & 2, 2);
+    assert_eq!(erased.peek(0, 1), None);
     assert_eq!(erased.bus.flash, s.bus.flash);
     write(&mut s, F + 16, 0x90200);
     for (i, v) in [0x01fe5aa5, 0xcb34ed12, 0xff02fd, 0xff00ff]

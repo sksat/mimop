@@ -137,14 +137,21 @@ impl Default for Fabric {
 }
 
 impl Fabric {
+    pub(crate) fn protected(&self) -> bool {
+        self.program.obr & 2 != 0
+    }
+    pub(crate) fn reset_pad(&self) -> bool {
+        !self.g8u6 && self.program.obr & 0x60 == 0
+    }
+    pub(crate) fn pin_reset(&mut self) -> Result<(), String> {
+        self.watch.cause |= 1 << 26;
+        self.reset()
+    }
     pub fn reset(&mut self) -> Result<(), String> {
         let mut fresh = Self::default();
         fresh.program.reload(&self.program);
-        if fresh.program.obr & 2 != 0 {
-            return Err("FLASH read protection is unsupported".into());
-        }
-        if fresh.program.obr & 0x60 != 0x60 {
-            return Err("FLASH reset pin remapping is unsupported".into());
+        if !matches!(fresh.program.obr & 0x60, 0 | 0x60) {
+            return Err("reserved FLASH RST_MODE".into());
         }
         fresh.now = self.now;
         fresh.sync_tick = self.now;

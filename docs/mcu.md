@@ -1050,7 +1050,7 @@ CPU cycle when the divider changes.
 | DMA1 | ✅ | PINC follows PSIZE through ADC_WDTR3 and addresses byte lanes of USART, SPI and I2C registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
-| Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
+| Flash writing | 🟡 | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
 | Programmable protocol I/O (PIOC) | 🟡 | Codec, Timer0 output and level interrupts, sleep, code reads, fast literal moves and watchdog. RM §22 omits opcode and flag semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
@@ -1182,8 +1182,7 @@ Flash supports 256-byte fast pages, 1 KiB sectors, first-block 32 KiB erase and
 full user erase. DS table 3-11 gives no BER32 or MER duration. Both currently
 use the existing page erase delay (2.5 ms). The eight option bytes
 and their complements occupy 16 bytes at `0x1ffff800`. Reset reloads OBR and write
-protection for each 2 KiB region. Clearing IWDGSW starts IWDG at reset. Reloading
-protected read mode or a different reset pin mode halts execution. Data option bytes
+protection for each 2 KiB region. Clearing IWDGSW starts IWDG at reset. Protected mode blocks debugger flash reads and patches, protects the first 2 KiB and restricts programming from SRAM. Programming the unprotected option erases main memory before the next reset reloads OBR. RST_MODE=00 assigns PC3 to active-low reset on F7P6 only (DS alternate-function table note 2). A falling edge resets the hart and peripherals. The model does not hold the core stopped while reset remains low. Data option bytes
 default to 0xff.
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
