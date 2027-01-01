@@ -432,8 +432,8 @@ fn cancellation_and_single_shot() {
     assert_eq!(d.rd(0, PSR) & 7, 3);
     // §56.5.41. An idle buffer finishes at once, one outside TXBC never.
     d.wr(0, IR, !0);
-    let outside = 1 << (d.rd(0, 0xc0) >> 16 & 63) + (d.rd(0, 0xc0) >> 24 & 63);
-    d.wr(0, 0xd4, 8 | outside);
+    let buffers = (d.rd(0, 0xc0) >> 16 & 63) + (d.rd(0, 0xc0) >> 24 & 63);
+    d.wr(0, 0xd4, 8 | 1 << buffers);
     assert_eq!(d.rd(0, 0xdc), 11);
     assert_eq!(d.rd(0, IR) >> 10 & 1, 1);
 
