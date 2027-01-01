@@ -1109,3 +1109,46 @@ fn three_byte_overrun_on_sixth_frame() {
     s.sync(Tick(288), &mut p);
     assert!(s.irq_line());
 }
+
+// RM0433 §§50.11.3, 50.11.10 and 50.11.13. SPI4–6 implement the 16-bit subset.
+#[test]
+fn limited_register_widths() {
+    for caps in [Caps::FULL, Caps::BASIC] {
+        let mut s = SpiV3::new(caps);
+        for (reg, value, limited) in [
+            (CFG1, (23 << 16) | 23, (7 << 16) | 7),
+            (CRCPOLY, 0x1_1021, 0x1021),
+            (UDRDR, 0xfedc_1234, 0x1234),
+        ] {
+            s.write(reg, value, !0, Tick(0));
+            assert_eq!(
+                s.peek(reg),
+                Some(if caps.max_bits == 16 { limited } else { value })
+            );
+        }
+    }
+}
+
+// RM0433 §§50.4.11 and 50.11.3. Both packets must fit at the selected data size.
+#[test]
+fn fifo_packet_limit() {
+    for caps in [Caps::FULL, Caps::BASIC] {
+        for (bits, bytes) in [(8, 1), (16, 2), (24, 3), (32, 4)] {
+            if bits > caps.max_bits {
+                continue;
+            }
+            let max = caps.fifo_bytes / (2 * bytes);
+            for frames in [max, max + 1] {
+                let mut s = SpiV3::new(caps);
+                s.write(
+                    CFG1,
+                    u32::from(bits - 1) | ((frames as u32 - 1) << 5),
+                    !0,
+                    Tick(0),
+                );
+                s.write(CR1, CR1_SPE, !0, Tick(0));
+                assert_eq!(s.unsupported().is_none(), frames == max);
+            }
+        }
+    }
+}

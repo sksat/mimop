@@ -254,3 +254,15 @@ fn five_24_bit_samples_in_both_alignments() {
         assert!(!s.rx_dma_request());
     }
 }
+
+// RM0433 §§50.9.10 and 50.11.3. DATLEN determines the size of a packet.
+#[test]
+fn audio_fifo_packet_limit() {
+    for (len, max) in [(0, 4), (1, 2), (2, 2)] {
+        for frames in [max, max + 1] {
+            let mut s = setup(10 | (len << 8) | I2SCFGR_CHLEN | (2 << 16));
+            s.write(CFG1, ((frames - 1) << 5) | 7, !0, Tick(0));
+            assert_eq!(s.unsupported().is_none(), frames == max);
+        }
+    }
+}

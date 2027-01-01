@@ -299,6 +299,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
         // and TSER (RM0433 §50.11.2).
         match offset {
             CR1 => 0x1ff01,
+            CRCPOLY | UDRDR if self.id.capabilities().max_bits == 16 => 0xffff,
+            CFG1 if self.id.capabilities().max_bits == 16 => 0x705f_dfff & !((1 << 4) | (1 << 20)),
             CR2 | TXDR | CRCPOLY | UDRDR => !0,
             CFG1 => 0x705f_dfff,
             CFG2 => 0xf7fe_80ff,
@@ -375,8 +377,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             Some("SPI TI mode")
         } else if !(4..=self.id.capabilities().max_bits).contains(&self.bits()) {
             Some("SPI DSIZE")
-        } else if self.packet() > self.capacity() {
-            Some("SPI FTHLV exceeds FIFO")
+        } else if self.packet() > self.capacity() / 2 {
+            Some("SPI FTHLV exceeds half the FIFO")
         } else {
             None
         }
@@ -1391,6 +1393,8 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             (CFG1, self.cfg1),
             (CFG2, self.cfg2),
             (IER, self.ier),
+            (CRCPOLY, self.crc_poly),
+            (UDRDR, self.udrdr),
             (I2SCFGR, self.i2scfgr),
         ];
         if self.num == 0

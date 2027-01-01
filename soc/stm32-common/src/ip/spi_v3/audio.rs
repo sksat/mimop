@@ -148,8 +148,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             Some("I2S data length")
         } else if self.divider() == 3 && self.audio_master() {
             Some("I2S reserved divisor")
-        } else if self.packet() > self.capacity() {
-            Some("I2S threshold exceeds FIFO")
+        } else if self.packet() > self.capacity() / 2 {
+            Some("I2S threshold exceeds half the FIFO")
         } else {
             None
         }
