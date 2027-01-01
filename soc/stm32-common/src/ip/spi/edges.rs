@@ -147,6 +147,22 @@ impl<I: Generation> Controller<I> {
         }
         output
     }
+    // A late refill inherits the unfinished NSS interval without repeating an edge.
+    pub(super) fn resume_pulse(&mut self, edge: u8, due: Tick, now: Tick) {
+        self.observe_frame();
+        if let Shift::Master(m) = &mut self.active {
+            m.prefix = 4;
+            m.edge = edge;
+            m.due = due;
+            m.frame.end.0 = due.0.saturating_add(
+                u64::from(3 - edge) * m.half + 2 * u64::from(m.frame.bits) * m.half,
+            );
+            if edge == 2 && due == now {
+                m.edge = 3;
+                m.due.0 = m.due.0.saturating_add(m.half);
+            }
+        }
+    }
     pub(super) fn sync_edges(&mut self, now: Tick, mut peer: Option<&mut Self>) {
         while let Shift::Master(m) = &mut self.active {
             if m.due > now {
@@ -205,16 +221,12 @@ impl<I: Generation> Controller<I> {
             if end.0 == u64::MAX {
                 return;
             }
+            if !ti && I::pulse(self.cr1, self.cr2) {
+                self.active = Shift::NssRelease(Tick(end.0.saturating_add(done.half)));
+            }
             self.start(end);
             if peer.is_some() {
                 self.observe_frame();
-            }
-            if !ti
-                && I::pulse(self.cr1, self.cr2)
-                && let Shift::Master(next) = &mut self.active
-            {
-                next.prefix = 4;
-                next.frame.end.0 = next.frame.end.0.saturating_add(4 * next.half);
             }
             if done.chained
                 && let Shift::Master(next) = &mut self.active
@@ -228,9 +240,21 @@ impl<I: Generation> Controller<I> {
                 next.prefix = 0;
             }
         }
+        if let Shift::NssRelease(t) = self.active
+            && t <= now
+        {
+            if let Some(s) = peer {
+                s.slave_pads(true, self.cr1 & CR1_CPOL != 0, false);
+            }
+            let half = u64::from(self.apb) << ((self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT);
+            self.active = Shift::NssHigh(Tick(t.0.saturating_add(2 * half)));
+        }
     }
     pub(super) fn edges_valid(&self) -> bool {
         match &self.active {
+            Shift::NssRelease(_) | Shift::NssHigh(_) => {
+                self.master_enabled() && self.cr2 & CR2_FRF == 0 && I::pulse(self.cr1, self.cr2)
+            }
             Shift::Slave(s) => {
                 s.bits == self.bits()
                     && s.count <= s.bits
@@ -431,6 +455,7 @@ impl<I: Generation> Controller<I> {
         set(p.clock, enabled.then_some(clock));
         if let Some(k) = p.select {
             let pulse = match &self.active {
+                Shift::NssHigh(_) => true,
                 Shift::Master(m) if ti => (m.edge > 0 && m.edge <= m.prefix) || m.chained,
                 Shift::Master(m) => m.prefix == 4 && matches!(m.edge, 1 | 2),
                 _ => false,

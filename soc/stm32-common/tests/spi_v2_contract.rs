@@ -321,3 +321,52 @@ fn motorola_pulse_pads() {
         assert_eq!(s.read(DR, Tick(end)), 0xc381);
     }
 }
+
+// RM0444 §35.5.12 Fig. 369 and RM0351 §42.4.12 Fig. 471.
+// A refill cannot shorten the high period, even after restoring the final trailing edge.
+#[test]
+fn nssp_empty_and_late_refill() {
+    use mimop::state::RestoreState;
+    for half in [1, 4] {
+        for delay in [0, 1, 2, 3, 12] {
+            let mut m = SpiV2::new(Caps::I2S);
+            let mut s = SpiV2::new(Caps::I2S);
+            let cfg = CR2_DS_8BIT | CR2_FRXTH;
+            m.set_apb_divider(half as u32, Tick(0));
+            m.write(CR2, cfg | CR2_NSSP | CR2_SSOE, !0, Tick(0));
+            m.write(CR1, CR1_MSTR | CR1_SPE, !0, Tick(0));
+            m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+            s.write(CR2, cfg, !0, Tick(0));
+            s.write(CR1, CR1_SPE, !0, Tick(0));
+            m.write(DR, 0x93, 255, Tick(0));
+            let end = Tick(16 * half);
+            m.sync_wired(end, &mut s);
+            assert_eq!(m.read(SR, end) & SR_BSY, 0);
+            assert_eq!(m.next_event(), Some(Tick(17 * half)));
+            m = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+            m.validate_restored().unwrap();
+            m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+            let restart = 16 + delay;
+            let low = restart.max(19);
+            for t in 16..=low + 18 {
+                let now = Tick(t * half);
+                m.sync_wired(now, &mut s);
+                if t == restart {
+                    m.write(DR, 0x26, 255, now);
+                }
+                let mut pins = [None; 4];
+                m.publish_master(|k, v| pins[k as usize] = v);
+                assert_eq!(
+                    pins[0],
+                    Some((17..low).contains(&t) || t >= low + 18),
+                    "delay {delay} tick {t}"
+                );
+                if t <= low + 1 {
+                    assert_eq!(pins[1], Some(false));
+                }
+            }
+            assert_eq!(m.next_event(), None);
+            assert_eq!(s.read(DR, Tick((low + 18) * half)), 0x2693);
+        }
+    }
+}

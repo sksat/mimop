@@ -195,6 +195,8 @@ enum Shift {
     Master(Box<edges::Master>),
     Slave(edges::Slave),
     Attached(Box<mimop::components::audio::AudioPort>),
+    NssRelease(Tick),
+    NssHigh(Tick),
 }
 impl Shift {
     fn spi(&self) -> Option<&Frame> {
@@ -409,6 +411,11 @@ impl<I: Generation> Controller<I> {
         if let Shift::Master(m) = &self.active {
             return Some(m.due);
         }
+        if I::FIFO
+            && let Shift::NssRelease(t) = self.active
+        {
+            return Some(t);
+        }
         let active = self.active.spi().map(|frame| frame.end);
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
@@ -551,6 +558,12 @@ impl<I: Generation> Controller<I> {
             a.schedule(self.i2scfgr, self.i2spr, self.clock_enabled, now);
             return;
         }
+        if I::FIFO
+            && matches!(self.active, Shift::NssRelease(_) | Shift::NssHigh(_))
+            && (!self.master_enabled() || self.cr2 & CR2_FRF != 0 || !I::pulse(self.cr1, self.cr2))
+        {
+            self.active = Shift::Idle;
+        }
         if self.active.spi().is_some()
             || !self.clock_enabled
             || self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE | CR1_MSTR
@@ -567,19 +580,29 @@ impl<I: Generation> Controller<I> {
             bits
         };
         let duration = engine::frame_cycles(clocks, br) * u64::from(self.apb);
+        let resume = match self.active {
+            Shift::NssRelease(rise) => Some((0, rise)),
+            Shift::NssHigh(earliest) if earliest > now => Some((2, earliest)),
+            Shift::NssHigh(_) => Some((2, now)),
+            _ => None,
+        };
         self.active = Shift::Spi(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
             word: self.outgoing(bits),
             lsb: self.cr1 & CR1_LSBFIRST != 0,
         });
-        if self.pads.is_some() {
+        if I::FIFO
+            && let Some((edge, due)) = resume
+        {
+            self.resume_pulse(edge, due, now);
+        } else if self.pads.is_some() {
             self.observe_frame();
         }
     }
 
     pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
-        if matches!(self.active, Shift::Master(_)) {
+        if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
             self.sync_edges(now, Some(slave));
             return;
         }
@@ -603,7 +626,7 @@ impl<I: Generation> Controller<I> {
             a.sync(self.i2scfgr, self.i2spr, now, &mut self.errors, None);
             return;
         }
-        if matches!(self.active, Shift::Master(_)) {
+        if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
             self.sync_edges(now, None);
         }
         if self.external.is_some() {
