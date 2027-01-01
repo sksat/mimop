@@ -2267,7 +2267,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             dma::DmaStart::StaleFlags => {
                 self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
             }
-            dma::DmaStart::Unsupported(reason) => self.attention.set_unsupported(reason),
+            dma::DmaStart::Unsupported(reason) => {
+                self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
+                self.attention.set_unsupported(reason)
+            }
         }
     }
 
@@ -2599,6 +2602,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             Target::Dma(index, offset) => {
+                if (0x10..=0xb8).contains(&offset)
+                    && (offset - 0x10).is_multiple_of(0x18)
+                    && lanes & 1 != 0
+                    && value & 1 == 0
+                {
+                    let i = ((offset - 0x10) / 0x18) as usize;
+                    if self.dma[index].streams[i].enabled() {
+                        dma::suspend(self, index, i);
+                    }
+                }
                 let start = self.dma[index].write(offset & !3, value, lanes);
                 self.dma_irq_dirty |= 0xff << (8 * index);
                 self.irq_sample_mask |= IRQ_DMA;
@@ -2799,6 +2812,26 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         })
     }
 
+    fn diagnostic(&mut self, reason: &'static str) {
+        self.attention
+            .set_unsupported(format!("unsupported: {reason}"));
+    }
+    fn read_beat(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
+        let width = match size {
+            1 => AccessWidth::Byte,
+            2 => AccessWidth::HalfWord,
+            _ => AccessWidth::Word,
+        };
+        self.read(a, width).map_err(|_| DmaPortError)
+    }
+    fn write_beat(&mut self, a: u32, size: usize, value: u32) -> Result<(), DmaPortError> {
+        let width = match size {
+            1 => AccessWidth::Byte,
+            2 => AccessWidth::HalfWord,
+            _ => AccessWidth::Word,
+        };
+        self.write(a, width, value).map_err(|_| DmaPortError)
+    }
     fn transfer(
         &mut self,
         controller: usize,
@@ -2837,8 +2870,7 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     }
 
     fn dma_irq_dirty(&mut self) {
-        // The transfer identifies the stream before the engine updates its flags.
-        debug_assert_ne!(self.dma_irq_dirty, 0);
+        self.dma_irq_dirty = u16::MAX;
         self.irq_sample_mask |= IRQ_DMA;
     }
 }

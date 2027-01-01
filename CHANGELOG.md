@@ -130,6 +130,7 @@ All crates in the workspace share one version and are released together.
   initial chopper pulse at zero carrier duty. TIM and HRTIM accept system breaks from
   core lockup and RAM and flash double errors. TIM2 and TIM5 accept OTG2 FS SOF.
   F103 adds option halfword programming, write protection and readout regression.
+  F411 and F446 support stream FIFO packing, threshold interrupts and suspension.
   F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
   L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
@@ -140,6 +141,7 @@ All crates in the workspace share one version and are released together.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
+  DMA streams buffer and pack transfers, arbitrate requests and flush on suspension.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

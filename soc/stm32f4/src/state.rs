@@ -9,7 +9,7 @@ use mimop_cortex_m::v7m::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
 
-pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 18;
+pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 19;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]

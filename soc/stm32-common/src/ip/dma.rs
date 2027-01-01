@@ -12,14 +12,12 @@ pub trait DmaPort {
     }
     /// RM0383 restricts M2M to DMA2. RM0433 §15.3 permits both controllers.
     const DMA1_M2M: bool = false;
-    /// The endpoint supports FIFO packing of contiguous memory items.
-    fn supports_packing(&self, _controller: usize, _stream: usize) -> bool {
-        false
-    }
-    /// The endpoint can reserve a complete burst before its first item.
-    fn supports_burst(&self, _controller: usize, _stream: usize) -> bool {
-        false
-    }
+    /// Read one FIFO input transaction.
+    fn read_beat(&mut self, address: u32, width: usize) -> Result<u32, DmaPortError>;
+    /// Write one FIFO output transaction.
+    fn write_beat(&mut self, address: u32, width: usize, value: u32) -> Result<(), DmaPortError>;
+    /// Stop on configurations with no observable DMA error flag.
+    fn diagnostic(&mut self, reason: &'static str);
     /// Whether a memory endpoint is reachable through this chip's bus matrix.
     fn memory_accessible(&mut self, _address: u32, _width: usize, _write: bool) -> bool {
         true
@@ -94,6 +92,7 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
     if s.direction() == 2 {
         // RM0383 §9.5.10: memory-to-memory always uses FIFO mode.
         s.fcr |= bit::FCR_DMDIS;
+        s.cr &= !CR_PFCTRL;
     } else if s.fcr & bit::FCR_DMDIS == 0 {
         // RM0383 §9.5.5: direct mode derives memory size and disables bursts.
         s.cr = (s.cr & !(3 << 13 | bit::CR_PBURST | bit::CR_MBURST)) | (((s.cr >> 11) & 3) << 13);
@@ -103,22 +102,14 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
     let cr = s.cr;
     let reason = if s.direction() == 3 {
         Some("unsupported: DMA reserved direction")
-    } else if cr & bit::CR_PFCTRL != 0 {
-        Some("unsupported: DMA PFCTRL")
-    } else if (cr & bit::CR_PBURST != 0
-        // A memory burst only groups FIFO refills, which zero-latency items
-        // cannot observe; embassy's waveform_up pairs Incr8 with timer requests.
-        || (cr & bit::CR_MBURST != 0 && port.timer_request(controller, stream).is_none()))
-        && !port.supports_burst(controller, stream)
+    } else if cr & CR_PFCTRL != 0 && cr & (CR_DBM | CR_CIRC) != 0 {
+        Some("unsupported: circular DMA PFCTRL")
+    } else if s.memory_size().is_none() || s.peripheral_size().is_none() {
+        Some("unsupported: DMA reserved data width")
+    } else if burst(cr >> 21) * s.peripheral_size().unwrap() > 16
+        || (burst(cr >> 21) * s.peripheral_size().unwrap() == 16 && s.threshold() == 12)
     {
-        Some("unsupported: DMA burst")
-    } else if cr & bit::CR_PINCOS != 0 {
-        Some("unsupported: DMA PINCOS")
-    } else if s.memory_size().is_none()
-        || s.peripheral_size().is_none()
-        || (s.memory_size() != s.peripheral_size() && !port.supports_packing(controller, stream))
-    {
-        Some("unsupported: DMA FIFO packing")
+        Some("unsupported: DMA peripheral burst exceeds FIFO capacity or incompatible threshold")
     } else if s.direction() == 2 && controller == 0 && !P::DMA1_M2M {
         Some("unsupported: DMA1 memory-to-memory")
     } else if s.direction() == 2 && cr & (bit::CR_CIRC | bit::CR_DBM) != 0 {
@@ -129,73 +120,235 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
     if let Some(reason) = reason {
         return DmaStart::Unsupported(reason.into());
     }
-    if s.direction() != 2 {
-        if port.timer_request(controller, stream).is_some() {
-            return DmaStart::Valid;
-        }
-        let Some(register) = port.request_register(controller, stream, s.channel(), s.direction())
-        else {
-            return DmaStart::Unsupported(format!(
-                "unsupported: DMA{} stream {} channel {} request",
-                controller + 1,
-                stream,
-                s.channel()
-            ));
-        };
-        // USART requests clear only on DR access; another PAR leaves a level request
-        // asserted and a zero-latency circular stream would never return.
-        if s.par != register || cr & bit::CR_PINC != 0 {
-            return DmaStart::Unsupported(
-                "unsupported: DMA peripheral address is not the request's data register".into(),
-            );
-        }
+    if s.direction() != 2
+        && port.timer_request(controller, stream).is_none()
+        && port
+            .request_register(controller, stream, s.channel(), s.direction())
+            .is_none()
+    {
+        return DmaStart::Unsupported(format!(
+            "unsupported: DMA{} stream {} channel {} request",
+            controller + 1,
+            stream,
+            s.channel()
+        ));
+    }
+    if !s
+        .threshold()
+        .is_multiple_of(burst(cr >> 23) * s.memory_size().unwrap())
+    {
+        port.dma_mut(controller).set_flag(stream, FEIF);
+        return DmaStart::StaleFlags;
+    }
+    if s.direction() == 1
+        && s.fcr & FCR_DMDIS != 0
+        && !port.source_busy(s.active_memory())
+        && memory_fifo(port, controller, stream, false).is_err()
+    {
+        port.dma_mut(controller).set_flag(stream, TEIF);
+        return DmaStart::StaleFlags;
     }
     DmaStart::Valid
+}
+
+fn burst(field: u32) -> usize {
+    [1, 4, 8, 16][(field & 3) as usize]
+}
+
+impl Stream {
+    fn threshold(&self) -> usize {
+        ((self.fcr & FCR_FTH) as usize + 1) * 4
+    }
+    fn push(&mut self, value: u32, size: usize) {
+        let start = self.level as usize;
+        self.fifo[start..start + size].copy_from_slice(&value.to_le_bytes()[..size]);
+        self.level += size as u8;
+    }
+    fn pop(&mut self, size: usize) -> u32 {
+        let mut bytes = [0; 4];
+        let count = size.min(self.level as usize);
+        bytes[..count].copy_from_slice(&self.fifo[..count]);
+        self.fifo.copy_within(count.., 0);
+        self.level -= count as u8;
+        u32::from_le_bytes(bytes)
+    }
+    fn memory(&self) -> u32 {
+        self.active_memory().wrapping_add(self.memory_offset)
+    }
+    fn advance_memory(&mut self, size: usize) {
+        if self.cr & CR_MINC != 0 {
+            self.memory_offset += size as u32;
+        }
+    }
+}
+
+fn check_boundary(port: &mut impl DmaPort, address: u32, bytes: usize) -> Result<(), DmaPortError> {
+    if (address & 1023) as usize + bytes > 1024 {
+        port.diagnostic("DMA burst crosses 1 KiB AHB boundary");
+        return Err(DmaPortError);
+    }
+    Ok(())
+}
+
+fn memory_fifo(
+    port: &mut impl DmaPort,
+    c: usize,
+    i: usize,
+    flush: bool,
+) -> Result<(), DmaPortError> {
+    let s = &port.dma(c).streams[i];
+    let tx = s.direction() == 1;
+    let width = s.memory_size().ok_or(DmaPortError)?;
+    let available = s.level as usize;
+    let remaining = s.ndtr as usize * s.peripheral_size().ok_or(DmaPortError)?;
+    let count = if tx {
+        if available > 16 - s.threshold() {
+            return Ok(());
+        }
+        remaining.min(16).saturating_sub(available).div_ceil(width)
+    } else {
+        if !flush && available < s.threshold() {
+            return Ok(());
+        }
+        available.div_ceil(width)
+    };
+    let beats = burst(s.cr >> 23);
+    for n in 0..count {
+        let s = &port.dma(c).streams[i];
+        let addr = s.memory();
+        if beats > 1
+            && s.cr & CR_MINC != 0
+            && n % beats == 0
+            && count - n >= beats
+            && check_boundary(port, addr, width * beats).is_err()
+        {
+            port.dma_mut(c).streams[i].cr &= !CR_EN;
+            return Err(DmaPortError);
+        }
+        if !port.memory_accessible(addr, width, !tx) {
+            return Err(DmaPortError);
+        }
+        if tx {
+            let v = port.read_beat(addr, width)?;
+            port.dma_mut(c).streams[i].push(v, width);
+        } else {
+            let v = port.dma_mut(c).streams[i].pop(width);
+            port.write_beat(addr, width, v)?;
+        }
+        port.dma_mut(c).streams[i].advance_memory(width);
+    }
+    Ok(())
+}
+
+/// Finish a software disable before the CPU observes TCIF (RM0433 §15.3.16).
+pub fn suspend(port: &mut impl DmaPort, c: usize, i: usize) {
+    let s = &port.dma(c).streams[i];
+    if s.level != 0 && s.direction() != 1 && memory_fifo(port, c, i, true).is_err() {
+        port.dma_mut(c).set_flag(i, TEIF);
+    }
+    port.dma_mut(c).streams[i].level = 0;
+}
+
+fn fifo_item(
+    port: &mut impl DmaPort,
+    c: usize,
+    i: usize,
+    par: u32,
+    size: usize,
+) -> Result<(), DmaPortError> {
+    let s = &port.dma(c).streams[i];
+    if s.direction() == 1 {
+        memory_fifo(port, c, i, false)?;
+        let s = &mut port.dma_mut(c).streams[i];
+        if (s.level as usize) < size {
+            return Err(DmaPortError);
+        }
+        let v = s.pop(size);
+        port.write_beat(par, size, v)
+    } else {
+        if s.direction() == 2 && !port.memory_accessible(par, size, false) {
+            return Err(DmaPortError);
+        }
+        let v = port.read_beat(par, size)?;
+        let s = &mut port.dma_mut(c).streams[i];
+        if s.level as usize + size > 16 {
+            return Err(DmaPortError);
+        }
+        s.push(v, size);
+        let last = s.ndtr == 1;
+        memory_fifo(port, c, i, last)
+    }
 }
 
 /// SoC integration: service active requests until no stream progresses; the caller prevents reentry.
 pub fn service(port: &mut impl DmaPort) {
     // Timer pulses expire after the first pass. One pass can expose a new TXE request when DR starts shifting.
+    let mut reloads = [0u8; 16];
     loop {
         let mut progressed = false;
         for controller in 0..2 {
             if !port.controller_clocked(controller) {
                 continue;
             }
-            for stream in 0..8 {
+            let mut order = 0u32;
+            let streams = &port.dma(controller).streams;
+            for (i, s) in streams.iter().enumerate() {
+                if s.enabled() {
+                    order |= 1 << (i + 8 * (3 - ((s.cr >> 16) & 3) as usize));
+                }
+            }
+            while order != 0 {
+                let stream = order.trailing_zeros() as usize & 7;
+                order &= order - 1;
                 let s = &port.dma(controller).streams[stream];
                 if !s.enabled() || s.ndtr == 0 {
                     continue;
                 }
                 let dir = s.direction();
-                let requested = if dir == 2 {
-                    true
-                } else {
-                    port.timer_request(controller, stream)
+                let requested = dir == 2
+                    || port
+                        .timer_request(controller, stream)
                         .or_else(|| port.request(controller, stream, s.channel(), dir))
-                        .unwrap_or(false)
-                };
+                        == Some(true);
                 if !requested {
                     continue;
                 }
                 let par = s.par.wrapping_add(s.peripheral_offset);
-                let burst = if dir != 2 && par & 0xff == 0x4c {
-                    port.timer_burst(par)
+                let window = if dir != 2 && par & 0xff == 0x4c {
+                    port.timer_burst(par).map(|(base, beats)| (base, beats, 4))
+                } else if dir == 1 {
+                    Some((par, port.fixed_write_beats(par), 0)).filter(|w| w.1 > 1)
                 } else {
                     None
                 };
-                let (base, beats, stride) = match burst {
-                    Some((base, beats)) => (base, beats, 4),
-                    None if dir == 1 => (par, port.fixed_write_beats(par), 0),
-                    None => (par, 1, 0),
+                let pb = burst(s.cr >> 21) as u32;
+                let len = if s.ndtr >= pb { pb } else { 1 };
+                let (base, beats) = window.map_or((par, len), |(base, beats, _)| (base, beats));
+                let stride = if s.cr & CR_PINC == 0 {
+                    0
+                } else if s.cr & CR_PINCOS != 0 {
+                    4
+                } else {
+                    s.peripheral_size().unwrap_or(1) as u32
                 };
+                if window.is_none()
+                    && len > 1
+                    && check_boundary(port, par, (len * stride) as usize).is_err()
+                {
+                    port.dma_mut(controller).streams[stream].cr &= !CR_EN;
+                    continue;
+                }
                 for beat in 0..beats {
                     let s = &port.dma(controller).streams[stream];
                     if !s.enabled() || s.ndtr == 0 {
                         break;
                     }
                     let size = s.peripheral_size().unwrap_or(1);
-                    let peripheral = base.wrapping_add(stride * beat);
+                    let peripheral = if let Some((_, _, step)) = window {
+                        base.wrapping_add(step * beat)
+                    } else {
+                        s.par.wrapping_add(s.peripheral_offset)
+                    };
                     let memory = s.active_memory().wrapping_add(s.memory_offset);
                     let (source, destination) = if dir == 0 || dir == 2 {
                         (peripheral, memory)
@@ -205,12 +358,15 @@ pub fn service(port: &mut impl DmaPort) {
                     if port.source_busy(source) {
                         break;
                     }
-                    if !port.memory_accessible(memory, size, dir != 1)
-                        || (dir == 2 && !port.memory_accessible(peripheral, size, false))
-                        || port
-                            .transfer(controller, stream, source, destination, size)
-                            .is_err()
-                    {
+                    let failed = if s.fcr & FCR_DMDIS != 0 {
+                        fifo_item(port, controller, stream, peripheral, size).is_err()
+                    } else {
+                        !port.memory_accessible(memory, size, dir != 1)
+                            || port
+                                .transfer(controller, stream, source, destination, size)
+                                .is_err()
+                    };
+                    if failed && port.dma(controller).streams[stream].enabled() {
                         port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
                         port.dma_mut(controller).set_flag(stream, bit::TEIF);
                     } else if port.dma(controller).streams[stream].enabled() {
@@ -222,6 +378,15 @@ pub fn service(port: &mut impl DmaPort) {
                         if done.complete {
                             port.dma_mut(controller).set_flag(stream, bit::TCIF);
                             port.transfer_complete(controller, stream);
+                            if port.dma(controller).streams[stream].enabled() {
+                                let count = &mut reloads[controller * 8 + stream];
+                                *count += 1;
+                                if *count == 255 {
+                                    port.diagnostic("DMA circular request did not deassert");
+                                    port.clear_timer_requests();
+                                    return;
+                                }
+                            }
                         }
                     }
                     port.dma_irq_dirty();
@@ -285,7 +450,7 @@ pub mod bit {
     pub const CR_PBURST: u32 = 3 << 21;
     /// Memory burst field.
     pub const CR_MBURST: u32 = 3 << 23;
-    /// FIFO error status; zero-latency items cannot overrun the unmodelled FIFO.
+    /// FIFO error status.
     pub const FEIF: u32 = 1;
     /// Direct mode error status; zero-latency items cannot underrun.
     pub const DMEIF: u32 = 1 << 2;
@@ -327,6 +492,8 @@ pub struct Stream {
     pub m1ar: u32,
     /// FIFO control register.
     pub fcr: u32,
+    fifo: [u8; 16],
+    level: u8,
     programmed: u32,
     peripheral_offset: u32,
     memory_offset: u32,
@@ -340,6 +507,8 @@ impl Default for Stream {
             m0ar: 0,
             m1ar: 0,
             fcr: 0x21,
+            fifo: [0; 16],
+            level: 0,
             programmed: 0,
             peripheral_offset: 0,
             memory_offset: 0,
@@ -348,7 +517,8 @@ impl Default for Stream {
 }
 impl Stream {
     fn valid_saved_state(&self) -> bool {
-        self.ndtr <= 0xffff
+        self.level <= 16
+            && self.ndtr <= 0xffff
             && self.programmed <= 0xffff
             && self.peripheral_offset <= 0xffff * 4
             && self.memory_offset <= 0xffff * 4
@@ -393,6 +563,7 @@ impl Stream {
             0
         };
         (self.cr & (CR_CIRC | CR_DBM | CR_PINC) == CR_CIRC
+            && self.fcr & FCR_DMDIS == 0
             && self.ndtr != 0
             && self.memory_offset == offset
             && self.peripheral_offset == 0)
@@ -404,6 +575,10 @@ impl Stream {
     }
     /// Capture the programmed count and reset address cursors (RM0383 §9.3.17).
     pub fn start(&mut self) {
+        self.level = 0;
+        if self.cr & CR_PFCTRL != 0 && self.direction() != 2 {
+            self.ndtr = 0xffff;
+        }
         self.programmed = self.ndtr;
         self.peripheral_offset = 0;
         self.memory_offset = 0;
@@ -412,15 +587,19 @@ impl Stream {
     pub fn finish_item(&mut self) -> ItemDone {
         self.ndtr -= 1;
         if self.cr & CR_PINC != 0 {
-            self.peripheral_offset += self.peripheral_size().unwrap_or(1) as u32;
+            self.peripheral_offset += if self.cr & CR_PINCOS != 0 {
+                4
+            } else {
+                self.peripheral_size().unwrap_or(1) as u32
+            };
         }
-        if self.cr & CR_MINC != 0 {
-            // NDTR counts peripheral items even when the FIFO packs memory bytes.
-            self.memory_offset += self.peripheral_size().unwrap_or(1) as u32;
+        if self.fcr & FCR_DMDIS == 0 {
+            self.advance_memory(self.peripheral_size().unwrap_or(1));
         }
         let half = self.programmed >= 2 && self.ndtr == self.programmed / 2;
         let complete = self.ndtr == 0;
         if complete {
+            self.level = 0;
             if self.cr & CR_DBM != 0 {
                 self.cr ^= CR_CT;
             }
@@ -491,7 +670,14 @@ impl Dma {
                     8 => s.par,
                     12 => s.m0ar,
                     16 => s.m1ar,
-                    20 => s.fcr,
+                    20 => {
+                        (s.fcr & !0x38)
+                            | (match s.level {
+                                0 => 4,
+                                16 => 5,
+                                n => u32::from(n / 4),
+                            } << 3)
+                    }
                     _ => 0,
                 }
             }
@@ -587,7 +773,7 @@ impl Dma {
     pub fn stream_flags(&self, stream: usize) -> u32 {
         (self.flags[stream / 4] >> SHIFT[stream % 4]) & FLAG_MASK
     }
-    /// Assert only enabled status causes; FEIF/DMEIF stay clear with zero-latency items (RM0383 §9.5.1).
+    /// Assert only enabled status causes (RM0383 §9.5.1).
     pub fn irq(&self, stream: usize) -> bool {
         let flags = self.stream_flags(stream);
         let s = &self.streams[stream];

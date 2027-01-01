@@ -115,7 +115,7 @@ fn mux_routes() {
     w(&mut b, R + 0xd8, 1);
     w(&mut b, M, 46);
     start(&mut b, D + 16, U + 4, AXI, 1, 64);
-    halt(&mut b, "address");
+    assert_eq!(b.take_unsupported(), None);
 }
 
 #[test]
