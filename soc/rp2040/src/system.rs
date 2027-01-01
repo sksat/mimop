@@ -4336,6 +4336,11 @@ impl Rp2040System {
             };
             // A batch break always exits before the next instruction.
             sys_bus.effects.batch_break = false;
+            // A second master can only start through MMIO, which exits the window.
+            let track = sys_bus.bus.contention_enabled();
+            if !INLINE_DMA {
+                sys_bus.bus.set_contention_enabled(false);
+            }
             while tick < loop_end {
                 let sys_bus = system(&mut bus);
                 #[cfg(debug_assertions)]
@@ -4468,8 +4473,7 @@ impl Rp2040System {
                     sys_bus.profile.inc_timer_settles();
                 }
                 sys_bus.profile.inc_irq_checks();
-                // Only memory instructions and DMA can acquire SRAM banks.
-                if INLINE_DMA || full {
+                if INLINE_DMA {
                     sys_bus.bus.reset_banks();
                 }
                 tick.advance_one();
@@ -4536,6 +4540,9 @@ impl Rp2040System {
                         }
                     }
                 }
+            }
+            if !INLINE_DMA {
+                system(&mut bus).bus.set_contention_enabled(track);
             }
             if idle_spin && tick == loop_end && tick < end {
                 idle_spin_fast_forward(
