@@ -374,6 +374,25 @@ fn bus_spi() {
             let due = b.soc().bus().next_event();
             assert!(b.step_one(), "{}", b.debug_summary());
             let selected = b.spi_port(id).components()[0].selected;
+            if id == Spi1 && !frames && active && !selected {
+                // RM0433 §50.11.1. The endless HAL example restarts directly
+                // after CSUSP. Verify its diagnostic before supplying the
+                // missing suspension acknowledgement and SPE cycle for echo.
+                use mimop_stm32h743::spi::{bit::*, reg::*};
+                same_run(&b, copy.take().unwrap());
+                let mut original = replay_from(&b);
+                original.run_until(Tick(8000));
+                assert!(original.soc().halt_reason().is_some_and(|reason| {
+                    reason.contains("SPI1 CSTART before disable after CSUSP")
+                }));
+                let soc = b.soc_mut();
+                let base = id.base();
+                assert_ne!(soc.cpu_read32(base + SR).unwrap() & SR_SUSP, 0);
+                let control = soc.cpu_read32(base + CR1).unwrap();
+                soc.cpu_write32(base + IFCR, IFCR_SUSPC).unwrap();
+                soc.cpu_write32(base + CR1, control & !CR1_SPE).unwrap();
+                soc.cpu_write32(base + CR1, control).unwrap();
+            }
             if selected && !active && b.soc().bus().next_event().is_some() {
                 selections += 1;
             }
