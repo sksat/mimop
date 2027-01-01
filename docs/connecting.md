@@ -375,8 +375,8 @@ Limits:
 
 ## USB devices
 
-`--usb-peer` attaches a virtual device to firmware that acts as USB host. The XIAO CH32X035
-supports it:
+`--usb-peer` attaches a virtual device to firmware that acts as USB host. It works on
+the XIAO CH32X035 and boards with an RP2040 or RP2350.
 
 ```sh
 mimop run usb_host.elf --board xiao-ch32x035 --usb-peer keyboard
@@ -391,10 +391,23 @@ mimop run usb_host.elf --board xiao-ch32x035 --usb-peer board:usb_device.elf
 | `storage` | USB drive with 2048 sectors, empty at the start. Saved states keep what the firmware writes |
 | `iso` | Isochronous test device with packets of up to 64 bytes |
 | `hub:A,B,…` | A hub with one to seven of these devices, on ports 1, 2 and so on |
-| `board:FILE` | A second XIAO CH32X035 that runs FILE as USB device |
+| `board:FILE` | A second board of the same model running FILE as a USB device |
 
 `--usb-peer` cannot be combined with `--usb`. In a [project](projects.md), set `usb_peer` in
 `[[boards]]` to the same value.
+
+On RP boards, use `--usb-peer board:device.elf` to run both firmwares together.
+For a virtual device, the port supplies power by default. Add `switched:`, as in
+`--usb-peer switched:keyboard`, to let the host’s VBUS enable signal control power.
+
+In Rust, connect two RP systems with the same clock rate and tick using
+`mimop_rp_common::usb::Pair::new(host, device)`. Advance both with
+`pair.run_until(tick)`. Save both systems at the same tick and pass the restored
+systems to `Pair::resume`.
+
+After the device connects, reset the bus before enumeration. If the host firmware
+doesn’t set `SIE_CTRL.RESET_BUS`, import `mimop::usb::{BusEvent, UsbHost}`, call
+`pair.host.bus_event(BusEvent::Reset)?` and advance the pair through the 10 ms reset.
 
 An [input file](testing.md#timed-input) sends data from the device. This line presses the A key
 on port 1 of a hub:

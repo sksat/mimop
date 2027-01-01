@@ -139,17 +139,20 @@ See [debugging](debugging.md) for the separate probe-rs chip names.
 
 ### USB host
 
-RP2040 §4.1.2.9、RP2350 §12.7.3.9 の EPx と割り込み 15 枠を DPRAM で扱う。
-`--usb-peer keyboard`、`cdc`、`storage`、`iso`、`hub:keyboard,cdc` を指定する。
-同じ指定を mimop.toml の `usb_peer` と `BoardInput::usb_peer` で使える。
-VBUS は常時給電を既定とし、`switched:keyboard` のように指定すると VBUS_EN に従う。過電流はデジタル入力で通知する。
-SOF または低速の keep-alive を止めて 3 ms 無通信でサスペンドし、再開すると復帰する。
-ビット列、ハブ遅延、復帰波形、クロック位相は再現しない。
+RP2040 and RP2350 firmware can talk to [USB devices](connecting.md#usb-devices)
+at full or low speed, directly or through a hub. Firmware starts transfers on EPx
+and can ask the controller to poll up to 15 interrupt endpoints in the background.
+The polling interval in milliseconds minus one occupies bits 25:18 (RP2040 Table
+416 and RP2350 Table 1304), so firmware using the Pico SDK’s
+`EP_CTRL_HOST_INTERRUPT_INTERVAL_LSB` of 16 gets polled more often than it asked for.
 
-同じ周波数の 2 台は Rust の `mimop_rp_common::usb::Pair::new(host, device)` で接続し、
-`run_until(tick)` で進める。同時点で両方を保存し、復元後は `Pair::resume` に渡す。
-同じボードのデバイス側 ELF は起動時に `--usb-peer board:device.elf` でも指定できる。単独の CDC 端末には従来通り `--usb` を使う。
-ホストが RESET_BUS を発行しない場合は、接続後、列挙前に Rust から `UsbHost::bus_event(BusEvent::Reset)` でリセットできる。
+mimop times packets without bit stuffing or cable delay, treats undriven lines as
+low and samples packets at the token. It uses the minimum two-bit gap and a
+16-bit response timeout (17 with `MULTI_HUB_FIX`). `SIM_TIMING` shortens frame,
+reset and suspend timers by a factor of four. On RP2350 the retry count saturates
+at 1023 and resets on START_TRANS, and SM_STATE reports idle (0), waiting (1)
+or transferring (2). Call `lose_usb_host_status()` on either system to inject
+RP2040-E16 or RP2350-E12 at the next frame or packet completion.
 
 ### USB device
 
