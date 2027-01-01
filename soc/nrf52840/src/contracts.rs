@@ -1965,3 +1965,20 @@ fn ieee_short_frames() {
         assert_eq!(b.read32(&(), R + 0x134).unwrap(), started);
     }
 }
+
+// PS §4.4.1.3, §4.4.1.6–8. Factory words survive reset.
+#[test]
+fn independent_factory_identity() {
+    let mut b = Bus::default();
+    b.set_identity(0x1122334455667788, [1, 2, 3, 4, 5, 6], false);
+    b.reset();
+    for (o, v) in [
+        (0x60, 0x55667788),
+        (0x64, 0x11223344),
+        (0xa0, 0),
+        (0xa4, 0x04030201),
+        (0xa8, 0xffff0605),
+    ] {
+        assert_eq!(b.read32(&(), 0x10000000 + o).unwrap(), v);
+    }
+}

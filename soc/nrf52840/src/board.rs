@@ -109,6 +109,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         let mut system = System::default();
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
         system.bus.analog = self.system.bus.analog;
+        system.bus.identity = self.system.bus.identity;
         system.bus.temperature = self.system.bus.temperature;
         system.bus.pullups = self.system.bus.pullups;
         system.bus.inherit_usb(&mut self.system.bus);

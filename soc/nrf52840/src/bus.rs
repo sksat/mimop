@@ -110,6 +110,7 @@ pub struct Bus {
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
+    pub(crate) identity: [u32; 5],
     power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
     pwm_output: (u64, u64),
@@ -171,6 +172,13 @@ impl Default for Bus {
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
+            identity: [
+                0x52840,
+                u32::from_le_bytes(*b"MIMP"),
+                1,
+                0x52840,
+                0xffffc001,
+            ],
             power: Default::default(),
             pwm: Default::default(),
             pwm_output: (0, 0),
@@ -250,6 +258,17 @@ impl Bus {
     pub fn reset_held(&self) -> bool {
         self.reset_pin && self.drive & !self.level & (1 << 18) != 0
     }
+    /// Set the factory ID and device address in least-significant-octet order.
+    pub fn set_identity(&mut self, id: u64, address: [u8; 6], random: bool) {
+        let [a, b, c, d, e, f] = address;
+        self.identity = [
+            id as u32,
+            (id >> 32) as u32,
+            random.into(),
+            u32::from_le_bytes([a, b, c, d]),
+            u32::from_le_bytes([e, f, 255, 255]),
+        ];
+    }
     pub fn reset(&mut self) {
         let mut fresh = Self::default();
         std::mem::swap(&mut fresh.flash, &mut self.flash);
@@ -258,6 +277,7 @@ impl Bus {
         let pin = fresh.uicr[0x200 / 4];
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
+        fresh.identity = self.identity;
         fresh.now = self.now;
         fresh.nfct.field = self.nfct.field;
         fresh.pdm.samples = std::mem::take(&mut self.pdm.samples);
@@ -427,11 +447,12 @@ impl Bus {
             FICR_TEMP_A0..=FICR_TEMP_T4 if w.is_none() => {
                 Some(temp::FACTORY[((a - FICR_TEMP_A0) / 4) as usize])
             }
-            // A repeatable virtual device identity for both board profiles.
-            0x10000060 | 0x100000a4 if w.is_none() => Some(0x00052840),
-            0x10000064 if w.is_none() => Some(u32::from_le_bytes(*b"MIMP")),
-            0x100000a0 if w.is_none() => Some(1),
-            0x100000a8 if w.is_none() => Some(0xffffc001),
+            0x10000060..=0x10000064 if w.is_none() => {
+                Some(self.identity[((a - 0x10000060) / 4) as usize])
+            }
+            0x100000a0..=0x100000a8 if w.is_none() => {
+                Some(self.identity[2 + ((a - 0x100000a0) / 4) as usize])
+            }
             0x10000108 if w.is_none() => Some(0x2004),
             0x10000450 if w.is_none() => Some(0xffffff5f),
             0x10000c0c if w.is_none() => Some(0x210),
