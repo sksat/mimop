@@ -309,7 +309,10 @@ mod tests {
             assert!(entry.id.starts_with("RP2040-"));
             assert!(!entry.affects.revisions.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
-                assert!(matches!(entry.id, "RP2040-E1" | "RP2040-E2"));
+                assert!(matches!(
+                    entry.id,
+                    "RP2040-E1" | "RP2040-E2" | "RP2040-E3" | "RP2040-E4"
+                ));
             }
         }
         for (step, affected) in [("B0", true), ("B1", true), ("B2", false)] {
@@ -319,6 +322,7 @@ mod tests {
             assert_eq!(set.has(RP2040_E2), affected);
             assert_eq!(set.has(RP2040_E6), affected);
             assert!(set.has(RP2040_E1));
+            assert!(set.has(RP2040_E3) && set.has(RP2040_E4) && set.has(RP2040_E16));
         }
         let c = ErrataConfig::new(crate::errata::REGISTRY.default);
         assert!(matches!(

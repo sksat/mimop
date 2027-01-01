@@ -567,6 +567,7 @@ mod tests {
                 assert!(set.has(RP2350_E2));
                 assert!(set.has(RP2350_E5));
                 assert!(set.has(RP2350_E8));
+                assert!(set.has(RP2350_E12));
                 let e5_off = ErrataSet::resolve(
                     &ErrataConfig::new(variant).with_override("RP2350-E5", Override::ForceOff),
                     ERRATA,
