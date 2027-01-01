@@ -775,3 +775,32 @@ fn spi1_gpio_deselect() {
     b.gpio_mut(PortId::A).set_external(4, Some(false));
     assert_ne!(r(&mut b, SPI + 8) & 32, 0);
 }
+
+// RM0383 §20.4 and RM0390 §26.6. Divide by 16 to observe single CK edges.
+#[test]
+fn master_audio_gpio() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, RCC + 68, 4096);
+    w(&mut b, PA, 0xaa00);
+    w(&mut b, PA + 32, 0x55550000);
+    w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+    w(&mut b, RCC, 0x04000083);
+    w(&mut b, SPI + 32, 8);
+    w(&mut b, SPI + 28, 0xe00);
+    w(&mut b, SPI + 12, 0x8000);
+    let mut last = false;
+    let mut data = 0u16;
+    let mut edges = 0;
+    for t in 1..=41 {
+        b.set_now(Tick(t));
+        let pads = b.gpio(PortId::A).pad_levels();
+        let ck = pads & 32 != 0;
+        if ck && !last {
+            data = (data << 1) | ((pads >> 7) & 1);
+            edges += 1;
+        }
+        last = ck;
+    }
+    assert_eq!((edges, data), (16, 0x8000));
+}

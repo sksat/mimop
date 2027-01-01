@@ -11,7 +11,7 @@ use mimop::state::RestoreState;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {
-    spi: [spi::Spi; 2],
+    pub(super) spi: [spi::Spi; 2],
     pub(super) i2c: [i2c::I2c; 2],
     #[serde(skip)]
     pub(super) events: mimop_stm32_common::boundary::Deadlines<4>,
@@ -541,7 +541,13 @@ impl Stm32g071Bus {
                 let Some(v) = value else {
                     return s.read_lanes(o, lanes, now);
                 };
+                if o == 28 {
+                    s.release_i2s(&mut self.gpio);
+                }
                 s.write(o, v, lanes, now);
+                if matches!(o, 28 | 32) && s.i2s_selected() {
+                    s.route_i2s(i, &mut self.gpio, crate::pin_functions::SIGNALS);
+                }
                 if self.serial.wire.as_ref().is_some_and(|w| w.observes(i)) {
                     s.observe_frame();
                 }

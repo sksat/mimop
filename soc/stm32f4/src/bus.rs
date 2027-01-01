@@ -1145,6 +1145,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
             let ports_due = self.ports.sync(due, self.enabled_mask);
             if ports_due {
+                for spi in &self.ports.spi {
+                    spi.drive_i2s(&mut self.gpio);
+                }
                 self.invalidate_ports();
             }
             if due_mask & self.timer_routed_mask != 0 {
@@ -2518,6 +2521,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let old_route_value = route_register.then(|| self.gpio[index].config(offset & !3));
                 let old_output = self.pad_snapshot(index);
                 self.gpio[index].write(offset & !3, value, lanes);
+                if matches!(offset & !3, 0 | 32 | 36) {
+                    for (i, spi) in self.ports.spi.iter_mut().enumerate() {
+                        if spi.i2s_selected() {
+                            spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);
+                        }
+                    }
+                }
                 if old_route_value.is_some_and(|old| old != self.gpio[index].config(offset & !3)) {
                     self.reroute_ports();
                     if index == 0 {

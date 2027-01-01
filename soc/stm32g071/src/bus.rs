@@ -1004,6 +1004,7 @@ impl Stm32g071Bus {
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
+        self.serial.spi[0].drive_i2s(&mut self.gpio);
         if self.timer_pads_configured {
             self.route_timer_outputs();
         }
@@ -2005,6 +2006,13 @@ impl Stm32g071Bus {
                     let before = (self.serial.has_routes && matches!(offset, MODER | AFRL | AFRH))
                         .then(|| self.gpio[i].config(offset));
                     self.gpio[i].write(offset, shifted, lanes);
+                    if matches!(offset & !3, 0 | 32 | 36) && self.serial.spi[0].i2s_selected() {
+                        self.serial.spi[0].route_i2s(
+                            0,
+                            &mut self.gpio,
+                            crate::pin_functions::SIGNALS,
+                        );
+                    }
                     if before.is_some_and(|old| old != self.gpio[i].config(offset)) {
                         self.reroute_ports();
                     }

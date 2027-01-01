@@ -20,6 +20,8 @@ pub struct I2sPins {
 pub(super) struct Audio {
     port: Option<AudioPort>,
     pins: I2sPins,
+    outputs: Vec<(u8, AudioSignal)>,
+    pub(super) sd_input: bool,
     num: u64,
     den: u64,
     phase: u128,
@@ -129,13 +131,12 @@ impl Audio {
         if self.bit == 0 {
             self.word = 0;
             if cfg & RX != 0 {
-                self.word = (self
+                let value = self
                     .port
                     .as_mut()
-                    .map_or(0, |p| p.input(now, u8::from(self.right)))
-                    as u32
-                    & mask)
-                    << Self::shift(cfg);
+                    .and_then(|p| p.try_input(now, u8::from(self.right)));
+                self.queued = value.is_some();
+                self.word = (value.unwrap_or_default() as u32 & mask) << Self::shift(cfg);
             }
         }
         if cfg & RX == 0 && (self.bit == 0 || self.bit == 16 && Self::parts(cfg) == 2) {
@@ -147,6 +148,9 @@ impl Audio {
             };
             self.word |= (data << shift) & (mask << Self::shift(cfg));
             self.side = self.right ^ (self.bit == 16 || Self::parts(cfg) == 1);
+        }
+        if cfg & RX != 0 && !self.queued {
+            self.word |= u32::from(self.sd_input) << (slot - 1 - self.bit);
         }
         self.pins.sd = cfg & RX == 0 && self.word & (1 << (slot - 1 - self.bit)) != 0;
         self.pins.ws = Self::standard(cfg).ws(self.right, self.bit, slot);
@@ -349,6 +353,100 @@ impl Spi {
                 &mut self.errors,
                 Some(extension),
             );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum AudioSignal {
+    Clock,
+    Word,
+    Data,
+    MasterClock,
+}
+
+impl<I: Generation> Controller<I> {
+    pub fn release_i2s<P: crate::ip::gpio::GpioPortInstance>(
+        &mut self,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+    ) {
+        if let Shift::Audio(a) = &mut self.active {
+            for (key, _) in a.outputs.drain(..) {
+                if let Some(p) = gpio.get_mut(usize::from(key / 16)) {
+                    p.set_af_output(usize::from(key % 16), None);
+                }
+            }
+        }
+    }
+
+    /// Cache routes at configuration time so each clock edge only touches connected pins.
+    pub fn route_i2s<P: crate::ip::gpio::GpioPortInstance>(
+        &mut self,
+        i: usize,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+    ) {
+        use crate::ip::gpio::reg::{AFRH, AFRL, MODER};
+        self.release_i2s(gpio);
+        let Shift::Audio(a) = &mut self.active else {
+            return;
+        };
+        if self.i2scfgr & (ENABLE | MASTER) != ENABLE | MASTER {
+            return;
+        }
+        a.sd_input = false;
+        for &(key, af, names) in table {
+            let Some(port) = gpio.get(usize::from(key / 16)) else {
+                continue;
+            };
+            let n = usize::from(key % 16);
+            if port.config(MODER) >> (2 * n) & 3 != 2
+                || port.config(if n < 8 { AFRL } else { AFRH }) >> (4 * (n % 8)) & 15
+                    != u32::from(af)
+            {
+                continue;
+            }
+            for name in names {
+                let Some([id, b'_', suffix @ ..]) = name.strip_prefix("I2S").map(str::as_bytes)
+                else {
+                    continue;
+                };
+                if usize::from(*id) != usize::from(b'1') + i {
+                    continue;
+                }
+                let signal = match suffix {
+                    b"CK" => AudioSignal::Clock,
+                    b"WS" => AudioSignal::Word,
+                    b"MCK" if self.i2spr & MCK != 0 => AudioSignal::MasterClock,
+                    b"SD" if self.i2scfgr & RX == 0 => AudioSignal::Data,
+                    b"SD" => {
+                        a.sd_input = port.pad_levels() & (1 << n) != 0;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                a.outputs.push((key, signal));
+            }
+        }
+        self.drive_i2s(gpio);
+    }
+
+    pub fn drive_i2s<P: crate::ip::gpio::GpioPortInstance>(
+        &self,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+    ) {
+        if let Shift::Audio(a) = &self.active {
+            for &(key, s) in &a.outputs {
+                let level = match s {
+                    AudioSignal::Clock => a.pins.ck,
+                    AudioSignal::Word => a.pins.ws,
+                    AudioSignal::Data => a.pins.sd,
+                    AudioSignal::MasterClock => a.pins.mck,
+                };
+                if let Some(p) = gpio.get_mut(usize::from(key / 16)) {
+                    p.set_af_output(usize::from(key % 16), self.clock_enabled.then_some(level));
+                }
+            }
         }
     }
 }

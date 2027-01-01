@@ -199,10 +199,19 @@ pub fn sample_external<I: Generation, P: crate::ip::gpio::GpioPortInstance>(
         .find(|r| active(r.0, r.1))?
         .2
         .iter()
-        .find(|n| n.starts_with("SPI") && (n.ends_with("_SCK") || n.ends_with("_NSS")))?;
+        .find(|n| {
+            n.starts_with("SPI")
+                && (n.ends_with("_SCK") || n.ends_with("_NSS") || n.ends_with("_MOSI"))
+        })?;
     let i = usize::from(signal.as_bytes()[3].checked_sub(b'1')?);
     let ctl = spi.get_mut(i)?;
     if !ctl.clock_enabled {
+        return None;
+    }
+    if signal.ends_with("_MOSI") {
+        if let Shift::Audio(a) = &mut ctl.active {
+            a.sd_input = gpio[changed / 16].pad_levels() & (1 << (changed % 16)) != 0;
+        }
         return None;
     }
     let mut pads = [None; 4];

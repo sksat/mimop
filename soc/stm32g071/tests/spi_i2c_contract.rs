@@ -426,6 +426,8 @@ fn slave_dma_captures_pec_even_when_nacked() {
 fn i2s_sysclk_stereo() {
     let mut b = Stm32g071Bus::new(None);
     for (a, v) in [
+        (RCC + 52, 1),
+        (PA, 0xaa00),
         (RCC + 64, 1 << 12),
         (SPI + 32, 2),
         (SPI + 28, 0xe00),
@@ -435,7 +437,10 @@ fn i2s_sysclk_stereo() {
     }
     assert!(b.halt_reason().is_none());
     b.audio_port(SpiId::Spi1).unwrap();
+    b.set_tick(Tick(2));
+    assert_eq!(b.read32(&(), PA + 16).unwrap() & 0xa0, 0xa0);
     b.set_tick(Tick(4));
+    assert_eq!(b.read32(&(), PA + 16).unwrap() & 0xa0, 0x80);
     b.write32(&(), SPI + 12, 0x7fff).unwrap();
     b.set_tick(Tick(128));
     let p = b.audio_port(SpiId::Spi1).unwrap();

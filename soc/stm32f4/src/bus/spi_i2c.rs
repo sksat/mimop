@@ -817,7 +817,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let spi = &mut self.ports.spi[i];
                 let offset = o & !3;
                 let value = if let Some(v) = write {
+                    if offset == 28 {
+                        spi.release_i2s(&mut self.gpio);
+                    }
                     spi.write(offset, v, lanes, now);
+                    if matches!(offset, 28 | 32) && spi.i2s_selected() {
+                        spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);
+                    }
                     if self.ports.wire.as_ref().is_some_and(|w| w.observes(i)) {
                         spi.observe_frame();
                     }
