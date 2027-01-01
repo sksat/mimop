@@ -100,6 +100,7 @@ impl Fabric {
         let mut af = self.serial_drives()?;
         self.spi_nss(&mut af)?;
         let selected = self.host_select();
+        let peer_clock = self.peer_clock();
         self.timer_drives(&mut af)?;
         self.pioc_drives(&mut af[2])?;
         for (i, pin) in [1, 26, 27].into_iter().enumerate() {
@@ -129,7 +130,11 @@ impl Fabric {
                     self.external[bank][pin],
                     drive(other),
                     self.external[bank][other],
-                    if selected == Some(bank * 24 + pin) {
+                    if let Some((p, high)) = peer_clock
+                        && p == bank * 24 + pin
+                    {
+                        if high { Drive::High } else { Drive::Low }
+                    } else if selected == Some(bank * 24 + pin) {
                         Drive::Low
                     } else {
                         Drive::Floating

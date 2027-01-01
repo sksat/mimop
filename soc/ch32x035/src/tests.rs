@@ -2637,3 +2637,40 @@ fn pioc_timer_indirect_and_alu() {
     }
     assert!(s.bus.access(base + 5, 1, None).unwrap() > start);
 }
+
+// RM §§16.2.1–5. Both clock polarities and phases produce two edges per bit.
+#[test]
+fn spi_pad_clocks() {
+    for mode in 0..4 {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        for (a, v) in [
+            (0x40021004, 0),
+            (0x40021018, 4100),
+            (0x40010800, 0xb4b44444),
+            (0x40013000, 0x34c | mode),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.take_pad_edges();
+        s.bus.access(0x4001300c, 2, Some(0xa5)).unwrap();
+        s.run_until(13).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = 333u32;
+        while s.now < 40 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 7 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        let ticks: Vec<_> = s
+            .pad_edges()
+            .iter()
+            .filter(|e| e.port == PortId::A && e.pin == 5)
+            .map(|e| e.tick)
+            .collect();
+        assert_eq!(ticks, (1..=16).map(|i| 2 * i).collect::<Vec<_>>());
+    }
+}

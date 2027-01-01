@@ -218,13 +218,14 @@ impl Fabric {
             return Ok(true);
         }
         let selected = self.host_select();
+        let clock = self.buses.pending.is_some() || self.peer_clock().is_some();
         self.buses.events(
             self.cycles,
             self.apb2 & SPI != 0,
             self.apb1 & I2C != 0,
             self.last_i2c_rx(),
         )?;
-        if selected.is_some() && self.host_select().is_none() {
+        if clock || selected.is_some() && self.host_select().is_none() {
             self.resolve()?
         }
         Ok(false)
@@ -291,6 +292,7 @@ impl Fabric {
         };
         self.last
             .saturating_add(timer.min(self.stk.next()))
+            .min(self.spi_edge_due())
             .min(self.usb_due)
             .min(self.pd.due())
             .min(serial)
@@ -574,7 +576,7 @@ impl Bus for Fabric {
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
             if w.is_some()
-                && matches!(a, 0x40013000|0x40013004|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c18 | 0x40013800..=0x40013818)
+                && matches!(a, 0x40013000|0x40013004|0x4001300c|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c18 | 0x40013800..=0x40013818)
             {
                 self.resolve()?;
             }

@@ -1044,7 +1044,7 @@ CPU cycle when the divider changes.
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
-| SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
+| SPI1 | 🟡 | LSBFIRST CRC reflection convention has no example in RM §16.2.5. SCK follows host or master timing, MOSI follows master CPHA |
 | I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
 | ADC1 | 🟡 | RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3 |
 | DMA1 | ✅ | PINC follows PSIZE through ADC_WDTR3 and addresses byte lanes of USART, SPI and I2C registers |
@@ -1091,7 +1091,7 @@ break extension, optical glitch rejection or noise vote positions. The model
 uses three samples spaced 1/16 bit apart around the center. In half duplex
 they see the resolved TX pad, including any peer pulling the wire low.
 
-SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or software
+SPI1 drives master SCK and MOSI on the remapped pads and supplies SCK during host transfers. SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or software
 selection. Master hardware NSS follows SPE with SSOE enabled. Single-wire
 slave transfers obey BIDIOE. Full-duplex CRC uses separate zero-reset
 accumulators, wire-order input and the programmed polynomial. RM §16.2.5

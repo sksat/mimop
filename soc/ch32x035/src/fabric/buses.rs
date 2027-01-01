@@ -718,12 +718,44 @@ impl Fabric {
         };
         self.due = self.due.min(burst.due());
         self.buses.burst = Some(Box::new(burst));
+        self.due = self.due.min(self.spi_edge_due());
         self.resolve().map_err(InputError::Unsupported)?;
         Ok(())
     }
     pub(super) fn host_select(&self) -> Option<usize> {
         (self.buses.burst.is_some() && self.buses.ctl & 512 == 0)
             .then(|| [4, 45, 12, 52][(self.pcfr & 3) as usize])
+    }
+    pub(super) fn spi_edge_due(&self) -> u64 {
+        let b = &self.buses;
+        if self.apb2 & SPI == 0 || b.pending.is_none() && b.burst.is_none() {
+            return u64::MAX;
+        }
+        let [_, clk, _, out] = pin_functions::SPI_PADS[(self.pcfr & 3) as usize];
+        if let Some((end, _)) = b.pending {
+            if ![clk, out]
+                .into_iter()
+                .any(|p| self.gpio[p / 24].af_output(p % 24))
+            {
+                return u64::MAX;
+            }
+            let half = 1u64 << ((b.ctl >> 3) & 7);
+            return end.saturating_sub(end.saturating_sub(self.last + 1) / half * half);
+        }
+        if let Some(burst) = &b.burst {
+            let hz = u64::from(burst.transfer.hz);
+            let clock = 48000000 / self.div();
+            let edge = self.last.saturating_sub(burst.start) * 2 * hz / clock + 1;
+            return burst.start + (edge * clock).div_ceil(2 * hz);
+        }
+        u64::MAX
+    }
+    pub(super) fn peer_clock(&self) -> Option<(usize, bool)> {
+        let burst = self.buses.burst.as_ref()?;
+        let p = pin_functions::SPI_PADS[(self.pcfr & 3) as usize][1];
+        let edges = self.last.saturating_sub(burst.start) * 2 * u64::from(burst.transfer.hz)
+            / (48000000 / self.div());
+        Some((p, (self.buses.ctl & 2 != 0) ^ (edges & 1 != 0)))
     }
     pub(super) fn spi_nss(&mut self, af: &mut [[Option<bool>; 24]; 3]) -> Result<(), String> {
         if self.apb2 & SPI == 0 {
@@ -741,6 +773,26 @@ impl Fabric {
                 b.ctl &= !68;
                 b.fault = true;
                 b.pending = None;
+            }
+        }
+        if b.ctl & 68 == 68 {
+            let [_, clk, _, out] = pin_functions::SPI_PADS[(self.pcfr & 3) as usize];
+            let (word, edges) = b.pending.map_or((0, 0), |(end, word)| {
+                let left = end
+                    .saturating_sub(self.last)
+                    .div_ceil(1 << ((b.ctl >> 3) & 7));
+                (word, (2 * u64::from(b.bits())).saturating_sub(left))
+            });
+            let bit = edges.saturating_sub(u64::from(b.ctl & 1)) / 2;
+            let data = word & (1 << (u64::from(b.bits() - 1).saturating_sub(bit))) != 0;
+            for (p, high) in [(clk, (b.ctl & 2 != 0) ^ (edges & 1 != 0)), (out, data)] {
+                if p == out && (b.ctl & 0xc000 == 0x8000 || b.ctl & 1024 != 0) {
+                    continue;
+                }
+                if self.gpio[p / 24].af_output(p % 24) && af[p / 24][p % 24].replace(high).is_some()
+                {
+                    return Err("SPI1 output conflict".into());
+                }
             }
         }
         if b.ctl & 0x204 == 4
