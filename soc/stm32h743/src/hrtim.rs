@@ -379,6 +379,9 @@ impl Hrtim {
                 if enabled & (1 << i) != 0 && (u.regs[0] ^ v) & 7 != 0 {
                     return Err("HRTIM live prescaler change");
                 }
+                if (u.regs[0] ^ v) & 7 != 0 {
+                    u.phase = 0;
+                }
                 u.regs[0] = v;
                 if i == 0 {
                     for (j, t) in self.units.iter_mut().enumerate() {

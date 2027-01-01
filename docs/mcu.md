@@ -606,7 +606,7 @@ LPTIM links can generate triggers. Comparator outputs and SAI frame clocks
 have no producer and remain inactive.
 
 H743 and H753 HRTIM has a master and five timing units. CKPSC values 5–7
-divide the timer or CPU clock by 1, 2 or 4. There is no DLL. Compare and
+divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves the phase after a stopped prescaler change unspecified. The model starts a new divider period. Compare and
 rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
 timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
 compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity

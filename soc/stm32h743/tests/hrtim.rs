@@ -154,3 +154,18 @@ fn adjacent_compare_toggles_enabled_destination() {
     assert_eq!(r(&mut b, A + 4) & (1 << 20), 0);
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §37.5.1. A stopped master can switch from fHRCK/4 to fHRCK.
+#[test]
+fn restart_with_faster_prescaler() {
+    let mut b = bus();
+    w(&mut b, R + 0xf0, 1 << 29);
+    w(&mut b, H + 28, 3);
+    w(&mut b, H, 0x1000f);
+    b.sync(Tick(3));
+    w(&mut b, H, 15);
+    w(&mut b, H, 13);
+    w(&mut b, H, 0x1000d);
+    assert_eq!(b.next_event(), Some(Tick(6)));
+    assert_eq!(b.take_unsupported(), None);
+}
