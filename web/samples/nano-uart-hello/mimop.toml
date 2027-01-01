@@ -1,0 +1,8 @@
+format_version = 1
+name = "Nano UART hello"
+description = "Writes Hello to USART0 once."
+
+[[boards]]
+id = "main"
+type = "arduino-nano"
+firmware = "nano-uart-hello.elf"

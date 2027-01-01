@@ -183,6 +183,11 @@ const catalog = [
     source: [avr + "uart_hello.S"],
     recipe: "avr",
   },
+  {
+    id: "nano-uart-hello",
+    source: [avr + "uart_hello.S"],
+    recipe: "avr",
+  },
   ...f4Samples("nucleo-f411re", "nucleo", "f411.ld"),
   ...f4Samples("nucleo-f446re", "f446", "f446.ld"),
   {

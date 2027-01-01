@@ -86,6 +86,7 @@ for (const [board, sample, banner] of [
   ["nucleo-h743zi2", "h743-blink", "clock400"],
   ["xiao-rp2040", "rp2040-uart-echo", "port0 ready"],
   ["arduino-uno", "uno-uart-hello", "Hello"],
+  ["arduino-nano", "nano-uart-hello", "Hello"],
 ]) {
   test(`${board} restarts the firmware from its drawn reset switch`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
