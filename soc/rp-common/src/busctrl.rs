@@ -2,31 +2,6 @@
 
 use crate::write_kind::WriteKind;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn gated_saturating_counters() {
-        // RP2350 §12.15.4, Tables 1440–1443.
-        let mut b = BusCtrl::<true>::default();
-        b.write(16, 55, WriteKind::Normal);
-        b.write(24, 54, WriteKind::Normal);
-        b.access(0, 0, 0x20000000);
-        assert_eq!(b.read(12), 0);
-        b.write(8, 1, WriteKind::Normal);
-        b.counts[0] = 0xfffffe;
-        b.access(1, 0, 0x20000000);
-        b.write(0, 16, WriteKind::Normal);
-        b.access(1, 1, 0x20000000);
-        assert_eq!(b.owner[13], 1);
-        assert!(b.stalled(0, 2));
-        assert_eq!(b.read(12), 0xffffff);
-        assert_eq!(b.read(20), 1);
-        b.write(12, 0, WriteKind::Clr);
-        assert_eq!(b.read(12), 0);
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BusCtrl<const NEW: bool> {
     priority: u32,
@@ -181,5 +156,30 @@ pub fn sram_bank<const NEW: bool>(a: u32) -> Option<u8> {
         0x20040000..=0x20041fff if !NEW => Some(4 + ((a >> 12) as u8 & 1)),
         0x21000000..=0x2103ffff if !NEW => Some((a >> 16) as u8 & 3),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn gated_saturating_counters() {
+        // RP2350 §12.15.4, Tables 1440–1443.
+        let mut b = BusCtrl::<true>::default();
+        b.write(16, 55, WriteKind::Normal);
+        b.write(24, 54, WriteKind::Normal);
+        b.access(0, 0, 0x20000000);
+        assert_eq!(b.read(12), 0);
+        b.write(8, 1, WriteKind::Normal);
+        b.counts[0] = 0xfffffe;
+        b.access(1, 0, 0x20000000);
+        b.write(0, 16, WriteKind::Normal);
+        b.access(1, 1, 0x20000000);
+        assert_eq!(b.owner[13], 1);
+        assert!(b.stalled(0, 2));
+        assert_eq!(b.read(12), 0xffffff);
+        assert_eq!(b.read(20), 1);
+        b.write(12, 0, WriteKind::Clr);
+        assert_eq!(b.read(12), 0);
     }
 }

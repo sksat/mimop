@@ -1,21 +1,5 @@
 //! Processor-side pad sampling and memory retention.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn memory_retains_but_requires_twenty_ns_to_wake() {
-        // RP2040 §2.21 and RP2350 §12.15.2, MEMPOWERDOWN.
-        let mut m = Retention::default();
-        m.write(0, 2, 0);
-        assert!(m.blocked::<true>(0x20000004, 1));
-        assert!(!m.blocked::<false>(0x20000000, 1));
-        m.write(2, 0, 10);
-        assert!(m.blocked::<false>(0x20000004, 12));
-        assert!(!m.blocked::<true>(0x20000004, 13));
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Retention {
     ready: [u64; 13],
@@ -89,5 +73,21 @@ impl Synchronizer {
             _ => return live,
         };
         live ^ ((held ^ live) & self.changed & !bypass)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn memory_retains_but_requires_twenty_ns_to_wake() {
+        // RP2040 §2.21 and RP2350 §12.15.2, MEMPOWERDOWN.
+        let mut m = Retention::default();
+        m.write(0, 2, 0);
+        assert!(m.blocked::<true>(0x20000004, 1));
+        assert!(!m.blocked::<false>(0x20000000, 1));
+        m.write(2, 0, 10);
+        assert!(m.blocked::<false>(0x20000004, 12));
+        assert!(!m.blocked::<true>(0x20000004, 13));
     }
 }
