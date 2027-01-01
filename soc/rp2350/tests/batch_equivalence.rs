@@ -6385,6 +6385,7 @@ fn uart_rx_tx_rt_irq_lines_match_step_one_across_windows() {
                 &mut sys.periph.uart1
             };
             uart.write(0x024, 1);
+            uart.write(0x02c, 0);
             uart.write(0x030, 0x301);
             uart.write(0x038, mask);
             if paced {
@@ -6447,6 +6448,7 @@ fn uart_mis_asserted_before_first_window_matches_step_one() {
         load(&[0x4770], 0x2000_0200, &mut sys);
         vector(&mut sys, 49, 0x2000_0200);
         sys.periph.uart0.write(0x024, 1);
+        sys.periph.uart0.write(0x02c, 0);
         sys.periph.uart0.write(0x030, 0x101);
         sys.periph.uart0.write(0, b'X' as u32);
         sys.step_one();

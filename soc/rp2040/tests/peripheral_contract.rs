@@ -382,6 +382,7 @@ mod uart_tests {
             .write32(UARTCR, 0x301)
             .write32(UARTIMSC, INT_TX)
             .write32(UARTIBRD, 1)
+            .write32(UARTLCR_H, 0)
             .write32(UARTDR, 0x41)
             .read32(UARTRIS, 0) // no interrupt merely from writing
             .advance(1) // holding register empties into the shift register
@@ -397,6 +398,7 @@ mod uart_tests {
             .write32(UARTCR, 0x301)
             .write32(UARTIMSC, INT_TX)
             .write32(UARTIBRD, 1)
+            .write32(UARTLCR_H, 0)
             .write32(UARTDR, 0x41)
             .advance(1)
             .read32(UARTRIS, INT_TX)

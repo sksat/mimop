@@ -39,6 +39,7 @@ fn uart_rx_intr() {
         let remaining = (timer.next_due(now).unwrap().0 - now.0) / 150;
         assert!((950_000..2_000_000).contains(&remaining));
         timer.write(now, 4, timer.debug_read(now, 0x28) + remaining as u32 - 100);
+        timer.write(now, 0, 0);
 
         // UART1 exposes completed frames, no GPIO4 pad waveform. Replay
         // each 8N1 frame on GPIO3 with one frame of wire latency.

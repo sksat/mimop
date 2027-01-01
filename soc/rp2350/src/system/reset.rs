@@ -753,6 +753,7 @@ mod tests {
         let uart = &mut sys.periph.uart0;
         uart.set_rx_baud_override(Some(9_600));
         uart.write(0x24, 26);
+        uart.write(0x2c, 0);
         uart.write(0x30, 0x301);
         uart.write(0, b'A' as u32);
         uart.commit_due_tx(0);
@@ -788,6 +789,7 @@ mod tests {
             .write(0x30, 2, WriteKind::Normal, 0);
         sys.periph.uart0.set_ref_clk_hz(12_000_000);
         sys.periph.uart0.write(0x24, 26);
+        sys.periph.uart0.write(0x2c, 0);
         sys.periph.uart0.write(0x30, 0x301);
         let before = sys.periph.uart0.rx_frame_ticks();
         sys.apply_reset_domains((1 << 3) | (1 << 5), 0);

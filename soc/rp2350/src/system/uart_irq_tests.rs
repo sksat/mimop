@@ -115,6 +115,7 @@ fn uart_irq_line_feeds_eppb_nmi_mask() {
     let mut sys = parked_system();
     sys.scs0.eppb_write(4, 1 << 1);
     sys.periph.uart0.write(0x024, 1);
+    sys.periph.uart0.write(0x02c, 0);
     sys.periph.uart0.write(0x030, 0x101);
     sys.periph.uart0.write(0x038, 1 << 5);
     sys.periph.uart0.write(0, b'X' as u32);
@@ -127,6 +128,7 @@ fn uart_irq_line_feeds_eppb_nmi_mask() {
 fn tx_and_receive_timeout_route_uart0() {
     let mut tx = parked_system();
     tx.periph.uart0.write(0x024, 1);
+    tx.periph.uart0.write(0x02c, 0);
     tx.periph.uart0.write(0x030, 0x101);
     tx.periph.uart0.write(0x038, 1 << 5);
     tx.periph.uart0.write(0, b'X' as u32);
@@ -152,6 +154,7 @@ fn tx_and_receive_timeout_route_uart0() {
 fn late_tx_mask_asserts_line_from_existing_ris() {
     let mut sys = parked_system();
     sys.periph.uart0.write(0x024, 1);
+    sys.periph.uart0.write(0x02c, 0);
     sys.periph.uart0.write(0x030, 0x101);
     sys.periph.uart0.write(0, b'X' as u32);
     sys.step_one();
@@ -168,6 +171,7 @@ fn direct_mask_write_reaches_nvic_before_first_batch_window() {
     for batched in [false, true] {
         let mut sys = parked_system();
         sys.periph.uart0.write(0x024, 1);
+        sys.periph.uart0.write(0x02c, 0);
         sys.periph.uart0.write(0x030, 0x101);
         sys.periph.uart0.write(0, b'X' as u32);
         sys.step_one();
