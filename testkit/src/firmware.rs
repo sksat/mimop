@@ -2357,6 +2357,7 @@ pub struct H743HalElfs {
     pub blinky_timer: Vec<u8>,
     pub vos0: Vec<u8>,
     pub blinky: Vec<u8>,
+    pub dma_pipeline: Vec<u8>,
     pub half_duplex: Vec<u8>,
     pub serial: Vec<u8>,
     pub gpio_with_input: Vec<u8>,
@@ -2395,7 +2396,7 @@ fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
         return None;
     }
     let mut cmd = Command::new("cargo");
-    cmd.args(["build", "-j", "4", "--release", "--bins", "--locked"]);
+    cmd.args(["build", "-j", "3", "--release", "--bins", "--locked"]);
     if hal {
         // Upstream dma.rs denies warnings and takes references to static mut.
         cmd.args([
@@ -2480,6 +2481,7 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
         blinky_timer: read_elf(&bin.join("blinky_timer")),
         vos0: read_elf(&bin.join("vos0")),
         blinky: read_elf(&bin.join("blinky")),
+        dma_pipeline: read_elf(&bin.join("dma_pipeline")),
         half_duplex: read_elf(&bin.join("half_duplex")),
         serial: read_elf(&bin.join("serial")),
         gpio_with_input: read_elf(&bin.join("gpio_with_input")),

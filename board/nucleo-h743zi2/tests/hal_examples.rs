@@ -742,3 +742,28 @@ fn half_duplex() {
         b"H"
     );
 }
+
+#[test]
+fn dma_pipeline() {
+    // RM0433 §§14–18. Compare the padded RGB565 blit independently of DMA2D.
+    use mimop::board_io::BoardInput;
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.dma_pipeline);
+    b.attach_spi_component(Spi4, SpiComponent::Loopback, None);
+    b.set_adc_voltage(10, 1.65).unwrap();
+    run(&mut b, 1_000_000);
+    let word = |off| b.soc().peek(0x24000000 + off, 4);
+    assert_eq!(word(0), Some(5), "{}", b.debug_summary());
+    for off in [4, 8, 12] {
+        assert_eq!(word(off), Some(0x80008000));
+    }
+    assert_eq!(word(16), Some(0x44434241));
+    assert_eq!(word(20), Some(0x4141));
+    for i in 0..64u32 {
+        let p = (i * 1237) & 65535;
+        let (r, g, b) = (p >> 11, (p >> 5) & 63, p & 31);
+        let pixel = 0xff000000 | (r * 8 + r / 4) << 16 | (g * 4 + g / 16) << 8 | (b * 8 + b / 4);
+        assert_eq!(word(512 + 4 * (i + i / 8)), Some(pixel), "pixel {i}");
+    }
+    assert_eq!(b.drain_uart_tx(0), b"ABCDEFGHIJKLMNOP");
+}
