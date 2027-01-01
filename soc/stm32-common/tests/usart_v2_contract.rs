@@ -861,3 +861,31 @@ fn master_samples_pad_on_selected_edges() {
         );
     }
 }
+
+// RM0444 §33.5.18. The transceiver inverts TX. Pulses shorter than one
+// prescaler period must not start a frame in either receive mode.
+#[test]
+fn irda_pad_decodes_pulses() {
+    for low_power in [false, true] {
+        let mut u = uart(Id::Full, 64, 5);
+        u.write(reg::GTPR, 3, !0, Tick(0));
+        u.write(
+            reg::CR3,
+            bit::CR3_IREN | if low_power { bit::CR3_IRLP } else { 0 },
+            !0,
+            Tick(0),
+        );
+        u.rx_pad(false, Tick(0));
+        u.rx_pad(true, Tick(2));
+        assert_eq!(u.read(reg::ISR, Tick(700)) & bit::ISR_RXFNE, 0);
+        for i in 0..9 {
+            if (0x124 >> i) & 1 == 0 {
+                let start = 704 + i * 64;
+                u.rx_pad(false, Tick(start));
+                u.rx_pad(true, Tick(start + if low_power { 9 } else { 12 }));
+            }
+        }
+        assert_eq!(u.read(reg::ISR, Tick(1400)) & 0x2f, 32);
+        assert_eq!(u.read(reg::RDR, Tick(1400)), 0x92);
+    }
+}

@@ -258,7 +258,16 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.timing().clock_rx = Some(high);
             return;
         }
-        if b & bit::CR2_SLVEN != 0 || c & bit::CR3_IREN != 0 {
+        if b & bit::CR2_SLVEN != 0 {
+            return;
+        }
+        let period = self.bit_ticks(1, 1);
+        let width = self.rx_word_mask().count_ones() as u8;
+        if c & bit::CR3_IREN != 0 {
+            if self.shift.is_none() {
+                let psc = self.kernel_ticks(u64::from(self.regs[4] & 255));
+                self.timing().ir_edge(at, high, psc, period, width);
+            }
             return;
         }
         let lin = if b & bit::CR2_LINEN != 0 {
@@ -266,8 +275,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         } else {
             0
         };
-        let period = self.bit_ticks(1, 1);
-        let width = self.rx_word_mask().count_ones() as u8;
+
         let high = high ^ (b & (1 << 16) != 0);
         self.timing().rx_edge(
             at,
@@ -386,6 +394,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     }
                 }
                 Action::Detect if self.enabled_rx() => self.regs[7] |= bit::ISR_LBDF,
+                Action::IrPulse(period, width) => self.timing().ir_pulse(t, period, width),
+                Action::IrIdle => self.timing().ir_idle(),
                 Action::PadBreak if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
                     self.regs[7] |= bit::ISR_LBDF
                 }

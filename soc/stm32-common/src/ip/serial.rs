@@ -29,6 +29,8 @@ pub(crate) enum Action {
     CardClock(u64),
     BreakStop,
     PadBreak,
+    IrPulse(u64, u8),
+    IrIdle,
     Sample(u8, bool),
     Start(u16, u64),
     Break(u64),
@@ -44,6 +46,7 @@ pub(crate) enum Action {
 pub(crate) struct Timing {
     pub break_active: bool,
     low: bool,
+    ir_low: bool,
     votes: u8,
     sampled: u16,
     errors: u8,
@@ -260,6 +263,31 @@ pub(crate) fn overlap(local: u16, tx_end: Tick, rx_end: Tick, period: u64, width
 }
 
 impl Timing {
+    // RM0444 §33.5.18. Only accept pulses that have survived two PSC cycles.
+    pub fn ir_edge(&mut self, at: Tick, high: bool, psc: u64, period: u64, width: u8) {
+        if self.ir_low != high {
+            return;
+        }
+        self.ir_low = !high;
+        if high {
+            self.pending.retain(|e| !matches!(e.1, Action::IrPulse(..)));
+        } else if psc > 0 && period > 0 {
+            self.schedule(
+                Tick(at.0.saturating_add(2 * psc)),
+                Action::IrPulse(period, width),
+            );
+        }
+    }
+
+    pub fn ir_pulse(&mut self, at: Tick, period: u64, width: u8) {
+        self.pending.retain(|e| !matches!(e.1, Action::IrIdle));
+        self.rx_edge(at, false, period, width, false, false, 0);
+        self.schedule(Tick(at.0.saturating_add(period)), Action::IrIdle);
+    }
+    pub fn ir_idle(&mut self) {
+        self.low = false;
+    }
+
     // RM0444 figure 318. Schedule from the falling edge to avoid accumulating
     // rounding error across slots. Only an externally driven RX uses this queue.
     pub fn rx_edge(

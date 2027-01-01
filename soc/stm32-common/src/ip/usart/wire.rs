@@ -64,7 +64,13 @@ impl Usart {
             self.wire().clock_rx = Some(high);
             return;
         }
+        let period = self.period();
+        let width = self.data_mask().count_ones() as u8;
         if c & bit::CR3_IREN != 0 {
+            if self.shift.is_none() {
+                let psc = u64::from(self.apb) * u64::from(self.gtpr & 255);
+                self.wire().ir_edge(at, high, psc, period, width);
+            }
             return;
         }
         let lin = if b & bit::CR2_LINEN != 0 {
@@ -72,8 +78,6 @@ impl Usart {
         } else {
             0
         };
-        let period = self.period();
-        let width = self.data_mask().count_ones() as u8;
 
         self.wire().rx_edge(
             at,
@@ -219,6 +223,8 @@ impl Usart {
                 {
                     self.sr |= SR_FE
                 }
+                Action::IrPulse(period, width) => self.wire().ir_pulse(t, period, width),
+                Action::IrIdle => self.wire().ir_idle(),
                 Action::PadBreak if self.enabled_rx() && self.cr2 & bit::CR2_LINEN != 0 => {
                     self.sr |= SR_LBD
                 }
