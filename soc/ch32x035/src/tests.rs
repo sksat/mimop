@@ -1941,4 +1941,34 @@ fn board_serial_peer() {
         );
         assert_eq!(b.soc_mut().bus.access(0x40013804, 2, None).unwrap(), 0x55);
     }
+    // RM §14.10.5–7. Observe the LIN delimiter, UCLK and the divided
+    // smartcard clock on PB10 and PB9. PB11 is held high by the peer.
+    for (ctl1, ctl2, ctl3, pin, first, last, level) in [
+        (0x2009, 0x4000, 0, 26, 642, 1474, false),
+        (0x200c, 0x800, 0, 25, 706, 738, true),
+        (0x340c, 0x3800, 0x30, 25, 4, 7, true),
+    ] {
+        let mut b = board::Board::<Peer>::new();
+        let s = b.soc_mut();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        for (a, v) in [
+            (0x40021018, 0x4009),
+            (0x40010c04, 0x44444bb4),
+            (0x40013808, 64),
+            (0x40013818, 3),
+            (0x40013810, ctl2),
+            (0x40013814, ctl3),
+            (0x4001380c, ctl1),
+            (0x40013804, 0xff),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        b.drive_gpio(27, Some(true)).unwrap();
+        for (at, expected) in [(first, level), (last, !level)] {
+            b.run_until(Tick(at * 6));
+            let out = b.gpio_output_state();
+            assert_ne!(out.output_enable & (1 << pin), 0, "tick {at}");
+            assert_eq!(out.output & (1 << pin) != 0, expected, "tick {at}");
+        }
+    }
 }
