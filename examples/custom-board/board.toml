@@ -22,7 +22,7 @@ id = "J1"
 side = "left"
 at = { x = 2, y = 4 }
 pitch = 5
-pads = ["Status", "RX", "TX", "GND"]
+pins = ["Status", "RX", "TX", "GND"]
 
 [look]
 size = { width = 22, height = 24 }

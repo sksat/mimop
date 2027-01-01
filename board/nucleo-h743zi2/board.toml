@@ -98,21 +98,21 @@ PG14 = ["D2"]
 
 [[connectors]]
 id = "CN7"
-pads = [
+pins = [
   "D16", "D15", "D17", "D14", "D18", "VREFP", "D19", "GND", "D20", "D13", "D21", "D12",
   "D22", { label = "D11" }, "D23", "D10", "D24", "D9", "D25", "D8",
 ]
 
 [[connectors]]
 id = "CN8"
-pads = [
+pins = [
   "NC", "D43", "IOREF", "D44", "NRST", "D45", "3V3", "D46", "5V", "D47", "GND", "D48",
   "GND", "D49", "VIN", "D50",
 ]
 
 [[connectors]]
 id = "CN9"
-pads = [
+pins = [
   "A0", "D51", "A1", "D52", "A2", "D53", "A3", "D54", "A4", "D55", "A5", "GND", "D72",
   "D56", "D71", "D57", "D70", "D58", "D69", "D59", "D68", "D60", "GND", "D61", "D67",
   "D62", "D66", "D63", "D65", "D64",
@@ -120,7 +120,7 @@ pads = [
 
 [[connectors]]
 id = "CN10"
-pads = [
+pins = [
   "AVDD", "D7", "AGND", "D6", "GND", "D5", "A6", "D4", "A7", "D3", "A8", "D2", "D26", "D1",
   "D27", "D0", "GND", "D42", "D28", "D41", "D29", "GND", "D30", "D40", "D31", "D39", "GND",
   "D38", "D32", "D37", "D33", "D36", "D34", "D35",
@@ -128,7 +128,7 @@ pads = [
 
 [[connectors]]
 id = "CN11"
-pads = [
+pins = [
   "PC10", "PC11", "PC12", "PD2", "3V3_VDD", "5V_EXT", "BOOT0", "GND", "PF6", "NC", "PF7",
   "IOREF", "PA13", "NRST", "PA14", "3V3", "PA15", "5V", "GND", "GND", "PB7", "GND", "PC13",
   "VIN", "PC14", "NC", "PC15", "PA0", "PH0", "PA1", "PH1", "PA4", "VBAT", "PB0", "PC2",
@@ -139,7 +139,7 @@ pads = [
 
 [[connectors]]
 id = "CN12"
-pads = [
+pins = [
   "PC9", "PC8", "PB8", "PC6", "PB9", "PC5", "VREFP", "5V_USB_STLK", "GND", "PD8", "PA5",
   "PA12", "PA6", "PA11", "PA7", "PB12", "PB6", "PB11", "PC7", "GND", "PA9", "PB2", "PA8",
   "PB1", "PB10", "PB15", "PB4", "PB14", "PB5", "PB13", "PB3", "AGND", "PA10", "PC4", "PA2",

@@ -60,7 +60,7 @@ record!(Header {
     id: String, side: Option<String>, at: Option<Point>,
     pitch: Option<f64>, #[serde(default)] unnumbered: bool,
     first: Option<u16>, #[serde(default)] reverse: bool,
-    #[serde(deserialize_with = "read_pads")] pads: Vec<Pad>,
+    #[serde(deserialize_with = "read_pins")] pins: Vec<Pad>,
 });
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,7 +81,7 @@ pub struct Pad {
     pub gpio: Option<u8>,
 }
 
-fn read_pads<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Pad>, D::Error> {
+fn read_pins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Pad>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Contact {
@@ -171,7 +171,7 @@ impl Definition {
             let mut available: HashSet<_> = chip.pads.iter().map(|&(name, _)| name).collect();
             for pad in &e.unused {
                 if !available.remove(pad.as_str()) {
-                    return Err(format!("unused: unknown or repeated pad {pad}"));
+                    return Err(format!("unused: unknown or repeated pin {pad}"));
                 }
             }
             let mut by_pad = HashMap::new();
@@ -185,7 +185,7 @@ impl Definition {
                     first
                 };
                 if !available.contains(pad.as_str()) || by_pad.contains_key(pad) {
-                    return Err(format!("aliases.{label}: unknown or repeated pad {pad}"));
+                    return Err(format!("aliases.{label}: unknown or repeated pin {pad}"));
                 }
                 by_pad.insert(pad.clone(), (label, aliases));
             }
@@ -214,9 +214,9 @@ impl Definition {
         let colors: HashMap<String, Vec<String>> =
             toml::from_str(include_str!("rails.toml")).unwrap();
         for h in &mut self.connectors {
-            for (i, p) in h.pads.iter_mut().enumerate() {
+            for (i, p) in h.pins.iter_mut().enumerate() {
                 let first = h.first.unwrap_or(1);
-                let offset = u16::try_from(i).map_err(|_| "too many pads")?;
+                let offset = u16::try_from(i).map_err(|_| "too many pins")?;
                 p.position = if h.reverse {
                     first.checked_sub(offset)
                 } else {
@@ -297,7 +297,7 @@ impl Definition {
                     .connectors
                     .iter_mut()
                     .find_map(|h| {
-                        h.pads
+                        h.pins
                             .iter_mut()
                             .find(|p| format!("{}:{}", h.id, p.position) == *key)
                     })
@@ -341,7 +341,7 @@ impl Definition {
             }
             h.side = grid.side;
             let reverse = h.side.as_deref() == Some("right");
-            for p in &mut h.pads {
+            for p in &mut h.pins {
                 if !(1..=count).contains(&p.position) || p.at.is_some() {
                     return Err(format!(
                         "{}:{}: unknown position or conflicting geometry",
@@ -358,15 +358,15 @@ impl Definition {
                     y: grid.y + 2.54 * f64::from(i / grid.cols),
                 });
             }
-            h.pads.sort_by_key(|p| {
+            h.pins.sort_by_key(|p| {
                 if reverse {
                     count - p.position
                 } else {
                     p.position
                 }
             });
-            if h.pads.len() != usize::from(count) {
-                return Err(format!("{}: expected {count} pads", h.id));
+            if h.pins.len() != usize::from(count) {
+                return Err(format!("{}: expected {count} pins", h.id));
             }
         }
         if let Some(id) = template.headers.keys().next() {
@@ -466,7 +466,7 @@ impl Definition {
                 return Err(format!("connectors.{}.at: invalid coordinates", h.id));
             }
             let mut positions = HashSet::new();
-            for p in &h.pads {
+            for p in &h.pins {
                 let key = format!("{}:{}", h.id, p.position);
                 if p.position == 0 || !positions.insert(p.position) {
                     return Err(format!("{key}: invalid or duplicate position"));
@@ -497,7 +497,7 @@ impl Definition {
         let look = self.look.ok_or("missing look")?;
         let mut pins = vec![];
         for h in self.connectors {
-            for p in h.pads {
+            for p in h.pins {
                 let kind = if p.signal.is_some() {
                     "gpio"
                 } else if p.rail.as_deref() == Some("GND") {

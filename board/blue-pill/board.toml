@@ -50,7 +50,7 @@ PC15 = ["C15"]
 [[connectors]]
 id = "left"
 side = "left"
-pads = [
+pins = [
   "B12", "B13", "B14", "B15", { pin = "A8", color = "gpio" }, "A9/TX1", "A10/RX1",
   { pin = "A11", color = "gpio" }, { pin = "A12", color = "gpio" },
   { pin = "A15", color = "gpio" }, "B3", "B4", "B5", "B6", "B7", "B8", "B9", "5V", "G",
@@ -60,7 +60,7 @@ pads = [
 [[connectors]]
 id = "right"
 side = "right"
-pads = [
+pins = [
   "G", "G", "3V3", "R", "B11/RX3", "B10/TX3", { pin = "B1", color = "adc" },
   { pin = "B0", color = "adc" }, "A7", "A6", "A5", "A4", "A3/RX2", "A2/TX2", "A1", "A0",
   "C15", "C14", "C13", "VB",
@@ -69,7 +69,7 @@ pads = [
 [[connectors]]
 id = "bottom"
 side = "bottom"
-pads = ["3V3", { pin = "IO", color = "debug" }, { pin = "CLK", color = "debug" }, "G"]
+pins = ["3V3", { pin = "IO", color = "debug" }, { pin = "CLK", color = "debug" }, "G"]
 
 [look]
 art = "board.svg"

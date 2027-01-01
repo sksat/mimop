@@ -80,14 +80,14 @@ def expand(path, board):
     unused = e.get("unused", [])
     for pad in unused:
         if pads.pop(pad, None) is None:
-            raise ValueError(f"{path}: unknown or repeated pad {pad}")
+            raise ValueError(f"{path}: unknown or repeated pin {pad}")
     by_pad = {}
     for label, other in e.get("aliases", {}).items():
         if not isinstance(other, list) or not other:
             raise ValueError(f"{path}: aliases.{label}: expected a nonempty list")
         pad = label if label in pads else other[0]
         if pad not in pads or pad in by_pad:
-            raise ValueError(f"{path}: aliases.{label}: unknown or repeated pad {pad}")
+            raise ValueError(f"{path}: aliases.{label}: unknown or repeated pin {pad}")
         by_pad[pad] = (label, other)
     signals = e["signals"] = []
     names = {}
@@ -105,11 +105,11 @@ def expand(path, board):
     for h in board.get("connectors", []):
         first = h.get("first", 1)
         step = -1 if h.get("reverse", False) else 1
-        for i, token in enumerate(h["pads"]):
+        for i, token in enumerate(h["pins"]):
             p = dict(pin=token) if isinstance(token, str) else token
             if p.keys() - {"pin", "label", "number", "color", "at", "sense"}:
-                raise ValueError(f"{path}: {h['id']}: invalid pad {p}")
-            h["pads"][i] = p
+                raise ValueError(f"{path}: {h['id']}: invalid pin {p}")
+            h["pins"][i] = p
             p["position"] = first + step*i
             if not 1 <= p["position"] <= 65535:
                 raise ValueError(f"{path}: {h['id']}: invalid position")
@@ -208,7 +208,7 @@ def meta(board, name):
     for header in board["connectors"]:
         if header["side"] == "bottom":
             continue
-        for pad in header["pads"]:
+        for pad in header["pins"]:
             if "signal" in pad:
                 g = gpio[pad["signal"]]
                 function = f"GpioAdc({g}, {channels.index(g)})" if g in channels else f"Gpio({g})"
@@ -331,7 +331,7 @@ def render(board):
     groups = {}
     for h in board["connectors"]:
         group = groups.setdefault(h["side"] + "Pins" if "side" in h else h["id"], [])
-        for p in h["pads"]:
+        for p in h["pins"]:
             label = p.get("label", p.get("signal", p.get("rail")))
             pin = dict(pin=p.get("number", p["position"]), label=label, color=p.get("color"))
             if "signal" in p:
@@ -391,7 +391,7 @@ def typescript(boards):
         out += "};\n"
     uno = boards["arduino-uno"]
     for side in ["left", "right"]:
-        rows = [p["at"]["y"] for h in uno["connectors"] if h["side"] == side for p in h["pads"]]
+        rows = [p["at"]["y"] for h in uno["connectors"] if h["side"] == side for p in h["pins"]]
         out += f"export const {side.upper()}_ROWS = {rows};\n"
     for key, prefix, values in [("D_PINS_LOW", "D", range(8)), ("D_PINS_HIGH", "D", range(8, 14)),
                                 ("A_PINS", "A", range(6))]:
@@ -500,7 +500,7 @@ def main():
         expand(path, board)
         validate_wiring(path, board)
         if config := board.get("configurations"):
-            pads = {f"{h['id']}:{p['position']}": p for h in board["connectors"] for p in h["pads"]}
+            pads = {f"{h['id']}:{p['position']}": p for h in board["connectors"] for p in h["pins"]}
             for k, label in config["routes"][config["default"]].items():
                 pads[k]["signal"] = label
                 signal = next(s for s in board["electrical"]["signals"] if s["label"] == label)
@@ -512,7 +512,7 @@ def main():
                 side = LAYOUT[h["id"]].get("side")
                 if side:
                     h["side"] = side
-                h["pads"].sort(key=lambda p: p["position"], reverse=side == "right")
+                h["pins"].sort(key=lambda p: p["position"], reverse=side == "right")
         boards[path.parent.name] = board
         src = path.parent / "src"
         name = re.search(r"pub (?:struct|enum) (\w+)Wiring", (src / "lib.rs").read_text())[1]

@@ -16,7 +16,7 @@ mcu = "atmega328p"
 aliases = { A4 = ["PC4", "SDA"] }
 [[connectors]]
 id = "IOH"
-pads = ["A4", "A4"]
+pins = ["A4", "A4"]
 "#;
 
 #[test]
@@ -25,15 +25,15 @@ fn shared_signal_has_unambiguous_names_and_contacts() {
     let board = parse(UNO).unwrap();
     assert_eq!(board.pin("sda"), Some(12));
     for (bad, key) in [
-        (UNO.replace("pads =", "first = 65535\npads ="), "IOH"),
+        (UNO.replace("pins =", "first = 65535\npins ="), "IOH"),
         (UNO.replace("SDA", "pc4"), "pc4"),
-        (UNO.replace("pads = [", "pads = [\"X\", "), "IOH:1"),
+        (UNO.replace("pins = [", "pins = [\"X\", "), "IOH:1"),
         (
             UNO.replace("aliases =", "signals = []\naliases ="),
             "signals",
         ),
         (
-            UNO.replace("pads = [", "pads = [{position=1,signal='A4'}, "),
+            UNO.replace("pins = [", "pins = [{position=1,signal='A4'}, "),
             "line",
         ),
         (UNO.replace("PC4", "PC7"), "PC7"),
@@ -48,13 +48,13 @@ fn pico_header_counts_down_and_senses_vsys() {
     let source = include_str!("../../board/pico/board.toml");
     let board = parse_board("pico.toml", source).unwrap();
     assert_eq!(board.pin("GP23"), None);
-    let pads = &board.connectors[1].pads;
-    assert_eq!((pads[0].position, pads[19].position), (40, 21));
-    assert_eq!(pads[1].color.as_deref(), Some("pwr"));
-    assert_eq!(pads[1].sense.as_ref().unwrap().divider, 3);
-    assert_eq!(pads[2].color.as_deref(), Some("gnd"));
-    assert_eq!(pads[6].gpio, Some(28));
-    assert_eq!(pads[6].color.as_deref(), Some("gpio"));
+    let pins = &board.connectors[1].pins;
+    assert_eq!((pins[0].position, pins[19].position), (40, 21));
+    assert_eq!(pins[1].color.as_deref(), Some("pwr"));
+    assert_eq!(pins[1].sense.as_ref().unwrap().divider, 3);
+    assert_eq!(pins[2].color.as_deref(), Some("gnd"));
+    assert_eq!(pins[6].gpio, Some(28));
+    assert_eq!(pins[6].color.as_deref(), Some("gpio"));
     for bad in [
         source.replace("first = 40", "first = 19"),
         source.replace("GP23", "GP30"),
@@ -126,7 +126,7 @@ fn morpho_positions_are_keys() {
     let parse = |s: &str| parse_board("l476.toml", s);
     let board = parse(src).unwrap();
     let cn = board.connectors.iter().find(|c| c.id == "CN10").unwrap();
-    assert_eq!(cn.pads[17].signal.as_deref(), Some("PB11"));
+    assert_eq!(cn.pins[17].signal.as_deref(), Some("PB11"));
     for bad in [
         src.replace("CN10", "CX10"),
         src.replace("id = \"CN10\"", "id = \"CN10\"\nfirst = 2"),

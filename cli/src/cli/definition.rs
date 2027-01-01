@@ -209,7 +209,7 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
     }
     if b.connectors
         .iter()
-        .flat_map(|h| &h.pads)
+        .flat_map(|h| &h.pins)
         .any(|p| p.sense.is_some())
     {
         return Err("pads.sense: external dividers need Rust wiring".into());

@@ -41,17 +41,17 @@ PC13 = ["B1", "USER"]
 
 [[connectors]]
 id = "CN6"
-pads = ["NC", "IOREF", "NRST", "3V3", "5V", "GND", "GND", "VIN"]
+pins = ["NC", "IOREF", "NRST", "3V3", "5V", "GND", "GND", "VIN"]
 
 [[connectors]]
 id = "CN8"
-pads = ["A0", "A1", "A2", "A3", "A4", "A5"]
+pins = ["A0", "A1", "A2", "A3", "A4", "A5"]
 
 [[connectors]]
 id = "CN5"
 first = 10
 reverse = true
-pads = [
+pins = [
   { pin = "D15", color = "i2c" }, { pin = "D14", color = "i2c" }, "AVDD", "GND",
   { pin = "D13", color = "spi" }, { pin = "D12", color = "spi" },
   { pin = "D11", color = "spi" }, { pin = "D10", color = "spi" }, "D9", "D8",
@@ -61,14 +61,14 @@ pads = [
 id = "CN9"
 first = 8
 reverse = true
-pads = [
+pins = [
   "D7", "D6", "D5", "D4", "D3", "D2", { pin = "D1", color = "uart" },
   { pin = "D0", color = "uart" },
 ]
 
 [[connectors]]
 id = "CN7"
-pads = [
+pins = [
   "PC10", "PC11", "PC12", "PD2", "VDD", "E5V", "PA14", "GND", "PD0", "PD1", "PD3", "IOREF",
   "PA13", "NRST", "PD4", "3V3", "PA15", "5V", "GND", "GND", "PB7", "GND", "PC13", "VIN",
   "PC14", "PD5", "PC15", "PA0", "PF0", "PA1", "PF1", "PA4", "VBAT", "PB1", "PC2", "PB11",
@@ -77,7 +77,7 @@ pads = [
 
 [[connectors]]
 id = "CN10"
-pads = [
+pins = [
   "PC9", "PC8", "PB8", "PC6", "PB9", "PA3", "AVDD", "5V_CHG", "GND", "PD6", "PA5", "PA12",
   "PA6", "PA11", "PA7", "PC1", "PB0", "PC0", "PC7", "GND", "PA9", "PB2", "PA8", "PB6",
   "PB14", "PB15", "PB4", "PB10", "PB5", "PB13", "PB3", "AGND", "PA10", "PA2", "PC4", "PD8",

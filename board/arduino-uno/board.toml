@@ -40,7 +40,7 @@ side = "left"
 unnumbered = true
 at = { x = 2.54, y = 27.94 }
 pitch = 2.54
-pads = ["NC", "IOREF", "RESET", "3V3", "5V", "GND", "GND", "VIN"]
+pins = ["NC", "IOREF", "RESET", "3V3", "5V", "GND", "GND", "VIN"]
 
 [[connectors]]
 id = "ADCL"
@@ -48,7 +48,7 @@ side = "left"
 unnumbered = true
 at = { x = 2.54, y = 50.8 }
 pitch = 2.54
-pads = [
+pins = [
   "A0", "A1", "A2", "A3", { pin = "A4/SDA", color = "adc" },
   { pin = "A5/SCL", color = "adc" },
 ]
@@ -59,7 +59,7 @@ side = "right"
 unnumbered = true
 at = { x = 50.8, y = 18.796 }
 pitch = 2.54
-pads = ["SCL", "SDA", "AREF", "GND", "D13/SCK", "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8"]
+pins = ["SCL", "SDA", "AREF", "GND", "D13/SCK", "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8"]
 
 [[connectors]]
 id = "IOL"
@@ -67,7 +67,7 @@ side = "right"
 unnumbered = true
 at = { x = 50.8, y = 45.72 }
 pitch = 2.54
-pads = ["D7", "D6", "D5", "D4", "D3", "D2", "D1/TX", "D0/RX"]
+pins = ["D7", "D6", "D5", "D4", "D3", "D2", "D1/TX", "D0/RX"]
 
 [look]
 art = "board.svg"

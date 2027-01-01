@@ -11,7 +11,7 @@ id = "left"
 side = "left"
 at = { x = 2.5, y = 5 }
 pitch = 8
-pads = ["PA0", "PA1", "PA2", "PA3", "GND"]
+pins = ["PA0", "PA1", "PA2", "PA3", "GND"]
 
 [[connectors]]
 id = "right"
@@ -19,7 +19,7 @@ side = "right"
 first = 6
 at = { x = 29.5, y = 5 }
 pitch = 8
-pads = ["3V3", "PB0", "PB1", "PB2", "PB3"]
+pins = ["3V3", "PB0", "PB1", "PB2", "PB3"]
 
 [[look.leds]]
 index = 0

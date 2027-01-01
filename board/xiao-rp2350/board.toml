@@ -32,14 +32,14 @@ D2 = ["GP28", "A2"]
 [[connectors]]
 id = "left"
 side = "left"
-pads = ["D0/A0", "D1/A1", "D2/A2", "D3", "D4/SDA", "D5/SCL", "D6/TX"]
+pins = ["D0/A0", "D1/A1", "D2/A2", "D3", "D4/SDA", "D5/SCL", "D6/TX"]
 
 [[connectors]]
 id = "right"
 side = "right"
 first = 14
 reverse = true
-pads = ["5V", "GND", "3V3", "D10/MOSI", "D9/MISO", "D8/SCK", "D7/RX"]
+pins = ["5V", "GND", "3V3", "D10/MOSI", "D9/MISO", "D8/SCK", "D7/RX"]
 
 [look]
 art = "board.svg"
