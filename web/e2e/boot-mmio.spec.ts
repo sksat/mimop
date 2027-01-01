@@ -58,7 +58,7 @@ function unmodelledMmioElf() {
   buffer.writeUInt16LE(0x4901, 92);
   buffer.writeUInt16LE(0x6008, 94);
   buffer.writeUInt16LE(0xe7fe, 96);
-  buffer.writeUInt32LE(0x4006c000, 100);
+  buffer.writeUInt32LE(0x4006c100, 100);
   return { ...elf, name: "mmio.elf" };
 }
 
@@ -78,7 +78,7 @@ test("lenient MMIO records the first unmodelled register access", async ({ page 
   const warnings = page.getByText(/MMIO warnings \([1-9]\d*\)/);
   await expect(warnings).toBeVisible();
   await warnings.click();
-  await expect(page.getByText(/4006c000/i)).toBeVisible();
+  await expect(page.getByText(/4006c100/i)).toBeVisible();
 });
 
 test("a matching synthetic ROM opens a v3 firmware link", async ({ page }) => {
