@@ -160,6 +160,13 @@ impl<D: UsbDevicePort> Bus<D> {
             _ => Phase::Handshake,
         }
     }
+    // A high-speed hub owns the downstream handshake until complete-split.
+    fn direct(&mut self, route: Route) -> Option<&mut dyn UsbDevicePort> {
+        let high = self.device.speed() == Speed::High;
+        self.device
+            .route(route)
+            .filter(|d| !high || d.speed() == Speed::High)
+    }
     pub fn submit(
         &mut self,
         at: u64,
@@ -178,7 +185,9 @@ impl<D: UsbDevicePort> Bus<D> {
         {
             return Err("USB port not ready");
         }
-        let d = self.device.route(route).ok_or("invalid USB route")?;
+        let d = self
+            .direct(route)
+            .ok_or("invalid USB route or split required")?;
         if !token.valid(d.speed(), ep) {
             return Err("invalid USB token");
         }
@@ -301,6 +310,7 @@ impl<D: UsbDevicePort> Bus<D> {
         f.answer = Some(a);
     }
     pub fn valid(&mut self) -> bool {
+        let high = self.device.speed() == Speed::High;
         self.device.valid_port()
             && (self.suspended || self.frame >= self.now)
             && self.frame != 0
@@ -313,7 +323,8 @@ impl<D: UsbDevicePort> Bus<D> {
                     && self.result.is_none()
                     && !self.suspended
                     && self.device.route(f.route).is_some_and(|d| {
-                        f.token.valid(d.speed(), f.ep)
+                        (!high || d.speed() == Speed::High)
+                            && f.token.valid(d.speed(), f.ep)
                             && match f.answer {
                                 Some(Answer::Data(_, p)) => {
                                     f.token.kind == Kind::In && d.speed().accepts(f.ep, &p)

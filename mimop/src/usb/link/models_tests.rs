@@ -108,7 +108,22 @@ fn split_keyboard() {
         ep: 1,
         kind: Kind::In,
     };
-    hub.start_split(120002, 1, t).unwrap();
+    use crate::usb::bus;
+    let mut wire = bus::Bus::new(hub);
+    let direct = bus::Token {
+        address: t.address,
+        ep: 1,
+        kind: bus::Kind::In,
+    };
+    assert!(
+        wire.submit(120002, route, bus::Endpoint::Interrupt, direct, true)
+            .is_err()
+    );
+    wire.device.start_split(120002, 1, t).unwrap();
+    let saved = postcard::to_allocvec(&wire).unwrap();
+    wire.reset(120003);
+    wire.restore(&saved).unwrap();
+    let hub = &mut wire.device;
     assert_eq!(hub.complete_split(120003, 1), None);
     hub.service(130000);
     assert_eq!(hub.complete_split(130000, 1), Some(Answer::Nak));
