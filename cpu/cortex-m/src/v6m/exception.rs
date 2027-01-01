@@ -8,6 +8,7 @@ use super::V6mProfile;
 use super::pmsav6::Access;
 use super::scs::{Exception, MpuBank, Scs};
 use super::state::{CpuState, ExecMode};
+use crate::v6m::systick::Reference;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// ARMv6-M B1.5 exception entry/return failure; bus faults stay emulator stops.
@@ -68,11 +69,11 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exception: Exception,
     return_address: u32,
 ) -> Result<(), ExceptionError> {
-    enter::<false, false, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+    enter::<false, false, _, _, _, N, _, _>(state, bus, ctx, scs, exception, return_address)
         .map(|_| ())
 }
 
@@ -82,11 +83,11 @@ pub fn take_exception_checked<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: 
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exception: Exception,
     return_address: u32,
 ) -> Result<Exception, ExceptionError> {
-    enter::<true, false, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+    enter::<true, false, _, _, _, N, _, _>(state, bus, ctx, scs, exception, return_address)
 }
 
 /// Stop before deriving HardFault or lockup on a denied frame access.
@@ -99,11 +100,11 @@ pub fn take_exception_halting_on_stacking_fault<
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exception: Exception,
     return_address: u32,
 ) -> Result<Exception, ExceptionError> {
-    enter::<true, true, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+    enter::<true, true, _, _, _, N, _, _>(state, bus, ctx, scs, exception, return_address)
 }
 
 #[inline]
@@ -115,11 +116,12 @@ fn enter<
     B: BusAccessor<Ctx>,
     const N: usize,
     M: MpuBank,
+    R: Reference,
 >(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, M>,
+    scs: &mut Scs<N, M, R>,
     exception: Exception,
     return_address: u32,
 ) -> Result<Exception, ExceptionError> {
@@ -212,7 +214,7 @@ fn enter<
 fn read_vector<Ctx, B: BusAccessor<Ctx>, const N: usize>(
     bus: &mut B,
     ctx: &Ctx,
-    scs: &Scs<N, impl MpuBank>,
+    scs: &Scs<N, impl MpuBank, impl Reference>,
     exception: Exception,
 ) -> Result<u32, ExceptionError> {
     Ok(bus.read32(
@@ -223,7 +225,7 @@ fn read_vector<Ctx, B: BusAccessor<Ctx>, const N: usize>(
 
 fn activate<P: V6mProfile, const N: usize>(
     state: &mut CpuState<P>,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exception: Exception,
     vector: u32,
 ) -> Result<(), ExceptionError> {
@@ -259,11 +261,11 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exc_return: u32,
 ) -> Result<bool, ExceptionError> {
     Ok(
-        unstack::<false, false, _, _, _, N, _>(state, bus, ctx, scs, exc_return)?
+        unstack::<false, false, _, _, _, N, _, _>(state, bus, ctx, scs, exc_return)?
             == ReturnOutcome::Returned,
     )
 }
@@ -280,10 +282,10 @@ pub fn return_exception_checked<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exc_return: u32,
 ) -> Result<ReturnOutcome, ExceptionError> {
-    unstack::<true, false, _, _, _, N, _>(state, bus, ctx, scs, exc_return)
+    unstack::<true, false, _, _, _, N, _, _>(state, bus, ctx, scs, exc_return)
 }
 
 /// Stop before deriving HardFault or lockup on a denied frame access.
@@ -296,13 +298,13 @@ pub fn return_exception_halting_on_unstacking_fault<
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, impl MpuBank>,
+    scs: &mut Scs<N, impl MpuBank, impl Reference>,
     exc_return: u32,
 ) -> Result<ReturnOutcome, ExceptionError> {
-    unstack::<true, true, _, _, _, N, _>(state, bus, ctx, scs, exc_return)
+    unstack::<true, true, _, _, _, N, _, _>(state, bus, ctx, scs, exc_return)
 }
 
-fn deactivate<const N: usize>(scs: &mut Scs<N, impl MpuBank>, active: Exception) {
+fn deactivate<const N: usize>(scs: &mut Scs<N, impl MpuBank, impl Reference>, active: Exception) {
     match active {
         Exception::Irq(irq) => scs.nvic.clear_active(irq),
         _ => scs.scb.clear_active(active),
@@ -318,11 +320,12 @@ fn unstack<
     B: BusAccessor<Ctx>,
     const N: usize,
     M: MpuBank,
+    R: Reference,
 >(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N, M>,
+    scs: &mut Scs<N, M, R>,
     exc_return: u32,
 ) -> Result<ReturnOutcome, ExceptionError> {
     if !is_exc_return(exc_return) || state.mode != ExecMode::Handler {
@@ -338,7 +341,7 @@ fn unstack<
     let sp = if psp { state.sp_process } else { state.sp_main };
     let handler = exc_return == EXC_RETURN_HANDLER_MSP;
     let unprivileged = !handler && state.control & 1 != 0;
-    let valid_nesting = |scs: &Scs<N, M>| {
+    let valid_nesting = |scs: &Scs<N, M, R>| {
         let count = scs.active_exception_count();
         if handler { count > 1 } else { count == 1 }
     };
@@ -355,7 +358,7 @@ fn unstack<
     }
 
     // Integrity failures must undo DeActivate, including the IRQ latch notification.
-    let rollback = |scs: &mut Scs<N, M>| {
+    let rollback = |scs: &mut Scs<N, M, R>| {
         if CHECK && let Some(active) = returning {
             match active {
                 Exception::Irq(n) => {

@@ -2,6 +2,8 @@
 //! The SoC supplies the external-reference period, virtual time and deadlines,
 //! debug-halt calls, and the SYST_CALIB value exposed through the SCS.
 
+use mimop::derived_clock::DerivedClock;
+
 /// ARMv6-M B3.3 SysTick control/status register offset.
 pub const SYST_CSR: u32 = 0x010;
 /// ARMv6-M B3.3 SysTick reload register offset.
@@ -32,9 +34,77 @@ pub const COUNTER_MASK: u32 = 0x00FF_FFFF;
 /// `next_fire` value when the counter cannot reach a 1 → 0 transition.
 pub const NEVER: u64 = u64::MAX;
 
+/// The external reference clock, seen from the processor clock.
+pub trait Reference: Clone {
+    /// Takes the edges in the tick interval `(from, to]`. Intervals follow each other.
+    fn take_edges(&mut self, from: u64, to: u64) -> u64;
+    /// Drops the edges up to `tick`.
+    fn skip_to(&mut self, _tick: u64) {}
+    /// Tick of the `k`-th edge (`k >= 1`) after the last interval, which ended at `tick`.
+    fn nth_edge(&self, tick: u64, k: u64) -> u64;
+    /// The clock stands still for `ticks` from `start` on.
+    fn defer(&mut self, _start: u64, _ticks: u64) {}
+    /// Rejects a malformed saved clock before its first use.
+    fn valid(&self) -> bool;
+}
+
+/// A reference clock with one edge in a fixed number of processor ticks.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Divided(u64);
+
+impl From<u64> for Divided {
+    fn from(ticks: u64) -> Self {
+        Self(ticks.max(1))
+    }
+}
+
+impl Reference for Divided {
+    fn take_edges(&mut self, from: u64, to: u64) -> u64 {
+        to / self.0 - from / self.0
+    }
+    fn nth_edge(&self, tick: u64, k: u64) -> u64 {
+        (tick / self.0).saturating_add(k).saturating_mul(self.0)
+    }
+    fn valid(&self) -> bool {
+        self.0 != 0
+    }
+}
+
+/// A reference clock from a tick generator that can change its rate or stop.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Generated {
+    clock: DerivedClock,
+    seen: u64,
+}
+
+impl From<DerivedClock> for Generated {
+    fn from(clock: DerivedClock) -> Self {
+        Self { clock, seen: 0 }
+    }
+}
+
+impl Reference for Generated {
+    fn take_edges(&mut self, _from: u64, to: u64) -> u64 {
+        let count = self.clock.at(to);
+        count - std::mem::replace(&mut self.seen, count)
+    }
+    fn skip_to(&mut self, tick: u64) {
+        self.seen = self.clock.at(tick);
+    }
+    fn nth_edge(&self, _tick: u64, k: u64) -> u64 {
+        self.clock.tick_of(self.seen.saturating_add(k))
+    }
+    fn defer(&mut self, start: u64, ticks: u64) {
+        self.clock.defer(start, ticks);
+    }
+    fn valid(&self) -> bool {
+        self.clock.valid()
+    }
+}
+
 /// One core's 24-bit SysTick counter (ARMv6-M B3.3).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SysTick {
+pub struct SysTick<R = Divided> {
     enable: bool,
     tickint: bool,
     clksource: bool,
@@ -45,12 +115,13 @@ pub struct SysTick {
     base: u64,
     /// Tick of the next 1 → 0 transition ([`NEVER`] if none).
     next_fire: u64,
-    reference_ticks: u64,
+    reference: R,
     paused: bool,
 }
 
-impl Default for SysTick {
-    fn default() -> Self {
+impl<R> SysTick<R> {
+    /// Creates a counter with the SoC's reference clock.
+    pub fn new(reference: impl Into<R>) -> Self {
         Self {
             enable: false,
             tickint: false,
@@ -60,7 +131,7 @@ impl Default for SysTick {
             value: 0,
             base: 0,
             next_fire: NEVER,
-            reference_ticks: 1,
+            reference: reference.into(),
             paused: false,
         }
     }
@@ -87,27 +158,21 @@ fn value_after(v: u32, rvr: u32, k: u64) -> (u32, u64) {
     (rvr - pos as u32, events + r / period)
 }
 
-impl SysTick {
-    pub fn defer(&mut self, n: u64) {
+impl<R: Reference> SysTick<R> {
+    /// Every clock stands still for `n` ticks from `start` on.
+    pub fn defer(&mut self, start: u64, n: u64) {
+        self.reference.defer(start, n);
         self.base = self.base.saturating_add(n);
-        self.next_fire = self.next_fire.saturating_add(n);
+        self.recompute_next_fire();
     }
     /// Reject malformed persisted counter geometry before deadline arithmetic.
     pub fn valid_saved_state(&self, now: u64) -> bool {
-        self.reference_ticks != 0
+        self.reference.valid()
             && self.rvr <= COUNTER_MASK
             && self.value <= COUNTER_MASK
             && self.base <= now
             && (self.next_fire == NEVER || self.next_fire >= self.base)
     }
-    /// Create a counter with a SoC-supplied reference period in processor ticks.
-    pub fn new(reference_ticks: u64) -> Self {
-        Self {
-            reference_ticks: reference_ticks.max(1),
-            ..Self::default()
-        }
-    }
-
     /// Tick of the next 1 → 0 transition ([`NEVER`] when disabled or
     /// unable to fire).
     pub fn next_fire(&self) -> u64 {
@@ -115,11 +180,12 @@ impl SysTick {
     }
 
     /// Clock edges in the tick interval `(from, to]`.
-    fn clocks(&self, from: u64, to: u64) -> u64 {
+    fn clocks(&mut self, from: u64, to: u64) -> u64 {
         if self.clksource {
+            self.reference.skip_to(to);
             to - from
         } else {
-            to / self.reference_ticks - from / self.reference_ticks
+            self.reference.take_edges(from, to)
         }
     }
 
@@ -128,10 +194,14 @@ impl SysTick {
         if self.clksource {
             base.saturating_add(k)
         } else {
-            (base / self.reference_ticks)
-                .saturating_add(k)
-                .saturating_mul(self.reference_ticks)
+            self.reference.nth_edge(base, k)
         }
+    }
+
+    /// Continues from `now` without the edges up to there.
+    fn rebase(&mut self, now: u64) {
+        self.base = now;
+        self.reference.skip_to(now);
     }
 
     fn recompute_next_fire(&mut self) {
@@ -156,6 +226,7 @@ impl SysTick {
         let k = if self.enable && !self.paused {
             self.clocks(self.base, now)
         } else {
+            self.reference.skip_to(now);
             0
         };
         let (value, events) = value_after(self.value, self.rvr, k);
@@ -174,7 +245,7 @@ impl SysTick {
             return;
         }
         self.advance(now.saturating_sub(1));
-        self.base = now;
+        self.rebase(now);
         self.paused = true;
         self.recompute_next_fire();
     }
@@ -184,7 +255,7 @@ impl SysTick {
         if !self.paused {
             return;
         }
-        self.base = now;
+        self.rebase(now);
         self.paused = false;
         self.recompute_next_fire();
     }
@@ -227,7 +298,7 @@ impl SysTick {
     /// to `now` (counter value and COUNTFLAG exact, unlike [`Self::peek`]
     /// on the live state, which shows the last lazy advance). Returns the
     /// copy and whether a 1 -> 0 transition happened since that advance.
-    pub fn view_at(&self, now: u64) -> (SysTick, bool) {
+    pub fn view_at(&self, now: u64) -> (Self, bool) {
         let mut copy = self.clone();
         let events = copy.advance(now);
         (copy, events > 0)
@@ -248,7 +319,7 @@ impl SysTick {
     pub fn write_on_tick(&mut self, offset: u32, value: u32, now: u64) {
         self.advance(now.saturating_sub(1));
         if offset == SYST_CVR {
-            self.base = now;
+            self.rebase(now);
         }
         self.write(offset, value);
     }
@@ -273,15 +344,41 @@ impl SysTick {
     }
 }
 
+impl SysTick<Generated> {
+    /// The tick generator changed its rate or phase. Its count stays continuous.
+    pub fn set_generator(&mut self, clock: &DerivedClock) {
+        self.reference.clock.clone_from(clock);
+        self.recompute_next_fire();
+    }
+}
+
 #[cfg(test)]
 mod saved_state_tests {
     use super::*;
 
     #[test]
+    fn the_reference_changes_its_rate_while_counting() {
+        let mut clock = DerivedClock::new(125, 1);
+        let mut s = SysTick::<Generated>::new(clock.clone());
+        s.write(SYST_RVR, 9);
+        s.write_on_tick(SYST_CSR, csr::ENABLE, 1000);
+        assert_eq!(s.next_fire(), 1000 + 9 * 125);
+        // 250 MHz from the middle of an interval on, without a sample in between.
+        clock.set_ratio(1187, 250, 1);
+        s.set_generator(&clock);
+        assert_eq!(s.next_fire(), 1187 + 126 + 7 * 250);
+        clock.defer(1200, 50);
+        s.defer(1200, 50);
+        assert_eq!(s.next_fire(), 1187 + 126 + 7 * 250 + 50);
+        let due = s.next_fire();
+        assert_eq!((s.advance(due - 1), s.advance(due)), (0, 1));
+    }
+
+    #[test]
     fn invalid_reference_period_is_rejected() {
-        let mut systick = SysTick::new(8);
+        let mut systick = SysTick::<Divided>::new(8);
         assert!(systick.valid_saved_state(0));
-        systick.reference_ticks = 0;
+        systick.reference = Divided(0);
         assert!(!systick.valid_saved_state(0));
     }
 }

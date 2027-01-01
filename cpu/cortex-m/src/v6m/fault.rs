@@ -1,6 +1,7 @@
 //! ARMv6-M fault escalation and invalid-state decisions (B1.5).
 
 use super::scs::{Exception, MpuBank, Scs};
+use crate::v6m::systick::Reference;
 
 /// Architectural disposition of a fault or invalid state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +13,7 @@ pub enum FaultOutcome {
 }
 
 /// Escalate a fault using execution priority without PRIMASK.
-pub fn escalate_fault<const N: usize>(scs: &Scs<N, impl MpuBank>) -> FaultOutcome {
+pub fn escalate_fault<const N: usize>(scs: &Scs<N, impl MpuBank, impl Reference>) -> FaultOutcome {
     if scs.execution_priority(false) <= -1 {
         FaultOutcome::Lockup
     } else {
@@ -32,7 +33,10 @@ pub enum SvcOutcome {
 }
 
 /// Resolve SVC against active priority and PRIMASK.
-pub fn svc_outcome<const N: usize>(scs: &Scs<N, impl MpuBank>, primask: bool) -> SvcOutcome {
+pub fn svc_outcome<const N: usize>(
+    scs: &Scs<N, impl MpuBank, impl Reference>,
+    primask: bool,
+) -> SvcOutcome {
     if scs.execution_priority(false) <= -1 {
         SvcOutcome::Lockup
     } else if scs.priority(Exception::SvCall) >= scs.execution_priority(primask) {
@@ -43,7 +47,9 @@ pub fn svc_outcome<const N: usize>(scs: &Scs<N, impl MpuBank>, primask: bool) ->
 }
 
 /// Resolve EPSR.T=0 in the context restored by an exception return.
-pub fn invalid_return_state<const N: usize>(scs: &Scs<N, impl MpuBank>) -> FaultOutcome {
+pub fn invalid_return_state<const N: usize>(
+    scs: &Scs<N, impl MpuBank, impl Reference>,
+) -> FaultOutcome {
     escalate_fault(scs)
 }
 
