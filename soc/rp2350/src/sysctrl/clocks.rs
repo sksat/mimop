@@ -143,8 +143,8 @@ pub(crate) struct Apb {
     pub(crate) busy: u64,
     /// When core 0, core 1 and DMA leave their transfers.
     wait: [u64; 3],
-    /// The DMA channel whose transfer timed out and has yet to report it.
-    pub(crate) timeout: Option<u8>,
+    /// The DMA channel that owns the stalled transfer, and whether the write stalled.
+    pub(crate) dma: Option<(u8, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -224,7 +224,12 @@ impl Clocks {
     /// §2.1.4: the bridge abandons a transfer after 65,535 cycles.
     pub(crate) fn stall_apb(&mut self, now: u64) {
         self.apb.busy = self.apb.busy.max(now).saturating_add(65_535);
-        self.bus_until = self.bus_until.max(self.apb.busy);
+        self.bus_until = self.bus_until.max(self.apb_until());
+    }
+
+    /// Includes the tick at which the master takes the error.
+    pub(crate) fn apb_until(&self) -> u64 {
+        self.apb.busy.saturating_add((self.apb.busy != 0).into())
     }
 
     pub(crate) fn wait_apb(&mut self, master: usize) {

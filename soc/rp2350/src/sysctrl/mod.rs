@@ -175,7 +175,7 @@ impl SysCtrl {
         self.clocks.bus_until = if self.busctrl.active() || self.clocks.infra_off != 0 {
             u64::MAX
         } else {
-            self.syscfg.memory.until.max(self.clocks.apb.busy)
+            self.syscfg.memory.until.max(self.clocks.apb_until())
         };
         self.clocks.refresh_cpu();
     }

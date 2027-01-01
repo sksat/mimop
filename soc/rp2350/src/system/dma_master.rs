@@ -156,27 +156,30 @@ impl Rp2350System {
             )
         })
     }
-    /// Both ends of a transfer retire together, after the bridge has released them.
-    fn waits_dma_apb(&mut self, ch: usize, read: u32, write: u32) -> bool {
-        let now = self.current_tick.0;
-        let s = &mut self.periph.sysctrl;
-        let ends = [read, write].map(io_address);
-        let stalled = ends.iter().any(|&a| s.crossing_stopped(a, now));
-        let timed_out = s.clocks.apb.timeout.take() == Some(ch as u8);
-        if stalled && !timed_out {
-            s.clocks.apb.timeout = Some(ch as u8);
-            s.clocks.stall_apb(now);
-        } else if stalled || s.clocks.apb.busy <= now || ends.iter().all(|a| a >> 28 != 4) {
-            return false;
-        }
-        s.clocks.wait_apb(2);
-        true
+    /// The bridge has accepted a transfer that it cannot finish. The channel keeps it
+    /// until the timeout, whatever its request does meanwhile.
+    fn stall_dma_apb(&mut self, ch: usize, write: bool) {
+        let clocks = &mut self.periph.sysctrl.clocks;
+        clocks.stall_apb(self.current_tick.0);
+        clocks.wait_apb(2);
+        clocks.apb.dma = Some((ch as u8, write));
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
         if self.periph.sysctrl.busctrl.stalled(2, self.current_tick.0)
             || self.periph.sysctrl.clocks.waits_apb(2, self.current_tick.0)
         {
+            return Default::default();
+        }
+        if let Some((ch, write)) = self.periph.sysctrl.clocks.apb.dma.take() {
+            let kind = if write {
+                DmaBusErrorKind::Write
+            } else {
+                DmaBusErrorKind::Read
+            };
+            // An aborted channel has no transfer left.
+            let _ = self.dma.inject_bus_error(ch, kind);
+            self.dma.settle();
             return Default::default();
         }
         if let Some(q) = &self.periph.qmi
@@ -210,7 +213,16 @@ impl Rp2350System {
             return Default::default();
         };
 
-        if self.waits_dma_apb(ch, t.read_addr, t.write_addr) {
+        let now = self.current_tick.0;
+        let s = &mut self.periph.sysctrl;
+        let ends = [t.read_addr, t.write_addr].map(io_address);
+        if s.clocks.apb.busy > now && ends.iter().any(|a| a >> 28 == 4) {
+            s.clocks.wait_apb(2);
+            return Default::default();
+        }
+        let [read_stalls, write_stalls] = ends.map(|a| s.crossing_stopped(a, now));
+        if read_stalls {
+            self.stall_dma_apb(ch, false);
             return Default::default();
         }
         let local = dma_transfer_stays_local(&self.bus, &self.periph, &self.dma, ch, &t);
@@ -219,9 +231,17 @@ impl Rp2350System {
             .map_err(|e| (DmaBusErrorKind::Read, e))
             .and_then(|v| {
                 let v = self.dma.process_data(ch, v);
+                if write_stalls {
+                    return Ok(None);
+                }
                 self.dma_access(ch, t.write_addr, t.data_size, Some(v))
+                    .map(Some)
                     .map_err(|e| (DmaBusErrorKind::Write, e))
             });
+        if let Ok(None) = result {
+            self.stall_dma_apb(ch, true);
+            return Default::default();
+        }
         if let Err((kind, reason)) = result {
             if let Some(reason) = reason {
                 self.halted = true;

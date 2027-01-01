@@ -277,6 +277,40 @@ fn dma_reports_the_timeout_as_a_bus_error() {
     }
 }
 
+// The channel that the bridge stalled takes the error, whoever is ready by then.
+#[test]
+fn a_stalled_dma_transfer_outlives_its_request() {
+    let mut s = running(&[0xe7fe]);
+    poke(&mut s, 0x4002_3000, 1 << 2 | 1 | 1 << 3);
+    s.periph.uart0.write(0x30, 0x301);
+    s.periph.uart0.write(0x48, 1);
+    s.periph.uart0.inject_rx(b'a');
+    let start = s.current_tick().0;
+    // UART0 RX to HSTX_CTRL on channel 0, memory to memory on channel 1.
+    for (ch, read, write, treq) in [
+        (0, 0x2000_0000, 0x400c_0000, 29),
+        (1, 0x2000_0000, 0x2000_0010, 0x3f),
+    ] {
+        let base = DMA + ch * 0x40;
+        poke(&mut s, base, read);
+        poke(&mut s, base + 4, write);
+        poke(&mut s, base + 8, 1);
+        if ch == 1 {
+            s.run_until(Tick(start + 10));
+            s.periph.uart0.read(0);
+        }
+        poke(&mut s, base + 0xc, 1 | 2 << 2 | treq << 17);
+    }
+    let mut slow = s.fork().unwrap();
+    s.run_until(Tick(start + TIMEOUT + 20));
+    while slow.current_tick.0 < start + TIMEOUT + 20 {
+        slow.step_one();
+    }
+    assert!(s.save_state().unwrap() == slow.save_state().unwrap());
+    assert_eq!(s.dma.read_reg(0xc) & 0xe000_0000, 1 << 31 | 1 << 29);
+    assert_eq!(s.dma.read_reg(0x4c) & 0xe400_0000, 0);
+}
+
 /// Writes `r0` to `[r1]`, then counts in `r7`.
 const FORCE: [u16; 3] = [0x6008, 0x3701, 0xe7fd];
 

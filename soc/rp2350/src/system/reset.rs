@@ -176,7 +176,7 @@ impl Rp2350System {
         }
         if peripherals & (1 << 2) != 0 {
             s.clocks.leave_apb(2);
-            s.clocks.apb.timeout = None;
+            s.clocks.apb.dma = None;
             self.dma = DmaControllerN::new().with_errata(
                 self.errata.has(crate::errata::RP2350_E5),
                 self.errata.has(crate::errata::RP2350_E8),
