@@ -109,7 +109,7 @@ impl Hash {
         }
         let n = if self.mode == 1 { 5 } else { 8 };
         self.state[..n].reverse();
-        for block in data.chunks_exact(64) {
+        for block in data.as_chunks::<64>().0 {
             let mut w = [0u32; 80];
             for (v, b) in w.iter_mut().zip(block.as_chunks::<4>().0) {
                 *v = u32::from_be_bytes(*b);
