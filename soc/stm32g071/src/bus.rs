@@ -1989,10 +1989,12 @@ impl Stm32g071Bus {
                     let off = o & !3;
                     if off == 0x50 {
                         let old = self.tim_extra[i][0];
-                        let n = mimop_stm32_common::ip::merge(old, shifted, lanes, id.extra_mask(off));
+                        let n =
+                            mimop_stm32_common::ip::merge(old, shifted, lanes, id.extra_mask(off));
                         self.tim_extra[i][0] = n;
                         if n != old && n != 0 {
-                            self.attention.set_unsupported(format!("unsupported STM32G071 TIM {id:?} OR1"));
+                            self.attention
+                                .set_unsupported(format!("unsupported STM32G071 TIM {id:?} OR1"));
                         }
                     } else {
                         let watch = self

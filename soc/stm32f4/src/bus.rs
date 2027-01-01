@@ -1532,29 +1532,27 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut changed_ports = 0u8;
         for port in PortId::ALL {
             let i = port.index();
-            if self.timer_pin_masks[i] == 0
-                || !self.timer_routes[i]
-                    .iter()
-                    .flatten()
-                    .any(|(timer, _)| timers & (1 << timer) != 0)
-            {
-                continue;
-            }
-            changed_ports |= 1 << i;
-            let before = self.pad_snapshot(i);
-            for pin in 0..16 {
-                if let Some((timer, ch)) = self.timer_routes[i][pin]
-                    && timers & (1 << timer) != 0
-                {
-                    let serial_tx = self
-                        .routed(port, pin, crate::af::Signal::Tx)
-                        .is_some_and(|id| self.usart[id.index()].tx_enabled());
-                    self.gpio[i].set_af_output(
-                        pin,
-                        self.tim[timer].output(ch).or(serial_tx.then_some(true)),
-                    );
+            let mut pins = self.timer_pin_masks[i];
+            let mut previous = None;
+            while pins != 0 {
+                let pin = pins.trailing_zeros() as usize;
+                pins &= pins - 1;
+                let Some((timer, ch)) = self.timer_routes[i][pin] else {
+                    continue;
+                };
+                if timers & (1 << timer) == 0 {
+                    continue;
                 }
+                previous.get_or_insert_with(|| self.pad_snapshot(i));
+                let level = self.tim[timer].output(ch).or_else(|| {
+                    self.routed(port, pin, crate::af::Signal::Tx)
+                        .is_some_and(|id| self.usart[id.index()].tx_enabled())
+                        .then_some(true)
+                });
+                self.gpio[i].set_af_output(pin, level);
             }
+            let Some(before) = previous else { continue };
+            changed_ports |= 1 << i;
             self.record_pad_edges(i, before, tick);
         }
         self.exti_sample_dirty |= changed_ports != 0;

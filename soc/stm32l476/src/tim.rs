@@ -69,6 +69,7 @@ impl TimId {
     }
 }
 impl TimInstance for TimId {
+    const EXTENDED_OUTPUTS: bool = true;
     fn route_mask(self, off: u32) -> u32 {
         match (self, off) {
             (Self::One | Self::Eight, 0x60) => 0x1cf07,

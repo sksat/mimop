@@ -64,7 +64,7 @@ impl<I: TimInstance> Tim<I> {
         None
     }
     pub(super) fn six_channels(&self) -> bool {
-        self.id.capabilities().cr2 & (15 << 20) != 0
+        I::EXTENDED_OUTPUTS && self.id.capabilities().cr2 & (15 << 20) != 0
     }
     pub(super) fn extra(&self) -> &Extended {
         self.bridge.as_ref().map_or(&RESET, |b| &b.extra)
@@ -100,7 +100,8 @@ impl<I: TimInstance> Tim<I> {
         }
     }
     pub(super) fn grouped(&self, ch: usize) -> bool {
-        ch < 3
+        I::EXTENDED_OUTPUTS
+            && ch < 3
             && self
                 .bridge
                 .as_ref()

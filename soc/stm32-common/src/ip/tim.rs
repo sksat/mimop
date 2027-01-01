@@ -124,6 +124,8 @@ impl TimCapabilities {
 pub trait TimInstance:
     Copy + Eq + core::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned
 {
+    /// Advanced instances in this family implement CCMR3.
+    const EXTENDED_OUTPUTS: bool = false;
     /// Master index and whether ITR selects OC1 instead of TRGO.
     fn itr(self, _ts: usize) -> Option<(usize, bool)> {
         None

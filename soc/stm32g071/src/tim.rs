@@ -202,6 +202,7 @@ impl TimId {
     }
 }
 impl TimInstance for TimId {
+    const EXTENDED_OUTPUTS: bool = true;
     fn route_mask(self, off: u32) -> u32 {
         self.extra_mask(off)
     }
