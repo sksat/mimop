@@ -70,6 +70,11 @@ pub enum Answer {
 }
 
 pub trait UsbDevicePort {
+    /// A complete, unacknowledged full-speed transaction. Bit 7 selects IN.
+    /// Keep the large payload off the normal control and bulk packet path.
+    fn iso(&mut self, _at: u64, _address: u8, _endpoint: u8, _data: &mut [u8]) -> Option<usize> {
+        None
+    }
     fn pull_up(&self) -> bool;
     fn bus_reset(&mut self, at: u64);
     fn sof(&mut self, at: u64, frame: u16);

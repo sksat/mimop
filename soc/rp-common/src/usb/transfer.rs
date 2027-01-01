@@ -62,6 +62,9 @@ impl Pending {
 fn data_offset(control: u32, second: bool) -> usize {
     (control as usize & BUFFER_ADDRESS) + 64 * usize::from(second)
 }
+fn is_iso(control: u32) -> bool {
+    (control >> 26) & 3 == 1
+}
 enum Decision {
     Ignore,
     Reject(Answer, bool),
@@ -122,6 +125,24 @@ impl Controller {
         }
         false
     }
+    pub fn inject_error(&mut self, error: BusError) -> bool {
+        let ep = match self.pending {
+            Some(Pending::Setup(_)) => 0,
+            Some(Pending::Buffer { index, .. }) => index / 2,
+            None => return false,
+        };
+        self.cancel();
+        self.error(
+            ep,
+            match error {
+                BusError::Crc => SIE_STATUS_CRC_ERROR,
+                BusError::BitStuff => SIE_STATUS_BIT_STUFF_ERROR,
+                BusError::Timeout => SIE_STATUS_RX_TIMEOUT,
+                BusError::Sequence => SIE_STATUS_DATA_SEQ_ERROR,
+            },
+        );
+        true
+    }
     fn decide(&self, t: Token) -> Decision {
         if !self.pull_up()
             || t.ep >= 16
@@ -164,6 +185,9 @@ impl Controller {
         if half & AVAILABLE == 0 || (half & FULL != 0) != input {
             return nak;
         }
+        if is_iso(control) {
+            return Decision::Ignore;
+        }
         let pid = if half & PID != 0 {
             Pid::Data1
         } else {
@@ -196,19 +220,15 @@ impl Controller {
             },
         )
     }
-    fn finish(&mut self, index: u8, second: bool, control: u32, half: u16, packet: Packet) {
+    fn finish(&mut self, index: u8, second: bool, control: u32, half: u16, len: u16) {
         let bit = 1 << index;
-        let bytes = packet.bytes();
-        let len = bytes.len() as u16;
+
         let out = index & 1 != 0;
         let short = self.is_rp2350() && out && len < half & LENGTH;
         if short {
             self.registers[SIE_STATUS] |= SIE_STATUS_RX_SHORT_PACKET;
         }
-        if out {
-            let base = data_offset(control, second);
-            self.ram[base..base + bytes.len()].copy_from_slice(bytes);
-        } else {
+        if !out && !is_iso(control) {
             self.registers[SIE_STATUS] |= SIE_STATUS_ACK_REC;
         }
         if half & LAST != 0 {
@@ -257,6 +277,57 @@ impl Controller {
     }
 }
 impl UsbDevicePort for Controller {
+    fn iso(&mut self, at: u64, address: u8, endpoint: u8, data: &mut [u8]) -> Option<usize> {
+        let ep = endpoint & 127;
+        let input = endpoint & 128 != 0;
+        if !(1..16).contains(&ep)
+            || !self.pull_up()
+            || u32::from(address) != self.registers[ADDR_ENDP] & 127
+            || self.reset_busy(at)
+        {
+            return None;
+        }
+        let index = ep * 2 + u8::from(!input);
+        let bit = 1 << index;
+        let ctrl = self.endpoint(index as usize);
+        if !is_iso(ctrl) || ctrl & EP_ENABLE == 0 || self.registers[EP_ABORT] & bit != 0 {
+            return None;
+        }
+        self.cancel();
+        let off = BUFFER_CONTROL + 4 * index as usize;
+        let low = u16::from_le_bytes(self.ram[off..off + 2].try_into().unwrap());
+        if low & STALL != 0 {
+            if ctrl & INT_STALL != 0 {
+                self.registers[EP_STATUS_STALL_NAK] |= bit;
+            }
+            return None;
+        }
+        let second = ctrl & DOUBLE_BUFFERED != 0 && low & RESET_BUFF == 0 && self.select & bit != 0;
+        let half = if second {
+            u16::from_le_bytes(self.ram[off + 2..off + 4].try_into().unwrap())
+        } else {
+            low
+        };
+        if half & AVAILABLE == 0 || (half & FULL != 0) != input {
+            return None;
+        }
+        let base =
+            (ctrl as usize & BUFFER_ADDRESS) + if second { 128 << ((half >> 11) & 3) } else { 0 };
+        let capacity = usize::from(half & LENGTH);
+        let n = if input { capacity } else { data.len() };
+        if n > capacity || base + n > self.ram.len() {
+            self.error(ep, SIE_STATUS_RX_OVERFLOW);
+            return None;
+        }
+        let bytes = data.get_mut(..n)?;
+        if input {
+            bytes.copy_from_slice(&self.ram[base..base + n])
+        } else {
+            self.ram[base..base + n].copy_from_slice(bytes)
+        }
+        self.finish(index, second, ctrl, half & !PID, n as u16);
+        Some(n)
+    }
     fn pull_up(&self) -> bool {
         self.cable
             && self.clock
@@ -339,6 +410,20 @@ impl UsbDevicePort for Controller {
                 return Answer::Nak;
             }
         }
+        if (1..16).contains(&t.ep)
+            && !matches!(t.kind, Kind::Setup(..))
+            && is_iso(self.endpoint(usize::from(t.ep) * 2 + usize::from(t.kind != Kind::In)))
+        {
+            let mut data = [0; 64];
+            if let Kind::Out(_, p) = t.kind {
+                let bytes = &mut data[..p.bytes().len()];
+                bytes.copy_from_slice(p.bytes());
+                self.iso(at, t.address, t.ep, bytes);
+            } else if let Some(n) = self.iso(at, t.address, t.ep | 128, &mut data) {
+                return Answer::Data(Pid::Data0, Packet::new(&data[..n]).unwrap());
+            }
+            return Answer::Silent;
+        }
         match self.decide(t) {
             Decision::Ignore => Answer::Silent,
             // Treat a repeated OUT PID as a lost ACK. Acknowledge the
@@ -394,7 +479,12 @@ impl UsbDevicePort for Controller {
                 if index & 1 == 0 && !ack {
                     self.error(index / 2, SIE_STATUS_RX_TIMEOUT)
                 } else {
-                    self.finish(index, second, control, half, packet)
+                    let bytes = packet.bytes();
+                    if index & 1 != 0 {
+                        let base = data_offset(control, second);
+                        self.ram[base..base + bytes.len()].copy_from_slice(bytes);
+                    }
+                    self.finish(index, second, control, half, bytes.len() as u16)
                 }
             }
             None => {}

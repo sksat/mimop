@@ -449,3 +449,62 @@ fn e15_corrupted_ack() {
         }
     }
 }
+
+// RP2040 §§4.1.2.7.4–4.1.2.8.3, RP2350 §§12.7.3.7.4–12.7.3.8.3.
+#[test]
+fn iso_stride_and_no_handshake() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        for code in 0..4 {
+            let mut d = device(v);
+            word(&mut d, 8, 0xd4000200);
+            word(&mut d, 0x88, 0x87ff8401 | code << 27);
+            d.ram[0x200] = 42;
+            let start = 0x200 + (128 << code);
+            d.ram[start..start + 1023].fill(7);
+            assert_eq!(
+                d.token(0, input(1)),
+                Answer::Data(Pid::Data0, Packet::new(&[42]).unwrap())
+            );
+            assert_eq!(d.read(0x58, 0), 0);
+            let mut data = [0; 1023];
+            assert_eq!(d.iso(1, 0, 0x81, &mut data), Some(1023));
+            assert_eq!(data, [7; 1023]);
+            assert_eq!(d.read(0x58, 1), 4);
+            assert_eq!(d.read(0x5c, 1), 4);
+            assert_eq!(d.read(0x50, 1) & SIE_STATUS_ACK_REC, 0);
+            assert_eq!(d.token(2, input(1)), Answer::Silent);
+            word(&mut d, 12, 0xe4000200);
+            word(&mut d, 0x8c, 0x07ff0401 | code << 27);
+            assert_eq!(d.token(3, out(1, Pid::Data0, &[9])), Answer::Silent);
+            assert_eq!(d.iso(4, 0, 1, &mut [11; 1023]), Some(1023));
+            assert_eq!(&d.ram[start..start + 1023], &[11; 1023]);
+            assert_eq!(d.read(0x58, 4), 12);
+            d.write(0x58, 8, Normal).unwrap();
+            assert_eq!(d.read(0x5c, 4), 12);
+        }
+    }
+}
+
+// RP2040 §4.1.4 SIE_STATUS and RP2350 §12.7.2.2.4.
+#[test]
+fn injected_errors_preserve_ownership() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        for (error, flag) in [
+            (BusError::Crc, 24),
+            (BusError::BitStuff, 25),
+            (BusError::Timeout, 27),
+            (BusError::Sequence, 31),
+        ] {
+            let mut d = device(v);
+            word(&mut d, 0x80, 0x8401);
+            d.token(0, input(0));
+            let mut d: Controller = restore(&d);
+            d.inject_error(error);
+            d.handshake(1, true);
+            assert_ne!(d.read(0x50, 1) & (1 << flag), 0);
+            assert_eq!(d.ram[0x81], 0x84);
+            d.write(0x50, 1 << flag, Normal).unwrap();
+            assert_eq!(d.read(0x50, 1) & (1 << flag), 0);
+        }
+    }
+}

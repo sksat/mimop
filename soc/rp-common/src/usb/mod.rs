@@ -11,6 +11,13 @@ use mimop::{
     usb::*,
 };
 use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BusError {
+    Crc,
+    BitStuff,
+    Timeout,
+    Sequence,
+}
 mod transfer;
 use transfer::Pending;
 #[cfg(test)]
