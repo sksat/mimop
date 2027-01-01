@@ -16,6 +16,7 @@ mod devices;
 use mimop::usb::link::{Controller, Link};
 mod comparator;
 use comparator::COMP;
+mod cc310;
 mod crypto;
 mod nfct;
 mod pdm;
@@ -99,6 +100,7 @@ pub struct Bus {
     pdm: pdm::Pdm,
     qspi: Box<qspi::Qspi>,
     radio: Box<radio::Radio>,
+    cc310: cc310::Host,
     crypto: crypto::Accelerator,
     ecb: ecb::Ecb,
     i2s: i2s::I2s,
@@ -158,6 +160,7 @@ impl Default for Bus {
             pdm: Default::default(),
             qspi: Default::default(),
             radio: Default::default(),
+            cc310: Default::default(),
             crypto: Default::default(),
             ecb: Default::default(),
             i2s: Default::default(),
@@ -328,6 +331,14 @@ impl Bus {
             return t.access(o, w, channels(i));
         }
         match base {
+            0x5002a000 | 0x5002b000 => {
+                return self.cc310.access(a - 0x5002a000, w).or_else(|| {
+                    self.failure = Some(format!(
+                        "unsupported CryptoCell engine or host access at {a:#010x}"
+                    ));
+                    None
+                });
+            }
             0x40014000..=0x40019000 => return self.device(base, o, w),
             ADC | WDT | RNG | TEMP | QDEC | COMP | NFCT | PDM | QSPI | RADIO | CRYPTO | ECB
             | I2S => {
@@ -585,6 +596,7 @@ impl Bus {
             && self.qdec.valid()
             && self.ecb.valid()
             && self.crypto.valid()
+            && self.cc310.valid()
             && self.radio.valid()
             && self.qspi.valid()
             && self.pdm.valid()

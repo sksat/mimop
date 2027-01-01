@@ -1566,3 +1566,35 @@ fn nfc_select_read() {
     }
     assert_eq!(b.take_nfc_frame().unwrap().0, [0x30, 4, 0x26, 0xee]);
 }
+
+// PS v1.1 §§6.6.2–4 and 6.6.7–8, table 33.
+#[test]
+fn cryptocell_host() {
+    const C: u32 = 0x5002a000;
+    let mut b = Bus::default();
+    for mode in [2, 0] {
+        writes(&mut b, C, &[(0x500, 1)]);
+        assert_eq!(b.read32(&(), C + 0x1a60).unwrap(), 2);
+        writes(
+            &mut b,
+            C,
+            &[
+                (0x1a60, mode),
+                (0x1a60, mode ^ 2),
+                (0x1a4c, 1),
+                (0x1a4c, 0),
+                (0x1a38, 2),
+            ],
+        );
+        assert_eq!(b.read32(&(), C + 0x1a60).unwrap(), mode | 256);
+        for i in 0..4 {
+            assert_eq!(b.read32(&(), C + 0x1a50).unwrap(), 0);
+            b.write32(&(), C + 0x1a50 + 4 * i, 0x12340000 + i).unwrap();
+        }
+        writes(&mut b, C, &[(0x500, 0), (0x500, 1)]);
+        assert_eq!(b.read32(&(), C + 0x1a50).unwrap(), 1);
+        assert_eq!(b.read32(&(), C + 0x1a4c).unwrap(), 1);
+        assert!(b.read32(&(), C + 0x1a54).is_err());
+        b.soft_reset();
+    }
+}
