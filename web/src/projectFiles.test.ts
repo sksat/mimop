@@ -58,12 +58,18 @@ it("resolves a bare catalogue project only through its listed ELF", async () => 
 
 it("requires the registered board for projects and shares",async()=>{
   const {setNativeBoard}=await import("./nativeBoard");
-  const {decodeShareFragment}=await import("./share/link");
+  const {decodeShareFragment,encodeShareFragment}=await import("./share/link");
   const panel="panel" as import("./wasm").Board;
-  setNativeBoard(panel,{pins:[],ports:[0],leds:1,profile:"nucleo-f411re"});
+  const {parseBoardView}=await import("@sksat/mimop-component-view");
+  const view=parseBoardView((await import("./panel.fixture.json")).default);
+  setNativeBoard(panel,{pins:[],ports:[0],leds:1,profile:"nucleo-f411re"},view);
   const zip=await projectArchive(panel,"Panel","blink.elf",Uint8Array.of(1),[],new Arrangement({}),"","0");
   expect((await openProject(panel,zip,"panel.zip")).project.boards).toEqual([panel]);
-  const hash="#v=1&board=panel";
+  expect((await openProject(panel,zip,"panel.zip")).project.view).toBe("board-view.json");
+  const files=await readZip(zip);
+  expect(JSON.parse(new TextDecoder().decode(files.get("board-view.json")))).toEqual(view);
+  const hash=await encodeShareFragment({v:1,board:panel});
+  expect(JSON.parse(new URLSearchParams(hash.slice(1)).get("view")!)).toEqual(view);
   expect((await decodeShareFragment(hash)).board).toBe(panel);
   setNativeBoard("pico");
   await expect(openProject("pico",zip,"panel.zip")).rejects.toThrow(/panel/);
