@@ -537,7 +537,7 @@ fn double_buffer_keeps_draining() {
         ready(&mut b, C, 8193);
         b.set_adc_pad(Pad::Pc2C, Some(1650)).unwrap();
         let (d, m, id, mode) = if bdma {
-            (0x58025408, 0x58025800, 17, 0x8a01)
+            (0x58025408, 0x58025800, 17, 0x8a21)
         } else {
             (0x40020010, 0x40020800, 115, 0x45001)
         };

@@ -381,6 +381,9 @@ pub fn validate_start<const N: usize, const M: usize>(
     if (c.ccr >> 8) & 3 == 3 || (c.ccr >> 10) & 3 == 3 {
         return DmaStart::Unsupported("DMA reserved data width");
     }
+    if c.ccr & (DBM | CIRC) == DBM {
+        return DmaStart::Unsupported("BDMA double buffer requires CIRC");
+    }
     if c.ccr & (CIRC | DBM) != 0 && c.ccr & MEM2MEM != 0 {
         return DmaStart::Unsupported("DMA circular memory-to-memory");
     }

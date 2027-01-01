@@ -130,14 +130,14 @@ fn full_duplex_restore() {
     w(b, M + 4, 10);
     w(b, D + 24, B);
     w(b, S + 8, 0x44434241);
-    start(b, 0, L + 36, S, 2, 0x8082);
+    start(b, 0, L + 36, S, 2, 0x80a2);
     start(b, 1, L + 40, S + 8, 4, 0x92);
     assert!(s.inject_rx(Lpuart1, 1));
     for i in 2..=4 {
         assert!(s.push_rx(Lpuart1, i, Tick(60 * (i as u64 - 1))));
     }
     s.run_until(Tick(110));
-    assert_eq!(s.cpu_read32(D + 8), Ok(0x18083));
+    assert_eq!(s.cpu_read32(D + 8), Ok(0x180a3));
     let mut copy = program(&[0xe7fe]);
     copy.restore_state(&s.save_state().unwrap()).unwrap();
     s.run_until(Tick(300));
@@ -149,7 +149,7 @@ fn full_duplex_restore() {
     assert_eq!(s.save_state().unwrap(), copy.save_state().unwrap());
     assert_eq!(s.peek(S, 2), Some(0x201));
     assert_eq!(s.peek(B, 2), Some(0x403));
-    assert_eq!(s.cpu_read32(D + 8), Ok(0x8083));
+    assert_eq!(s.cpu_read32(D + 8), Ok(0x80a3));
     assert_eq!(
         s.take_tx(Lpuart1)
             .iter()
@@ -221,5 +221,26 @@ fn bdma_apb4_write_widths() {
         start(&mut b, 0, S, L + 12, 1, 0x4000 | mode);
         assert_eq!(r(&mut b, L + 12), expected);
         assert_eq!(r(&mut b, D) & 0xa, 2);
+    }
+}
+
+#[test]
+fn generated_double_buffer_requires_circular_and_retargets_idle_bank() {
+    // RM0433 §16.3.5 and BDMA_CCRx.DBM require CIRC, unlike DMA_SxCR.DBM.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, M, 1);
+    w(&mut b, M + 256, 10 | 0x30000);
+    w(&mut b, D + 24, S + 8);
+    start(&mut b, 0, S, S + 4, 1, 0x8000);
+    halt(&mut b, "CIRC");
+    start(&mut b, 0, S, S + 4, 1, 0x8020);
+    for (n, address) in [S + 4, S + 8, S + 12].into_iter().enumerate() {
+        w(&mut b, S, n as u32 + 1);
+        b.dmamux_edge(true, Some(8), Some(10), true);
+        assert_eq!(r(&mut b, address), n as u32 + 1);
+        if n == 0 {
+            w(&mut b, D + 20, S + 12);
+        }
     }
 }

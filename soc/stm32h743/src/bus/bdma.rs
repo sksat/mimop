@@ -90,16 +90,23 @@ impl Stm32h743Bus {
                         || channel::validate_start(self, 0, i) == DmaStart::Valid)
             })
     }
+    pub(super) fn bdma_running(&self) -> bool {
+        self.rcc.bdma_enabled()
+            && match self.power {
+                PowerState::Run => true,
+                PowerState::Sleep => self.rcc.sleep_gate((crate::rcc::registers::AHB4ENR, 21)),
+                PowerState::StopRunD3 => self.autonomous(0),
+                _ => false,
+            }
+    }
     pub(super) fn service_bdma(&mut self) {
-        if !self.rcc.bdma_enabled() || self.servicing_bdma {
+        if !self.bdma_running() || self.servicing_bdma {
             return;
         }
         // D3 MMIO writes may themselves change a request level.
         self.servicing_bdma = true;
         let mut passes = 0;
-        while self.rcc.bdma_enabled()
-            && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
-        {
+        while self.bdma_running() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i))) {
             passes += 1;
             if passes > 65535 {
                 self.attention
@@ -167,27 +174,28 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         // An off-domain CPAR must still attempt the transfer to raise TEIF.
         level && (reg == par || d3(par, width).is_err())
     }
-    fn transfer(&mut self, src: u32, dst: u32, size: usize) -> Result<(), DmaPortError> {
-        // RM0433 §8.7.38. D3 RAM has an independent autonomous clock.
-        if src == 0x5802_6040 && self.power == PowerState::StopRunD3 {
-            let reason = match m::window(dst, size as u32) {
-                Some((5, _)) if !self.autonomous(29) => {
-                    Some("ADC3 BDMA in CStop requires SRAM4AMEN")
-                }
-                Some((6, _)) if !self.autonomous(28) => {
-                    Some("ADC3 BDMA in CStop requires BKPRAMAMEN")
-                }
-                Some((5 | 6, _)) => None,
-                _ => Some("ADC3 BDMA in CStop outside D3 RAM"),
-            };
-            if let Some(reason) = reason {
-                self.attention
-                    .set_unsupported_if_absent(|| format!("unsupported: {reason} at {dst:#010x}"));
+    fn check_item(
+        &mut self,
+        _: usize,
+        _: usize,
+        _: u32,
+        par: u32,
+        mar: u32,
+    ) -> Result<(), DmaPortError> {
+        if self.power == PowerState::StopRunD3 {
+            for addr in [par, mar] {
+                let reason = match m::window(addr, 1) {
+                    Some((5, _)) if !self.autonomous(29) => "SRAM4AMEN",
+                    Some((6, _)) if !self.autonomous(28) => "BKPRAMAMEN",
+                    _ => continue,
+                };
+                self.attention.set_unsupported_if_absent(|| {
+                    format!("unsupported: BDMA in CStop requires {reason} at {addr:#010x}")
+                });
                 return Err(DmaPortError);
             }
         }
-        let v = ChannelDmaPort::read(self, src, size)?;
-        ChannelDmaPort::write(self, dst, size, v)
+        Ok(())
     }
     fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
         if !self.master_allowed(a, size, false) {
@@ -213,6 +221,9 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
     }
     // RM0433 Rev 9 §16.3.5. Only transfer errors clear EN in hardware.
     fn transfer_complete(&mut self, _: usize, i: usize) {
+        if i < 2 && self.bdma.irq(i) {
+            self.mux2.edge(None, Some(28 + i as u8), true);
+        }
         if self.mux2.selected_request(i) == Some(17)
             && self.bdma.read(control(i)) & (MEM2MEM | DBM | CIRC) == 0
         {

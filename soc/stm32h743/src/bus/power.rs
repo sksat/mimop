@@ -145,7 +145,7 @@ impl Stm32h743Bus {
     }
 
     fn bdma_due(&self) -> bool {
-        self.rcc.bdma_enabled() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
+        self.bdma_running() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
     }
 
     pub(crate) fn exit_stop(&mut self) -> Result<(), &'static str> {
