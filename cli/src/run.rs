@@ -86,6 +86,8 @@ pub enum BootArg {
     #[default]
     Direct,
     RomFlash,
+    /// Hold BOOTSEL and copy the UF2 file to the USB drive of the boot ROM (RP2040)
+    RomUsb,
 }
 
 /// `--fault-policy` values (boards with architectural fault delivery:
@@ -680,7 +682,17 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
         let firmware_file = args.firmware.as_ref().ok_or("firmware file is required")?;
         let firmware_path = firmware_file.to_string_lossy();
         let soc = self.soc_mut();
-        if firmware_path.ends_with(".elf") || is_elf(data) {
+        if args.boot == Some(BootArg::RomUsb) {
+            soc.boot_from_usb_drive(data)
+                .map_err(|e| format!("--boot rom-usb: {e}"))?;
+            if args.verbose {
+                eprintln!(
+                    "UF2 copied over USB: {} blocks by tick {}",
+                    data.len() / 512,
+                    soc.current_tick.0
+                );
+            }
+        } else if firmware_path.ends_with(".elf") || is_elf(data) {
             let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
             if args.verbose {
                 eprintln!(
@@ -1075,18 +1087,22 @@ pub(crate) fn create_resolved(
 fn resolve_boot_mode(args: &RunArgs, board: &dyn CliBoard) -> Result<BootMode, String> {
     if args.boot.unwrap_or_default() == BootArg::Direct {
         if args.bootrom.is_some() {
-            return Err("--bootrom requires --boot rom-flash".into());
+            return Err("--bootrom requires --boot rom-flash or rom-usb".into());
         }
         return Ok(BootMode::DirectElf);
     }
     if board.as_rp2040().is_none() {
-        return Err("--boot rom-flash is not supported for this board".into());
+        let mode = match args.boot {
+            Some(BootArg::RomUsb) => "rom-usb",
+            _ => "rom-flash",
+        };
+        return Err(format!("--boot {mode} is not supported for this board"));
     }
     let path = args
         .bootrom
         .clone()
         .or_else(|| std::env::var_os("MIMOP_RP2040_BOOTROM").map(PathBuf::from))
-        .ok_or("--boot rom-flash requires --bootrom <file> or MIMOP_RP2040_BOOTROM")?;
+        .ok_or("booting through the ROM requires --bootrom <file> or MIMOP_RP2040_BOOTROM")?;
     Ok(BootMode::RomFlash(load_boot_rom(&path, args.verbose)?))
 }
 

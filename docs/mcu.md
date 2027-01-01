@@ -240,7 +240,7 @@ Neither path exposes the ROM mass-storage or PICOBOOT interface.
 | RUN reset and brownout injection | ✅ | ✅ |
 | Glitch detector and CHIP_RESET | · | 🟡 |
 | Real boot ROM | ✅ | 🟡 |
-| USB boot (BOOTSEL) | ❌ | ❌ |
+| USB boot (BOOTSEL) | ✅ | ❌ |
 | `SLEEPONEXIT`, `SEVONPEND` | ✅ | ✅ |
 <!-- support:end -->
 
@@ -248,13 +248,15 @@ An Arm ELF starts at its vector table with flash already set up, without running
 ROM. The ROM functions available in this mode are:
 
 - **RP2040**: lookup, flash, memory, bit operations and the versioned SF and SD
-  tables (§2.8.3.2). USB BOOTSEL halts. Scientific functions use host math.
+  tables (§2.8.3.2). `reset_usb_boot` halts. Scientific functions use host math.
   Exact ROM rounding near range limits and the sign of infinities substituted
   for NaNs are unverified. Out-of-range trigonometric calls halt.
 - **RP2350 Arm**: lookup, flash operations, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)`, which reports a device ID of zero.
 
-The [real boot ROM](debugging.md#boot-roms) runs on Arm.
+The [real boot ROM](debugging.md#boot-roms) runs on Arm. With it, the RP2040 also boots over
+USB: hold BOOTSEL during a reset or call `reset_usb_boot`, and the ROM shows its UF2 drive and
+the PICOBOOT interface.
 
 RP2040 Rescue DP assertion records HAD_PSM_RESTART. DirectElf acknowledges
 the restart flag and halts on release. RomFlash leaves acknowledgement to the ROM.

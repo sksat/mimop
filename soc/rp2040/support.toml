@@ -37,7 +37,7 @@ rcp = "absent"
 run-reset = "full"
 glitch-detector = "absent"
 boot-rom = "full"
-usb-boot = "missing"
+usb-boot = "full"
 sleep-on-exit = "full"
 
 [rp-sio]

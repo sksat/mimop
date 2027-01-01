@@ -209,7 +209,14 @@ mimop run fw.elf --board pico2 --boot rom-flash --bootrom ~/.cache/mimop/rp2350-
 ```
 
 `MIMOP_RP2040_BOOTROM` and `MIMOP_RP2350_BOOTROM` can replace `--bootrom`.
-Booting over USB is not possible.
+
+`--boot rom-usb` loads a UF2 file the way a PC does. The RP2040 starts with BOOTSEL
+held, the file is copied to the USB drive of the boot ROM, and the ROM programs the
+flash and restarts. The RP2350 cannot boot over USB yet.
+
+```sh
+mimop run fw.uf2 --board pico --boot rom-usb --bootrom ~/.cache/mimop/rp2040-bootrom-b2.bin
+```
 
 The image has to match the [chip revision](../README.md#chip-revisions-and-errata):
 `--revision`, and for the RP2350 also `--package qfn60` or `qfn80`.

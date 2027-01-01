@@ -119,7 +119,7 @@ Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-fi
 | トレース (ITM、ETM) | · | · | [🟡](docs/mcu.md#other-peripherals) | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| その他の機能 | ✅ | [🟡](docs/mcu.md#cores-and-boot) | [🟡](docs/mcu.md#cores-and-boot) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
+| その他の機能 | ✅ | [🟡](docs/mcu.md#other-peripherals) | [🟡](docs/mcu.md#cores-and-boot) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
 <!-- support:end -->
 
 CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。

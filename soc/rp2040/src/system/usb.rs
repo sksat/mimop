@@ -1,7 +1,11 @@
 //! RP2040 §2.1 and §4.1.2.7. DMA and both cores share the system port.
 //! The SIE uses the other port and adds no wait states to system accesses.
-use super::{Peripherals, Rp2040System, StepEffects, WriteKind};
-use mimop::usb::{Status, UsbHost};
+use super::{ArbitratedBus, MasterId, Peripherals, Rp2040System, StepEffects, WriteKind};
+use mimop::bus::{BusAccessor, BusError};
+use mimop::{
+    time::Tick,
+    usb::{Status, UsbHost},
+};
 pub(super) use mimop_rp_common::usb::{DPRAM, REGS};
 pub(super) type Link = mimop_rp_common::usb::Link<125>;
 pub(super) const RESET_USBCTRL: u32 = 1 << 24;
@@ -349,5 +353,68 @@ impl mimop_rp_common::usb::Participant<125> for Rp2040System {
     }
     fn step_tick(&mut self) {
         self.step_one();
+    }
+}
+
+impl Rp2040System {
+    /// Starts the chip with BOOTSEL held and copies a UF2 file to the USB drive of the boot ROM
+    /// (§2.8.5.1). The ROM restarts into the new firmware after the last block.
+    pub fn boot_from_usb_drive(&mut self, uf2: &[u8]) -> Result<(), String> {
+        if !matches!(self.boot_mode(), crate::bootrom::BootMode::RomFlash(_)) {
+            return Err("USB boot needs the boot ROM".into());
+        }
+        let held = self.bootsel();
+        self.set_bootsel(true);
+        self.run_pin_reset();
+        let result = mimop_rp_common::usb::boot::copy_uf2(self, uf2, |chip| {
+            if chip.status() != Status::Detached {
+                chip.set_bootsel(held);
+            }
+            chip.run_until(Tick(chip.current_tick.0 + crate::timer::SYS_CLK_HZ / 1_000));
+            if chip.is_halted() {
+                return Err(chip.debug_summary());
+            }
+            Ok(())
+        });
+        self.set_bootsel(held);
+        result
+    }
+}
+
+/// Bus of the exception frames. The boot ROM keeps its stack in the USB RAM during USB boot
+/// (RP2040 §2.8.4.1).
+pub(super) struct FrameBus<'a> {
+    pub memory: &'a mut ArbitratedBus,
+    pub usb: &'a mut Link,
+}
+
+impl BusAccessor<MasterId> for FrameBus<'_> {
+    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
+        self.memory.read8(ctx, address)
+    }
+    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, BusError> {
+        self.memory.read16(ctx, address)
+    }
+    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, BusError> {
+        if DPRAM.contains(&address) {
+            return self.usb.word(address).ok_or(BusError::Unmapped { address });
+        }
+        self.memory.read32(ctx, address)
+    }
+    fn write8(&mut self, ctx: &MasterId, address: u32, value: u8) -> Result<(), BusError> {
+        self.memory.write8(ctx, address, value)
+    }
+    fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
+        self.memory.write16(ctx, address, value)
+    }
+    fn write32(&mut self, ctx: &MasterId, address: u32, value: u32) -> Result<(), BusError> {
+        if DPRAM.contains(&address) {
+            return self
+                .usb
+                .write_word(address, value)
+                .then_some(())
+                .ok_or(BusError::Unmapped { address });
+        }
+        self.memory.write32(ctx, address, value)
     }
 }

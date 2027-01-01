@@ -97,6 +97,8 @@ All crates in the workspace share one version and are released together.
   them the access times out after 65,535 cycles. Saved states use schema 29 (RP2040) and 35 (RP2350).
 - RP2040 and RP2350: the chip stops when `clk_sys` loses its source, and RESUS moves `clk_sys` to
   `clk_ref` after the timeout.
+- RP2040: USB boot with a boot ROM image. BOOTSEL at reset or `reset_usb_boot` starts the UF2 drive
+  and PICOBOOT, and `--boot rom-usb` copies a UF2 file to that drive.
 - RP2350: an access that `ACCESSCTRL` refuses is a BusFault. It was a MemManage fault.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.
 - RP2350: TMDS encoders in the SIO and the HSTX, the clock of the HSTX and its coupled mode

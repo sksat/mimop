@@ -18,6 +18,7 @@ pub enum BusError {
     Timeout,
     Sequence,
 }
+pub mod boot;
 mod host;
 mod pair;
 pub use pair::{Companion, Pair, Participant};

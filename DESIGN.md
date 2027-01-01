@@ -130,7 +130,9 @@ RP2040 のブートは多段階であり、内蔵 ROM ブートローダ → フ
 
 RomFlash の起動コストは、公式 B2 image と改変なしの pico-sdk 2.3.1 `hello_serial` で、boot2 の入口 (0x20041f00) に 34,175 tick、最初の UART 出力に 801,046 tick (DirectElf との差は ROM と boot2 の実行分)、flash が空の場合の USB boot 停止に 3,101,470 tick (`_flash_boot` の CPOL/CPHA 4 通りの再試行を含む) かかる。release build の CLI ではどちらも wall time 0.02 s 以下である。
 
-RP2040 の DirectElf では §2.8.3.1 に従い、0x14、0x16、0x18 の halfword に関数表、データ表、Thumb の検索関数へのポインタを置く。未知のコードは 0 を返す。memcpy・memset とその 4 バイト版、popcount・reverse・clz・ctz は Thumb 命令で実行する。flash の消去・書き込みは配列に直接反映し、cache flush で変更後のデータを公開する。SF・SD は ROM の版に応じてホストの浮動小数点演算を呼ぶ。USB BOOTSEL への移行は停止する。実 ROM を指定した場合はこの表を使わない。
+RP2040 の DirectElf では §2.8.3.1 に従い、0x14、0x16、0x18 の halfword に関数表、データ表、Thumb の検索関数へのポインタを置く。未知のコードは 0 を返す。memcpy・memset とその 4 バイト版、popcount・reverse・clz・ctz は Thumb 命令で実行する。flash の消去・書き込みは配列に直接反映し、cache flush で変更後のデータを公開する。SF・SD は ROM の版に応じてホストの浮動小数点演算を呼ぶ。`reset_usb_boot` を呼ぶと停止する。実 ROM を指定した場合はこの表を使わない。
+
+実 ROM の USB boot (§2.8.4、§2.8.5) は ROM の命令をそのまま実行する。この間の stack は USB の DPRAM にあるため、例外の stacking と unstacking は `FrameBus` を通し、DPRAM への word アクセスを USB に、それ以外を SRAM などの bus に渡す。host 側の手順 (UF2 の block を 1 つずつ書く) は `mimop-rp-common` の `usb::boot::copy_uf2` にあり、CLI の `--boot rom-usb` とテストが使う。
 
 DirectElf の RP2040 ELF / UF2 / Intel HEX ロードでは、XIP 先頭 256 バイトのうち最初の 252 バイトに対する CRC-32/MPEG-2 が末尾 4 バイト（リトルエンディアン）と一致すると boot2 と判定し、標準的な boot2 イメージの規約に従って 0x10000100 のアプリケーションベクタテーブルから起動する。この経路では boot2 自体は実行しない。
 

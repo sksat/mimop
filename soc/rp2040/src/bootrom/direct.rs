@@ -41,7 +41,7 @@ const FUNCTIONS: &[(&[u8; 2], &str, &[u16])] = &[
     (b"FC", "flash_flush_cache", STOP),
     (b"RE", "flash_range_erase", STOP),
     (b"RP", "flash_range_program", STOP),
-    (b"UB", "reset_usb_boot (BOOTSEL)", STOP),
+    (b"UB", "reset_usb_boot (BOOTSEL, needs the boot ROM)", STOP),
 ];
 
 const CODE: u32 = 0x200;

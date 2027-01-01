@@ -16,7 +16,8 @@ use crate::toolchain::require_toolchain_or_skip;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Convert flash PT_LOAD data to RP2040-family UF2 blocks with 256-byte payloads.
+/// Convert flash PT_LOAD data to RP2040-family UF2 blocks. Each block holds one aligned flash
+/// page, which is the only form that the boot ROM accepts (RP2040 §2.8.5.3).
 pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
     use object::LittleEndian;
     use object::elf::{FileHeader32, PT_LOAD};
@@ -26,7 +27,7 @@ pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
     let segments = header
         .program_headers(LittleEndian, elf_data)
         .map_err(|e| e.to_string())?;
-    let mut payloads = Vec::new();
+    let mut payloads = std::collections::BTreeMap::new();
     for segment in segments {
         if segment.p_type(LittleEndian) != PT_LOAD || segment.p_filesz(LittleEndian) == 0 {
             continue;
@@ -41,10 +42,9 @@ pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
         let data = elf_data
             .get(offset..offset + size)
             .ok_or("ELF segment exceeds file")?;
-        for (index, chunk) in data.chunks(256).enumerate() {
-            let mut payload = [0xff; 256];
-            payload[..chunk.len()].copy_from_slice(chunk);
-            payloads.push((addr + (index * 256) as u32, payload));
+        for (address, byte) in (addr..).zip(data) {
+            let page = payloads.entry(address & !255).or_insert([0xff; 256]);
+            page[(address & 255) as usize] = *byte;
         }
     }
     if payloads.is_empty() {

@@ -129,7 +129,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | Trace (ITM, ETM) | · | · | [🟡][support-other-peripherals] | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| Other functions | ✅ | [🟡][support-cores-and-boot] | [🟡][support-cores-and-boot] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
+| Other functions | ✅ | [🟡][support-other-peripherals] | [🟡][support-cores-and-boot] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
 <!-- support:end -->
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].

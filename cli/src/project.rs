@@ -106,9 +106,6 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
             BootArg::from_str(&boot, false).map_err(|e| format!("mimop.toml boards.boot: {e}"))?,
         );
     }
-    if args.boot == Some(BootArg::RomFlash) && args.bootrom.is_none() {
-        return Err("rom-flash projects require --bootrom <file>".into());
-    }
     let (ids, mut components): (Vec<_>, Vec<_>) = project.components.into_iter().unzip();
     args.project_ids = ids;
     components.append(&mut args.component);

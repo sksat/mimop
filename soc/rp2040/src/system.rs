@@ -5860,6 +5860,10 @@ impl Rp2040System {
             self.effects.batch_break = true;
             let exc_return = cpu.pc;
             use crate::cpu::exception::{self, ExceptionError, ReturnOutcome};
+            let bus = &mut usb::FrameBus {
+                memory: &mut self.bus,
+                usb: &mut self.periph.usb,
+            };
             let outcome = if CHECKED {
                 let checked = match self.fault_policy {
                     FaultPolicy::Deliver => exception::return_exception_checked,
@@ -5867,17 +5871,15 @@ impl Rp2040System {
                         exception::return_exception_halting_on_unstacking_fault
                     }
                 };
-                checked(cpu, &mut self.bus, &master_id, scs, exc_return)
+                checked(cpu, bus, &master_id, scs, exc_return)
             } else {
-                exception::return_exception(cpu, &mut self.bus, &master_id, scs, exc_return).map(
-                    |r| {
-                        if r {
-                            ReturnOutcome::Returned
-                        } else {
-                            ReturnOutcome::NotExceptionReturn
-                        }
-                    },
-                )
+                exception::return_exception(cpu, bus, &master_id, scs, exc_return).map(|r| {
+                    if r {
+                        ReturnOutcome::Returned
+                    } else {
+                        ReturnOutcome::NotExceptionReturn
+                    }
+                })
             };
             match outcome {
                 Ok(ReturnOutcome::TailChained(exception)) => {
@@ -6230,31 +6232,22 @@ impl Rp2040System {
         let entered_exception = if let Some(exception) = pending_irq {
             let return_address = cpu.pc;
             use crate::cpu::exception::{self, ExceptionError};
-            let result = if self.bus.protected(core_id) {
+            let protected = self.bus.protected(core_id);
+            let bus = &mut usb::FrameBus {
+                memory: &mut self.bus,
+                usb: &mut self.periph.usb,
+            };
+            let result = if protected {
                 let checked = match self.fault_policy {
                     FaultPolicy::Deliver => exception::take_exception_checked,
                     FaultPolicy::HaltBeforeDelivery => {
                         exception::take_exception_halting_on_stacking_fault
                     }
                 };
-                checked(
-                    cpu,
-                    &mut self.bus,
-                    &master_id,
-                    scs,
-                    exception,
-                    return_address,
-                )
+                checked(cpu, bus, &master_id, scs, exception, return_address)
             } else {
-                exception::take_exception(
-                    cpu,
-                    &mut self.bus,
-                    &master_id,
-                    scs,
-                    exception,
-                    return_address,
-                )
-                .map(|()| exception)
+                exception::take_exception(cpu, bus, &master_id, scs, exception, return_address)
+                    .map(|()| exception)
             };
             match result {
                 Ok(exception) => {

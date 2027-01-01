@@ -70,7 +70,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 2 MB, identifies itself as a Winbond W25Q16JV |
-| BOOTSEL button | 🟡 | Firmware can read it in the command line version. It does not start the USB boot loader and is missing in the browser |
+| BOOTSEL button | 🟡 | Firmware can read it, and holding it during a reset starts the USB boot loader of the [boot ROM](debugging.md#boot-roms). Missing in the browser |
 | RUN pin | 🟡 | Resets the chip. It cannot be held low |
 | VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
 | 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
@@ -101,7 +101,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
 | Flash | 🟡 | 2 MB. It identifies itself as a Winbond chip, while the board has a GigaDevice GD25Q16 |
-| BOOT button | 🟡 | Firmware can read it in the command line version. It does not start the USB boot loader and is missing in the browser |
+| BOOT button | 🟡 | Firmware can read it, and holding it during a reset starts the USB boot loader of the [boot ROM](debugging.md#boot-roms). Missing in the browser |
 | RESET button | ✅ | |
 
 ## Seeed Studio XIAO RP2350
