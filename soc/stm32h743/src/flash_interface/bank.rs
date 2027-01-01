@@ -33,6 +33,7 @@ pub(super) struct Bank {
     pub cr: u32,
     pub flags: u32,
     pub fa: usize,
+    pub areas: [u32; 2],
     pub wpsn: u32,
     pub prg: u32,
     buffer: Buffer,
@@ -47,6 +48,7 @@ impl Default for Bank {
             cr: LOCK | PSIZE,
             flags: 0,
             fa: 0,
+            areas: [0xfff; 2],
             wpsn: 255,
             prg: 255,
             buffer: Buffer::default(),
@@ -61,6 +63,7 @@ impl Bank {
         // Reload the programming register from the last committed option bytes.
         *self = Self {
             bad: std::mem::take(&mut self.bad),
+            areas: self.areas,
             wpsn: self.wpsn,
             prg: self.wpsn,
             ..Self::default()
@@ -76,7 +79,10 @@ impl Bank {
         !self.queue.is_empty()
     }
     pub fn attention(&self) -> bool {
-        self.busy() || self.cr & PG != 0 || !self.bad.is_empty()
+        self.areas.iter().any(|&a| area(a, 0, SIZE))
+            || self.busy()
+            || self.cr & PG != 0
+            || !self.bad.is_empty()
     }
     pub fn next(&self) -> Option<Tick> {
         self.queue.front().map(|op| op.end)
@@ -136,8 +142,8 @@ impl Bank {
             self.fa = 0;
         }
     }
-    fn protected(&mut self, sector: usize) -> bool {
-        if self.wpsn & (1 << sector) == 0 {
+    fn protected(&mut self, pos: usize, n: usize) -> bool {
+        if self.wpsn & (1 << (pos / SECTOR)) == 0 || self.areas.iter().any(|&a| area(a, pos, n)) {
             self.flags |= WRP;
             true
         } else {
@@ -170,7 +176,7 @@ impl Bank {
     pub fn erase(&mut self, ctx: &mut Context, all: bool) {
         let sector = ((self.cr & SNB) >> SNB.trailing_zeros()) as usize;
         for i in 0..8 {
-            if (all || sector == i) && !self.protected(i) {
+            if (all || sector == i) && !self.protected(i * SECTOR, SECTOR) {
                 ctx.bytes[i * SECTOR..(i + 1) * SECTOR].fill(255);
                 self.repair(i * SECTOR, SECTOR);
             } else if !all && sector == i {
@@ -181,7 +187,7 @@ impl Bank {
     }
     fn program(&mut self, ctx: &mut Context, forced: bool) {
         let buf = std::mem::take(&mut self.buffer);
-        if buf.mask == 0 || forced && buf.data == [255; 32] || self.protected(buf.base / SECTOR) {
+        if buf.mask == 0 || forced && buf.data == [255; 32] || self.protected(buf.base, 32) {
             return;
         }
         // RM0433 §4.3.9. Approximate unpublished ECC by assuming the worst

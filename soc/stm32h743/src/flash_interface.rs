@@ -118,6 +118,8 @@ fn deadline(now: Tick, hz: u32, us: u64) -> Tick {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct Controller {
+    current: [u32; 2],
+    swap: usize,
     acr: u32,
     banks: [Bank; 2],
     opt: Key,
@@ -131,6 +133,8 @@ struct Controller {
 impl Default for Controller {
     fn default() -> Self {
         Self {
+            current: [0x6aad0, 0x1ff00800],
+            swap: 0,
             acr: 0x37,
             banks: Default::default(),
             opt: Key::Locked,
@@ -142,6 +146,11 @@ impl Default for Controller {
         }
     }
 }
+fn area(a: u32, pos: usize, n: usize) -> bool {
+    let start = (a & 4095) as usize;
+    let end = ((a >> 16) & 4095) as usize;
+    start == end || start < end && pos < (end + 1) * 256 && pos + n > start * 256
+}
 impl Controller {
     fn read(&self, offset: u32) -> Option<u32> {
         let i = (offset / BANK_STRIDE) as usize;
@@ -151,25 +160,15 @@ impl Controller {
             KEYR | OPTKEYR | CCR | OPTCCR => 0,
             CR => b.cr,
             SR => b.status() | if self.pending.is_some() { QW } else { 0 },
-            OPTCR => {
-                if self.opt != Key::Unlocked {
-                    OPTLOCK
-                } else {
-                    0
-                }
-            }
-            OPTSR_CUR => {
-                (0x6aad0 & !IWDG_FZ)
-                    | self.watchdog_options
-                    | if self.pending.is_some() { OPT_BUSY } else { 0 }
-            }
+            OPTCR => ((self.swap as u32) << 31) | u32::from(self.opt != Key::Unlocked),
+            OPTSR_CUR => self.current[0] | if self.pending.is_some() { OPT_BUSY } else { 0 },
             OPTSR_PRG => self.opts[0],
-            PRAR_CUR | SCAR_CUR => 0xfff,
+            PRAR_CUR | SCAR_CUR => b.areas[usize::from(offset % BANK_STRIDE == SCAR_CUR)],
             PRAR_PRG => self.protection[i][0],
             SCAR_PRG => self.protection[i][1],
             WPSN_CUR => b.wpsn,
             WPSN_PRG => b.prg,
-            BOOT_CUR => 0x1ff00800,
+            BOOT_CUR => self.current[1],
             BOOT_PRG => self.opts[1],
             CRCCR..=CRCDATAR => 0,
             ECC_FAR => b.fa as u32,
@@ -215,12 +214,20 @@ impl Controller {
             for (b, v) in self.banks.iter_mut().zip(w) {
                 b.wpsn = v;
             }
+            self.current = self.opts;
+            for (bank, areas) in self.banks.iter_mut().zip(self.protection) {
+                bank.areas = areas;
+            }
+            if self.current[0] & 0xff00 == 0xcc00 {
+                self.opt = Key::Locked;
+            }
             self.watchdog_options = self.opts[0] & IWDG_FZ;
             self.pending = None;
         }
     }
     fn valid(&self, t: Tick) -> bool {
-        self.banks.iter().all(|b| b.valid(t))
+        self.swap < 2
+            && self.banks.iter().all(|b| b.valid(t))
             && self
                 .pending
                 .is_none_or(|(end, w)| end > t && w.iter().all(|v| *v <= 255))
@@ -230,14 +237,18 @@ impl Controller {
             b.reset();
         }
         *self = Self {
-            banks: std::mem::take(&mut self.banks),
             watchdog_options: self.watchdog_options,
-            opts: [(0x6aad0 & !IWDG_FZ) | self.watchdog_options, 0x1ff00800],
+            opts: self.current,
+            current: self.current,
+            swap: (self.current[0] >> 31) as usize,
+            protection: self.banks.each_ref().map(|b| b.areas),
+            banks: std::mem::take(&mut self.banks),
             ..Self::default()
         };
     }
     fn repair(&mut self, pos: usize, len: usize) {
         for (i, b) in self.banks.iter_mut().enumerate() {
+            let i = i ^ self.swap;
             let start = pos.saturating_sub(i * SIZE);
             let end = (pos + len).saturating_sub(i * SIZE).min(SIZE);
             if end > start {
@@ -247,10 +258,14 @@ impl Controller {
     }
     fn readable(&self, mut pos: usize, mut n: usize) -> bool {
         while n > 0 {
-            let b = &self.banks[pos / SIZE];
+            let b = &self.banks[pos / SIZE ^ self.swap];
             let offset = pos % SIZE;
             let len = n.min(SIZE - offset);
-            if self.pending.is_some() || b.busy() || !b.clean(offset, len) {
+            if self.pending.is_some()
+                || b.busy()
+                || b.areas.iter().any(|&a| area(a, offset, len))
+                || !b.clean(offset, len)
+            {
                 return false;
             }
             n -= len;
@@ -271,6 +286,9 @@ impl Controller {
             b.lock();
             return Err(e);
         }
+        if off == OPTKEYR && self.current[0] & 0xff00 == 0xcc00 {
+            return Ok(());
+        }
         self.opt
             .write(off == OPTKEYR, v, lanes, [0x08192a3b, 0x4c5d6e7f])?;
         match off {
@@ -290,28 +308,15 @@ impl Controller {
                 if v & OPTLOCK != 0 {
                     self.opt = Key::Locked;
                 }
-                if v & SWAP_BANK != 0 {
-                    return Err(Error::Unsupported("FLASH_OPTCR SWAP_BANK"));
-                }
                 if v & OPTSTART != 0 {
-                    if (self.opts[0] ^ 0x6aad0) & !IWDG_FZ != 0 {
-                        return Err(Error::Unsupported("FLASH_OPTSR_PRG"));
-                    }
-                    if self.opts[1] != 0x1ff00800 {
-                        return Err(Error::Unsupported("FLASH_BOOT_PRG"));
-                    }
-                    for [prar, scar] in self.protection {
-                        if prar != 0xfff {
-                            return Err(Error::Unsupported("FLASH_PRAR_PRG"));
-                        }
-                        if scar != 0xfff {
-                            return Err(Error::Unsupported("FLASH_SCAR_PRG"));
-                        }
-                    }
-                    if self.opts[0] & IWDG_FZ == self.watchdog_options
+                    if self.current == self.opts
+                        && self.banks.each_ref().map(|b| b.areas) == self.protection
                         && self.banks.iter().all(|b| b.prg == b.wpsn)
                     {
                         return Ok(());
+                    }
+                    if self.opts[0] & (1 << 21) != 0 {
+                        ctx.warning = Some("FLASH SECURITY secure boot library unavailable");
                     }
                     // RM0433 §4.4 supplies no duration. Assume 100 ms for option programming.
                     self.pending = Some((
@@ -320,10 +325,10 @@ impl Controller {
                     ));
                 }
             }
-            OPTSR_PRG => self.opts[0] = merge(self.opts[0], v, lanes, !OPT_BUSY),
+            OPTSR_PRG => self.opts[0] = merge(self.opts[0], v, lanes, 0x203effdc | SWAP_BANK),
             PRAR_PRG | SCAR_PRG => {
                 let p = &mut self.protection[i][usize::from(off == SCAR_PRG)];
-                *p = merge(*p, v, lanes, !0);
+                *p = merge(*p, v, lanes, 0x8fff0fff);
             }
             WPSN_PRG => b.prg = merge(b.prg, v, lanes, 255),
             BOOT_PRG => self.opts[1] = merge(self.opts[1], v, lanes, !0),
@@ -352,8 +357,13 @@ impl Controller {
             if off % BANK_STRIDE == OPTCR && v & MER != 0)
             && self.opt == Key::Unlocked
             && self.banks.iter().all(|b| b.key == Key::Unlocked);
+        let regression = matches!(write,Write::Register(off,v,_) if off%BANK_STRIDE==OPTCR && v&OPTSTART!=0)
+            && self.opt == Key::Unlocked
+            && self.current[0] & 0xff00 != 0xaa00
+            && self.opts[0] & 0xff00 == 0xaa00;
         let mut warning = None;
         for (i, bytes) in flash.as_chunks_mut::<SIZE>().0.iter_mut().enumerate() {
+            let i = i ^ self.swap;
             let mut ctx = Context {
                 bytes,
                 now,
@@ -365,10 +375,23 @@ impl Controller {
                 Write::Register(off, v, lanes) if (off / BANK_STRIDE) as usize == i => {
                     self.register(&mut ctx, i, off % BANK_STRIDE, v, lanes)?
                 }
-                Write::Memory(pos, data) if pos / SIZE == i => {
+                Write::Memory(pos, data) if pos / SIZE ^ self.swap == i => {
                     self.banks[i].store(&mut ctx, pos % SIZE, data)
                 }
                 _ => {}
+            }
+            if regression {
+                let bank = &mut self.banks[i];
+                for (sector, data) in ctx.bytes.chunks_mut(SIZE / 8).enumerate() {
+                    let pos = sector * (SIZE / 8);
+                    if !(0..2).any(|k| {
+                        (bank.areas[k] | self.protection[i][k]) >> 31 == 0
+                            && area(bank.areas[k], pos, data.len())
+                    }) {
+                        data.fill(255);
+                        bank.repair(pos, data.len());
+                    }
+                }
             }
             if mass {
                 self.banks[i].erase(&mut ctx, true);
@@ -435,6 +458,15 @@ impl FlashInterface {
     pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
         self.state.check(vos, hclk)
     }
+    pub(crate) fn swapped(&self) -> bool {
+        self.state.swap != 0
+    }
+    pub(crate) fn options(&self) -> u32 {
+        self.state.current[0]
+    }
+    pub(crate) fn boot(&self) -> u32 {
+        self.state.current[1] << 16
+    }
     pub(crate) fn watchdog_options(&self) -> u32 {
         self.state.watchdog_options
     }
@@ -448,11 +480,16 @@ impl FlashInterface {
         if !self.attention() {
             return true;
         }
-        let b = &self.state.banks[pos / SIZE];
+        let bank = pos / SIZE ^ self.state.swap;
+        let b = &self.state.banks[bank];
+        if let Some(k) = b.areas.iter().position(|&a| area(a, pos % SIZE, 1)) {
+            self.mutate(|s| s.banks[bank].flags |= 1 << (23 + k));
+            return false;
+        }
         if let Some(t) = b.end().max(self.state.pending.map(|p| p.0)) {
             self.state.stall = self.state.stall.max(t.0);
         }
-        b.clean(pos % SIZE, 1) || self.mutate(|s| s.banks[pos / SIZE].read(pos % SIZE))
+        b.clean(pos % SIZE, 1) || self.mutate(|s| s.banks[bank].read(pos % SIZE))
     }
     pub(crate) fn advance(&mut self, t: Tick) {
         self.mutate(|s| s.advance(t));

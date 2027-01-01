@@ -32,7 +32,14 @@ impl Stm32h743Bus {
         self.wwdg = mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7);
         self.qspi.reset();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
+        let swapped = self.flash_if.swapped();
         self.flash_if.reset();
+        if self.flash_if.swapped() != swapped {
+            self.memory[0].rotate_left(1 << 20);
+        }
+        if self.flash_if.options() & 16 == 0 {
+            self.write_iwdg(0, 0xcccc, !0);
+        }
 
         let standby = self.power == PowerState::Standby;
         self.power = PowerState::Run;

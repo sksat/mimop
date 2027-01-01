@@ -186,14 +186,12 @@ impl Stm32h743System {
         self.poll_ff_backoff = Backoff::default();
     }
     fn boot_vectors(&mut self) -> Result<(), String> {
-        let sp = self
-            .bus
-            .peek(Stm32h743Bus::BOOT_VECTOR_BASE, 4)
-            .ok_or("missing initial SP vector")?;
-        let vector = self
-            .bus
-            .peek(Stm32h743Bus::BOOT_VECTOR_BASE + 4, 4)
-            .ok_or("missing reset vector")?;
+        let base = self.bus.flash_if.boot();
+        self.scs
+            .write(0xe000_ed08, base)
+            .map_err(|e| format!("{e:?}"))?;
+        let sp = self.bus.peek(base, 4).ok_or("missing initial SP vector")?;
+        let vector = self.bus.peek(base + 4, 4).ok_or("missing reset vector")?;
         if sp == u32::MAX || vector == u32::MAX {
             return Err("erased flash boot vectors".into());
         }
@@ -594,6 +592,12 @@ impl Stm32h743System {
             self.bus.refresh_security();
             self.bus.refresh_qspi();
             self.bus.refresh_adc();
+        } else if self.bus.pwr().deep_mode().is_ok_and(|m| {
+            self.bus.flash_if.options() & (64 << u32::from(m == PowerState::Standby)) == 0
+        }) {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::LowPower) {
+                self.halt = Some(e);
+            }
         } else if let Err(reason) = self.bus.enter_cstop() {
             self.sleep.kind = None;
             self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));

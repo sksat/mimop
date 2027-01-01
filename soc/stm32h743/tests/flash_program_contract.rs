@@ -212,7 +212,8 @@ fn limits_and_unsupported() {
     w(&mut b, F + 32, 0x6aad0);
     w(&mut b, F + 44, 1);
     w(&mut b, OPT, 2);
-    halt(&mut b, "PRAR");
+    b.sync(Tick(7_000_000));
+    assert_eq!(r(&mut b, F + 40), 1);
 }
 #[test]
 fn busy_execution_and_restore() {
@@ -501,8 +502,8 @@ fn option_busy_blocks_registers_until_original_deadline() {
 }
 
 #[test]
-fn option_commit_and_unsupported_changes() {
-    for (reg, name) in [(32, "OPTSR"), (44, "PRAR"), (52, "SCAR"), (68, "BOOT")] {
+fn option_commit_and_readback() {
+    for reg in [32, 44, 52, 68] {
         let mut b = bus();
         options(&mut b);
         let value = r(&mut b, F + reg - 4);
@@ -517,7 +518,8 @@ fn option_commit_and_unsupported_changes() {
         assert_eq!(r(&mut b, SR), 0);
         w(&mut b, F + reg, value ^ 256);
         w(&mut b, OPT, 2);
-        halt(&mut b, name);
+        b.sync(Tick(12_800_000));
+        assert_eq!(r(&mut b, F + reg - 4), value ^ 256);
     }
 }
 #[test]
@@ -911,4 +913,28 @@ fn debugger_key_fault_waits_for_step() {
     assert_eq!(s.cpu(), &cpu);
     s.single_step(0);
     assert_eq!(s.cpu().pc(), 0x0800_0200);
+}
+
+// RM0433 §§4.4, 4.5, 4.9. SWAP_BANK follows SWAP_BANK_OPT only on reset.
+#[test]
+fn bank_swap_preserves_physical_protection() {
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    b.load_flash(0x100000, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    b.load_flash(0x140000, &[42, 0, 0, 0]);
+    options(b);
+    w(b, F + 32, 0x8006aad0);
+    w(b, F + 44, 0x4010400);
+    w(b, OPT, 2);
+    s.run_until(Tick(6400001));
+    assert_eq!(r(s.bus_mut(), OPT) >> 31, 0);
+    s.reset().unwrap();
+    let b = s.bus_mut();
+    assert_eq!(r(b, OPT) >> 31, 1);
+    assert_eq!(r(b, A), 42);
+    assert!(b.read32(&(), B).is_err());
+    assert_ne!(r(b, SR) & (1 << 23), 0);
+    unlock(b, F);
+    w(b, CR, 0x2b4);
+    assert_ne!(r(b, SR) & WRP, 0);
 }
