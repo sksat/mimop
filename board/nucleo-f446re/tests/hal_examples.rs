@@ -38,3 +38,14 @@ fn firmware() -> Option<&'static F446Elfs> {
 }
 
 include!("../../nucleo-f411re/tests/common/hal.rs");
+
+// RM0390 USART3 and DS10693 AF7. The VCP remains on USART2.
+#[test]
+fn hal_usart3_tx() {
+    let Some(fw) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&fw.usart3).unwrap();
+    b.run_until(Tick(100_000));
+    let frames = b.soc_mut().bus_mut().take_tx_on_pin(PortId::B, 10);
+    assert_eq!(frames.iter().map(|f| f.data).collect::<Vec<_>>(), [0x55]);
+}

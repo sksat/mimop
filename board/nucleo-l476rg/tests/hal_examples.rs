@@ -222,3 +222,14 @@ fn hal_spi_slave_echo() {
     b.run_until(Tick(300_000));
     assert_eq!(b.take_spi_result().unwrap().words, [Some(0x35), Some(0x58)]);
 }
+
+// RM0351 §40 and DS10198 AF8. UART4 uses PA0, independently of the VCP.
+#[test]
+fn hal_uart4_tx() {
+    let Some(mut b) = boot(|fw| &fw.uart4) else {
+        return;
+    };
+    run(&mut b, 100_000);
+    let frames = b.take_tx_on_pin(PortId::A, 0);
+    assert_eq!(frames.iter().map(|f| f.data).collect::<Vec<_>>(), [0x55]);
+}
