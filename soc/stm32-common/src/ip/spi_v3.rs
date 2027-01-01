@@ -1,7 +1,7 @@
 //! STM32H743 SPI (RM0433, SPI chapter). Sync before MMIO, clock
 //! changes and at next_event. Pin routing and hardware NSS belong to the SoC.
 //! Unlike V1/V2, clearing SPE aborts even the active frame and flushes both
-//! FIFOs. IFCR owns the latched status flags independently of that reset.
+//! FIFOs. Disable clears OVR, UDR and CRCE independently of IFCR.
 pub use crate::ip::spi::SpiBus;
 use crate::ip::{
     merge,
@@ -258,7 +258,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         // H743 SVD except CSTART, TXPIE/DXPIE (HAL commands/enables)
         // and TSER (RM0433 §50.11.2).
         match offset {
-            CR1 => 0xff01,
+            CR1 => 0x1ff01,
             CR2 | TXDR | CRCPOLY | TXCRC | RXCRC | UDRDR => !0,
             CFG1 => 0x705f_dfff,
             CFG2 => 0xf7fe_80ff,
@@ -443,25 +443,33 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     fn control(&mut self, value: u32) {
-        let enabled = self.cr1 & CR1_SPE != 0;
+        let old = self.cr1;
+        let enabled = old & CR1_SPE != 0;
         // CSTART and CSUSP are requests. A zero cannot cancel a running frame.
         self.cr1 = value | (self.cr1 & (CR1_CSTART | CR1_CSUSP));
+        if enabled {
+            self.cr1 = (self.cr1 & !CR1_IOLOCK) | (old & CR1_IOLOCK);
+        }
         // RM0433: with software NSS, SSI is the level and SSIOP the active polarity.
         if self.cr1 & CR1_SPE != 0
             && (self.cr1 & CR1_SSI != 0) == (self.cfg2 & CFG2_SSIOP != 0)
             && self.cfg2 & (CFG2_MASTER | CFG2_SSM) == CFG2_MASTER | CFG2_SSM
         {
-            // The SVD only names MODF. Use the STM32 master fault convention:
-            // release mastership and disable SPI, retaining MODF for IFCR.
             self.flags |= SR_MODF;
             self.cfg2 &= !CFG2_MASTER;
-            self.cr1 &= !CR1_SPE;
+        }
+        if self.flags & SR_MODF != 0 {
+            self.cr1 &= !(CR1_SPE | CR1_IOLOCK);
         }
         if self.cfg2 & CFG2_MASTER == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
         }
         if self.cr1 & CR1_SPE == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
+            if enabled {
+                self.cr1 &= !CR1_IOLOCK;
+                self.flags &= !(SR_OVR | SR_UDR | SR_CRCE);
+            }
             self.crc_phase = false;
             self.active = None;
             self.gated_at = None;
@@ -532,7 +540,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             _ if self.cr1 & CR1_SPE != 0 => return,
             CFG1 => self.cfg1 = update(self.cfg1),
-            CFG2 => self.cfg2 = update(self.cfg2),
+            CFG2 if self.cr1 & CR1_IOLOCK == 0 => self.cfg2 = update(self.cfg2),
             CRCPOLY => self.crc_poly = update(self.crc_poly),
             TXCRC => self.tx_crc = update(self.tx_crc),
             RXCRC => self.rx_crc = update(self.rx_crc),
@@ -679,16 +687,22 @@ impl<I: SpiV3Instance> SpiV3<I> {
             self.flags |= SR_UDR;
         }
     }
-    pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+    /// An active hardware NSS input immediately releases a multimaster bus.
+    pub fn master_conflict(&mut self) -> bool {
         if self.cr1 & CR1_SPE != 0
             && self.cfg2 & (CFG2_MASTER | CFG2_SSM | CFG2_SSOE | CFG2_SP_MASK) == CFG2_MASTER
         {
             self.flags |= SR_MODF;
             self.cfg2 &= !CFG2_MASTER;
             self.control(self.cr1 & !CR1_SPE);
-            return None;
+            return true;
         }
-        if self.cr1 & CR1_SPE == 0
+        false
+    }
+
+    pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if self.master_conflict()
+            || self.cr1 & CR1_SPE == 0
             || self.cfg2 & CFG2_MASTER != 0
             || !self.clock_enabled
             || self.unsupported().is_some()
@@ -872,7 +886,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             if self.receive() {
                 let width = self.width();
-                if self.rx.len() + width > self.capacity() {
+                if self.flags & SR_OVR != 0 || self.rx.len() + width > self.capacity() {
                     self.flags |= SR_OVR
                 } else {
                     self.rx.push_word(reply, width);
@@ -938,6 +952,7 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
                 != 0
             || self.tx.len() > self.capacity()
             || self.rx.len() > self.capacity()
+            || self.flags & SR_MODF != 0 && self.cr1 & (CR1_SPE | CR1_IOLOCK) != 0
             || self.remaining > self.size()
             || self.end.is_some() && self.cr1 & CR1_CSTART == 0
             || self.cr1 & CR1_CSUSP != 0 && self.active.is_none()

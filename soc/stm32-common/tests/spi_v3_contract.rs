@@ -303,8 +303,7 @@ fn overrun_or_auto_suspend() {
             s.write(IER, 64, !0, Tick(160));
             assert!(s.irq_line());
             s.write(CR1, 0, !0, Tick(160));
-            assert!(s.irq_line());
-            s.write(IFCR, 64, !0, Tick(160));
+            // RM0433 SPI_SR.OVR clears on disable as well as OVRC.
             assert!(!s.irq_line());
         }
     }
@@ -713,4 +712,50 @@ fn reload_discards_padding_without_restarting_crc() {
     s.sync(Tick(48), &mut p);
     assert_eq!(p.0[2], (0x1b, 8));
     assert_eq!(sr(&s) & (SR_EOT | SR_CRCE), SR_EOT);
+}
+
+// RM0433 §50.5.2, §50.11.1 and SPI_SR.MODF.
+#[test]
+fn mode_fault_blocks_enable_and_releases_configuration_lock() {
+    let mut s = SpiV3::new(Caps::FULL);
+    s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(0));
+    s.write(CR1, CR1_IOLOCK, !0, Tick(0));
+    s.write(CFG2, 0, !0, Tick(0));
+    assert_eq!(s.peek(CFG2), Some(CFG2_MASTER | CFG2_SSM));
+    s.write(CR1, CR1_SPE, CR1_SPE, Tick(1));
+    assert_ne!(sr(&s) & SR_MODF, 0);
+    s.write(CR1, ON | CR1_IOLOCK, !0, Tick(2));
+    assert_eq!(s.peek(CR1).unwrap() & (CR1_SPE | CR1_IOLOCK), 0);
+    s.write(IFCR, IFCR_MODFC, !0, Tick(3));
+    s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(4));
+    s.write(CR1, ON, !0, Tick(5));
+    assert_eq!(s.peek(CR1), Some(ON));
+}
+
+// RM0433 §50.5.2 and SPI_SR. Draining a full FIFO does not acknowledge OVR.
+#[test]
+fn overrun_discards_until_ack_and_disable_clears_errors() {
+    let mut s = SpiV3::new(Caps::BASIC);
+    s.write(CFG2, 2 << CFG2_COMM_SHIFT, !0, Tick(0));
+    s.write(IER, IER_OVRIE, !0, Tick(0));
+    s.write(CR1, CR1_SPE, !0, Tick(0));
+    for i in 0..8 {
+        s.slave_frame(i, 8);
+    }
+    assert!(!s.irq_line());
+    s.slave_frame(8, 8);
+    assert!(s.irq_line());
+    assert_eq!(s.read(RXDR, Tick(1)), 0x03020100);
+    s.slave_frame(9, 8);
+    s.write(IFCR, IFCR_OVRC, !0, Tick(2));
+    assert!(!s.irq_line());
+    s.slave_frame(10, 8);
+    assert_eq!(s.read(RXDR, Tick(3)), 0x07060504);
+    assert_eq!(s.read(RXDR, Tick(3)), 10);
+    for i in 0..9 {
+        s.slave_frame(i, 8);
+    }
+    assert!(s.irq_line());
+    s.write(CR1, 0, !0, Tick(4));
+    assert!(!s.irq_line());
 }

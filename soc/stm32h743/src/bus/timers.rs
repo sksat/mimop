@@ -3,6 +3,7 @@ use super::*;
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
+    nss_ports: u16,
     cts_ports: u16,
     cts: Vec<(usize, usize, usize)>,
     data: Vec<(usize, usize, usize, bool)>,
@@ -63,8 +64,10 @@ impl Stm32h743Bus {
                 self.dirty_ports |= 1 << port;
             }
         }
+        self.routes.nss_ports = 0;
         for &(port, pin, af, id) in crate::spi::NSS_PINS {
             if self.alternate(port, pin, af) {
+                self.routes.nss_ports |= 1 << port as usize;
                 self.routes.nss[id.index()].push((port as usize, pin));
             }
         }
@@ -386,6 +389,9 @@ impl Stm32h743Bus {
         let mut dirty = std::mem::take(&mut self.dirty_ports);
         if dirty & 0x104 != 0 && self.rtc_pins() {
             self.sample_rtc();
+        }
+        if dirty & self.routes.nss_ports != 0 {
+            self.sample_spi_nss(dirty);
         }
         if dirty & self.routes.cts_ports != 0 {
             self.sample_cts(false);

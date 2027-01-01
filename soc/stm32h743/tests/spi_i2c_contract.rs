@@ -672,3 +672,34 @@ proptest::proptest! {
         assert_eq!(r(s.bus_mut(), a+48), payload);
     }
 }
+
+// RM0433 §§50.4.7 and 50.5.2. A peer takes the bus before the first frame ends.
+#[test]
+fn pad_nss_mode_fault_aborts_the_shifter() {
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
+    for active in [false, true] {
+        let mut b = bus();
+        route_nss(&mut b, SpiId::Spi6, G, 8, 5, 0);
+        b.gpio_mut(G).set_external(8, Some(!active));
+        let a = SPI6_BASE;
+        w(
+            &mut b,
+            a + 12,
+            CFG2_MASTER | if active { CFG2_SSIOP } else { 0 },
+        );
+        w(&mut b, a + 16, IER_MODFIE);
+        w(&mut b, a, CR1_SPE);
+        w(&mut b, a + 32, 0x55);
+        w(&mut b, a, CR1_SPE | CR1_CSTART);
+        b.sync(Tick(7));
+        assert_eq!(r(&mut b, a + 20) & SR_MODF, 0);
+        b.gpio_mut(G).set_external(8, Some(active));
+        b.sync(Tick(8));
+        assert!(b.irq_line(SpiId::Spi6.irq()));
+        assert_ne!(r(&mut b, a + 20) & SR_MODF, 0);
+        assert_eq!(r(&mut b, a) & (CR1_SPE | CR1_CSTART), 0);
+        assert_eq!(r(&mut b, a + 12) & CFG2_MASTER, 0);
+        b.sync(Tick(32));
+        assert_eq!(r(&mut b, a + 20) & SR_RXP, 0);
+    }
+}

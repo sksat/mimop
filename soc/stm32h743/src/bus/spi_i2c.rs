@@ -347,6 +347,27 @@ impl Stm32h743Bus {
                 .publish(&mut self.links.spi_ports, port, levels);
         }
     }
+    pub(super) fn sample_spi_nss(&mut self, dirty: u16) {
+        use crate::spi::{bit::*, reg};
+        for (i, pads) in self.routes.nss.iter().enumerate() {
+            if pads.is_empty() {
+                continue;
+            }
+            let spi = &mut self.links.spi[i];
+            let high = spi.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
+            if pads.iter().any(|&(port, pin)| {
+                dirty & (1 << port) != 0 && (self.gpio[port].pad_levels() & (1 << pin) != 0) == high
+            }) && spi.master_conflict()
+            {
+                self.links.events.invalidate(1 << i);
+                self.links.dirty |= 1 << i;
+                self.links_dirty = true;
+                self.deadline.set(None);
+            }
+        }
+        self.refresh_link_deadline();
+    }
+
     // CSTART spans the transaction. SSOM inter-frame pulses and MSSI/MIDI
     // edge timing are not modelled.
     pub(super) fn drive_nss(&mut self, i: usize) -> bool {

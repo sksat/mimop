@@ -41,7 +41,7 @@ fn h743_masks_and_resets() {
             // SPI2..6 inherit SPI1. DS12110 omits I2S on SPI4..6.
             // HAL writes CSTART and packet enables. RM0433 §50.11.2 defines TSER.
             mask = match off {
-                CR1 => mask | 0x200,
+                CR1 => mask | 0x10200, // RM0433 §50.11.1, IOLOCK and CSTART.
                 IER => mask | 6,
                 CR2 => mask | 0xffff0000,
                 I2SCFGR if i > 3 => 0,
