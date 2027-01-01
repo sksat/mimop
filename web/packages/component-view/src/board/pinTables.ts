@@ -2,47 +2,7 @@ import type { BoardConfig } from "./Renderer";
 
 export { D_PINS_LOW, D_PINS_HIGH, A_PINS, ARDUINO_UNO_PINS as UNO_PINS } from "./generatedPins.ts";
 
-export const XIAO_2040_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
-  leftPins: [
-    { pin: 1, label: "D0/A0", color: "adc", gpio: 26 },
-    { pin: 2, label: "D1/A1", color: "adc", gpio: 27 },
-    { pin: 3, label: "D2/A2", color: "adc", gpio: 28 },
-    { pin: 4, label: "D3/A3", color: "adc", gpio: 29 },
-    { pin: 5, label: "D4/SDA", color: "i2c", gpio: 6 },
-    { pin: 6, label: "D5/SCL", color: "i2c", gpio: 7 },
-    { pin: 7, label: "D6/TX", color: "uart", gpio: 0 },
-  ],
-  rightPins: [
-    { pin: 14, label: "5V", color: "pwr" },
-    { pin: 13, label: "GND", color: "gnd" },
-    { pin: 12, label: "3V3", color: "pwr" },
-    { pin: 11, label: "D10/MOSI", color: "spi", gpio: 3 },
-    { pin: 10, label: "D9/MISO", color: "spi", gpio: 4 },
-    { pin: 9, label: "D8/SCK", color: "spi", gpio: 2 },
-    { pin: 8, label: "D7/RX", color: "uart", gpio: 1 },
-  ],
-};
-
-export const XIAO_2350_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
-  leftPins: [
-    { pin: 1, label: "D0/A0", color: "adc", gpio: 26 },
-    { pin: 2, label: "D1/A1", color: "adc", gpio: 27 },
-    { pin: 3, label: "D2/A2", color: "adc", gpio: 28 },
-    { pin: 4, label: "D3", color: "gpio", gpio: 5 },
-    { pin: 5, label: "D4/SDA", color: "i2c", gpio: 6 },
-    { pin: 6, label: "D5/SCL", color: "i2c", gpio: 7 },
-    { pin: 7, label: "D6/TX", color: "uart", gpio: 0 },
-  ],
-  rightPins: [
-    { pin: 14, label: "5V", color: "pwr" },
-    { pin: 13, label: "GND", color: "gnd" },
-    { pin: 12, label: "3V3", color: "pwr" },
-    { pin: 11, label: "D10/MOSI", color: "spi", gpio: 3 },
-    { pin: 10, label: "D9/MISO", color: "spi", gpio: 4 },
-    { pin: 9, label: "D8/SCK", color: "spi", gpio: 2 },
-    { pin: 8, label: "D7/RX", color: "uart", gpio: 1 },
-  ],
-};
+export { XIAO_RP2040_PINS as XIAO_2040_PINS, XIAO_RP2350_PINS as XIAO_2350_PINS, XIAO_CH32X035_PINS as XIAO_CH32_PINS } from "./generatedPins.ts";
 
 type NucleoPins = Pick<BoardConfig, "leftPins" | "rightPins">;
 
@@ -112,10 +72,3 @@ export const NUCLEO_MB1360_PINS = nucleoPins({
 });
 
 // XIAO header order, using the board crate's PA0, PB0, PC0 bases of 0, 16, 32.
-export const XIAO_CH32_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
-  leftPins: XIAO_2350_PINS.leftPins.map((pin, i) => i === 3
-    ? { ...pin, label: "D3/A3", color: "adc", gpio: 3 }
-    : { ...pin, gpio: [0, 1, 2, 3, 51, 50, 26][i] }),
-  rightPins: XIAO_2350_PINS.rightPins.map((pin, i) => i < 3
-    ? pin : { ...pin, gpio: [7, 6, 5, 27][i - 3] }),
-};

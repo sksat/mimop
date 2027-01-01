@@ -1,0 +1,56 @@
+version = 1
+
+[identity]
+id = "xiao-ch32x035"
+name = "Seeed Studio XIAO CH32X035"
+mcu = "ch32x035"
+
+[electrical]
+signals = [
+  { gpio = 0, label = "D0", aliases = ["PA0", "A0"] },
+  { gpio = 1, label = "D1", aliases = ["PA1", "A1"] },
+  { gpio = 2, label = "D2", aliases = ["PA2", "A2"] },
+  { gpio = 3, label = "D3", aliases = ["PA3", "A3"] },
+  { gpio = 4, label = "PA4" },
+  { gpio = 5, label = "D8", aliases = ["PA5", "SCK"] },
+  { gpio = 6, label = "D9", aliases = ["PA6", "MISO"] },
+  { gpio = 7, label = "D10", aliases = ["PA7", "MOSI"] },
+  { gpio = 26, label = "D6", aliases = ["PB10", "TX"] },
+  { gpio = 27, label = "D7", aliases = ["PB11", "RX"] },
+  { gpio = 28, label = "PB12", aliases = ["R"] },
+  { gpio = 49, label = "PC17", aliases = ["B"] },
+  { gpio = 50, label = "D5", aliases = ["PC18", "SCL"] },
+  { gpio = 51, label = "D4", aliases = ["PC19", "SDA"] },
+]
+leds = [{ signal = "PA4", active_low = true }]
+buttons = [{ name = "R", signal = "PB12", pressed_low = true, pull = "up" }, { name = "B", signal = "PC17", pressed_low = false, pull = "none" }]
+usb = {  }
+
+[[connectors]]
+id = "left"
+side = "left"
+pads = [
+  { position = 1, signal = "D0", label = "D0/A0", color = "adc" },
+  { position = 2, signal = "D1", label = "D1/A1", color = "adc" },
+  { position = 3, signal = "D2", label = "D2/A2", color = "adc" },
+  { position = 4, signal = "D3", label = "D3/A3", color = "adc" },
+  { position = 5, signal = "D4", label = "D4/SDA", color = "i2c" },
+  { position = 6, signal = "D5", label = "D5/SCL", color = "i2c" },
+  { position = 7, signal = "D6", label = "D6/TX", color = "uart" },
+]
+
+[[connectors]]
+id = "right"
+side = "right"
+pads = [
+  { position = 14, rail = "5V", color = "pwr" },
+  { position = 13, rail = "GND", color = "gnd" },
+  { position = 12, rail = "3V3", color = "pwr" },
+  { position = 11, signal = "D10", label = "D10/MOSI", color = "spi" },
+  { position = 10, signal = "D9", label = "D9/MISO", color = "spi" },
+  { position = 9, signal = "D8", label = "D8/SCK", color = "spi" },
+  { position = 8, signal = "D7", label = "D7/RX", color = "uart" },
+]
+
+[look]
+art = "board.svg"

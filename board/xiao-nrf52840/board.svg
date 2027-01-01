@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 268" width="400" height="268">
+  <!-- Drawn to the outline of the real board: 21 x 17.8 mm, 2.54 mm header pitch. -->
+  <defs>
+    <linearGradient id="shell" x1="0" x2="1">
+      <stop offset="0" stop-color="#8f9194"/><stop offset=".08" stop-color="#d9dadb"/>
+      <stop offset=".5" stop-color="#b9bbbd"/><stop offset=".92" stop-color="#d9dadb"/><stop offset="1" stop-color="#8f9194"/>
+    </linearGradient>
+    <g id="pad">
+      <path d="M0-9.5H14A9.5 9.5 0 0 1 14 9.5H0V4A4 4 0 0 0 0-4Z" fill="#cda04c"/>
+      <circle cx="13.5" r="4.6" fill="#17181a"/>
+    </g>
+    <g id="usb">
+      <path d="M-55 26h110v22h-110zM-55 74h110v22h-110z" fill="#cda04c"/>
+      <path d="M-40 90V99M-34 90V99M-22 90V99M-17 90V99M-12 90V99M-7 90V99M-2 90V99M3 90V99M8 90V99M13 90V99M18 90V99M34 90V99M40 90V99" stroke="#cda04c" stroke-width="3"/>
+      <rect x="-50" y="2" width="100" height="89" rx="3" fill="url(#shell)" stroke="#77797c"/>
+      <rect x="-26" y="57" width="12" height="6" rx="3" fill="#85878a"/><rect x="14" y="57" width="12" height="6" rx="3" fill="#85878a"/>
+      <path d="M-20 70h16v10h-16zM4 70h16v10H4zM-38 91v-6h11v6zM27 91v-6h11v6z" fill="#45484f"/>
+    </g>
+    <g id="marks" fill="none" stroke="#111" stroke-width="4.6">
+      <path d="M-51 20V-16H-34M-51 3H-37M-6-10A16 16 0 1 0-6 12M-13-4A7 7 0 1 0-13 6"/>
+      <path d="M27-17A18 18 0 0 0 27 19M56-17A18 18 0 0 0 56 19M39 1H54"/>
+    </g>
+  </defs>
+
+  <rect x="100" y="26" width="200" height="236" rx="22" fill="#212320" stroke="#4b4e4c"/>
+  <g id="left-pads"><use href="#pad" x="100" y="58"/><use href="#pad" x="100" y="86.75"/><use href="#pad" x="100" y="115.5"/><use href="#pad" x="100" y="144.25"/><use href="#pad" x="100" y="173"/><use href="#pad" x="100" y="201.75"/><use href="#pad" x="100" y="230.5"/></g>
+  <g id="right-pads" transform="matrix(-1 0 0 1 400 0)"><use href="#pad" x="100" y="58"/><use href="#pad" x="100" y="86.75"/><use href="#pad" x="100" y="115.5"/><use href="#pad" x="100" y="144.25"/><use href="#pad" x="100" y="173"/><use href="#pad" x="100" y="201.75"/><use href="#pad" x="100" y="230.5"/></g>
+  <use href="#usb" x="200" y="1"/>
+  <rect x="128" y="43" width="15" height="33" rx="4" fill="url(#shell)"/>
+  <circle class="reset-part" cx="135.5" cy="59" r="6" fill="#12151b" stroke="#4f5056"/>
+  <rect x="257" y="35" width="13" height="13" rx="2" fill="#49464a"/>
+  <circle class="xiao-user-led" cx="263.5" cy="41.5" r="5.6" fill="#443d39"/>
+  <path d="M256 56h6v10h-6z M265 56h6v10h-6z" fill="#eadcbc"/>
+  <g font-family="sans-serif" font-weight="bold" font-size="9" fill="#fff">
+    <text x="127" y="88">RST</text><text x="273" y="44">U</text>
+    <text transform="translate(257 69) rotate(90)">PWR</text><text transform="translate(267 69) rotate(90)">CH</text>
+    <text x="109" y="255">TX</text><text x="277" y="255">RX</text>
+  </g>
+  <rect x="130" y="103" width="140" height="121" rx="4" fill="#e6e7e4" stroke="#9b9ea1" stroke-width="2"/>
+  <g font-family="sans-serif" text-anchor="middle" fill="#25252d">
+    <text x="200" y="131" font-size="20" font-weight="700">seeed studio</text>
+    <text x="200" y="147" font-size="10.5">Model: XIAO-nRF52840</text>
+    <use href="#marks" x="200" y="176"/>
+    <text x="200" y="215" font-size="9">FCC ID: Z4T-XIAONRF52840</text>
+  </g>
+  <rect x="157" y="240" width="45" height="17" rx="2" fill="#1476bf" stroke="#b7baba" stroke-width="2"/>
+  <path d="M160 240v17m39-17v17" stroke="#ddd" stroke-width="6"/>
+  <path d="M174 253h10v-8h-6v4" stroke="#fff" fill="none"/>
+  <rect x="230" y="228" width="40" height="30" rx="2" fill="#434345"/>
+  <circle cx="262" cy="243" r="3" fill="#a38766"/>
+</svg>

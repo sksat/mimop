@@ -13,7 +13,7 @@ keywords = ["wch", "ch32x035", "xiao-ch32x035", "emulator", "board"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests and firmware fixtures stay in the
 # repository. `scripts/release.py check-package` enforces this allow-list.
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/board.toml", "/board.svg", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 mimop = { path = "../../mimop", version = "0.1.0" }

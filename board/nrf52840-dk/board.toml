@@ -1,0 +1,159 @@
+version = 1
+
+[identity]
+id = "nrf52840-dk"
+name = "Nordic nRF52840 DK"
+mcu = "nrf52840"
+
+[electrical]
+signals = [
+  { gpio = 0, label = "P0.00" },
+  { gpio = 1, label = "P0.01" },
+  { gpio = 2, label = "P0.02", aliases = ["AREF"] },
+  { gpio = 3, label = "P0.03", aliases = ["A0"] },
+  { gpio = 4, label = "P0.04", aliases = ["A1"] },
+  { gpio = 5, label = "P0.05" },
+  { gpio = 6, label = "P0.06" },
+  { gpio = 7, label = "P0.07" },
+  { gpio = 8, label = "P0.08" },
+  { gpio = 9, label = "P0.09" },
+  { gpio = 10, label = "P0.10" },
+  { gpio = 11, label = "P0.11", aliases = ["B1"] },
+  { gpio = 12, label = "P0.12", aliases = ["B2"] },
+  { gpio = 13, label = "P0.13", aliases = ["LED1"] },
+  { gpio = 14, label = "P0.14", aliases = ["LED2"] },
+  { gpio = 15, label = "P0.15", aliases = ["LED3"] },
+  { gpio = 16, label = "P0.16", aliases = ["LED4"] },
+  { gpio = 17, label = "P0.17" },
+  { gpio = 18, label = "P0.18" },
+  { gpio = 19, label = "P0.19" },
+  { gpio = 20, label = "P0.20" },
+  { gpio = 21, label = "P0.21" },
+  { gpio = 22, label = "P0.22" },
+  { gpio = 23, label = "P0.23" },
+  { gpio = 24, label = "P0.24", aliases = ["B3"] },
+  { gpio = 25, label = "P0.25", aliases = ["B4"] },
+  { gpio = 26, label = "P0.26", aliases = ["D14"] },
+  { gpio = 27, label = "P0.27", aliases = ["D15"] },
+  { gpio = 28, label = "P0.28", aliases = ["A2"] },
+  { gpio = 29, label = "P0.29", aliases = ["A3"] },
+  { gpio = 30, label = "P0.30", aliases = ["A4"] },
+  { gpio = 31, label = "P0.31", aliases = ["A5"] },
+  { gpio = 32, label = "P1.00" },
+  { gpio = 33, label = "P1.01", aliases = ["D0"] },
+  { gpio = 34, label = "P1.02", aliases = ["D1"] },
+  { gpio = 35, label = "P1.03", aliases = ["D2"] },
+  { gpio = 36, label = "P1.04", aliases = ["D3"] },
+  { gpio = 37, label = "P1.05", aliases = ["D4"] },
+  { gpio = 38, label = "P1.06", aliases = ["D5"] },
+  { gpio = 39, label = "P1.07", aliases = ["D6"] },
+  { gpio = 40, label = "P1.08", aliases = ["D7"] },
+  { gpio = 41, label = "P1.09" },
+  { gpio = 42, label = "P1.10", aliases = ["D8"] },
+  { gpio = 43, label = "P1.11", aliases = ["D9"] },
+  { gpio = 44, label = "P1.12", aliases = ["D10"] },
+  { gpio = 45, label = "P1.13", aliases = ["D11"] },
+  { gpio = 46, label = "P1.14", aliases = ["D12"] },
+  { gpio = 47, label = "P1.15", aliases = ["D13"] },
+]
+leds = [{ signal = "P0.13", active_low = true }, { signal = "P0.14", active_low = true }, { signal = "P0.15", active_low = true }, { signal = "P0.16", active_low = true }]
+buttons = [{ name = "B1", signal = "P0.11", pressed_low = true, pull = "up" }, { name = "B2", signal = "P0.12", pressed_low = true, pull = "up" }, { name = "B3", signal = "P0.24", pressed_low = true, pull = "up" }, { name = "B4", signal = "P0.25", pressed_low = true, pull = "up" }]
+usb = {  }
+flash = { bytes = 8388608, jedec = [194, 40, 23] }
+
+[[connectors]]
+id = "P1"
+at = { x = 36, y = 132 }
+pads = [
+  { position = 1, rail = "VDD", color = "pwr" },
+  { position = 2, rail = "VDD", color = "pwr" },
+  { position = 3, rail = "RESET", color = "sys" },
+  { position = 4, rail = "VDD", color = "pwr" },
+  { position = 5, rail = "5V", color = "pwr" },
+  { position = 6, rail = "GND", color = "gnd" },
+  { position = 7, rail = "GND", color = "gnd" },
+  { position = 8, rail = "NC", color = "nc" },
+]
+
+[[connectors]]
+id = "P2"
+at = { x = 36, y = 240 }
+pads = [
+  { position = 1, signal = "P0.03", color = "gpio" },
+  { position = 2, signal = "P0.04", color = "gpio" },
+  { position = 3, signal = "P0.28", color = "gpio" },
+  { position = 4, signal = "P0.29", color = "gpio" },
+  { position = 5, signal = "P0.30", color = "gpio" },
+  { position = 6, signal = "P0.31", color = "gpio" },
+]
+
+[[connectors]]
+id = "P4"
+at = { x = 264, y = 89 }
+pads = [
+  { position = 1, signal = "P0.27", color = "gpio" },
+  { position = 2, signal = "P0.26", color = "gpio" },
+  { position = 3, signal = "P0.02", color = "gpio" },
+  { position = 4, rail = "GND", color = "gnd" },
+  { position = 5, signal = "P1.15", color = "gpio" },
+  { position = 6, signal = "P1.14", color = "gpio" },
+  { position = 7, signal = "P1.13", color = "gpio" },
+  { position = 8, signal = "P1.12", color = "gpio" },
+  { position = 9, signal = "P1.11", color = "gpio" },
+  { position = 10, signal = "P1.10", color = "gpio" },
+]
+
+[[connectors]]
+id = "P3"
+at = { x = 264, y = 215 }
+pads = [
+  { position = 1, signal = "P1.08", color = "gpio" },
+  { position = 2, signal = "P1.07", color = "gpio" },
+  { position = 3, signal = "P1.06", color = "gpio" },
+  { position = 4, signal = "P1.05", color = "gpio" },
+  { position = 5, signal = "P1.04", color = "gpio" },
+  { position = 6, signal = "P1.03", color = "gpio" },
+  { position = 7, signal = "P1.02", color = "gpio" },
+  { position = 8, signal = "P1.01", color = "gpio" },
+]
+
+[[connectors]]
+id = "P6"
+at = { x = 264, y = 323 }
+pads = [
+  { position = 1, signal = "P0.10", color = "gpio" },
+  { position = 2, signal = "P0.09", color = "gpio" },
+  { position = 3, signal = "P0.08", color = "gpio" },
+  { position = 4, signal = "P0.07", color = "gpio" },
+  { position = 5, signal = "P0.06", color = "gpio" },
+  { position = 6, signal = "P0.05", color = "gpio" },
+  { position = 7, signal = "P0.01", color = "gpio" },
+  { position = 8, signal = "P0.00", color = "gpio" },
+]
+
+[[connectors]]
+id = "P24"
+at = { x = 252, y = 443 }
+pads = [
+  { position = 1, signal = "P0.11", color = "gpio" },
+  { position = 2, signal = "P0.12", color = "gpio" },
+  { position = 3, signal = "P0.13", color = "gpio" },
+  { position = 4, signal = "P0.14", color = "gpio" },
+  { position = 5, signal = "P0.15", color = "gpio" },
+  { position = 6, signal = "P0.16", color = "gpio" },
+  { position = 7, signal = "P0.17", color = "gpio" },
+  { position = 8, signal = "P0.18", color = "gpio" },
+  { position = 9, signal = "P0.19", color = "gpio" },
+  { position = 10, signal = "P0.20", color = "gpio" },
+  { position = 11, signal = "P0.21", color = "gpio" },
+  { position = 12, signal = "P0.22", color = "gpio" },
+  { position = 13, signal = "P0.23", color = "gpio" },
+  { position = 14, signal = "P0.24", color = "gpio" },
+  { position = 15, signal = "P0.25", color = "gpio" },
+  { position = 16, signal = "P1.00", color = "gpio" },
+  { position = 17, signal = "P1.09", color = "gpio" },
+  { position = 18, rail = "GND", color = "gnd" },
+]
+
+[look]
+art = "board.svg"

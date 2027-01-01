@@ -46,8 +46,13 @@ def rust(board, name):
     gpio = pins(board)
     leds = [gpio[l["signal"]] for l in e["leds"]]
     out = NOTICE
-    if name == "Pico":
+    if name in ("Pico", "XiaoRp2040", "XiaoRp2350"):
         out += meta(board, name)
+    nrf = info["mcu"] == "nrf52840"
+    if nrf:
+        out += f"pub const LEDS: [u8; {len(leds)}] = {leds};\n"
+        if len(leds) == 3:
+            out += f'pub const DIGITAL: [u8; 11] = {[gpio[f"D{i}"] for i in range(11)]};\n'
     out += f"impl Wiring for {name}Wiring {{\n"
     out += f'    const ID: &\'static str = "{info["id"]}";\n'
     if info["mcu"].startswith("rp"):
@@ -55,6 +60,33 @@ def rust(board, name):
         out += f"    const LED: u8 = {leds[-1]};\n"
         if "vbus" in e["usb"]:
             out += f'    const VBUS: Option<u8> = Some({gpio[e["usb"]["vbus"]]});\n'
+        if info["mcu"] == "rp2350":
+            out += f'    const ACTIVE_LOW: bool = {str(e["leds"][0]["active_low"]).lower()};\n'
+            out += f"    type Adc = [Option<u32>; {sum(26 <= g <= 29 for g in set(gpio.values()))}];\n"
+        if len(leds) == 3:
+            out += f"    const RGB: Option<[u8; 3]> = Some({leds});\n"
+        if pixel := e.get("pixel"):
+            out += f'    const PIXEL: Option<(u8, u8)> = Some(({gpio[pixel["power"]]}, {gpio[pixel["data"]]}));\n'
+            out += "    fn pin_by_name(name: &str) -> Option<u8> {\n        match name.trim().to_ascii_uppercase().as_str() {\n"
+            out += "".join(f'            "{n}" => Some({g}),\n' for n, g in gpio.items() if not n.startswith("GP"))
+            out += "            _ => mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30),\n        }\n    }\n"
+    elif nrf:
+        out += '    const USB: bool = true;\n'
+        out += f'    const QSPI: Option<[u8; 3]> = Some({e["flash"]["jedec"]});\n'
+        out += "    const ALIASES: &'static [(&'static str, u8)] = &[\n"
+        out += "".join(f'        ("{n}", {g}),\n' for n, g in gpio.items() if not n.startswith("P"))
+        out += "    ];\n"
+        if len(leds) == 3:
+            out += "    const DIGITAL: &'static [u8] = &DIGITAL;\n"
+            body = "let [red, green, blue] = on; LedStates::Rgb { red, green, blue }"
+        else:
+            out += f"""    const BUTTONS: &'static [u8] = &{[gpio[b['signal']] for b in e['buttons']]};\n"""
+            body = "LedStates::Quad(on)"
+        out += "    fn leds(low: u64) -> LedStates {\n        let on = LEDS.map(|pin| low & (1 << pin) != 0);\n        " + body + "\n    }\n"
+    elif info["id"] != "arduino-uno":
+        if "usb" in e:
+            out += "    const USB: bool = true;\n"
+        out += f"    const LED_PIN: u8 = {leds[0]};\n"
     else:
         out += f"    const LED_PIN: u8 = {leds[0]};\n"
         out += "    const SIGNALS: &'static [(&str, u8)] = &[\n"
@@ -67,7 +99,7 @@ def render(board):
     gpio = pins(board)
     groups = {}
     for h in board["connectors"]:
-        group = groups.setdefault(h["side"] + "Pins", [])
+        group = groups.setdefault(h["side"] + "Pins" if "side" in h else h["id"], [])
         for p in h["pads"]:
             label = p.get("label", p.get("signal", p.get("rail")))
             pin = dict(pin=p.get("number", p["position"]), label=label, color=p["color"])
@@ -83,9 +115,22 @@ def render(board):
 def typescript(boards):
     out = NOTICE + 'import type { BoardConfig } from "./Renderer";\n'
     out += 'type Pins = Pick<BoardConfig, "leftPins" | "rightPins" | "bottomPins">;\n'
+    out += 'import type { PinDef } from "./BoardParts";\n'
     for key, b in boards.items():
         name = key.upper().replace("-", "_")
         groups = render(b)
+        if key == "nrf52840-dk":
+            out += 'export const headers: { name: string; x: number; y: number; pins: (PinDef & { arduino?: string })[] }[] = [\n'
+            aliases = {s["gpio"]: s.get("aliases", []) for s in b["electrical"]["signals"]}
+            for h in b["connectors"]:
+                contacts = groups[h["id"]]
+                for p in contacts:
+                    for alias in aliases.get(p.get("gpio"), []):
+                        if alias.startswith(("A", "D")):
+                            p["arduino"] = alias
+                out += "  " + json.dumps(dict(name=h["id"], **h["at"], pins=contacts)) + ",\n"
+            out += "];\n"
+            continue
         kind = "Pins" if "bottomPins" in groups else 'Omit<Pins, "bottomPins">'
         out += f"export const {name}_PINS: {kind} = {{\n"
         for side, contacts in groups.items():

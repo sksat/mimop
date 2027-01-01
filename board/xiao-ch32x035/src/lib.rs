@@ -1,11 +1,7 @@
 //! xiao-ch32x035 board profile.
 pub use mimop_ch32x035::board::*;
 pub struct XiaoCh32x035Wiring;
-impl Wiring for XiaoCh32x035Wiring {
-    const USB: bool = true;
-    const ID: &'static str = "xiao-ch32x035";
-    const LED_PIN: u8 = 4;
-}
+include!("generated.rs");
 pub type XiaoCh32x035 = Board<XiaoCh32x035Wiring>;
 #[cfg(test)]
 mod tests {

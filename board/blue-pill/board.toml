@@ -1,0 +1,110 @@
+version = 1
+
+[identity]
+id = "blue-pill"
+name = "Blue Pill (STM32F103C8)"
+mcu = "stm32f103c8"
+
+[electrical]
+signals = [
+  { gpio = 0, label = "PA0", aliases = ["A0"] },
+  { gpio = 1, label = "PA1", aliases = ["A1"] },
+  { gpio = 2, label = "PA2", aliases = ["A2", "TX2"] },
+  { gpio = 3, label = "PA3", aliases = ["A3", "RX2"] },
+  { gpio = 4, label = "PA4", aliases = ["A4"] },
+  { gpio = 5, label = "PA5", aliases = ["A5"] },
+  { gpio = 6, label = "PA6", aliases = ["A6"] },
+  { gpio = 7, label = "PA7", aliases = ["A7"] },
+  { gpio = 8, label = "PA8", aliases = ["A8"] },
+  { gpio = 9, label = "PA9", aliases = ["A9", "TX1"] },
+  { gpio = 10, label = "PA10", aliases = ["A10", "RX1"] },
+  { gpio = 11, label = "PA11", aliases = ["A11"] },
+  { gpio = 12, label = "PA12", aliases = ["A12"] },
+  { gpio = 13, label = "PA13", aliases = ["IO"] },
+  { gpio = 14, label = "PA14", aliases = ["CLK"] },
+  { gpio = 15, label = "PA15", aliases = ["A15"] },
+  { gpio = 16, label = "PB0", aliases = ["B0"] },
+  { gpio = 17, label = "PB1", aliases = ["B1"] },
+  { gpio = 19, label = "PB3", aliases = ["B3"] },
+  { gpio = 20, label = "PB4", aliases = ["B4"] },
+  { gpio = 21, label = "PB5", aliases = ["B5"] },
+  { gpio = 22, label = "PB6", aliases = ["B6"] },
+  { gpio = 23, label = "PB7", aliases = ["B7"] },
+  { gpio = 24, label = "PB8", aliases = ["B8"] },
+  { gpio = 25, label = "PB9", aliases = ["B9"] },
+  { gpio = 26, label = "PB10", aliases = ["B10", "TX3"] },
+  { gpio = 27, label = "PB11", aliases = ["B11", "RX3"] },
+  { gpio = 28, label = "PB12", aliases = ["B12"] },
+  { gpio = 29, label = "PB13", aliases = ["B13"] },
+  { gpio = 30, label = "PB14", aliases = ["B14"] },
+  { gpio = 31, label = "PB15", aliases = ["B15"] },
+  { gpio = 45, label = "PC13", aliases = ["C13"] },
+  { gpio = 46, label = "PC14", aliases = ["C14"] },
+  { gpio = 47, label = "PC15", aliases = ["C15"] },
+]
+leds = [{ signal = "PC13", active_low = true }]
+
+[[connectors]]
+id = "left"
+side = "left"
+pads = [
+  { position = 1, signal = "PB12", label = "B12", color = "gpio" },
+  { position = 2, signal = "PB13", label = "B13", color = "gpio" },
+  { position = 3, signal = "PB14", label = "B14", color = "gpio" },
+  { position = 4, signal = "PB15", label = "B15", color = "gpio" },
+  { position = 5, signal = "PA8", label = "A8", color = "gpio" },
+  { position = 6, signal = "PA9", label = "A9/TX1", color = "uart" },
+  { position = 7, signal = "PA10", label = "A10/RX1", color = "uart" },
+  { position = 8, signal = "PA11", label = "A11", color = "gpio" },
+  { position = 9, signal = "PA12", label = "A12", color = "gpio" },
+  { position = 10, signal = "PA15", label = "A15", color = "gpio" },
+  { position = 11, signal = "PB3", label = "B3", color = "gpio" },
+  { position = 12, signal = "PB4", label = "B4", color = "gpio" },
+  { position = 13, signal = "PB5", label = "B5", color = "gpio" },
+  { position = 14, signal = "PB6", label = "B6", color = "gpio" },
+  { position = 15, signal = "PB7", label = "B7", color = "gpio" },
+  { position = 16, signal = "PB8", label = "B8", color = "gpio" },
+  { position = 17, signal = "PB9", label = "B9", color = "gpio" },
+  { position = 18, rail = "5V", color = "pwr" },
+  { position = 19, rail = "G", color = "gnd" },
+  { position = 20, rail = "3V3", color = "pwr" },
+]
+
+[[connectors]]
+id = "right"
+side = "right"
+pads = [
+  { position = 1, rail = "G", color = "gnd" },
+  { position = 2, rail = "G", color = "gnd" },
+  { position = 3, rail = "3V3", color = "pwr" },
+  { position = 4, rail = "R", color = "sys" },
+  { position = 5, signal = "PB11", label = "B11/RX3", color = "uart" },
+  { position = 6, signal = "PB10", label = "B10/TX3", color = "uart" },
+  { position = 7, signal = "PB1", label = "B1", color = "adc" },
+  { position = 8, signal = "PB0", label = "B0", color = "adc" },
+  { position = 9, signal = "PA7", label = "A7", color = "adc" },
+  { position = 10, signal = "PA6", label = "A6", color = "adc" },
+  { position = 11, signal = "PA5", label = "A5", color = "adc" },
+  { position = 12, signal = "PA4", label = "A4", color = "adc" },
+  { position = 13, signal = "PA3", label = "A3/RX2", color = "uart" },
+  { position = 14, signal = "PA2", label = "A2/TX2", color = "uart" },
+  { position = 15, signal = "PA1", label = "A1", color = "adc" },
+  { position = 16, signal = "PA0", label = "A0", color = "adc" },
+  { position = 17, signal = "PC15", label = "C15", color = "gpio" },
+  { position = 18, signal = "PC14", label = "C14", color = "gpio" },
+  { position = 19, signal = "PC13", label = "C13", color = "gpio" },
+  { position = 20, rail = "VB", color = "pwr" },
+]
+
+[[connectors]]
+id = "bottom"
+side = "bottom"
+pads = [
+  { position = 1, rail = "3V3", color = "pwr" },
+  { position = 2, signal = "PA13", label = "IO", color = "debug" },
+  { position = 3, signal = "PA14", label = "CLK", color = "debug" },
+  { position = 4, rail = "G", color = "gnd" },
+]
+
+[look]
+art = "board.svg"
