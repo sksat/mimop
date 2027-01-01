@@ -203,3 +203,13 @@ fn help_and_listing_use_board_packages() {
     assert_eq!(status, 2, "{out}");
     assert!(out.contains("QFN60"));
 }
+
+#[test]
+fn uno_revisions() {
+    let (status, text) = cli(&["errata", "--board", "arduino-uno"]);
+    assert_eq!(status, 0, "{text}");
+    assert!(text.contains("ATMEGA328P D PDIP28"));
+    let (status, text) = cli(&["errata", "--board", "arduino-uno", "--revision", "c"]);
+    assert_eq!(status, 2);
+    assert!(text.contains("never released"));
+}

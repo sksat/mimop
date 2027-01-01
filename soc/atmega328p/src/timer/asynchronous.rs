@@ -215,6 +215,12 @@ impl Timer8 {
                 let divisor = PRESCALER_2[(self.tccrb & 7) as usize];
                 if divisor != 0 && self.prescaler_count.is_multiple_of(divisor) {
                     counted = true;
+                    if self.osc_erratum && !self.warned_osc && t.control & 64 == 0 {
+                        eprintln!(
+                            "warning: ATMEGA328P-OSC32K: asynchronous Timer2 is inaccurate, using nominal 32768 Hz"
+                        );
+                        self.warned_osc = true;
+                    }
                     // Synchronize flags independently of the CPU's write-one-to-clear register.
                     t.syncing = std::mem::take(&mut t.pending);
                     if t.syncing != 0 {

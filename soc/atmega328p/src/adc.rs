@@ -54,6 +54,9 @@ const FIRST_CONVERSION_ADC_CLOCKS: u32 = 25;
 /// ATmega328P ADC peripheral.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrAdc {
+    pub(crate) mux_erratum: bool,
+    disconnected: bool,
+    warned_disconnect: bool,
     /// ADMUX: REFS[7:6], ADLAR[5], MUX[3:0]
     admux: u8,
     /// ADCSRA: ADEN, ADSC, ADATE, ADIF, ADIE, ADPS[2:0]
@@ -103,6 +106,8 @@ impl AvrAdc {
     pub fn reset(&mut self) {
         *self = Self {
             channel_inputs: self.channel_inputs,
+            mux_erratum: self.mux_erratum,
+            warned_disconnect: self.warned_disconnect,
             channel_inputs_mv: self.channel_inputs_mv,
             voltage_channels: self.voltage_channels,
             ..Self::new()
@@ -161,6 +166,9 @@ impl AvrAdc {
     pub fn new() -> Self {
         Self {
             admux: 0,
+            mux_erratum: false,
+            disconnected: false,
+            warned_disconnect: false,
             adcsra: 0,
             adcsrb: 0,
             didr0: 0,
@@ -251,6 +259,9 @@ impl AvrAdc {
     /// Other reserved encodings (e.g. the temperature sensor 0b1000) currently
     /// return `None` — the Analog Comparator routes AIN1 in that case.
     pub fn selected_channel_mv(&self) -> Option<u32> {
+        if self.disconnected {
+            return Some(0);
+        }
         let mux = self.admux & MUX_MASK;
         match mux {
             0..=5 => Some(self.channel_inputs_mv[mux as usize]),
@@ -281,6 +292,9 @@ impl AvrAdc {
 
     /// Compute the raw 10-bit sample for the selected source.
     fn sample(&self) -> u16 {
+        if self.disconnected {
+            return 0;
+        }
         let mux = self.admux & MUX_MASK;
         match mux {
             0..=5 => self.channel_inputs[mux as usize],
@@ -517,6 +531,17 @@ impl AvrAdc {
                 true
             }
             0x7B => {
+                if value & 64 == 0 {
+                    self.disconnected = false;
+                } else if self.mux_erratum && !self.acme() && self.admux & 8 != 0 {
+                    self.disconnected = true;
+                    if !self.warned_disconnect {
+                        eprintln!(
+                            "warning: ATMEGA328P-ACME-MUX: disconnected mux treated as 0 mV until ACME clears"
+                        );
+                        self.warned_disconnect = true;
+                    }
+                }
                 self.adcsrb = value;
                 if self.source() == 0 {
                     self.trigger_high = false;

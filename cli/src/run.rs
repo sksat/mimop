@@ -1044,7 +1044,7 @@ impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
 impl Board {
     pub(crate) fn variants(self) -> Option<crate::cli::BoardVariants> {
         use crate::cli::BoardVariants;
-        macro_rules! rp {
+        macro_rules! registered {
             ($soc:ident,$board:ident,$ty:ty) => {
                 Some(BoardVariants {
                     registry: &$soc::errata::REGISTRY,
@@ -1059,10 +1059,11 @@ impl Board {
             };
         }
         match self {
-            Self::Pico => rp!(mimop_rp2040, mimop_pico, Pico),
-            Self::Pico2 => rp!(mimop_rp2350, mimop_pico2, Pico2),
-            Self::XiaoRp2040 => rp!(mimop_rp2040, mimop_xiao_rp2040, XiaoRp2040),
-            Self::XiaoRp2350 => rp!(mimop_rp2350, mimop_xiao_rp2350, XiaoRp2350),
+            Self::ArduinoUno => registered!(mimop_atmega328p, mimop_arduino_uno, ArduinoUno),
+            Self::Pico => registered!(mimop_rp2040, mimop_pico, Pico),
+            Self::Pico2 => registered!(mimop_rp2350, mimop_pico2, Pico2),
+            Self::XiaoRp2040 => registered!(mimop_rp2040, mimop_xiao_rp2040, XiaoRp2040),
+            Self::XiaoRp2350 => registered!(mimop_rp2350, mimop_xiao_rp2350, XiaoRp2350),
             Self::Custom(name) => crate::cli::variants(name),
             _ => None,
         }
@@ -1080,7 +1081,6 @@ pub(crate) fn create_board(
     } else {
         Ok(match board {
             Board::Custom(name) => crate::cli::create(name),
-            Board::ArduinoUno => Box::new(ArduinoUno::new()),
             Board::NucleoF411re => Box::new(NucleoF411re::with_st_link_mco(mco)),
             Board::NucleoF446re => Box::new(NucleoF446re::with_st_link_mco(mco)),
             Board::NucleoH743zi2 => Box::new(NucleoH743zi2::with_st_link_mco(mco)),

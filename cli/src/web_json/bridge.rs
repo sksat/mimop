@@ -611,6 +611,14 @@ impl Emulator {
                 &mimop_rp2350::errata::REGISTRY
             };
             format!("\"{}\"", registry.decode(&header.variant)?.0.revision)
+        } else if self.name == "arduino-uno" {
+            format!(
+                "\"{}\"",
+                mimop_atmega328p::errata::REGISTRY
+                    .decode(&header.variant)?
+                    .0
+                    .revision
+            )
         } else {
             "null".to_owned()
         };

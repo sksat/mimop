@@ -118,8 +118,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
-| Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Errata | 🟡 | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
 
@@ -142,6 +142,7 @@ Use `mimop errata --board pico2` to list the revisions and packages available on
 
 | MCU | `--revision` | Default |
 |---|---|---|
+| ATmega328P | `a`, `b`, `d` | D (PDIP28) |
 | RP2040 | `b0`, `b1`, `b2` | B2 |
 | RP2350 | `a2`, `a3`, `a4` | A4 |
 
@@ -149,6 +150,9 @@ These errata are reproduced on the revisions that have them:
 
 | Errata | Revisions | |
 |---|---|:-:|
+| ATMEGA328P-OSC32K: CPU cannot start on a 32 kHz crystal. Asynchronous Timer2 warns | A, B | 🟡 |
+| ATMEGA328P-TWI-SETUP: Warn about short TWI slave transmit setup time | D | 🟡 |
+| ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | 🟡 |
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E5: Aborting a DMA channel can still trigger its `CHAIN_TO` | A2, A3, A4 | 🟡 |

@@ -1,4 +1,4 @@
-//! Version 7 ATmega328P architectural state.
+//! Version 8 ATmega328P architectural state.
 use crate::{
     adc::AvrAdc,
     analog_comparator::AvrAnalogComparator,
@@ -15,10 +15,11 @@ use crate::{
 };
 use mimop::time::Tick;
 
-pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 7;
+pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Atmega328pState {
+    pub(crate) silicon: crate::errata::Silicon,
     pub(crate) cpu: AvrCpuState,
     pub(crate) flash: Vec<u8>,
     pub(crate) flash_controller: crate::flash_controller::AvrFlashController,

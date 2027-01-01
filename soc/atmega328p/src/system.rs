@@ -161,6 +161,7 @@ impl WindowIo {
 
 /// ATmega328P system.
 pub struct Atmega328pSystem {
+    pub(crate) silicon: crate::errata::Silicon,
     pub cpu: AvrCpuState,
     pub flash: Vec<u8>,
     pub flash_controller: crate::flash_controller::AvrFlashController,
@@ -258,7 +259,28 @@ impl Atmega328pSystem {
         Ok(())
     }
     pub fn new() -> Self {
-        Self {
+        Self::with_errata(mimop::errata::ErrataConfig::new(
+            crate::errata::REGISTRY.default,
+        ))
+        .expect("default ATmega328P")
+    }
+    pub fn variant(&self) -> mimop::errata::ChipVariant {
+        self.silicon.variant
+    }
+    pub fn errata(&self) -> mimop::errata::ErrataSet {
+        self.silicon.set
+    }
+    pub fn with_errata(
+        config: mimop::errata::ErrataConfig,
+    ) -> Result<Self, mimop::errata::ErrataError> {
+        let set = crate::errata::REGISTRY.resolve(&config)?;
+        let mut system = Self {
+            silicon: crate::errata::Silicon {
+                variant: config.variant,
+                set,
+                twdr_tick: None,
+                warned: false,
+            },
             cpu: AvrCpuState::new(),
             flash: vec![0xff; FLASH_SIZE],
             flash_controller: Default::default(),
@@ -291,7 +313,10 @@ impl Atmega328pSystem {
             timer1_icr_h_snap: 0,
             adc_result_snap: 0,
             spi_spsr_snap: 0,
-        }
+        };
+        system.adc.mux_erratum = set.has(crate::errata::ACME_MUX);
+        system.timer2.osc_erratum = set.has(crate::errata::OSC32K);
+        Ok(system)
     }
 
     pub fn is_halted(&self) -> bool {
@@ -1756,6 +1781,13 @@ impl Atmega328pSystem {
         // safety.)
         for addr in [0xB8u32, 0xB9, 0xBA, 0xBB, 0xBD, 0xBC] {
             if self.bus.is_io_dirty(addr) {
+                self.silicon.twi_write(
+                    addr,
+                    io[(addr - 0x20) as usize],
+                    self.twi.status(),
+                    self.current_tick.0,
+                    self.sys_clk_hz(),
+                );
                 self.twi.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
@@ -1991,6 +2023,7 @@ impl Atmega328pSystem {
     pub fn to_state(&self) -> Result<crate::state::Atmega328pState, mimop::state::StateError> {
         use mimop::state::StateError;
         let Self {
+            silicon,
             cpu,
             flash,
             flash_controller,
@@ -2040,6 +2073,7 @@ impl Atmega328pSystem {
         bus.reg_shadow = cpu.r;
         bus.clear_dirty();
         let mut state = crate::state::Atmega328pState {
+            silicon: *silicon,
             cpu: cpu.clone(),
             flash: flash.clone(),
             flash_controller: flash_controller.clone(),
@@ -2083,6 +2117,7 @@ impl Atmega328pSystem {
     ) -> Result<Self, mimop::state::StateError> {
         use mimop::state::StateError;
         let crate::state::Atmega328pState {
+            silicon: _,
             cpu: _,
             flash: _,
             flash_controller: _,
@@ -2117,6 +2152,16 @@ impl Atmega328pSystem {
             return Err(StateError::InvalidState("ATmega328P state geometry".into()));
         }
         let mut system = Self::new();
+        let silicon = state.silicon;
+        if crate::errata::REGISTRY.decode(&silicon.header()?).is_err()
+            || state.adc.mux_erratum != silicon.set.has(crate::errata::ACME_MUX)
+            || state.timer2.osc_erratum != silicon.set.has(crate::errata::OSC32K)
+        {
+            return Err(StateError::InvalidState(
+                "ATmega328P errata mismatch".into(),
+            ));
+        }
+        system.silicon = silicon;
         system.cpu = state.cpu;
         if !state.power.valid_at(state.current_tick.0) {
             return Err(StateError::InvalidState("ATmega328P sleep state".into()));
@@ -2183,7 +2228,7 @@ impl mimop::state::SaveState for Atmega328pSystem {
         mimop::state::encode_state_with(
             mimop::state::StateMeta {
                 id: "mimop-atmega328p",
-                variant: &[],
+                variant: &self.silicon.header()?,
                 schema_version: crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -2198,12 +2243,15 @@ impl mimop::state::SaveState for Atmega328pSystem {
                 "a custom TWI bus model is installed".into(),
             ));
         }
-        let (_, state) = decode_state(
+        let (header, state) = decode_state(
             bytes,
             "mimop-atmega328p",
             crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
         )?;
         let restored = Self::from_state(state)?;
+        if header.variant != restored.silicon.header()? {
+            return Err(StateError::InvalidState("variant header mismatch".into()));
+        }
         *self = restored;
         Ok(())
     }

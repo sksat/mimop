@@ -35,7 +35,7 @@ All crates in the workspace share one version and are released together.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including
-  reset and sleep recovery. UNO saved states use schema 7.
+  reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
 - RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and

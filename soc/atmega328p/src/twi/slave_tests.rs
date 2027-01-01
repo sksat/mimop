@@ -246,3 +246,49 @@ fn simultaneous_readers() {
     assert_eq!(t.take_i2c_result().unwrap().bytes, [42]);
     assert_eq!(t.take_i2c_result().unwrap().bytes, [42, 42]);
 }
+
+// DS80000855 TWI setup after ACK, DS40002061B slave transmitter status 0xA8.
+#[test]
+fn setup_after_ack() {
+    use crate::{errata::REGISTRY, system::Atmega328pSystem};
+    use mimop::{errata::*, state::SaveState, time::Tick};
+    for on in [true, false] {
+        for delay in [false, true] {
+            let mut s =
+                Atmega328pSystem::with_errata(ErrataConfig::new(REGISTRY.default).with_override(
+                    "ATMEGA328P-TWI-SETUP",
+                    if on {
+                        Override::ForceOn
+                    } else {
+                        Override::ForceOff
+                    },
+                ))
+                .unwrap();
+            let mut program = vec![0x9300u16, 0xbb];
+            if delay {
+                program.push(0)
+            }
+            program.extend([0x9310, 0xbc, 0xcfff]);
+            s.load_flash(
+                0,
+                &program
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            s.cpu.r[16] = 42;
+            s.cpu.r[17] = 0xc5;
+            s.twi = listener();
+            assert_eq!(s.twi.slave_event(Address(16, true)), Reply::Ack);
+            s.step_one();
+            let mut b = Atmega328pSystem::new();
+            b.restore_state(&s.save_state().unwrap()).unwrap();
+            b.run_until(Tick(10));
+            while s.current_tick < Tick(10) {
+                s.step_one();
+            }
+            assert_eq!(s.silicon.warned, on && !delay);
+            assert_eq!(s.save_state().unwrap(), b.save_state().unwrap());
+        }
+    }
+}

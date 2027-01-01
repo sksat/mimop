@@ -39,6 +39,8 @@ const OCIEB: u8 = 2; // Output Compare B Match Interrupt Enable
 /// 8-bit Timer/Counter (Timer0 or Timer2).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Timer8 {
+    pub(crate) osc_erratum: bool,
+    pub(crate) warned_osc: bool,
     tosc: Option<Box<asynchronous::Tosc>>,
     gtccr: u8,
     /// TCCR0A: WGM bits `[1:0]` + COM bits
@@ -91,6 +93,8 @@ impl Timer8 {
         *self = Self {
             prescaler_table: self.prescaler_table,
             tosc,
+            osc_erratum: self.osc_erratum,
+            warned_osc: self.warned_osc,
             ..Self::new()
         };
     }
@@ -147,6 +151,8 @@ impl Timer8 {
             prescaler_count: 0,
             wave: Wave::default(),
             tosc: None,
+            osc_erratum: false,
+            warned_osc: false,
             gtccr: 0,
             prescaler_table: &PRESCALER_01,
         }

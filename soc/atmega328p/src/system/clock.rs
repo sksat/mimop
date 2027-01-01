@@ -85,6 +85,12 @@ impl Atmega328pSystem {
 
     pub(crate) fn init_clock(&mut self, old: u32, reset: bool) {
         let f = self.flash_controller.fuses;
+        if matches!(f.low & 15, 4 | 5) && self.errata().has(crate::errata::OSC32K) {
+            self.halted = true;
+            self.halt_reason =
+                Some("ATMEGA328P-OSC32K: 32 kHz crystal cannot start the CPU".into());
+            return;
+        }
         let mut clock = match Clock::decode(f.low) {
             Ok(clock) if f.extended & 7 >= 4 => clock,
             res => {

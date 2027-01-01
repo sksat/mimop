@@ -1,4 +1,4 @@
-//! Version 7 Arduino UNO board state.
+//! Version 8 Arduino UNO board state.
 #[cfg(test)]
 use super::ArduinoUno;
 use super::{Board, Wiring};
@@ -9,7 +9,7 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArduinoUnoState {
@@ -32,7 +32,7 @@ impl<W: Wiring> SaveState for Board<W> {
         encode_state_with(
             mimop::state::StateMeta {
                 id: W::ID,
-                variant: &[],
+                variant: &system.silicon.header()?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
@@ -49,6 +49,9 @@ impl<W: Wiring> SaveState for Board<W> {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, ArduinoUnoState) = decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
         let system = Atmega328pSystem::from_state(state.soc)?;
+        if header.variant != system.silicon.header()? {
+            return Err(StateError::InvalidState("variant header mismatch".into()));
+        }
         *self = Self {
             wiring: std::marker::PhantomData,
             firmware_fingerprint: header.firmware_fingerprint,
@@ -101,7 +104,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
         let bytes = ArduinoUno::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -109,7 +112,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "d7449d0b0786c7c0dec8eb119d5d858460639db6b8b74c93ba0e66b9eccb2c1e",
+            hash, "0ab4d299d3945ff5637e59303a80430537f9d4d102949c8d917149dfc6cb28f4",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

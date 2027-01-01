@@ -108,8 +108,8 @@ Hello from mimop!
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
-| Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Errata | 🟡 | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 
@@ -129,6 +129,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 
 | MCU | `--revision` | 既定 |
 |---|---|---|
+| ATmega328P | `a`, `b`, `d` | D (PDIP28) |
 | RP2040 | `b0`, `b1`, `b2` | B2 |
 | RP2350 | `a2`, `a3`, `a4` | A4 |
 
@@ -136,6 +137,9 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 
 | Errata | Revision | |
 |---|---|:-:|
+| ATMEGA328P-OSC32K: 32 kHz 水晶で CPU が起動しない。非同期 Timer2 は警告 | A, B | 🟡 |
+| ATMEGA328P-TWI-SETUP: TWI スレーブ送信のセットアップ時間不足を警告 | D | 🟡 |
+| ATMEGA328P-ACME-MUX: ACME 設定時に MUX3 が 1 なら ADC と比較器の入力を切断 | A, B, D | 🟡 |
 | RP2040-E1: watchdog のカウンタが 1 tick に 2 減る | B0, B1, B2 | ✅ |
 | RP2350-E2: SIO の上位レジスタに書き込むと対応するスピンロックも解放される | A2, A3, A4 | ✅ |
 | RP2350-E5: DMA channel を abort しても `CHAIN_TO` が発火することがある | A2, A3, A4 | 🟡 |

@@ -555,6 +555,18 @@ The LSE of the F103 is ready at once.
 
 ## ATmega328P
 
+### Silicon revisions and errata
+
+The socketed UNO R3 uses PDIP28. The SoC registry also accepts TQFP32,
+VQFN28 and VQFN32 (DS40002061B, ordering information, p. 635).
+Revisions A, B and D are selectable. D is the default. C was never released.
+
+| DS80000855 issue | Revisions | Behaviour |
+|---|---|---|
+| ATMEGA328P-OSC32K | A, B | 🟡 CKSEL 4 or 5 stops startup. Even on fixed silicon the UNO has no low-frequency system crystal. Asynchronous Timer2 warns once on a connected crystal and retains nominal frequency because Microchip gives no error magnitude. No workaround. |
+| ATMEGA328P-TWI-SETUP | D | 🟡 Above 2 MHz, consecutive slave transmitter writes to TWDR and TWCR clearing TWINT warn once. Insert a delay between writes. No minimum delay is specified, so the test uses adjacent two-cycle stores. No false START or STOP is injected. |
+| ATMEGA328P-ACME-MUX | A, B, D | 🟡 Setting ACME with MUX3 high disconnects the mux until ACME clears. The ADC and comparator use 0 mV for the undocumented floating level and warn once. Clear MUX3 before setting ACME. |
+
 Arduino sketches built with PlatformIO run unmodified.
 
 | | |

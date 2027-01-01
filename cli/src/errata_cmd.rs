@@ -74,6 +74,14 @@ pub fn resolve(
             Ok(None)
         };
     };
+    if info.registry.mcu == "ATMEGA328P"
+        && args
+            .revision
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("c"))
+    {
+        return Err("ATmega328P revision C was never released".into());
+    }
     let variant = info
         .registry
         .variant(

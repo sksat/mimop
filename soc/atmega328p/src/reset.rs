@@ -38,6 +38,7 @@ impl Atmega328pSystem {
         self.ac.reset();
         self.spi.reset();
         self.twi.reset();
+        self.silicon.twdr_tick = None;
         self.eeprom.reset();
         self.extint.reset(
             self.gpio.portb.read_pin(),

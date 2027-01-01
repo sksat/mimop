@@ -27,7 +27,7 @@ const LED_PIN: u8 = 5;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 7;
+    const SCHEMA_VERSION: u32 = 8;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -64,9 +64,14 @@ impl<W: Wiring> Board<W> {
     }
 
     pub fn new() -> Self {
+        Self::with_errata(mimop::errata::ErrataConfig::new(DEFAULT_VARIANT)).expect("UNO default")
+    }
+    pub fn with_errata(
+        config: mimop::errata::ErrataConfig,
+    ) -> Result<Self, mimop::errata::ErrataError> {
         let mut board = Self {
             wiring: std::marker::PhantomData,
-            system: Atmega328pSystem::new(),
+            system: Atmega328pSystem::with_errata(config)?,
             host_drive: mimop::board_io::GpioDrive::default(),
             host_adc: [None; 6],
             firmware_fingerprint: None,
@@ -74,7 +79,7 @@ impl<W: Wiring> Board<W> {
         };
         board.apply_host_drive();
         W::connect(&mut board);
-        board
+        Ok(board)
     }
 
     // CLKO requires two samples per CPU period, including during reset.
@@ -124,7 +129,12 @@ impl<W: Wiring> Board<W> {
 
     fn fresh_system(&mut self) {
         let fuses = self.system.flash_controller.fuses;
-        self.system = Atmega328pSystem::new();
+        self.system = Atmega328pSystem::with_errata(
+            self.system
+                .errata()
+                .config(self.system.variant(), crate::errata::REGISTRY.table),
+        )
+        .expect("validated silicon");
         self.system.flash_controller.fuses = fuses;
     }
 
@@ -914,3 +924,5 @@ fn external_wait_reaches_deadline_and_resumes() {
     assert_eq!(board.soc().wake_vector(), Some(1));
     assert_eq!(board.soc().next_sleep_deadline(), Some(Tick(116388)));
 }
+
+pub const DEFAULT_VARIANT: mimop::errata::ChipVariant = crate::errata::REGISTRY.default;

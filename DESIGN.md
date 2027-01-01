@@ -499,6 +499,8 @@ IWDG は KR に 0xCCCC を書くと起動し、LSI を強制的に有効にす�
 
 ### MCU の errata registry
 
+ATmega328P の ACME による切断は解除まで保持し、浮遊入力は 0 mV とする。非同期 Timer2 の周波数誤差と TWI の誤 START は仕様に定量値がないため警告に留める。
+
 各 SoC の `ErrataRegistry` が MCU 名、revision、package、既定値と表を定義する。`mimop::errata` はボードの選択肢を検証した後、設定を u64 に解決する。保存時は名前とビット列を記録し、復元時にヘッダーと本体を照合する。RP の CHIP_ID と ROM の選択には SoC 内の stepping 型を使う。RP2350 A2 の ROM version byte は資料に記載がなく、モデルは 2 を使う。
 
 項目を追加するときは SoC の `ERRATA` に `ErratumInfo` を追加し、その位置の `ErratumIndex` 定数を置く。表の長さは compile-time に 64 以下を検査し、各 index が対応する ID を指すテストを更新する。`ModelStatus` は再現済みなら `Modelled`、制約が残るなら `Partial(reason)`、未対応なら `NotModelled(reason)` とする。`NotModelled` への `ForceOn` は拒否する。構築時に既定の影響集合へ override を適用し、peripheral は `errata.has(...)` を一度だけ読んで通常の bool/const に固定する。hot path では registry lookup をしない。テストには症状行、workaround 行、forced-off 行を用意し、batch path に関わるものは `step_one` と `run_until` の等価性も検査する。再現する症状は資料にある発火条件で決定し、乱数では発生させない。モデル化した項目は RP2040-E1、RP2350-E2/E5/E6/E8/E19 で、E5/E6/E19 は `Partial` の制約を持つ。資料は RP2350 datasheet Release 8 (build 80d627281ed5, 2026-01-10) と RP2040 datasheet を参照する。RP2040 の節番号は執筆時の現行版に基づき、appendix 番号は版で変わるため erratum ID を安定したキーとする。
