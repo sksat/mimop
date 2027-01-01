@@ -37,6 +37,7 @@ pub mod board_io;
 pub mod board_view;
 pub mod bus;
 pub mod bus_component;
+pub mod can;
 pub mod debug;
 pub mod defmt_bridge;
 pub mod errata;
