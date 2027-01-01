@@ -461,6 +461,9 @@ impl<V: PioVersion> PioCore<V> {
     /// stall status, pending delay, ISR/OSR shift counters.
     /// Does NOT reset: PC, X, Y, ISR/OSR data, FIFOs, enabled status.
     pub fn sm_restart(&mut self, sm_idx: usize) {
+        if let Some(ext) = V::extension_mut(&mut self.ext) {
+            ext.forced[sm_idx] = false;
+        }
         self.sm[sm_idx].release_pins();
         self.sm[sm_idx].stall = None;
         self.sm[sm_idx].delay_remaining = 0;
@@ -1036,6 +1039,16 @@ impl<V: PioVersion> PioCore<V> {
         V::effects(std::mem::take(&mut self.cycle))
     }
 
+    fn complete_latch(&mut self, i: usize, raw: u16) {
+        if let Some(ext) = V::extension_mut(&mut self.ext)
+            && !std::mem::take(&mut ext.forced[i])
+            && self.sm[i].stall.is_none()
+            && let Some(d) = super::instruction::decode_v1(raw, self.sm_config[i].side_set)
+        {
+            self.sm[i].delay_remaining = d.delay;
+        }
+    }
+
     /// Step a single state machine for one SM-clock cycle.
     ///
     /// Each step_sm call consumes exactly one SM-clock cycle. The SM either:
@@ -1071,6 +1084,9 @@ impl<V: PioVersion> PioCore<V> {
                         gpio_in,
                         sm_idx as u8,
                     );
+                    if !matches!(result, ExecResult::Stall(_)) {
+                        self.complete_latch(sm_idx, raw);
+                    }
                     match result {
                         ExecResult::Ok => {
                             // ExecStall resolved: this cycle is consumed
@@ -1130,12 +1146,13 @@ impl<V: PioVersion> PioCore<V> {
                         return;
                     }
                 }
-                StallReason::ExecIrqWait { irq_num, .. } => {
+                StallReason::ExecIrqWait { irq_num, raw } => {
+                    let raw = *raw;
                     let irq_num = *irq_num;
                     if !V::port(&mut self.irq_flags, &mut self.cycle).raised(irq_num) {
                         // Flag cleared — forced IRQ WAIT resolved.
-                        // Do NOT advance PC (forced instruction).
                         self.sm[sm_idx].stall = None;
+                        self.complete_latch(sm_idx, raw);
                         self.schedule_next(sm_idx);
                         return;
                     } else {
@@ -1180,8 +1197,9 @@ impl<V: PioVersion> PioCore<V> {
         super::execute::apply_side_set(config, &decoded, pending);
         match result {
             ExecResult::Ok => {
-                // Set delay from instruction (consumed in subsequent cycles)
-                self.sm[sm_idx].delay_remaining = decoded.delay;
+                if !V::Port::V1 || self.sm[sm_idx].stall.is_none() {
+                    self.sm[sm_idx].delay_remaining = decoded.delay;
+                }
             }
             ExecResult::OkRxDrop => {
                 // Non-blocking PUSH to full RX FIFO: data dropped, but PC advanced.

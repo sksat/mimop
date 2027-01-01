@@ -223,3 +223,35 @@ fn restart_synchronises_even_disabled_dividers() {
     p.step(Tick(10), 0);
     assert_eq!((p.sm[0].pc, p.sm[1].pc), (3, 3));
 }
+// §§11.4.5, 11.4.10, 11.5.7. Only the instruction in the EXEC latch delays.
+#[test]
+fn forced_replacement_and_exec_delay() {
+    let mut p = Block::new();
+    write(&mut p, 0xd8, 0x2080);
+    assert_ne!(p.read_reg(0xcc) >> 31, 0);
+    write(&mut p, 0xd8, 0xa042);
+    assert_eq!(p.read_reg(0xcc) >> 31, 0);
+    p.sm_config[0].side_set.count = 1;
+    write(&mut p, 0xd8, 0xf721);
+    assert_eq!((p.gpio_out(), p.sm[0].delay_remaining), (1, 0));
+    p.sm[0].x = 0xf343;
+    p.instr_mem[0] = 0xa581;
+    p.set_ctrl(1, Tick(0));
+    p.step(Tick(1), 0);
+    assert_eq!(p.sm[0].delay_remaining, 0);
+    assert_eq!(p.read_reg(0xcc) >> 31, 0);
+    p.step(Tick(2), 0);
+    assert_eq!(
+        (p.sm[0].pc, p.sm[0].y, p.sm[0].delay_remaining, p.gpio_out()),
+        (1, 3, 3, 1)
+    );
+}
+
+// §11.4.2. An untaken forced branch must not advance even when target is PC+1.
+#[test]
+fn forced_branch_to_fallthrough() {
+    let mut p = Block::new();
+    p.sm[0].x = 1;
+    write(&mut p, 0xd8, 0x21);
+    assert_eq!(p.sm[0].pc, 0);
+}

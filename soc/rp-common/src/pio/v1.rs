@@ -3,6 +3,7 @@ use super::{execute::PioFifo, instruction::*};
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// Saved V1 block configuration.
 pub struct Extension {
+    pub(super) forced: [bool; 4],
     pub(super) parked_edge: [u64; 4],
     #[serde(skip)]
     pub(super) hidden: u64,

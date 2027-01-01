@@ -675,18 +675,7 @@ pub fn execute_instruction<P: super::irq::IrqPort>(
     }
 }
 
-/// Execute a forced instruction (SM_INSTR register write).
-/// Works even when SM is disabled. Does not affect delay or side-set.
-/// Execute a forced instruction (SM_INSTR register write).
-///
-/// Per RP2040 datasheet: forced and EXEC'd instructions do NOT advance the
-/// program counter. The PC is saved before execution and restored after,
-/// unless the instruction itself explicitly sets PC (JMP, MOV PC, OUT PC).
-/// Delay and side-set from the instruction word are ignored.
-///
-/// If the forced instruction stalls, it is latched internally and retried
-/// until completion. The caller (C3 block scheduler) must handle this via
-/// `SmState::stall`.
+/// Execute from the instruction latch without incrementing PC.
 pub fn exec_forced<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
@@ -697,7 +686,6 @@ pub fn exec_forced<P: super::irq::IrqPort>(
     gpio_in: u32,
     sm_index: u8,
 ) -> ExecResult {
-    // Decode with the SM's side-set config, but ignore delay/side-set
     let decoded = match if P::V1 {
         decode_v1(raw_instr, config.side_set)
     } else {
@@ -707,24 +695,12 @@ pub fn exec_forced<P: super::irq::IrqPort>(
         None => return ExecResult::Ok, // Invalid instruction: NOP
     };
 
-    // Forced instructions don't advance PC. We save PC before execution and
-    // always restore it, EXCEPT when the instruction explicitly writes to PC:
-    // - JMP (taken): PC = target address
-    // - MOV to PC: PC = source value
-    // - OUT to PC: PC = shifted data
-    //
-    // For JMP, we can't distinguish "taken to address X" from "not taken,
-    // advance_pc happened to land on X" by comparing PC values alone. So we
-    // always restore PC for JMP and then re-apply the taken target if the JMP
-    // condition was met. We detect this by re-evaluating the condition.
-    // However, JMP X-- and Y-- have side effects (decrement) that already
-    // happened, so we check the *pre-decrement* result stored in the PC.
-    //
-    // Simpler correct approach: save PC, execute (which may advance_pc or
-    // set PC explicitly), then always restore. For MOV PC and OUT PC, we know
-    // the instruction intended to write PC, so we re-set it. For JMP, we check
-    // if PC moved to the target address (taken) vs elsewhere (not taken + advance).
-    let saved_pc = sm.pc;
+    // A one-word wrap preserves PC on fallthrough, including an untaken JMP.
+    let config = &SmConfig {
+        wrap_top: sm.pc,
+        wrap_bottom: sm.pc,
+        ..config.clone()
+    };
     let result = execute_instruction(
         sm,
         config,
@@ -735,37 +711,9 @@ pub fn exec_forced<P: super::irq::IrqPort>(
         gpio_in,
         sm_index,
     );
-    let post_pc = sm.pc;
-
-    // Always restore PC first
-    sm.pc = saved_pc;
-
-    // Then re-apply explicit PC writes
-    match &decoded.opcode {
-        Opcode::Jmp { address, .. } => {
-            // JMP always modifies PC: either to target (taken) or via advance_pc (not taken).
-            // If post_pc == address, the JMP was taken → keep target.
-            // If post_pc != address, the JMP fell through → keep saved_pc (already restored).
-            if post_pc == *address {
-                sm.pc = post_pc;
-            }
-        }
-        Opcode::Mov {
-            destination: MovDestination::Pc,
-            ..
-        }
-        | Opcode::Out {
-            destination: OutDestination::Pc,
-            ..
-        } => {
-            // These always write to PC explicitly → keep the written value
-            sm.pc = post_pc;
-        }
-        _ => {
-            // All other instructions: PC already restored to saved_pc
-        }
+    if P::V1 {
+        apply_side_set(config, &decoded, gpio_pending);
     }
-
     result
 }
 

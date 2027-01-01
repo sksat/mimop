@@ -371,12 +371,13 @@ impl<V: PioVersion> PioCore<V> {
         val |= (c.wrap_bottom as u32 & 0x1F) << 7;
         val |= (c.side_set_pindirs as u32) << 29;
         val |= (self.side_en_hw[sm_idx] as u32) << 30; // SIDE_EN
-        // bit 31 = EXEC_STALLED: set when a forced/EXEC'd instruction is latched
+        // EXEC_STALLED distinguishes bus writes from MOV/OUT EXEC.
         if matches!(
             &self.sm[sm_idx].stall,
             Some(super::execute::StallReason::ExecStall(_))
                 | Some(super::execute::StallReason::ExecIrqWait { .. })
-        ) {
+        ) && V::extension(&self.ext).is_none_or(|e| e.forced[sm_idx])
+        {
             val |= 1 << 31;
         }
         val |= (c.jmp_pin as u32 & 0x1F) << 24;
@@ -514,6 +515,12 @@ impl<V: PioVersion> PioCore<V> {
         if let Some(ext) = V::extension(&self.ext) {
             V::port(&mut self.irq_flags, &mut self.cycle).configure(ext.sm[sm_idx]);
         }
+        if let Some(ext) = V::extension_mut(&mut self.ext)
+            && ext.forced[sm_idx]
+        {
+            self.sm[sm_idx].stall = None;
+            ext.forced[sm_idx] = false;
+        }
         // SM_INSTR takes effect even when the machine is disabled.
         let raw = value as u16;
         let mut pending = GpioPending::new();
@@ -533,6 +540,9 @@ impl<V: PioVersion> PioCore<V> {
             self.fdebug |= 1 << sm_idx; // RXSTALL
         }
         if let super::execute::ExecResult::Stall(ref reason) = result {
+            if let Some(ext) = V::extension_mut(&mut self.ext) {
+                ext.forced[sm_idx] = true;
+            }
             match reason {
                 super::execute::StallReason::PullEmpty => {
                     self.fdebug |= 1 << (24 + sm_idx); // TXSTALL
