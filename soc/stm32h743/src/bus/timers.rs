@@ -355,7 +355,24 @@ impl Stm32h743Bus {
         self.drive_timers();
         self.sample_ports();
     }
+    pub(super) fn sample_faults(&mut self) {
+        if self.hrtim.as_ref().is_none_or(|h| h.flt == [0; 2])
+            || !self.rcc.link_enabled(crate::hrtim::GATE)
+        {
+            return;
+        }
+        use PortId::*;
+        let pins = [(A, 15), (C, 11), (D, 4), (B, 3)].map(|(port, pin)| {
+            self.alternate(port, pin, 2)
+                .then(|| self.gpio(port).pad_levels() & (1 << pin) != 0)
+        });
+        self.hrtim.as_mut().unwrap().fault_inputs(self.now, pins);
+        self.deadline.set(None);
+        self.lines_dirty = true;
+        self.drive_hrtim();
+    }
     pub(super) fn timer_aux(&mut self) {
+        self.sample_faults();
         if !self.timer_requests.auxiliary_inputs() {
             return;
         }

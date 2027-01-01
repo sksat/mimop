@@ -1,4 +1,5 @@
 //! RM0433 §37. A single deadline orders simultaneous matches across all six counters.
+mod inputs;
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 
@@ -186,6 +187,8 @@ pub(crate) struct Hrtim {
     burst: [u32; 6],
     cursor: u8,
     outputs: u32,
+    pub(crate) flt: [u32; 2],
+    faults: [inputs::Filter; 5],
     faulted: u32,
     system_fault: bool,
     isr: u32,
@@ -203,6 +206,9 @@ impl Hrtim {
             for u in &mut self.units {
                 u.phase = 0;
             }
+            for f in &mut self.faults {
+                f.next = None;
+            }
             self.clock = clock;
         }
     }
@@ -219,6 +225,12 @@ impl Hrtim {
                     .flat_map(|u| [u.dead_until, u.start_until[0], u.start_until[1]])
                     .filter(|&at| at > self.anchor && self.clock != 0),
             )
+            .chain(
+                self.faults
+                    .iter()
+                    .filter_map(|f| f.next)
+                    .filter(|_| self.clock != 0),
+            )
             .min()
             .map(Tick)
     }
@@ -227,14 +239,7 @@ impl Hrtim {
             self.isr |= 32;
         }
         self.system_fault = active;
-        if active {
-            for line in 0..10 {
-                if self.units[1 + line / 2].regs[25] & (48 << (16 * (line % 2))) != 0 {
-                    self.faulted |= 1 << line;
-                }
-            }
-            self.outputs &= !self.faulted;
-        }
+        self.apply_faults();
     }
     pub(crate) fn drive(&self, line: usize) -> Option<bool> {
         let control = self.units[1 + line / 2].regs[25] >> (16 * (line % 2));
@@ -278,6 +283,7 @@ impl Hrtim {
             let end = self.deadline().unwrap_or(at).min(at);
             let dt = end.0 - self.anchor;
             self.anchor = end.0;
+            self.sample_due();
             let mut events = [0; 6];
             for (i, (u, e)) in self.units.iter_mut().zip(&mut events).enumerate() {
                 *e = u.advance(dt, self.clock);
@@ -395,6 +401,9 @@ impl Hrtim {
         if (0x3bc..=0x3c8).contains(&off) {
             return self.adc[((off - 0x3bc) / 4) as usize];
         }
+        if matches!(off, 0x3d0 | 0x3d4) {
+            return self.flt[((off - 0x3d0) / 4) as usize];
+        }
         if off == 0x388 {
             return self.isr;
         }
@@ -439,12 +448,15 @@ impl Hrtim {
         if off == 0x3f0 {
             return self.burst_write(v);
         }
+        if matches!(off, 0x3d0 | 0x3d4) {
+            return self.write_filter(((off - 0x3d0) / 4) as usize, v);
+        }
         if off == 0x38c {
             self.isr &= !v;
             return Ok(());
         }
         if off == 0x390 {
-            if v & !32 != 0 {
+            if v & !63 != 0 {
                 return Err("HRTIM common interrupt source");
             }
             self.ier = v;
@@ -452,10 +464,9 @@ impl Hrtim {
         }
         if off == 0x394 || off == 0x398 {
             if off == 0x394 {
-                if !self.system_fault {
-                    self.faulted &= !v;
-                }
-                self.outputs |= v & 1023 & !self.faulted;
+                self.faulted &= !v;
+                self.outputs |= v & 1023;
+                self.apply_faults();
             } else {
                 self.outputs &= !v;
             }
@@ -555,6 +566,12 @@ impl Hrtim {
                 }
                 u.regs[22] = v & 0x7ff;
             }
+            26 if i != 0 => {
+                if u.regs[26] >> 31 == 0 {
+                    u.regs[26] = v & 0x8000001f;
+                    self.apply_faults();
+                }
+            }
             25 if i != 0 => {
                 let chopper = 0x0040_0040;
                 if v & chopper != 0 && (u.regs[22] & 0x70 != 0 || v & 256 != 0) {
@@ -580,9 +597,7 @@ impl Hrtim {
                     return Err("HRTIM live dead time enable");
                 }
                 u.regs[25] = v;
-                if self.system_fault {
-                    self.system_fault(true);
-                }
+                self.apply_faults();
             }
             15..=18 if i != 0 => {
                 if v & !0x1f_fffd != 0 {

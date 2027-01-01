@@ -276,3 +276,52 @@ fn chopper_start_pulse_before_polarity_survives_restore() {
         }
     }
 }
+
+// RM0433 §§37.3.15, 37.5.38, 37.5.58. FLT1 on PA15 is qualified
+// independently of the timer prescaler. Short pulses do not trip the latch.
+#[test]
+fn filtered_fault_is_latched_until_rearmed() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    let pa = 0x58020000;
+    for (a, v) in [
+        (R + 0xe0, 1),
+        (pa, 2 << 30),
+        (pa + 36, 2 << 28),
+        (R + 0xf0, 1 << 29),
+        (A + 0x64, 0x20),
+        (A + 0x68, 0x80000001),
+        (A + 0x68, 0),
+        (A + 0x3c, 1),
+        (H + 0x394, 1),
+        (H + 0x390, 1),
+        (H + 0x3d0, 0x93),
+        (H + 0x3d0, 0),
+    ] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(r(&mut b, A + 0x68), 0x80000001);
+    assert_eq!(r(&mut b, H + 0x3d0), 0x93);
+    b.gpio_mut(PortId::A).set_external(15, Some(true));
+    b.sync(Tick(3));
+    b.gpio_mut(PortId::A).set_external(15, Some(false));
+    b.sync(Tick(5));
+    assert!(!b.irq_line(109));
+    b.gpio_mut(PortId::A).set_external(15, Some(true));
+    b.sync(Tick(8));
+    assert_eq!(r(&mut b, H + 0x394), 1);
+    b.sync(Tick(9));
+    assert!(b.irq_line(109));
+    assert_eq!(r(&mut b, H + 0x39c), 1);
+    w(&mut b, H + 0x394, 1);
+    assert_eq!(r(&mut b, H + 0x394), 0);
+    b.gpio_mut(PortId::A).set_external(15, Some(false));
+    b.sync(Tick(13));
+    assert_eq!(r(&mut b, H + 0x39c), 1);
+    w(&mut b, H + 0x38c, 1);
+    w(&mut b, H + 0x394, 1);
+    assert!(!b.irq_line(109));
+    assert_eq!(r(&mut b, H + 0x394), 1);
+    assert_eq!(r(&mut b, H + 0x39c), 0);
+    assert_eq!(b.take_unsupported(), None);
+}

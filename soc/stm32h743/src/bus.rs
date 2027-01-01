@@ -1270,6 +1270,9 @@ impl Stm32h743Bus {
                 if dac != 0 {
                     self.hrtim_dac(dac, self.now);
                 }
+                if matches!(offset, 0x3d0 | 0x3d4) {
+                    self.sample_faults();
+                }
                 self.drive_hrtim();
                 result
             }
