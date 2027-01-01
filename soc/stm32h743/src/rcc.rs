@@ -702,6 +702,7 @@ impl Rcc {
         let hz = match sel {
             0 => self.pll_output(1, Output::Q),
             1 | 2 => self.pll_output(sel as usize + 1, Output::P),
+            3 => return Ok(mimop_stm32_common::ip::sai::EXTERNAL_CLOCK),
             4 => self.per_ck()?,
             _ => return Err("unsupported SAI clock"),
         };

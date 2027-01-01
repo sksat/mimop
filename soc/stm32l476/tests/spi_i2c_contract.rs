@@ -316,3 +316,30 @@ fn master_spi_gpio() {
     }
     assert_eq!(b.read32(&(), SPI1_BASE + 12).unwrap() & 255, 255);
 }
+
+// RM0351 RCC_CCIPR.SAI1SEL and §43. SAI1_EXTCLK feeds the master divider.
+#[test]
+fn external_sai_kernel() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+    let w = |b: &mut mimop_stm32l476::bus::Stm32l476Bus, a, v| b.write32(&(), a, v).unwrap();
+    w(&mut b, RCC_BASE + 0x4c, 1);
+    w(&mut b, RCC_BASE + 0x60, 1 << 21);
+    w(&mut b, RCC_BASE + 0x88, 3 << 22);
+    w(&mut b, GPIOA_BASE + 32, 13);
+    w(&mut b, GPIOA_BASE, 2);
+    let a = SAI1_BASE;
+    w(&mut b, a + 12, 15);
+    w(&mut b, a + 16, 65536);
+    w(&mut b, a + 32, 0x4256);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(0, 0).unwrap();
+    for n in 1..=16 {
+        b.gpio_mut(PortId::A).set_external(0, Some(false));
+        b.gpio_mut(PortId::A).set_external(0, Some(true));
+        if n == 15 {
+            assert!(b.sai_port(0, 0).unwrap().take().is_none());
+        }
+    }
+    assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
+}

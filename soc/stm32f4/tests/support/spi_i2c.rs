@@ -886,3 +886,31 @@ fn external_audio_kernel() {
     let sample = b.audio_port(SpiId::One).unwrap().take().unwrap();
     assert_eq!((sample.tick, sample.value), (Tick(10000), 0x2468));
 }
+
+// RM0390 RCC_DCKCFGR.SAI1SRC and §28. SAI2 uses HSI/HSE for this selection.
+#[test]
+fn external_sai_kernel() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 4);
+    w(&mut b, RCC + 68, 1 << 22);
+    w(&mut b, RCC + 0x8c, 3 << 20);
+    w(&mut b, PA + 2048 + 36, 5 << 4);
+    w(&mut b, PA + 2048, 2 << 18);
+    let a = 0x40015800;
+    w(&mut b, a + 12, 15);
+    w(&mut b, a + 16, 65536);
+    w(&mut b, a + 32, 0x4256);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(0, 0).unwrap();
+    for n in 1..=16 {
+        b.gpio_mut(PortId::C).set_external(9, Some(false));
+        b.gpio_mut(PortId::C).set_external(9, Some(true));
+        if n == 15 {
+            assert!(b.sai_port(0, 0).unwrap().take().is_none());
+        }
+    }
+    assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
+}

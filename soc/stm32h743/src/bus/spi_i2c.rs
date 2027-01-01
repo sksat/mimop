@@ -750,7 +750,7 @@ impl Stm32h743Bus {
                 && v & lanes & 65536 != 0
                 && self.rcc.sai_ratio(i, usize::from(off == 36)).is_err()
             {
-                Some("SAI external or reserved kernel clock")
+                Some("reserved SAI kernel clock")
             } else {
                 let err = a.write(i, off, v, lanes, self.now).err();
                 if err.is_none() && matches!(off, 4 | 36) {
@@ -835,6 +835,11 @@ impl Stm32h743Bus {
             )
         {
             let mut changed = false;
+            if let Some(a) = &mut self.links.audio {
+                for i in 0..4 {
+                    changed |= a.sai.kernel_cycle(i, &mut self.gpio, self.now);
+                }
+            }
             for id in SpiId::ALL.into_iter().take(3) {
                 if !self.rcc.spi_ckin(id) {
                     continue;

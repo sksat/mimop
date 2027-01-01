@@ -140,6 +140,43 @@ impl Fabric {
             self.drive(gpio);
         }
     }
+    pub fn kernel_cycle<P: GpioPortInstance>(
+        &mut self,
+        i: usize,
+        gpio: &mut [GpioPort<P>],
+        t: Tick,
+    ) -> bool {
+        if !self.enabled[i] {
+            return false;
+        }
+        let mut changed = false;
+        for j in 0..2 {
+            let c = &mut self.clocks[i][j];
+            let Some(d) = &self.devices[i] else { continue };
+            let b = &d.blocks[j];
+            if c.ratio != EXTERNAL_CLOCK || b.cfg[0] & (EN | 2 | 3072) != EN {
+                continue;
+            }
+            let (period, edges) = c.factors(b);
+            let period = u128::from(period);
+            c.phase = c.phase % period + edges;
+            while self.clocks[i][j].phase >= period {
+                let c = &mut self.clocks[i][j];
+                c.phase -= period;
+                let b = &self.devices[i].as_ref().unwrap().blocks[j];
+                if c.route.edge(b, c.scale) {
+                    let sd = c.route.sd;
+                    self.strobe(i, j, sd, t);
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.drive(gpio);
+        }
+        changed
+    }
+
     pub fn external<P: GpioPortInstance>(
         &mut self,
         key: usize,

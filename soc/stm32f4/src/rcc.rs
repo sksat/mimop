@@ -586,7 +586,7 @@ impl<C: F4Chip> F4Rcc<C> {
             u64::from(self.source_hz()) * u64::from(cfg >> 6 & 511),
         )
     }
-    pub(crate) fn sai_ratio(&self, i: usize) -> Result<(u64, u64), &'static str> {
+    pub(crate) fn sai_ratio(&self, i: usize) -> (u64, u64) {
         let mux = self.read(reg::DCKCFGR);
         let sel = mux >> (20 + 2 * i) & 3;
         let cpu = u64::from(self.clocks().hclk_hz);
@@ -595,8 +595,8 @@ impl<C: F4Chip> F4Rcc<C> {
             0 => (0x88, 1 << 29, (mux >> 8 & 31) + 1),
             1 => (reg::PLLI2SCFGR, bit::CR_PLLI2SRDY, (mux & 31) + 1),
             2 => (reg::PLLCFGR, bit::CR_PLLRDY, 1),
-            _ if i == 1 => return Ok((cpu, source)),
-            _ => return Err("I2S_CKIN"),
+            _ if i == 1 => return (cpu, source),
+            _ => return mimop_stm32_common::ip::sai::EXTERNAL_CLOCK,
         };
         let cfg = self.read(reg);
         let out = if sel == 2 {
@@ -605,12 +605,12 @@ impl<C: F4Chip> F4Rcc<C> {
             cfg >> 24 & 15
         };
         if self.read(reg::CR) & ready == 0 || out < 2 {
-            return Ok((0, 0));
+            return (0, 0);
         }
-        Ok((
+        (
             cpu * u64::from((cfg & 63) * out * post),
             source * u64::from(cfg >> 6 & 511),
-        ))
+        )
     }
     // None selects I2S_CKIN. A disabled internal source has zero frequency.
     pub(crate) fn i2s_ratio(&self, apb2: bool) -> Option<(u64, u64)> {

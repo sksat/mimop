@@ -1120,3 +1120,29 @@ fn external_audio_kernel() {
         0x5678
     );
 }
+
+// RM0433 RCC_D2CCIP1R.SAI1SEL and §51. PC9 clocks SAI1 independently of SPI123.
+#[test]
+fn external_sai_kernel() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    w(&mut b, R + 0xe0, 4);
+    w(&mut b, R + 0xf0, 1 << 22);
+    w(&mut b, R + 80, 3);
+    w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+    w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+    let a = 0x40015800;
+    w(&mut b, a + 12, 15);
+    w(&mut b, a + 16, 65536);
+    w(&mut b, a + 32, 0x4256);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(0, 0).unwrap();
+    for n in 1..=16 {
+        b.gpio_mut(PortId::C).set_external(9, Some(false));
+        b.gpio_mut(PortId::C).set_external(9, Some(true));
+        if n == 15 {
+            assert!(b.sai_port(0, 0).unwrap().take().is_none());
+        }
+    }
+    assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
+}

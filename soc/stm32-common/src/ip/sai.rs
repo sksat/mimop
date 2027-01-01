@@ -448,17 +448,12 @@ struct Divider {
     phase: u128,
     due: Option<Tick>,
 }
+/// No scheduled tick. The alternate function supplies each kernel cycle.
+pub const EXTERNAL_CLOCK: (u64, u64) = (0, 1);
+
 impl Divider {
-    fn schedule(&mut self, b: &Block, t: Tick) {
-        let (num, den) = self.ratio;
+    fn factors(&mut self, b: &Block) -> (u32, u128) {
         let c = b.cfg[0];
-        if num == 0 || den == 0 || t.0 == u64::MAX || c & (EN | 2 | 3072) != EN {
-            self.due = None;
-            return;
-        }
-        if self.due.is_some() {
-            return;
-        }
         let div = (c >> 20) & if self.h7 { 63 } else { 15 };
         let mclk = c & (1 << 19) == 0 && b.protocol() == 0;
         let prescale = if self.h7 {
@@ -475,8 +470,25 @@ impl Divider {
         };
         self.scale = scale.max(1) as u16;
         let scale = if self.route.mclk() { 1 } else { scale.max(1) };
-        let period = u128::from(num) * u128::from(prescale * scale);
-        let den = u128::from(den) << u32::from(self.route.observed() && b.protocol() != 1);
+        (
+            prescale * scale,
+            1 << u32::from(self.route.observed() && b.protocol() != 1),
+        )
+    }
+
+    fn schedule(&mut self, b: &Block, t: Tick) {
+        let (num, den) = self.ratio;
+        let c = b.cfg[0];
+        if num == 0 || den == 0 || t.0 == u64::MAX || c & (EN | 2 | 3072) != EN {
+            self.due = None;
+            return;
+        }
+        if self.due.is_some() {
+            return;
+        }
+        let (factor, edges) = self.factors(b);
+        let period = u128::from(num) * u128::from(factor);
+        let den = u128::from(den) * edges;
         let ticks = period.saturating_sub(self.phase).div_ceil(den);
         self.phase = self.phase + ticks * den - period;
         self.due = Some(Tick(
@@ -503,7 +515,12 @@ impl Fabric {
         self.devices.iter().enumerate().all(|(i, d)| {
             d.as_ref().is_none_or(|s| i < count && s.valid())
                 && self.clocks[i].iter().all(|c| {
-                    c.phase < 2 * u128::from(c.ratio.1.max(1))
+                    c.phase
+                        < if c.ratio == EXTERNAL_CLOCK {
+                            63 * 512
+                        } else {
+                            2 * u128::from(c.ratio.1.max(1))
+                        }
                         && (c.due.is_none()
                             || self.enabled[i] && d.is_some() && c.ratio.0 > 0 && c.ratio.1 > 0)
                 })
@@ -578,6 +595,9 @@ impl Fabric {
             return Err("SAI PDM frame configuration");
         }
         for (c, b) in self.clocks[i].iter_mut().zip(&s.blocks) {
+            if b.cfg[0] & EN == 0 && c.ratio == EXTERNAL_CLOCK {
+                c.phase = 0;
+            }
             c.schedule(b, t);
         }
         Ok(())

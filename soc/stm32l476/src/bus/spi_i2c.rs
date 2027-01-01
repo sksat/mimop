@@ -160,7 +160,18 @@ impl Stm32l476Bus {
     pub(super) fn spi_external(&mut self, key: usize) {
         let t = self.link_time();
         if let Some(s) = &mut self.links.sai
-            && s.external(key, &mut self.gpio, t)
+            && (s.external(key, &mut self.gpio, t)
+                || ["SAI1_EXTCLK", "SAI2_EXTCLK"]
+                    .into_iter()
+                    .enumerate()
+                    .any(|(i, signal)| {
+                        mimop_stm32_common::pin_functions::clock_input(
+                            crate::pin_functions::SIGNALS,
+                            &self.gpio,
+                            key,
+                            signal,
+                        ) && s.kernel_cycle(i, &mut self.gpio, t)
+                    }))
         {
             self.dirty.links();
             self.deadline.set(None);
@@ -452,7 +463,7 @@ impl Stm32l476Bus {
                 continue;
             }
             a.gate(i, enabled);
-            let ratio = self.rcc.sai_ratio(i).unwrap_or_default();
+            let ratio = self.rcc.sai_ratio(i);
             for j in 0..2 {
                 a.kernel(i, j, ratio, false, now);
             }
@@ -464,23 +475,19 @@ impl Stm32l476Bus {
         self.bind_sai();
         let a = self.links.sai.as_mut().unwrap();
         let result = if let Some(v) = v {
-            let error =
-                if matches!(o, 4 | 36) && v & lanes & 65536 != 0 && self.rcc.sai_ratio(i).is_none()
-                {
-                    Some("external SAI clock")
-                } else {
-                    let err = a.write(i, o, v, lanes, now).err();
-                    if err.is_none() && matches!(o, 4 | 36) {
-                        a.route(
-                            i,
-                            usize::from(o == 36),
-                            &mut self.gpio,
-                            crate::pin_functions::SIGNALS,
-                            now,
-                        );
-                    }
-                    err
-                };
+            let error = {
+                let err = a.write(i, o, v, lanes, now).err();
+                if err.is_none() && matches!(o, 4 | 36) {
+                    a.route(
+                        i,
+                        usize::from(o == 36),
+                        &mut self.gpio,
+                        crate::pin_functions::SIGNALS,
+                        now,
+                    );
+                }
+                err
+            };
             if let Some(e) = error {
                 self.attention
                     .set_unsupported(format!("unsupported STM32L476 {e}"));

@@ -484,7 +484,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 "I2S_CKIN",
             )
         {
-            let mut changed = false;
+            let mut changed = self
+                .ports
+                .audio
+                .as_mut()
+                .is_some_and(|a| a.sai.kernel_cycle(0, &mut self.gpio, t));
             for &id in C::SPI {
                 let i = id.index();
                 let pair = self
@@ -703,7 +707,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             let enabled = self.rcc.read(68) & bit != 0;
             a.sai.gate(i, enabled);
             if enabled {
-                let ratio = self.rcc.sai_ratio(i).unwrap_or_default();
+                let ratio = self.rcc.sai_ratio(i);
                 for j in 0..2 {
                     a.sai.kernel(i, j, ratio, false, self.now);
                 }
@@ -716,12 +720,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let sai = &mut self.ports.audio.as_mut().unwrap().sai;
         let o = o & !3;
         let result = if let Some(v) = v {
-            let error = if matches!(o, 4 | 36)
-                && v & lanes & 65536 != 0
-                && self.rcc.sai_ratio(i).is_err()
-            {
-                Some("SAI external kernel clock")
-            } else {
+            let error = {
                 let err = sai.write(i, o, v, lanes, self.now).err();
                 if err.is_none() && matches!(o, 4 | 36) {
                     sai.route(
