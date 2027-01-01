@@ -28,7 +28,7 @@ impl Peripherals {
             .due
             .min(s.rom.powman.due())
             .min(self.sio.interrupts.due());
-        if self.sio.fifo.errors() || s.rom.powman.read(0x38) & 3 != 0 {
+        if self.sio.ns_pending() || self.sio.fifo.errors() || s.rom.powman.read(0x38) & 3 != 0 {
             self.window_due = 0;
         }
         self.irq_poll = if self.apb_active

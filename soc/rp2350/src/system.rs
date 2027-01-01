@@ -1339,6 +1339,7 @@ impl mimop::state::RestoreState for crate::timer::Timer {
 
 impl mimop::state::RestoreState for Sio {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        mimop::state::RestoreState::validate_restored(&self.ns_fifo)?;
         mimop::state::RestoreState::validate_restored(&self.fifo)
     }
     fn rebuild_caches(&mut self) {
@@ -4213,6 +4214,17 @@ impl Rp2350System {
             }
             self.settle_usb();
         }
+        let sio = &self.periph.sio;
+        for (id, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
+            for (irq, level) in [(27, sio.ns_fifo.irq(id)), (28, sio.ns_bell[id] != 0)] {
+                if level {
+                    self.irq_lines[id] |= 1 << irq;
+                    if (id == 0 || self.core1_running) && !nvic.is_active(irq) {
+                        nvic.set_pending(irq);
+                    }
+                }
+            }
+        }
         if self.periph.sysctrl.usb.irq {
             self.pend_level_irq(14);
         }
@@ -5038,6 +5050,8 @@ impl Rp2350System {
                 self.handle_rom_mmio_effect(core_id, effect);
             } else if let Deferred::FifoPush { target } = deferred {
                 self.handle_fifo_event(core_id, target);
+            } else if let Deferred::NsPush { target } = deferred {
+                self.signal_event(target);
             } else if let Deferred::ReservationLost { core } = deferred {
                 self.wfe_sleeping[core as usize] = false;
             }
@@ -7394,7 +7408,7 @@ const EPPB_BASE: u32 = 0xE008_0000;
 
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {
-    if (SIO_BASE..SIO_END).contains(&address) {
+    if (SIO_BASE..SIO_END).contains(&(address & !0x20000)) {
         return MmioRegion::Sio {
             offset: address - SIO_BASE,
         };
@@ -7748,6 +7762,7 @@ struct BusEffects {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Deferred {
     FifoPush { target: u32 },
+    NsPush { target: u32 },
     ReservationLost { core: u32 },
     RomAction,
 }
@@ -7842,6 +7857,28 @@ impl<'a, L> SystemBus<'a, L> {
         self.effects.mmio_accessed |= !self.periph.window_local_read(&region, self.tick);
         match region {
             MmioRegion::Sio { offset } => {
+                let ns = offset >= 0x20000;
+                let offset = offset & 0xfff;
+                if !self.periph.sio.permits(local.core_id, offset, ns) {
+                    return None;
+                }
+                if ns && !(0x80..=0xff).contains(&offset) {
+                    if (4..=0x4c).contains(&offset) {
+                        let mask = self.periph.sysctrl.rom.accessctrl.read(
+                            if matches!(offset, 8 | 0x14 | 0x34) {
+                                16
+                            } else {
+                                12
+                            },
+                        );
+                        return Some(self.periph.sio_debug_read(local.core_id, offset) & mask);
+                    }
+                    self.effects.fifo_drained |=
+                        offset == 0x58 && self.periph.sio.ns_fifo.has_rx(local.core_id);
+                    let v = self.periph.sio.ns_read(local.core_id, offset);
+                    self.periph.refresh_irq_poll();
+                    return Some(v);
+                }
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
                 // value (not the empty-read ROE path), the *sender* core's
                 // RDY (TX-not-full) rises and must wake from any blocking
@@ -8014,6 +8051,30 @@ impl<'a, L> SystemBus<'a, L> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
+                let ns = offset >= 0x20000;
+                let offset = offset & 0xfff;
+                if !self.periph.sio.permits(local.core_id, offset, ns) {
+                    return false;
+                }
+                let value = if ns && (0x10..=0x4c).contains(&offset) {
+                    let mask = self.periph.sysctrl.rom.accessctrl.read(12 + (offset & 4));
+                    let keep = if matches!(offset, 0x10 | 0x14 | 0x30 | 0x34) {
+                        self.periph.sio.debug_read(local.core_id, offset) & !mask
+                    } else {
+                        0
+                    };
+                    value & mask | keep
+                } else if ns && !(0x80..=0xff).contains(&offset) {
+                    if self.periph.sio.ns_write(local.core_id, offset, value) {
+                        self.effects.deferred = Some(Deferred::NsPush {
+                            target: local.core_id ^ 1,
+                        });
+                    }
+                    self.periph.refresh_irq_poll();
+                    return true;
+                } else {
+                    value
+                };
                 let effect = self
                     .periph
                     .sio
@@ -8573,7 +8634,10 @@ impl<'a, L> SystemBus<'a, L> {
             || address & !0x3fff == 0x40100000
             || (0x40138000..0x40140000).contains(&address)
             || sysctrl::usb_address(address)
-            || matches!(decode_mmio(address), MmioRegion::Dma { .. })
+            || matches!(
+                decode_mmio(address),
+                MmioRegion::Dma { .. } | MmioRegion::Sio { .. }
+            )
         {
             BusError::AccessViolation { address }
         } else {
@@ -11361,6 +11425,37 @@ mod tests {
         state.reg.set_pc(0x2000_0000);
         state.reg.set_sp_main(0x2008_0000);
         state.reg.set_lr(0xDEAD_BEEF);
+    }
+
+    // RP2350 §§3.1.1, 3.1.4–6, Table 78.
+    #[test]
+    fn mirrored_sio() {
+        use mimop::state::SaveState;
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        let ns = 0xd002_0000;
+        let s = 0xd000_0000;
+        assert_eq!(sysbus_read32(&mut sys, ns + 0x100), 1);
+        assert_eq!(sysbus_read32(&mut sys, s + 0x100), 1);
+        sysbus_write32(&mut sys, ns + 0x100, 0);
+        assert_eq!(sysbus_read32(&mut sys, s + 0x5c), 1);
+        sysbus_write32(&mut sys, s + 0x190, 1);
+        assert!(
+            test_bus(&mut sys, &mut BusEffects::default())
+                .read32(&(), s + 0x80)
+                .is_err()
+        );
+        sysbus_write32(&mut sys, ns + 0x80, 42);
+        assert_eq!(sysbus_read32(&mut sys, ns + 0x80), 42);
+        sysbus_write32(&mut sys, s + 0x10, 0x55);
+        sysbus_write32(&mut sys, ns + 0x10, 0);
+        assert_eq!(sysbus_read32(&mut sys, s + 0x10), 0x55);
+        sysbus_write32(&mut sys, ns + 0x188, 1);
+        let saved = sys.save_state().unwrap();
+        sys.restore_state(&saved).unwrap();
+        sys.run_until(Tick(8));
+        assert!(sys.nvic0.is_pending(28));
+        assert!(!sys.nvic0.is_pending(26));
     }
 
     // RP2350 §§12.15.3 and 4.4.6. TX reads follow the APB view without popping RX.
