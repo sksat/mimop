@@ -694,9 +694,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
             if !enabled {
                 self.gated_at = Some(now);
             } else if let Some(gated_at) = self.gated_at.take() {
-                // A ratio change while gated does not rescale the remaining CPU ticks.
-                let paused = now.0.saturating_sub(gated_at.0);
-                frame.end = Tick(frame.end.0.saturating_add(paused));
+                // The CKIN counter and CPU clock have independent epochs.
+                let remaining = frame.end.0.saturating_sub(gated_at.0);
+                frame.end = Tick(now.0.saturating_add(remaining));
                 self.end = Some(frame.end);
             }
         }

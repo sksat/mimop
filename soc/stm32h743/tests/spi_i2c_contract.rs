@@ -1716,3 +1716,33 @@ fn clock_switch_waits_for_pc9_and_replays() {
     }
     assert!(s.save_state().unwrap() == other.save_state().unwrap());
 }
+
+// RM0433 Fig. 61 and §50.4.8. Count unshifted clocks across source changes,
+// even when the external pulse count is behind the current CPU tick.
+#[test]
+fn clock_switch_into_ckin_keeps_only_unshifted_cycles() {
+    use mimop_stm32h743::gpio::PortId::C;
+    for initial in [0, 1000] {
+        let mut b = bus();
+        w(&mut b, R + 0xe0, 4);
+        w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+        w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+        w(&mut b, R + 0x50, 4 << 12);
+        w(&mut b, R + 0xf0, 1 << 12);
+        b.sync(Tick(initial));
+        frame(&mut b, SPI1_BASE);
+        b.sync(Tick(initial + 5));
+        w(&mut b, R + 0x50, 3 << 12);
+        assert_eq!(b.next_event(), None);
+        for k in 1..=11 {
+            b.gpio_mut(C).set_external(9, Some(false));
+            b.gpio_mut(C).set_external(9, Some(true));
+            assert_eq!(
+                b.irq_line(SpiId::Spi1.irq()),
+                k == 11,
+                "tick {initial} cycle {k}"
+            );
+        }
+        assert_eq!(b.take_unsupported(), None);
+    }
+}
