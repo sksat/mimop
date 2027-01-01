@@ -1,12 +1,15 @@
+import { isKnownBoard } from "../../boards";
 import * as catalog from "@sksat/mimop-component-view/data";
 import { nativeBoard } from "../../nativeBoard";
 
 export function adcChannelGpio(board: Board, channel: number) {
-  return catalog.adcChannelGpio(nativeBoard(board)?.inventory.profile ?? board, channel);
+  const profile = isKnownBoard(board) ? board : nativeBoard(board)?.inventory.profile;
+  return profile ? catalog.adcChannelGpio(profile, channel) : undefined;
 }
 
 export function adcChannelLabel(board: Board, channel: number) {
-  return catalog.adcChannelLabel(nativeBoard(board)?.inventory.profile ?? board, channel);
+  const profile = isKnownBoard(board) ? board : nativeBoard(board)?.inventory.profile;
+  return profile ? catalog.adcChannelLabel(profile, channel) : String(channel);
 }
 import type { Board } from "../../wasm";
 import type { InputCapabilities } from "../../recording/types";

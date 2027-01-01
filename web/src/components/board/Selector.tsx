@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Board } from "../../wasm";
-import { nativeBoard, registeredIds } from "../../nativeBoard";
+import { drawingFor, registeredIds } from "../../nativeBoard";
 import { getBoardInfo } from "../../boards";
 import { Icon } from "../Icon";
 import { BoardPicture } from "@sksat/mimop-component-view";
@@ -12,6 +12,11 @@ const groups: { name: string; boards: Board[] }[] = [
   { name: "Nordic", boards: ["nrf52840-dk", "xiao-nrf52840"] },
   { name: "AVR", boards: ["arduino-uno"] },
 ];
+
+function Picture({ board }: { board: Board }) {
+  const drawing = drawingFor(board);
+  return drawing && <BoardPicture {...drawing} decoding="async" />;
+}
 
 function shortName(id: Board) {
   return getBoardInfo(id).displayName.replace(/^(Raspberry Pi |Seeed Studio |Nordic |ST )/, "").replace(/ \(.*\)$/, "");
@@ -60,7 +65,7 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
       <button id="board-select" className="toolbar-field" ref={button} disabled={disabled}
         aria-label={`Board: ${getBoardInfo(board).displayName}`} aria-haspopup="listbox"
         aria-expanded={open && !disabled} data-board={board} onClick={() => setOpen(!open)}>
-        <BoardPicture id={board} view={nativeBoard(board)?.view} decoding="async" />
+        <Picture board={board} />
         <small>Board</small><span>{shortName(board)}</span><Icon name="down" />
       </button>
       {open && !disabled && (
@@ -89,7 +94,7 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
                 <button key={id} role="option" aria-label={getBoardInfo(id).displayName}
                   data-board={id} aria-selected={board === id} tabIndex={-1}
                   onClick={() => { close(); if (id !== board) onChange(id); }}>
-                  <BoardPicture id={id} view={nativeBoard(id)?.view} />
+                  <Picture board={id} />
                   {shortName(id)}
                 </button>
               ))}

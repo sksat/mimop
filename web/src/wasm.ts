@@ -1,4 +1,6 @@
-export type Board =
+export type Board = BuiltinBoard | (string & { readonly __registeredBoard: unique symbol });
+
+export type BuiltinBoard =
   | "pico"
   | "pico2"
   | "xiao-rp2040"

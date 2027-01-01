@@ -1,5 +1,5 @@
 import { nativeBoard } from "../nativeBoard";
-import { BOARD_ART_BUTTONS } from "../boards";
+import { BOARD_ART_BUTTONS, isKnownBoard } from "../boards";
 import type { Board } from "../wasm";
 import { headerPins, type HeaderPin } from "@sksat/mimop-component-view/data";
 import { componentExamples, isControl } from "./specs";
@@ -92,7 +92,7 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
   const buttons = Object.values(BOARD_ART_BUTTONS[board] ?? {});
   // The labels with an Arduino name are easier to find on the board than the others.
   const arduino = ({ aliases }: HeaderPin) => aliases.some(alias => /^[AD]\d+$/.test(alias));
-  const header = (nativeBoard(board)?.inventory.pins ?? headerPins(board)).filter(({ gpio }) => gpio === undefined || !buttons.includes(gpio))
+  const header = (isKnownBoard(board) ? headerPins(board) : nativeBoard(board)?.inventory.pins ?? []).filter(({ gpio }) => gpio === undefined || !buttons.includes(gpio))
     .sort((a, b) => Number(arduino(b)) - Number(arduino(a)));
   const uses = pinUses(header, kind.id === "led" ? [] : specs);
   const control = kind.signals.every(signal => !BUS.has(signal));

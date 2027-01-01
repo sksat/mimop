@@ -1,12 +1,13 @@
 import { pinLabel as builtInLabel } from "@sksat/mimop-component-view/data";
 import type { BoardView, InventoryPin } from "@sksat/mimop-component-view";
-import type { Board } from "./wasm";
+import { isKnownBoard } from "./boards";
+import type { Board, BuiltinBoard } from "./wasm";
 
 export interface Inventory {
   pins: InventoryPin[];
   ports: number[];
   leds: number;
-  profile: Board;
+  profile: BuiltinBoard;
 }
 
 type SelectBoard = (board: Board) => Promise<void>;
@@ -46,5 +47,11 @@ export function nativeBoard(id: string) {
 
 export function pinLabel(board: Board, pin: number) {
   const native = nativeBoard(board);
-  return native ? native.inventory.pins.find(p => p.gpio === pin)?.name : builtInLabel(board, pin);
+  return native ? native.inventory.pins.find(p => p.gpio === pin)?.name : isKnownBoard(board) ? builtInLabel(board, pin) : undefined;
+}
+
+export function drawingFor(board: Board) {
+  if (isKnownBoard(board)) return { id: board };
+  const view = nativeBoard(board)?.view;
+  return view && { view };
 }

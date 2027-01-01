@@ -1,14 +1,14 @@
 import { nativeBoard } from "./nativeBoard";
-import { boards, BOARD_ART_BUTTONS } from "@sksat/mimop-component-view/data";
-export { BOARD_ART_BUTTONS };
-import type { Board } from "./wasm";
+import { boards, BOARD_ART_BUTTONS as artButtons } from "@sksat/mimop-component-view/data";
+export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = artButtons;
+import type { Board, BuiltinBoard } from "./wasm";
 
 export interface BoardInfo {
   id: Board;
   displayName: string;
 }
 
-export const BOARDS: BoardInfo[] = boards.filter(board => board.id !== "pico-w");
+export const BOARDS: { id: BuiltinBoard; displayName: string }[] = boards.filter(board => board.id !== "pico-w");
 
 export function getBoardInfo(id: Board): BoardInfo {
   return BOARDS.find((b) => b.id === id) ?? {id,displayName:nativeBoard(id)?.view?.name ?? id};
@@ -81,7 +81,7 @@ const URL_PARAM = "board";
 /** First entry of BOARDS is the default / fallback board. */
 const DEFAULT_BOARD: Board = BOARDS[0].id;
 
-export function isKnownBoard(value: string | null): value is Board {
+export function isKnownBoard(value: string | null): value is BuiltinBoard {
   return BOARDS.some((b) => b.id === value);
 }
 
