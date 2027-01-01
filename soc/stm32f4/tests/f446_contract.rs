@@ -568,3 +568,32 @@ fn tim11_gpio_aliases_and_inactive_spdif() {
     check::<mimop_stm32f4::f411::Stm32f411>(false);
     check::<Chip>(true);
 }
+
+// DS10314 table 9 and DS10693 table 10, as exported by STM32_open_pin_data.
+#[test]
+fn timer_channels_match_st_pin_data() {
+    fn check<C: F4Chip>() {
+        use mimop_stm32f4::gpio::PortId;
+        let numbers = [1, 2, 3, 4, 5, 9, 10, 11, 6, 7, 8, 12, 13, 14];
+        for &(pad, af, signals) in C::PIN_SIGNALS {
+            for &name in signals {
+                if !name.starts_with("TIM") || !name.contains("_CH") {
+                    continue;
+                }
+                let (id, ch) = C::timer_route(
+                    PortId::ALL[usize::from(pad / 16)],
+                    usize::from(pad % 16),
+                    af.into(),
+                )
+                .unwrap_or_else(|| panic!("{name} on {pad} AF{af}"));
+                let suffix = if ch >= 4 { "N" } else { "" };
+                assert_eq!(
+                    name,
+                    format!("TIM{}_CH{}{suffix}", numbers[id.index()], ch % 4 + 1)
+                );
+            }
+        }
+    }
+    check::<mimop_stm32f4::f411::Stm32f411>();
+    check::<Chip>();
+}

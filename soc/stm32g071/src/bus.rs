@@ -2533,3 +2533,27 @@ mod memory_fast_path_contract {
         );
     }
 }
+
+// STM32_open_pin_data STM32G071RBTx, alternate function mapping.
+#[test]
+fn timer_channels_match_st_pin_data() {
+    for &(pad, af, signals) in crate::pin_functions::SIGNALS {
+        for &name in signals {
+            if !name.starts_with("TIM") || !name.contains("_CH") {
+                continue;
+            }
+            let port = if pad / 16 == 5 {
+                PortId::F
+            } else {
+                PortId::ALL[usize::from(pad / 16)]
+            };
+            let (id, ch) = Stm32g071Bus::timer_route(port, usize::from(pad % 16), af.into())
+                .unwrap_or_else(|| panic!("{name} on {pad} AF{af}"));
+            let suffix = if ch >= 4 { "N" } else { "" };
+            assert_eq!(
+                name,
+                format!("{}_CH{}{suffix}", TimId::ALL[id].name(), ch % 4 + 1)
+            );
+        }
+    }
+}

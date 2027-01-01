@@ -118,3 +118,25 @@ pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Opti
         _ => return None,
     })
 }
+
+// Match each bonded timer channel in the ST alternate function table.
+#[test]
+fn timer_channels_match_st_pin_data() {
+    for &(pad, af, signals) in crate::pin_functions::SIGNALS {
+        for &name in signals {
+            if !name.starts_with("TIM") || !name.contains("_CH") {
+                continue;
+            }
+            let &(_, _, _, id, ch) = TIMERS
+                .iter()
+                .find(|&&(port, pin, function, _, _)| {
+                    port as u8 == pad / 16
+                        && pin == usize::from(pad % 16)
+                        && function == u32::from(af)
+                })
+                .unwrap_or_else(|| panic!("{name} on {pad} AF{af}"));
+            let suffix = if ch >= 4 { "N" } else { "" };
+            assert_eq!(name, format!("TIM{}_CH{}{suffix}", id.number(), ch % 4 + 1));
+        }
+    }
+}
