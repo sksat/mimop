@@ -1,6 +1,43 @@
 use crate::web_json::WebBoard;
 use mimop::board_view::BoardView;
 
+// Collect locations only on the error path, including inline arrays of tables.
+fn location(source: &str, section: &str, index: usize, field: &str) -> (usize, String) {
+    type Fields = std::collections::HashMap<String, toml::Spanned<toml::Value>>;
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Tables {
+        pins: Vec<Fields>,
+        leds: Vec<Fields>,
+        buttons: Vec<Fields>,
+        connectors: Vec<Fields>,
+        uarts: Vec<Fields>,
+    }
+    let root = toml::from_str::<Fields>(source).unwrap_or_default();
+    let tables = toml::from_str::<Tables>(source).unwrap_or_default();
+    let entries = match section {
+        "pins" => &tables.pins,
+        "leds" => &tables.leds,
+        "buttons" => &tables.buttons,
+        "connectors" => &tables.connectors,
+        "uarts" => &tables.uarts,
+        _ => &Vec::new(),
+    };
+    let (span, path) = if section.is_empty() {
+        (root.get(field), field.to_owned())
+    } else {
+        let value = entries
+            .get(index)
+            .and_then(|row| row.get(field).or_else(|| row.get("kind")));
+        (
+            value.or_else(|| root.get(section)),
+            format!("{section}[{index}].{field}"),
+        )
+    };
+    let line = span.map_or(1, |v| 1 + source[..v.span().start].matches('\n').count());
+    (line, path)
+}
+
 pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView, String> {
     use mimop::{board::LedStates, board_view::*};
     if source.len() > 512 * 1024 {
@@ -12,17 +49,8 @@ pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView
         if ok {
             return Ok(());
         }
-        let mut lines = source.lines().enumerate();
-        if !section.is_empty() {
-            lines
-                .by_ref()
-                .filter(|(_, l)| l.trim() == format!("[[{section}]]"))
-                .nth(index);
-        }
-        let line = lines
-            .find(|(_, l)| l.trim_start().starts_with(field))
-            .map_or(1, |(n, _)| n + 1);
-        Err(format!("line {line}: invalid {section}[{index}].{field}"))
+        let (line, path) = location(source, section, index, field);
+        Err(format!("line {line}: invalid {path}"))
     };
     let label = |s: &str| !s.trim().is_empty() && s.len() <= 64 && !s.chars().any(char::is_control);
     let color = |s: &str| {
@@ -76,27 +104,19 @@ pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView
             i,
             "side",
         )?;
-        check(
-            match p.kind.as_str() {
-                "gpio" => p
-                    .gpio
-                    .is_some_and(|g| caps.can_drive(g) && board.pin_label(g) == p.name),
-                "ground" | "power" => p.gpio.is_none(),
-                _ => {
-                    return Err(format!(
-                        "line {}: pins[{i}].kind",
-                        source
-                            .lines()
-                            .position(|l| l.contains(&p.kind))
-                            .unwrap_or(0)
-                            + 1
-                    ));
-                }
-            },
-            "pins",
-            i,
-            "gpio",
-        )?;
+        match p.kind.as_str() {
+            "gpio" => {
+                check(p.gpio.is_some_and(|g| caps.can_drive(g)), "pins", i, "gpio")?;
+                check(
+                    p.gpio.is_some_and(|g| board.pin_label(g) == p.name),
+                    "pins",
+                    i,
+                    "name",
+                )?;
+            }
+            "ground" | "power" => check(p.gpio.is_none(), "pins", i, "gpio")?,
+            _ => check(false, "pins", i, "kind")?,
+        }
     }
     let count = match board.led_states() {
         LedStates::None => 0,
@@ -174,6 +194,12 @@ mod tests {
             ))
             .unwrap()
         );
+        let bad = source
+            .replace("[[pins]]", "[[pins]] # header")
+            .replace("gpio = 1\n", "gpio = 88\n");
+        assert_eq!(parse(&bad).unwrap_err(), "line 16: invalid pins[1].gpio");
+        let bad = source.replace("version = 1", "version = 2");
+        assert_eq!(parse(&bad).unwrap_err(), "line 1: invalid version");
         for bad in [
             source.replace("version = 1", "version = 2"),
             source.replace("PA1", "PA0"),
