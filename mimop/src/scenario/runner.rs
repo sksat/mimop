@@ -419,26 +419,26 @@ impl<'a> ScenarioRun<'a> {
             .map(|&(t, p, _)| (t, upper | u128::from(p)))
             .chain(std::iter::once((tick, pads)))
         {
-            let changed = pads ^ self.pads;
-            for pin in 0..128 {
-                if changed & (1u128 << pin) != 0 {
-                    if self.recent_gpio.len() == 16 {
-                        self.recent_gpio.remove(0);
-                    }
-                    self.recent_gpio.push(RecentGpioEdge {
-                        tick,
-                        pin,
-                        level: pads & (1u128 << pin) != 0,
-                    });
-                    self.events.push(Event {
-                        tick,
-                        kind: if pads & (1u128 << pin) != 0 {
-                            EventKind::Rise(pin)
-                        } else {
-                            EventKind::Fall(pin)
-                        },
-                    });
+            let mut changed = pads ^ self.pads;
+            while changed != 0 {
+                let pin = changed.trailing_zeros() as u8;
+                changed &= changed - 1;
+                if self.recent_gpio.len() == 16 {
+                    self.recent_gpio.remove(0);
                 }
+                self.recent_gpio.push(RecentGpioEdge {
+                    tick,
+                    pin,
+                    level: pads & (1u128 << pin) != 0,
+                });
+                self.events.push(Event {
+                    tick,
+                    kind: if pads & (1u128 << pin) != 0 {
+                        EventKind::Rise(pin)
+                    } else {
+                        EventKind::Fall(pin)
+                    },
+                });
             }
             self.pads = pads;
         }
