@@ -317,10 +317,23 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     fn width(&self) -> usize {
-        match self.bits() {
-            1..=8 => 1,
-            9..=16 => 2,
-            _ => 4,
+        usize::from(self.bits().div_ceil(8))
+    }
+
+    // RM0433 §§50.4.11 and 50.9.10. APB padding never enters the FIFO.
+    fn fifo_access(&self, bytes: usize) -> usize {
+        if bytes == 4 && self.width() == 3 {
+            3
+        } else {
+            bytes
+        }
+    }
+
+    fn data_shift(&self) -> u32 {
+        if self.is_audio() && self.i2scfgr & I2SCFGR_DATFMT != 0 && self.audio_bits() == 24 {
+            8
+        } else {
+            0
         }
     }
 
@@ -397,7 +410,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.rx.len() >= 4 {
             sr |= SR_RXWNE;
         }
-        sr |= ((self.rx.len() % 4 / self.width()) as u32) << SR_RXPLVL_SHIFT;
+        if self.width() <= 2 {
+            sr |= ((self.rx.len() % 4 / self.width()) as u32) << SR_RXPLVL_SHIFT;
+        }
         let complete = if self.size() == 0 {
             self.active.is_none() && self.tx.is_empty()
         } else {
@@ -427,7 +442,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     /// A packed DMA beat must fit atomically even when FTHLV is smaller.
     pub fn tx_dma_request_for(&self, width: usize) -> bool {
-        self.tx_dma_request() && width <= self.capacity() - self.tx.len()
+        self.tx_dma_request() && self.fifo_access(width) <= self.capacity() - self.tx.len()
     }
 
     pub fn rx_dma_request(&self) -> bool {
@@ -461,7 +476,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     pub fn read_lanes(&mut self, offset: u32, lanes: u32, _now: Tick) -> u32 {
         if offset == RXDR && lanes != 0 {
-            self.rx.pop_word(lanes.count_ones() as usize / 8) << lanes.trailing_zeros()
+            let count = self.fifo_access(lanes.count_ones() as usize / 8);
+            self.rx.pop_word(count) << self.data_shift() << lanes.trailing_zeros()
         } else {
             self.peek(offset).unwrap_or(0)
         }
@@ -574,7 +590,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             IFCR => self.flags &= !update(0),
             TXDR if self.is_audio() && self.cr1 & CR1_SPE == 0 => return,
             TXDR => {
-                let width = lanes.count_ones() as usize / 8;
+                let width = self.fifo_access(lanes.count_ones() as usize / 8);
                 // A packed access is atomic. Drop writes that cannot fit, and
                 // ignore padding beyond the last frame of a finite DMA burst.
                 if self.tx.len() + width <= self.capacity() && !self.filled() {
@@ -590,7 +606,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
                         };
                         count = count.min(limit - self.tx.len());
                     }
-                    self.tx.push_word(value >> lanes.trailing_zeros(), count);
+                    self.tx
+                        .push_word(value >> lanes.trailing_zeros() >> self.data_shift(), count);
                     self.check_fill();
                 }
             }

@@ -245,8 +245,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 a.underrun = None;
                 let raw = self.tx.pop_word(self.width());
                 let shift = 32 - self.audio_bits();
-                let left = self.audio_bits() == 24 && self.i2scfgr & I2SCFGR_DATFMT != 0;
-                a.previous[channel] = ((if left { raw } else { raw << shift }) as i32) >> shift;
+                a.previous[channel] = ((raw << shift) as i32) >> shift;
             }
             a.output = a.previous[channel];
         }
@@ -308,9 +307,6 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             if self.flags & SR_OVR == 0 && a.overrun.is_none_or(|ch| ch == a.right) {
                 a.overrun = None;
-                if bits == 24 && self.i2scfgr & I2SCFGR_DATFMT != 0 {
-                    a.input <<= 8;
-                }
                 self.rx.push_word(a.input, width);
             }
         }

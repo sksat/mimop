@@ -218,3 +218,39 @@ fn variable_wide_philips() {
         assert_eq!(s.peek(SR).unwrap() & (SR_TIFRE | SR_RXP), 0);
     }
 }
+
+// RM0433 §50.9.10 and Fig. 641. DATFMT shifts the APB word without changing FIFO occupancy.
+#[test]
+fn five_24_bit_samples_in_both_alignments() {
+    for (align, shift) in [(0, 0), (I2SCFGR_DATFMT, 8)] {
+        let mut s = setup(10 | (1 << 8) | I2SCFGR_CHLEN | (2 << 16) | align);
+        s.write(CR1, CR1_SPE, !0, Tick(0));
+        for i in 0..5 {
+            assert!(s.tx_dma_request_for(4));
+            s.write(TXDR, (0xfffff0 + i) << shift, !0, Tick(0));
+            s.audio_port()
+                .enqueue(AudioSample {
+                    tick: Tick(0),
+                    channel: (i % 2) as u8,
+                    value: i as i32 - 5,
+                })
+                .unwrap();
+        }
+        assert!(!s.tx_dma_request());
+        s.write(CR1, CR1_SPE | CR1_CSTART, !0, Tick(0));
+        for i in 0..5 {
+            let sample = (0..100)
+                .find_map(|_| {
+                    s.sync_audio(s.next_event().unwrap(), false);
+                    s.audio_port().take()
+                })
+                .unwrap();
+            assert_eq!(sample.value, i - 16);
+        }
+        assert_eq!(s.peek(SR).unwrap() & (SR_UDR | SR_OVR), 0);
+        for i in 0..5 {
+            assert_eq!(s.read(RXDR, Tick(1000)), (0xfffffb + i) << shift);
+        }
+        assert!(!s.rx_dma_request());
+    }
+}

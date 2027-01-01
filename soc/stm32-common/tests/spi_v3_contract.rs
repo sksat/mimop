@@ -159,7 +159,8 @@ fn wire_order_widths_and_delays() {
         }
         expected.push((wire as u16, bits.min(16) as u8));
         assert_eq!(p.0, expected);
-        assert_eq!(sr(&s) & SR_RXWNE != 0, width == 4);
+        // RM0433 §50.11.6. One 17–24 bit frame occupies fewer than four bytes.
+        assert_eq!(sr(&s) & SR_RXWNE != 0, bits > 24);
         assert_eq!(s.read(RXDR, t), w & (!0u32 >> (32 - bits)));
         assert_eq!(
             s.next_event(),
@@ -1056,4 +1057,55 @@ fn calculated_crc_registers_are_read_only() {
             assert_eq!(s.writable_mask(reg), 0);
         }
     }
+}
+
+// RM0433 §§50.4.11, 50.11.6. A 32-bit access transfers exactly one 17–24 bit frame.
+#[test]
+fn three_byte_fifo_depth_and_residual_flags() {
+    for bits in 17..=24 {
+        let mut s = setup(
+            Caps::FULL,
+            bits - 1 | CFG1_TXDMAEN | CFG1_RXDMAEN,
+            CFG2_SSM,
+            0,
+        );
+        for n in 1..=5 {
+            assert!(s.tx_dma_request_for(4));
+            s.write(TXDR, 0xff010000 | n, !0, Tick(0));
+        }
+        assert!(!s.tx_dma_request());
+        s.write(CR1, GO, !0, Tick(0));
+        let mut p = Trace::default();
+        for n in 1..=5 {
+            let tick = Tick(u64::from(n * 2 * bits));
+            s.sync(tick, &mut p);
+            assert_eq!(
+                sr(&s) & (SR_OVR | SR_RXPLVL_MASK | SR_RXWNE),
+                if n > 1 { SR_RXWNE } else { 0 }
+            );
+            assert!(s.rx_dma_request());
+            if n == 3 {
+                s = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+                s.validate_restored().unwrap();
+            }
+        }
+        assert_eq!(s.next_event(), None);
+        for n in 1..=5 {
+            assert_eq!(s.read(RXDR, Tick(300)), 0x10000 | n);
+        }
+        assert!(!s.rx_dma_request());
+    }
+}
+
+// RM0433 §§50.4.11, 50.11.6. The sixth 24-bit frame overflows a 16-byte FIFO.
+#[test]
+fn three_byte_overrun_on_sixth_frame() {
+    let mut s = setup(Caps::FULL, 23, CFG2_SSM | 2 << CFG2_COMM_SHIFT, 6);
+    s.write(IER, SR_OVR, !0, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    let mut p = Trace::default();
+    s.sync(Tick(287), &mut p);
+    assert!(!s.irq_line());
+    s.sync(Tick(288), &mut p);
+    assert!(s.irq_line());
 }
