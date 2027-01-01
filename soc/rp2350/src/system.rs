@@ -8813,26 +8813,21 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
-            return self.nonsecure_xip::<4>(address, self.local.core(ctx).core_id, None);
+        // The memory fast path has already rejected this word.
+        if !address.is_multiple_of(4) {
+            return Err(BusError::Alignment {
+                address,
+                width: AccessWidth::Word,
+            });
         }
-        if self.periph.qmi.is_some() {
-            if !address.is_multiple_of(4) {
-                return Err(BusError::Alignment {
-                    address,
-                    width: AccessWidth::Word,
-                });
+        if address >> 28 == 1 {
+            let core = self.local.core(ctx).core_id;
+            if self.xip_permission(ctx, address)? {
+                return self.nonsecure_xip::<4>(address, core, None);
             }
-            if address >> 28 == 1
-                && let Some(bytes) = self.read_xip_alias::<4>(address, self.local.core(ctx).core_id)
-            {
+            if let Some(bytes) = self.read_xip_alias::<4>(address, core) {
                 return Ok(u32::from_le_bytes(bytes));
             }
-        }
-        match self.bus.read32(ctx, address) {
-            Ok(v) => return Ok(v),
-            Err(e @ BusError::Alignment { .. }) => return Err(e),
-            Err(_) => {}
         }
         self.route_read32(ctx, address)
             .ok_or_else(|| self.rejected_access(address))
@@ -8862,13 +8857,11 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
-        match self.bus.write32(ctx, address, value) {
-            Ok(()) => {
-                self.observe_core_write(self.local.core(ctx).core_id, address, 4);
-                return Ok(());
-            }
-            Err(e @ BusError::Alignment { .. }) => return Err(e),
-            Err(_) => {}
+        if !address.is_multiple_of(4) {
+            return Err(BusError::Alignment {
+                address,
+                width: AccessWidth::Word,
+            });
         }
         if self.route_write32(ctx, address, value) {
             return Ok(());
