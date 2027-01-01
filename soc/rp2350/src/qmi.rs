@@ -1233,3 +1233,20 @@ fn both_window_masks() {
         }
     }
 }
+
+#[test]
+fn exact_write_allocation() {
+    // RP2350 §4.4.5. Read-only writes allocate as reads, including on M1.
+    let mut q = Qmi::default();
+    let mut bus = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    q.attach_psram().unwrap();
+    q.configure_cache(&mut bus, true, false);
+    assert!(q.write_alias(&mut bus, 0x10000000, [1]));
+    assert_eq!(q.read_alias::<1>(&mut bus, 0x10000000), Some([0]));
+    q.write_xip_ctrl_mapped(&mut bus, 0, 0x883);
+    assert!(q.write_alias(&mut bus, 0x11000008, [2]));
+    assert!(q.write_alias(&mut bus, 0x11000009, [3]));
+    assert_eq!(q.read_alias::<2>(&mut bus, 0x11000008), Some([2, 3]));
+    assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 12), 3);
+    assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 16), 5);
+}
