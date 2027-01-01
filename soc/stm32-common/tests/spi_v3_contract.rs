@@ -814,3 +814,20 @@ fn fractional_master_edges_match_frame_path_after_restore() {
         );
     }
 }
+
+// RM0433 §50.11 SPI_SR. Empty FIFOs do not imply an idle shifter.
+#[test]
+fn empty_fifo_polling_during_unbounded_frame() {
+    for (cap, bits) in [(Caps::BASIC, 8), (Caps::FULL, 16), (Caps::FULL, 32)] {
+        let mut s = setup(cap, bits - 1, CFG2_SSM, 0);
+        assert_eq!(sr(&s), SR_TXP | SR_TXC);
+        s.write(TXDR, 0x55, u32::MAX >> (32 - bits), Tick(0));
+        s.write(CR1, GO, !0, Tick(0));
+        assert_eq!(sr(&s), SR_TXP);
+        let end = s.next_event().unwrap();
+        s.sync(end, &mut Trace::default());
+        assert_ne!(sr(&s) & SR_RXP, 0);
+        s.read(RXDR, end);
+        assert_eq!(sr(&s), SR_TXP | SR_TXC);
+    }
+}
