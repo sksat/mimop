@@ -221,7 +221,7 @@ pub(super) fn dreq_endpoint(n: u8) -> u64 {
 
 // Select the tick tail when firmware programs CLOCKS. The all-on step loop
 // retains a single call and never loads or tests a gate mask.
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(from = "bool", into = "bool")]
 pub(crate) struct Dispatch {
     pub(crate) configured: bool,
@@ -242,6 +242,15 @@ impl From<bool> for Dispatch {
 impl From<Dispatch> for bool {
     fn from(dispatch: Dispatch) -> bool {
         dispatch.configured
+    }
+}
+// Snapshots compare the selected gate policy. A restored function can have
+// a different address when the compiler emits more than one copy.
+impl std::fmt::Debug for Dispatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Dispatch")
+            .field("configured", &self.configured)
+            .finish()
     }
 }
 impl PartialEq for Dispatch {
