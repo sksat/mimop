@@ -16,7 +16,43 @@ pub struct ErrataRegistry {
     pub default: ChipVariant,
     pub table: &'static [ErratumInfo],
 }
+/// A variant and its bit mask, bound to the table that defines the bit positions.
+#[derive(Clone, Copy)]
+pub struct ResolvedErrata {
+    registry: &'static ErrataRegistry,
+    variant: ChipVariant,
+    set: ErrataSet,
+}
+
+impl ResolvedErrata {
+    pub fn variant(self) -> ChipVariant {
+        self.variant
+    }
+    pub fn set(self) -> ErrataSet {
+        self.set
+    }
+    pub fn for_registry(
+        self,
+        registry: &'static ErrataRegistry,
+    ) -> Result<(ChipVariant, ErrataSet), ErrataError> {
+        if !std::ptr::eq(self.registry, registry) {
+            return Err(ErrataError::InvalidSyntax(format!(
+                "expected {} errata registry",
+                registry.mcu
+            )));
+        }
+        Ok((self.variant, self.set))
+    }
+}
+
 impl ErrataRegistry {
+    pub fn configure(&'static self, config: &ErrataConfig) -> Result<ResolvedErrata, ErrataError> {
+        Ok(ResolvedErrata {
+            registry: self,
+            variant: config.variant,
+            set: self.resolve(config)?,
+        })
+    }
     pub fn variant(&self, revision: &str, package: &str) -> Result<ChipVariant, ErrataError> {
         let revision = self
             .revisions

@@ -1,6 +1,6 @@
 use crate::run::Board;
 use clap::Args;
-use mimop::errata::{ErrataConfig, ErrataSet, ErratumInfo, ErratumOverride, ModelStatus};
+use mimop::errata::{ErrataConfig, ErratumInfo, ErratumOverride, ModelStatus, ResolvedErrata};
 
 fn selection_help(revision: bool) -> String {
     let mut args = std::env::args_os();
@@ -60,10 +60,7 @@ pub struct ErrataArgs {
 fn table(board: Board) -> Option<&'static [ErratumInfo]> {
     Some(board.variants()?.registry.table)
 }
-pub fn resolve(
-    board: Board,
-    args: &VariantArgs,
-) -> Result<Option<(ErrataConfig, ErrataSet)>, String> {
+pub fn resolve(board: Board, args: &VariantArgs) -> Result<Option<ResolvedErrata>, String> {
     let Some(info) = board.variants() else {
         return if args.revision.is_some() || args.package.is_some() || !args.overrides.is_empty() {
             Err(format!(
@@ -105,17 +102,22 @@ pub fn resolve(
         variant,
         overrides: args.overrides.clone(),
     };
-    let set = info.registry.resolve(&config).map_err(|e| e.to_string())?;
-    Ok(Some((config, set)))
+    let resolved = info
+        .registry
+        .configure(&config)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(resolved))
 }
-pub fn print_active(board: Board, config: &ErrataConfig, set: ErrataSet) {
+pub fn print_active(board: Board, config: ResolvedErrata) {
     eprintln!(
         "variant: {} {} {}",
-        config.variant.mcu, config.variant.revision, config.variant.package
+        config.variant().mcu,
+        config.variant().revision,
+        config.variant().package
     );
     eprintln!("active errata:");
     for (i, entry) in table(board).unwrap().iter().enumerate() {
-        if set.has(mimop_rp_common::errata::ErratumIndex(i as u8)) {
+        if config.set().has(mimop::errata::ErratumIndex(i as u8)) {
             eprintln!("  {} [{}]", entry.id, model_label(entry.model));
         }
     }
@@ -131,7 +133,7 @@ fn model_label(model: ModelStatus) -> &'static str {
 }
 
 pub fn cmd_errata(args: &ErrataArgs) -> i32 {
-    let Some((config, _)) = (match resolve(args.board, &args.variant) {
+    let Some(config) = (match resolve(args.board, &args.variant) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("error: {error}");
@@ -146,7 +148,9 @@ pub fn cmd_errata(args: &ErrataArgs) -> i32 {
     };
     println!(
         "variant: {} {} {}",
-        config.variant.mcu, config.variant.revision, config.variant.package
+        config.variant().mcu,
+        config.variant().revision,
+        config.variant().package
     );
     let info = args.board.variants().unwrap();
     println!(
@@ -159,7 +163,7 @@ pub fn cmd_errata(args: &ErrataArgs) -> i32 {
         println!(
             "{} | {} | {} | {} | {}",
             entry.id,
-            if entry.applies_to(config.variant) {
+            if entry.applies_to(config.variant()) {
                 "yes"
             } else {
                 "no"
@@ -184,6 +188,16 @@ fn registries_are_consistent() {
             continue;
         };
         let r = info.registry;
+        let config = r.configure(&ErrataConfig::new(info.default)).unwrap();
+        assert_eq!(config.for_registry(r).unwrap().0, info.default);
+        for other in [
+            &mimop_rp2040::errata::REGISTRY,
+            &mimop_atmega328p::errata::REGISTRY,
+        ] {
+            if other.mcu != r.mcu {
+                assert!(config.for_registry(other).is_err());
+            }
+        }
         assert!(r.table.len() <= 64);
         assert!(info.packages.contains(&info.default.package));
         assert!(info.packages.iter().all(|p| r.packages.contains(p)));

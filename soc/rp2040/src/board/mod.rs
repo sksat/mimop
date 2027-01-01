@@ -112,7 +112,12 @@ impl<W: Wiring> Board<W> {
     pub fn with_errata(
         config: mimop_rp_common::errata::ErrataConfig,
     ) -> Result<Self, mimop_rp_common::errata::ErrataError> {
-        let system = Rp2040System::with_errata(config)?;
+        Self::with_resolved(crate::errata::REGISTRY.configure(&config)?)
+    }
+    pub fn with_resolved(
+        resolved: mimop::errata::ResolvedErrata,
+    ) -> Result<Self, mimop::errata::ErrataError> {
+        let system = Rp2040System::with_resolved(resolved)?;
         Ok(Self::from_soc(system))
     }
     pub fn new() -> Self {

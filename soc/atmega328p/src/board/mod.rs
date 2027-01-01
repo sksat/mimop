@@ -69,9 +69,14 @@ impl<W: Wiring> Board<W> {
     pub fn with_errata(
         config: mimop::errata::ErrataConfig,
     ) -> Result<Self, mimop::errata::ErrataError> {
+        Self::with_resolved(crate::errata::REGISTRY.configure(&config)?)
+    }
+    pub fn with_resolved(
+        resolved: mimop::errata::ResolvedErrata,
+    ) -> Result<Self, mimop::errata::ErrataError> {
         let mut board = Self {
             wiring: std::marker::PhantomData,
-            system: Atmega328pSystem::with_errata(config)?,
+            system: Atmega328pSystem::with_resolved(resolved)?,
             host_drive: mimop::board_io::GpioDrive::default(),
             host_adc: [None; 6],
             firmware_fingerprint: None,

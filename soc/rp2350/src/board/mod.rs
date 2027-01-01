@@ -65,7 +65,12 @@ impl<W: Wiring> Board<W> {
     pub fn with_errata(
         config: mimop_rp_common::errata::ErrataConfig,
     ) -> Result<Self, mimop_rp_common::errata::ErrataError> {
-        let system = Rp2350System::with_errata(config)?;
+        Self::with_resolved(crate::errata::REGISTRY.configure(&config)?)
+    }
+    pub fn with_resolved(
+        resolved: mimop::errata::ResolvedErrata,
+    ) -> Result<Self, mimop::errata::ErrataError> {
+        let system = Rp2350System::with_resolved(Default::default(), resolved)?;
         let mut board = Self {
             wiring: std::marker::PhantomData,
             system,

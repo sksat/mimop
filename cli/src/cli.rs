@@ -11,13 +11,13 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use mimop::errata::{ChipVariant, ErrataConfig, ErrataRegistry, ErrataSet};
+use mimop::errata::{ChipVariant, ErrataRegistry, ResolvedErrata};
 #[derive(Clone, Copy)]
 pub struct BoardVariants {
     pub registry: &'static ErrataRegistry,
     pub default: ChipVariant,
     pub packages: &'static [&'static str],
-    pub make: fn(ErrataConfig, ErrataSet) -> Result<Box<dyn run::CliBoard>, String>,
+    pub make: fn(ResolvedErrata) -> Result<Box<dyn run::CliBoard>, String>,
 }
 pub(crate) fn variants(name: &str) -> Option<BoardVariants> {
     RUNNER.get()?.boards.get(name)?.variants

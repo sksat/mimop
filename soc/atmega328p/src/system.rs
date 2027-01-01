@@ -273,10 +273,15 @@ impl Atmega328pSystem {
     pub fn with_errata(
         config: mimop::errata::ErrataConfig,
     ) -> Result<Self, mimop::errata::ErrataError> {
-        let set = crate::errata::REGISTRY.resolve(&config)?;
+        Self::with_resolved(crate::errata::REGISTRY.configure(&config)?)
+    }
+    pub(crate) fn with_resolved(
+        resolved: mimop::errata::ResolvedErrata,
+    ) -> Result<Self, mimop::errata::ErrataError> {
+        let (variant, set) = resolved.for_registry(&crate::errata::REGISTRY)?;
         let mut system = Self {
             silicon: crate::errata::Silicon {
-                variant: config.variant,
+                variant,
                 set,
                 twdr_tick: None,
                 warned: false,

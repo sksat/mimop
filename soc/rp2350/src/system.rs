@@ -2984,7 +2984,13 @@ impl Rp2350System {
         arch: ArchSel,
         config: crate::errata::ErrataConfig,
     ) -> Result<Self, crate::errata::ErrataError> {
-        let errata = crate::errata::REGISTRY.resolve(&config)?;
+        Self::with_resolved(arch, crate::errata::REGISTRY.configure(&config)?)
+    }
+    pub(crate) fn with_resolved(
+        arch: ArchSel,
+        resolved: mimop::errata::ResolvedErrata,
+    ) -> Result<Self, mimop::errata::ErrataError> {
+        let (variant, errata) = resolved.for_registry(&crate::errata::REGISTRY)?;
         let core0 = match arch.core0 {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => riscv::core(0, &errata),
@@ -2994,13 +3000,13 @@ impl Rp2350System {
             Arch::RiscV => riscv::core(1, &errata),
         };
         let mut bus = SimpleBus::with_map(&RP2350_MEMORY_MAP);
-        bootrom::install_variant(&mut bus, config.variant);
+        bootrom::install_variant(&mut bus, variant);
         let mut periph_sysctrl = SysCtrl::default();
         periph_sysctrl.rom.image_handoff();
-        periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(config.variant);
+        periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(variant);
         Ok(Self {
             lenient_mmio: None,
-            variant: config.variant,
+            variant,
             errata,
             e19_watchdog_hang: errata.has(crate::errata::RP2350_E19),
             core0,
@@ -3031,7 +3037,7 @@ impl Rp2350System {
                 i2c0: I2c::new(),
                 i2c1: I2c::new(),
                 i2c_bus: Default::default(),
-                adc: Adc::with_layout(match config.variant.package {
+                adc: Adc::with_layout(match variant.package {
                     "QFN80" => AdcLayout::RP2350B,
                     _ => AdcLayout::RP2350A,
                 }),

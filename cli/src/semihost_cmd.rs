@@ -226,12 +226,13 @@ fn execute(
     mmio: Option<MmioPolicyArg>,
     op_limits: Option<OpLimitPolicyArg>,
 ) -> Result<Outcome, String> {
-    let target = crate::run::create_board(board, st_link_mco, variant)?;
+    let resolved = errata_cmd::resolve(board, variant)?;
+    let target = crate::run::create_resolved(board, st_link_mco, resolved)?;
     if target.as_rp2040().is_none() && target.as_rp2350().is_none() {
         return Err("semihosting is not supported on this board".into());
     }
-    if verbose && let Some((config, set)) = errata_cmd::resolve(board, variant)? {
-        errata_cmd::print_active(board, &config, set);
+    if verbose && let Some(config) = resolved {
+        errata_cmd::print_active(board, config);
     }
     let data = std::fs::read(path).map_err(|e| {
         format!(

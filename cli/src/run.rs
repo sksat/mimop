@@ -1050,9 +1050,9 @@ impl Board {
                     registry: &$soc::errata::REGISTRY,
                     default: $board::DEFAULT_VARIANT,
                     packages: &[$board::DEFAULT_VARIANT.package],
-                    make: |config, _| {
+                    make: |config| {
                         Ok(Box::new(
-                            <$ty>::with_errata(config).map_err(|e| e.to_string())?,
+                            <$ty>::with_resolved(config).map_err(|e| e.to_string())?,
                         ))
                     },
                 })
@@ -1074,10 +1074,16 @@ pub(crate) fn create_board(
     st_link_mco: Option<StLinkMco>,
     variant: &VariantArgs,
 ) -> Result<Box<dyn CliBoard>, String> {
+    create_resolved(board, st_link_mco, errata_cmd::resolve(board, variant)?)
+}
+pub(crate) fn create_resolved(
+    board: Board,
+    st_link_mco: Option<StLinkMco>,
+    config: Option<mimop::errata::ResolvedErrata>,
+) -> Result<Box<dyn CliBoard>, String> {
     let mco = board.mco_enabled(st_link_mco)?;
-    let config = errata_cmd::resolve(board, variant)?;
-    if let Some((config, set)) = config {
-        (board.variants().unwrap().make)(config, set)
+    if let Some(config) = config {
+        (board.variants().unwrap().make)(config)
     } else {
         Ok(match board {
             Board::Custom(name) => crate::cli::create(name),
@@ -1662,7 +1668,6 @@ fn execute_inner(
     {
         return Err("--lfuse, --hfuse, --efuse and --lock-bits require --board arduino-uno".into());
     }
-    let resolved_variant = errata_cmd::resolve(board, &args.variant)?;
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
     #[cfg(feature = "scenario")]
@@ -1696,11 +1701,9 @@ fn execute_inner(
     } else {
         None
     };
-    let mut sys = create_board(
-        board,
-        args.st_link_mco,
-        restore_variant.as_ref().unwrap_or(&args.variant),
-    )?;
+    let resolved_variant =
+        errata_cmd::resolve(board, restore_variant.as_ref().unwrap_or(&args.variant))?;
+    let mut sys = create_resolved(board, args.st_link_mco, resolved_variant)?;
     let boot_mode = if state_bytes.is_some()
         || (sys.as_rp2350().is_some() && args.boot == Some(BootArg::RomFlash))
     {
@@ -1840,13 +1843,10 @@ fn execute_inner(
     } else {
         None
     };
-    // A restored board runs the variant stored in the file, not the board
-    // default `resolved_variant` describes.
     if args.verbose
-        && args.load_state.is_none()
-        && let Some((config, set)) = &resolved_variant
+        && let Some(config) = resolved_variant
     {
-        errata_cmd::print_active(board, config, *set);
+        errata_cmd::print_active(board, config);
     }
 
     if args.rtt && sys.rtt_capability().is_none() {

@@ -499,11 +499,13 @@ IWDG は KR に 0xCCCC を書くと起動し、LSI を強制的に有効にす�
 
 ### MCU の errata registry
 
+Hazard3 のタイマー待ちは権限を検査し、通常の読み出しと同じタイマー処理でラッチを更新する。
+
 ATmega328P の ACME による切断は解除まで保持し、浮遊入力は 0 mV とする。非同期 Timer2 の周波数誤差と TWI の誤 START は仕様に定量値がないため警告に留める。
 
-各 SoC の `ErrataRegistry` が MCU 名、revision、package、既定値と表を定義する。`mimop::errata` はボードの選択肢を検証した後、設定を u64 に解決する。保存時は名前とビット列を記録し、復元時にヘッダーと本体を照合する。RP の CHIP_ID と ROM の選択には SoC 内の stepping 型を使う。RP2350 A2 の ROM version byte は資料に記載がなく、モデルは 2 を使う。
+各 SoC の `ErrataRegistry` が MCU 名、revision、package、既定値と表を定義する。`mimop::errata` はボードの選択肢を検証した後、設定を u64 に解決する。ボードのコンストラクタには表と結び付けた `ResolvedErrata` を渡す。保存時は名前とビット列を記録し、復元時にヘッダーと本体を照合する。RP の CHIP_ID と ROM の選択には SoC 内の stepping 型を使う。RP2350 A2 の ROM version byte は資料に記載がなく、モデルは 2 を使う。
 
-項目を追加するときは SoC の `ERRATA` に `ErratumInfo` を追加し、その位置の `ErratumIndex` 定数を置く。表の長さは compile-time に 64 以下を検査し、各 index が対応する ID を指すテストを更新する。`ModelStatus` は再現済みなら `Modelled`、制約が残るなら `Partial(reason)`、未対応なら `NotModelled(reason)` とする。`NotModelled` への `ForceOn` は拒否する。構築時に既定の影響集合へ override を適用し、peripheral は `errata.has(...)` を一度だけ読んで通常の bool/const に固定する。hot path では registry lookup をしない。テストには症状行、workaround 行、forced-off 行を用意し、batch path に関わるものは `step_one` と `run_until` の等価性も検査する。再現する症状は資料にある発火条件で決定し、乱数では発生させない。モデル化した項目は RP2040-E1、RP2350-E2/E5/E6/E8/E19 で、E5/E6/E19 は `Partial` の制約を持つ。資料は RP2350 datasheet Release 8 (build 80d627281ed5, 2026-01-10) と RP2040 datasheet を参照する。RP2040 の節番号は執筆時の現行版に基づき、appendix 番号は版で変わるため erratum ID を安定したキーとする。
+項目を追加するときは SoC の `ERRATA` に `ErratumInfo` を追加し、その位置の `ErratumIndex` 定数を置く。表の長さは compile-time に 64 以下を検査し、各 index が対応する ID を指すテストを更新する。`ModelStatus` は再現済みなら `Modelled`、制約が残るなら `Partial(reason)`、未対応なら `NotModelled(reason)` とする。`NotModelled` への `ForceOn` は拒否する。構築時に既定の影響集合へ override を適用し、peripheral は `errata.has(...)` を一度だけ読んで通常の bool/const に固定する。hot path では registry lookup をしない。テストには症状行、workaround 行、forced-off 行を用意し、batch path に関わるものは `step_one` と `run_until` の等価性も検査する。再現する症状は資料にある発火条件で決定し、乱数では発生させない。ROM のコードに依存する `NeedsRom` は上書きできない。対応表は docs/mcu.md を参照する。資料は RP2350 datasheet Release 8 (build 80d627281ed5, 2026-01-10) と RP2040 datasheet を参照する。RP2040 の節番号は執筆時の現行版に基づき、appendix 番号は版で変わるため erratum ID を安定したキーとする。
 
 Pico / XIAO RP2040 の既定は RP2040 B2 QFN56 (唯一の package) とする。B2 は 2021 年以降の量産 stepping だが初期 Pico には B0/B1 もあり、`--revision` で選ぶ。Pico 2 / XIAO RP2350 は RP2350A QFN60 を使い、RP2350B は QFN80 である。既定 A4 は現行量産 stepping で、datasheet Appendix C は A4 ROM と CHIP_ID REVISION 3 を示す。2024 年発売時の個体は A2 であり `--revision a2` で選ぶ。vendor は個体ごとの stepping を公開していない。
 
@@ -2617,7 +2619,7 @@ F7P6 用ビルド設定を共有し、両パッケージに共通の端子を使
 - `check`: `run` の実行結果に対して期待値アサーションを行い、pass/fail を判定する。CI での自動テストに使用する。
 - `run` の `--save-state` / `--save-state-at` / `--load-state` で状態を保存して後から再開する (§13.5.1)。
 - `run` / `check` の `--coverage` / `--coverage-json` / `--profile-folded` / `--profile-json` で lcov、命令単位の coverage、仮想 tick の folded stack と関数別プロファイルを書く (§11.8)。
-- `run` / `check` / `test-runner` の `--revision`、`--package`、反復可能な `--errata ID=on|off` で RP2040/RP2350 の variant と errata を指定する。`--verbose` は解決した variant と有効な errata を表示し、`errata --board <board> [--revision ...]` は適用条件・モデル状態・出典を一覧する。入力記録はイベントのみの形式なので、再実行には同じ variant フラグも指定する。
+- `run` / `check` / `test-runner` の `--revision`、`--package`、反復可能な `--errata ID=on|off` で ATmega328P/RP2040/RP2350 の variant と errata を指定する。`--verbose` は解決した variant と有効な errata を表示し、`errata --board <board> [--revision ...]` は適用条件・モデル状態・出典を一覧する。入力記録はイベントのみの形式なので、再実行には同じ variant フラグも指定する。
 
 ### 11.3 停止条件
 
@@ -4703,5 +4705,3 @@ F1・F4 と G0・L4・H7 で異なるアドレス照合、バイト制御、割�
 各 IP に置く。配線、外部マスター、調停、PEC 計算、タイムアウトの期限は
 共通化する。調停は上位ビットから比較し、同じバイトを送った場合も接続先には
 一度だけ渡す。クロック伸長中の転送と未取得の応答も保存する。
-
-Hazard3 のタイマー待ちは権限を検査し、通常の読み出しと同じタイマー処理でラッチを更新する。

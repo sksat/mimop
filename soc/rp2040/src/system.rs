@@ -3010,7 +3010,12 @@ impl Rp2040System {
     }
 
     pub fn with_errata(config: ErrataConfig) -> Result<Self, ErrataError> {
-        let errata = crate::errata::REGISTRY.resolve(&config)?;
+        Self::with_resolved(crate::errata::REGISTRY.configure(&config)?)
+    }
+    pub(crate) fn with_resolved(
+        resolved: mimop::errata::ResolvedErrata,
+    ) -> Result<Self, mimop::errata::ErrataError> {
+        let (variant, errata) = resolved.for_registry(&crate::errata::REGISTRY)?;
         let mut watchdog = Watchdog::new();
         watchdog.set_decrement(if errata.has(RP2040_E1) { 2 } else { 1 }, 0);
         let mut system = Self {
@@ -3026,7 +3031,7 @@ impl Rp2040System {
                 tbman: crate::tbman::Tbman,
                 bootsel: false,
                 rom_flash: false,
-                sysinfo_variant: config.variant.into(),
+                sysinfo_variant: variant.into(),
                 sio: Sio::new(),
                 timer: Timer::new(),
                 adc: Adc::new(),
@@ -3105,11 +3110,11 @@ impl Rp2040System {
             batch_exits: 0,
             code_cache_flushes: 0,
             errata,
-            variant: config.variant,
+            variant,
         };
         crate::bootrom::direct::install(
             system.bus.rom_mut(),
-            crate::errata::Stepping::from(config.variant).bootrom_version(),
+            crate::errata::Stepping::from(variant).bootrom_version(),
         );
         system.bus.take_code_dirty();
         system.enter_core1_rom_wait();
