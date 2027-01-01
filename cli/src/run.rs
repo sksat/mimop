@@ -322,6 +322,9 @@ pub struct RunArgs {
     pub uart: Vec<crate::serial_link::Spec>,
     #[arg(long, value_name = "ENDPOINT", value_parser = crate::serial_link::Spec::usb, help = "Plug in the first USB CDC ACM port. Use pty[:LINK], tcp:PORT or file:PATH, with the same waiting rules as --uart")]
     pub usb: Option<crate::serial_link::Spec>,
+    /// USB host port: keyboard, cdc, storage, iso, hub:keyboard,cdc or board:FILE.
+    #[arg(long, conflicts_with_all=["usb","load_state"])]
+    pub usb_peer: Option<String>,
 
     /// Run a TypeScript scenario
     #[cfg(feature = "scenario")]
@@ -2066,6 +2069,13 @@ fn execute_inner(
     });
     if args.load_state.is_some() {
         session.resume_usb(sys.as_mut());
+    }
+    if let Some(spec) = &args.usb_peer {
+        if args.usb.is_some() {
+            return Err("--usb and --usb-peer share a connector".into());
+        }
+        let peer = crate::resolve_project::peer_input(spec)?;
+        session.push_host_input(sys.as_mut(), mimop::record::input::Action::Usb(peer))?;
     }
     let mut web_interrupt = None;
     if args.web.is_some()
