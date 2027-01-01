@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 mod descriptor;
 use descriptor::Cdc;
+mod raw;
+pub use raw::Transfer;
 mod control;
 use control::*;
 #[cfg(test)]
@@ -61,6 +63,7 @@ struct Flight {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
+    raw: Box<raw::Raw>,
     status: Status,
     frame: u64,
     number: u16,
@@ -133,6 +136,12 @@ impl Host {
         }
     }
     fn slot(&self, i: u8) -> Option<Token> {
+        if i == 0 && self.raw.active.is_some() {
+            return self
+                .raw
+                .token(self.address)
+                .or_else(|| self.control_token());
+        }
         if !matches!(self.status, Status::Enumerating | Status::Ready) {
             return None;
         }
@@ -197,7 +206,9 @@ impl Host {
         let end = first.max(1) + OUT_PERIOD;
         for i in first..end.min(COUNT) {
             let at = self.frame + offset(i);
-            if (i != 0 || at >= self.control_at) && self.slot(i).is_some_and(|t| !d.can_skip_nak(t))
+            if (i != 0 || at >= self.control_at)
+                && (i == 0 && matches!(self.raw.active, Some(Transfer::Iso { .. }))
+                    || self.slot(i).is_some_and(|t| !d.can_skip_nak(t)))
             {
                 return Some(at);
             }
@@ -257,11 +268,34 @@ impl Host {
         }
         let i = ((at - self.frame - FIRST) / SLOT) as u8;
         self.cursor = i + 2;
+        if i == 0
+            && let Some(Transfer::Iso { endpoint, data }) = &mut self.raw.active
+        {
+            self.cursor = COUNT + 1;
+            let r = d
+                .iso(at, self.address, *endpoint, data)
+                .filter(|&n| n <= data.len())
+                .map(|n| {
+                    if *endpoint & 128 != 0 {
+                        data[..n].to_vec()
+                    } else {
+                        vec![]
+                    }
+                })
+                .ok_or(Status::Stalled);
+            self.raw.finish(r);
+            return;
+        }
         let Some(token) = self.slot(i) else {
             return;
         };
         let answer = d.token(at, token);
         match answer {
+            Answer::Stall if i == 0 && self.raw.active.is_some() => {
+                self.raw.finish(Err(Status::Stalled));
+                self.start(Request::Idle);
+                self.schedule_control();
+            }
             Answer::Stall if token.ep != 0 => {
                 self.halted.push_back(if token.kind == Kind::In {
                     token.ep | DIRECTION_IN
@@ -296,6 +330,7 @@ impl Host {
         };
         if let (Kind::Out(pid, p), Kind::Out(expected, q)) = (t.kind, next.kind)
             && t.ep != 0
+            && self.cursor != 2
         {
             return t.ep == next.ep
                 && t.address == next.address
@@ -310,6 +345,11 @@ impl Host {
         if ep == 0 {
             self.control.size as usize
         } else {
+            if self.cursor == 2
+                && let Some(Transfer::In { size, .. }) = self.raw.active
+            {
+                return size as usize;
+            }
             self.cdc.map_or(0, |c| c.input.size as usize)
         }
     }
@@ -318,6 +358,10 @@ impl Host {
             if let Err(e) = self.control_done(f) {
                 self.status = e
             }
+            return;
+        }
+        if self.cursor == 2 && self.raw.active.is_some() {
+            self.raw.complete(f);
             return;
         }
         match (f.token.kind, f.answer) {
@@ -354,10 +398,12 @@ impl RestoreState for Host {
                     && self.address == 1
                     && matches!(
                         self.control.request,
-                        Request::Idle | Request::Lines | Request::ClearHalt(_)
+                        Request::Idle | Request::Raw | Request::Lines | Request::ClearHalt(_)
                     )
             }
-            Status::NoCdc => self.cdc.is_none() && self.control.request == Request::Idle,
+            Status::NoCdc => {
+                self.cdc.is_none() && matches!(self.control.request, Request::Idle | Request::Raw)
+            }
             Status::Enumerating => self.control.request != Request::Idle,
             _ => true,
         };
@@ -373,13 +419,17 @@ impl RestoreState for Host {
             || active != (self.cursor != 0)
             || (self.cdc.is_some() && (self.address != 1 || self.configuration == 0))
             || (self.pending.is_some()
-                && !matches!(self.status, Status::Enumerating | Status::Ready))
+                && !matches!(
+                    self.status,
+                    Status::Enumerating | Status::Ready | Status::NoCdc
+                ))
             || self.halted.len() > 2
             || self.halted.iter().any(|&ep| {
                 self.cdc
                     .is_none_or(|c| ep != c.output.ep && ep != c.input.ep | DIRECTION_IN)
             })
             || self.halted.len() == 2 && self.halted[0] == self.halted[1]
+            || self.raw.active.as_ref().is_some_and(|t| !t.valid())
             || !pipes
             || !phase
             || self.cursor > COUNT + 1

@@ -136,6 +136,7 @@ impl UsbDevicePort for Script {
                 let mut bytes = match s[3] {
                     1 if s[1] == 6 => vec![18, 1, 0, 2, 0, 0, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1],
                     2 if s[1] == 6 => self.config.clone(),
+                    3 if s[1] == 6 => vec![4, 3, 65, 0],
                     _ => vec![],
                 };
                 bytes.truncate(s[6] as usize);
@@ -151,7 +152,7 @@ impl UsbDevicePort for Script {
                 }
                 Answer::Data(p, Packet::new(&b).unwrap())
             }
-            Kind::Out(Pid::Data1, b) if t.ep == 0 => {
+            Kind::Out(_, b) if t.ep == 0 => {
                 self.coding.extend(b.bytes());
                 Answer::Ack
             }
@@ -454,4 +455,26 @@ fn bounded_serial_before_enumeration() {
     h.detach();
     assert_eq!(h.tx.len(), 4096);
     assert_eq!(h.tx.back(), Some(&2));
+}
+
+#[test]
+fn vendor_control_and_alternate_setting() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    ready(&mut h, &mut d);
+    h.submit(Transfer::control(
+        [0x41, 7, 0, 0, 1, 0, 17, 0],
+        vec![42; 17],
+    ))
+    .unwrap();
+    run(&mut h, &mut d, 22);
+    assert_eq!(h.result(), Some(Ok(vec![])));
+    assert!(d.coding.ends_with(&[42; 17]));
+    h.submit(Transfer::alternate(1, 2)).unwrap();
+    run(&mut h, &mut d, 12);
+    assert_eq!(d.requests.last(), Some(&[1, 11, 2, 0, 1, 0, 0, 0]));
+    assert_eq!(h.result(), Some(Ok(vec![])));
+    h.submit(Transfer::string(1, 0x409)).unwrap();
+    run(&mut h, &mut d, 14);
+    assert_eq!(h.result(), Some(Ok(vec![4, 3, 65, 0])));
 }

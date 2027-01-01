@@ -25,6 +25,7 @@ pub(super) enum Request {
     Coding,
     Lines,
     ClearHalt(u8),
+    Raw,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
@@ -73,6 +74,10 @@ impl Host {
             Device => DEVICE_LENGTH.into(),
             Header => CONFIG_LENGTH.into(),
             Config => c.length,
+            Raw => match &self.raw.active {
+                Some(Transfer::Control { setup, .. }) => u16::from_le_bytes([setup[6], setup[7]]),
+                _ => 0,
+            },
             Coding => 7,
             Lines => {
                 c.lines = !self.dtr_low;
@@ -86,6 +91,10 @@ impl Host {
         let c = &self.control;
         let [lo, hi] = c.length.to_le_bytes();
         Some(match c.request {
+            Raw => match self.raw.active {
+                Some(Transfer::Control { setup, .. }) => setup,
+                _ => return None,
+            },
             Idle => return None,
             ClearHalt(ep) => [
                 RECIPIENT_ENDPOINT,
@@ -99,7 +108,16 @@ impl Host {
             ],
             Probe | Device => [DIRECTION_IN, GET_DESCRIPTOR, 0, DEVICE, 0, 0, lo, hi],
             Address => [0, SET_ADDRESS, 1, 0, 0, 0, 0, 0],
-            Header | Config => [DIRECTION_IN, GET_DESCRIPTOR, 0, CONFIGURATION, 0, 0, lo, hi],
+            Header | Config => [
+                DIRECTION_IN,
+                GET_DESCRIPTOR,
+                self.raw.configs.len() as u8,
+                CONFIGURATION,
+                0,
+                0,
+                lo,
+                hi,
+            ],
             Configure => [0, SET_CONFIGURATION, self.configuration, 0, 0, 0, 0, 0],
             Coding => [
                 CLASS_INTERFACE,
@@ -128,10 +146,20 @@ impl Host {
         let c = &self.control;
         let kind = match c.phase {
             Phase::Setup => Kind::Setup(Pid::Data0, setup),
+            Phase::Data if c.request == Request::Raw && setup[0] & 128 == 0 => {
+                let Transfer::Control { data, .. } = self.raw.active.as_ref()? else {
+                    return None;
+                };
+                let rest = data.get(c.bytes.len()..)?;
+                Kind::Out(
+                    c.pid,
+                    Packet::new(&rest[..rest.len().min(c.size as usize)])?,
+                )
+            }
             Phase::Data if c.request == Request::Coding => {
                 Kind::Out(c.pid, Packet::new(&CODING).unwrap())
             }
-            Phase::Status if setup[0] & DIRECTION_IN != 0 => {
+            Phase::Status if c.length != 0 && setup[0] & DIRECTION_IN != 0 => {
                 Kind::Out(Pid::Data1, Packet::default())
             }
             _ => Kind::In,
@@ -151,6 +179,13 @@ impl Host {
                     Phase::Status
                 } else {
                     Phase::Data
+                }
+            }
+            (Phase::Data, Kind::Out(_, p), Answer::Ack) if c.request == Raw => {
+                c.bytes.extend(p.bytes());
+                c.pid = c.pid.toggle();
+                if c.bytes.len() == c.length as usize {
+                    c.phase = Phase::Status
                 }
             }
             (Phase::Data, Kind::Out(..), Answer::Ack) => c.phase = Phase::Status,
@@ -189,6 +224,7 @@ impl Host {
                             if c.size != b[7] || b[17] == 0 {
                                 return Err(Status::Malformed);
                             }
+                            self.raw.count = b[17];
                             Address
                         }
                     }
@@ -206,8 +242,20 @@ impl Host {
                         if b.len() != c.length as usize || b.get(5) != Some(&self.configuration) {
                             return Err(Status::Malformed);
                         }
-                        self.cdc = descriptor::parse(b)?;
-                        Configure
+                        descriptor::parse(b)?;
+                        if self.raw.configs.iter().any(|cfg| cfg.get(5) == b.get(5)) {
+                            return Err(Status::Malformed);
+                        }
+                        self.raw.configs.push(b.clone());
+                        if self.raw.configs.len() < self.raw.count as usize {
+                            self.configuration = 0;
+                            Header
+                        } else {
+                            let first = &self.raw.configs[0];
+                            self.configuration = first[5];
+                            self.cdc = descriptor::parse(first)?;
+                            Configure
+                        }
                     }
                     Configure => {
                         if self.cdc.is_some() {
@@ -216,6 +264,39 @@ impl Host {
                             self.status = Status::NoCdc;
                             Idle
                         }
+                    }
+                    Raw => {
+                        let Some(Transfer::Control { setup, .. }) = self.raw.active else {
+                            return Err(Status::Malformed);
+                        };
+                        if let [0, 9, value, 0, 0, 0, 0, 0] = setup {
+                            let cfg = self
+                                .raw
+                                .configs
+                                .iter()
+                                .find(|b| b.get(5) == Some(&value))
+                                .ok_or(Status::Malformed)?;
+                            self.cdc = descriptor::parse(cfg)?;
+                            self.configuration = value;
+                            self.status = if self.cdc.is_some() {
+                                Status::Ready
+                            } else {
+                                Status::NoCdc
+                            };
+                            self.input_pid = Pid::Data0;
+                            self.output_pid = Pid::Data0;
+                            self.halted.clear();
+                            self.raw.toggle = 0;
+                        }
+                        if let [2, 1, 0, 0, ep, 0, 0, 0] = setup {
+                            self.raw.reset_pid(ep)
+                        }
+                        self.raw.finish(Ok(if setup[0] & 128 != 0 {
+                            b.clone()
+                        } else {
+                            vec![]
+                        }));
+                        Idle
                     }
                     ClearHalt(_) => {
                         self.finish_clear(true);
@@ -239,6 +320,12 @@ impl Host {
         use Request::*;
         let c = &self.control;
         let (length, address) = match c.request {
+            Raw => match self.raw.active {
+                Some(Transfer::Control { setup, .. }) => {
+                    (u16::from_le_bytes([setup[6], setup[7]]), 1)
+                }
+                _ => return false,
+            },
             Idle => (0, self.address),
             Probe => (8, 0),
             Device => (DEVICE_LENGTH.into(), 0),
@@ -253,7 +340,7 @@ impl Host {
         if c.request == Idle {
             return c.phase == Phase::Setup && c.bytes.is_empty() && c.length == 0;
         }
-        let input = matches!(c.request, Probe | Device | Header | Config);
+        let input = matches!(c.request, Probe | Device | Header | Config | Raw);
         if !matches!(c.size, 8 | 16 | 32 | 64)
             || self.setup().is_none()
             || (!input && !c.bytes.is_empty())
@@ -262,7 +349,7 @@ impl Host {
         }
         if matches!(
             c.request,
-            Config | Configure | Coding | Lines | ClearHalt(_)
+            Config | Configure | Coding | Lines | ClearHalt(_) | Raw
         ) != (self.configuration != 0)
         {
             return false;
