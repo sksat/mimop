@@ -162,7 +162,7 @@ impl Channel {
             && self.moff == done * increment(MINC, self.mwidth())
     }
     fn second_active(&self) -> bool {
-        self.ccr & (DBM | CT) == DBM | CT
+        self.ccr & CT != 0
     }
     fn advance_p(&mut self) {
         if self.ccr & PINC != 0 {
@@ -294,7 +294,9 @@ impl<const N: usize, const M: usize> ChannelDma<N, M> {
             4 if !enabled => c.ndtr = merge(c.ndtr, value, lanes, 0xffff),
             8 if !enabled => c.par = merge(c.par, value, lanes, u32::MAX),
             // RM0433 §16.3 permits changing only the inactive target on the fly.
-            12 if !enabled || c.second_active() => c.mar = merge(c.mar, value, lanes, u32::MAX),
+            12 if !enabled || (c.ccr & DBM != 0 && c.second_active()) => {
+                c.mar = merge(c.mar, value, lanes, u32::MAX)
+            }
             16 if !enabled || c.ccr & (DBM | CT) == DBM => {
                 let a = &mut self.second[i];
                 *a = merge(*a, value, lanes, u32::MAX);

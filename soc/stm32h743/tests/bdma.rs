@@ -241,3 +241,15 @@ fn generated_double_buffer_requires_circular_and_retargets_idle_bank() {
         }
     }
 }
+
+#[test]
+fn ct_without_double_buffer_selects_cm1() {
+    // RM0433 §16.3.5, note following the double-buffer configuration steps.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, S, 0x55);
+    w(&mut b, D + 24, S + 8);
+    start(&mut b, 0, S, S + 4, 1, 1 << 16 | 1 << 14);
+    assert_eq!(r(&mut b, S + 4), 0);
+    assert_eq!(r(&mut b, S + 8), 0x55);
+}

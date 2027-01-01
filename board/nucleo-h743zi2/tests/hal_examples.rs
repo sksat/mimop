@@ -521,8 +521,21 @@ fn bus_i2c4_bdma() {
         0
     );
 
-    // Mask only I2C4_EV to reach the autonomous read without altering the ELF.
+    // Mask I2C4_EV to reach the autonomous read without altering the ELF.
     b.soc_mut().cpu_write32(NVIC_ICER2, 1 << 31).unwrap();
+    // RM0433 §8.7, RCC_D3AMR. The example leaves the SRAM4 clock off in CStop.
+    let mut gated = replay_from(&b);
+    gated.run_until(Tick(100_000));
+    assert!(
+        gated
+            .soc()
+            .halt_reason()
+            .is_some_and(|r| r.contains("SRAM4AMEN"))
+    );
+    let gates = b.soc_mut().cpu_read32(0x580244a8).unwrap();
+    b.soc_mut()
+        .cpu_write32(0x580244a8, gates | (1 << 29))
+        .unwrap();
     let copy = replay_from(&b);
     let mut read_start = None;
     while !b.is_halted()
