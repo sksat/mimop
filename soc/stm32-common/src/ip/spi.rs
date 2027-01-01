@@ -558,7 +558,7 @@ impl<I: Generation> Controller<I> {
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         if let Shift::Audio(a) = &mut self.active {
-            a.sync(self.i2scfgr, self.i2spr, now, &mut self.errors);
+            a.sync(self.i2scfgr, self.i2spr, now, &mut self.errors, None);
             return;
         }
         if self.external.is_some() {

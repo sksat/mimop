@@ -122,6 +122,7 @@ fn dma_routes() {
         (1, 2, 3, 0, SpiId::One.base() + 12),
         (1, 3, 3, 1, SpiId::One.base() + 12),
         (1, 5, 3, 1, SpiId::One.base() + 12),
+        (0,3,3,0,0x4000340c),(0,4,2,1,0x4000340c),(0,0,3,0,0x4000400c),(0,2,2,0,0x4000400c),(0,5,2,1,0x4000400c),
         (0, 3, 0, 0, SpiId::Two.base() + 12),
         (0, 4, 0, 1, SpiId::Two.base() + 12),
         (0, 0, 0, 0, SpiId::Three.base() + 12),
@@ -149,7 +150,7 @@ fn dma_routes() {
                         .map(|x| x.4)
                         .filter(|&dr| {
                             SPI_COUNT == 5
-                                || !(dr == 0x4001500c
+                                || !(matches!(dr,0x4001500c|0x4000340c|0x4000400c)
                                     || matches!(
                                         (c, s, h),
                                         (0, 1, 0) | (0, 5, 6) | (1, 2, 2) | (1, 4, 4)
@@ -614,4 +615,48 @@ fn plli2s_drives_all_master_instances() {
         let sample = b.audio_port(id).unwrap().take().unwrap();
         assert_eq!((sample.channel, sample.value), (0, 0x1234));
     }
+}
+
+// RM0383 §20.4.2. Each extension takes CK and WS from its own main block.
+#[test]
+fn full_duplex_extension() {
+    if SPI_COUNT!=5 {return}
+    for (id,ext,bit) in [(SpiId::Two,0x40003400,14),(SpiId::Three,0x40004000,15)]{
+        let mut b=Bus::new(None);
+        let a=id.base();
+        w(&mut b,RCC+64,1<<bit);
+        w(&mut b,RCC+0x84,8|(100<<6)|(2<<24)|(2<<28));
+        w(&mut b,RCC,0x04000083);
+        w(&mut b,ext+28,0xd00);
+        w(&mut b,a+32,2);
+        w(&mut b,a+28,0xe00);
+        b.extension_audio_port(id).unwrap().enqueue(mimop::components::audio::AudioSample{tick:Tick(0),channel:0,value:0x2345}).unwrap();
+        w(&mut b,a+12,0x1234);
+        b.set_now(Tick(9));
+        assert_eq!(r(&mut b,ext+8)&1,0);
+        b.set_now(Tick(10));
+        assert_eq!(r(&mut b,ext+8)&1,1);
+        assert_eq!(r(&mut b,ext+12),0x2345);
+        assert_eq!(b.take_unsupported(),None);
+    }
+}
+
+// RM0390 §26.6.2. WS and CK are shared while the data paths remain independent.
+#[test]
+fn paired_audio_clocks() {
+    let mut b=Bus::new(None);
+    let (main,secondary)=(SpiId::One,SpiId::Two);
+    b.wire_i2s(main,secondary).unwrap();
+    w(&mut b,RCC+64,1<<14);
+    w(&mut b,RCC+68,1<<12);
+    w(&mut b,RCC+0x84,8|(100<<6)|(2<<24)|(2<<28));
+    w(&mut b,RCC,0x04000083);
+    w(&mut b,secondary.base()+28,0xc00);
+    b.audio_port(secondary).unwrap();
+    w(&mut b,secondary.base()+12,0x4321);
+    w(&mut b,main.base()+32,2);
+    w(&mut b,main.base()+28,0xf00);
+    b.set_now(Tick(10));
+    assert_eq!(r(&mut b,main.base()+12),0);
+    assert_eq!(b.audio_port(secondary).unwrap().take().unwrap().value,0x4321);
 }

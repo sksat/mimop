@@ -94,7 +94,7 @@ mod format_tests {
     impl NucleoProfile for NucleoF411reWiring {
         type Chip = crate::f411::Stm32f411;
         const ID: &'static str = "nucleo-f411re";
-        const SCHEMA_VERSION: u32 = 18;
+        const SCHEMA_VERSION: u32 = 19;
     }
     type NucleoF411re = Nucleo64F4<NucleoF411reWiring>;
 
@@ -119,7 +119,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 18);
+        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 19);
         let bytes = NucleoF411re::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)

@@ -105,6 +105,7 @@ enum Target {
     Rcc(u32),
     FlashIf(u32),
     Gpio(usize, u32),
+    I2sExt(usize, u32),
     Spi(usize, u32),
     I2c(usize, u32),
     Usart(usize, u32),
@@ -2071,7 +2072,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn id(target: Target) -> Option<PeripheralId> {
         match target {
             Target::Gpio(index, _) => Some(PortId::ALL[index].peripheral_id()),
-            Target::Spi(i, _) => Some(crate::spi::SpiId::ALL[i].peripheral_id()),
+            Target::I2sExt(i, _) | Target::Spi(i, _) => {
+                Some(crate::spi::SpiId::ALL[i].peripheral_id())
+            }
             Target::I2c(i, _) => Some(crate::i2c::I2cId::ALL[i].peripheral_id()),
             Target::Usart(index, _) => Some(UsartId::ALL[index].peripheral_id()),
             Target::Syscfg(_) => Some(PeripheralId::Syscfg),
@@ -2172,7 +2175,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         self.record_pad_edges(port.index(), before, self.now);
                         self.rebuild_timer_routes();
                     }
-                    PeripheralBlock::Spi(id) => self.ports.spi[id.index()].reset(),
+                    PeripheralBlock::Spi(id) => {
+                        self.ports.spi[id.index()].reset();
+                        if let Some(ext) = self.ports.extensions.get_mut(id.index().wrapping_sub(1))
+                        {
+                            *ext = None;
+                        }
+                    }
                     PeripheralBlock::I2c(id) => self.ports.i2c[id.index()].reset(),
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
@@ -2333,7 +2342,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Rcc(offset) => self.rcc.read(offset & !3),
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
-            Target::Spi(..) | Target::I2c(..) => self.port_access(target, lanes, None),
+            Target::I2sExt(..) | Target::Spi(..) | Target::I2c(..) => {
+                self.port_access(target, lanes, None)
+            }
             Target::Usart(index, offset) => {
                 let before = (self.usart[index].next_event(), self.usart[index].irq_line());
                 let value = self.usart[index].read(offset & !3, self.now);
@@ -2515,7 +2526,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.record_pad_edges(index, old_output, self.now);
                 self.sample_capture_port(index);
             }
-            Target::Spi(..) | Target::I2c(..) => {
+            Target::I2sExt(..) | Target::Spi(..) | Target::I2c(..) => {
                 self.port_access(target, lanes, Some(value));
             }
             Target::Usart(index, offset) => {

@@ -12,6 +12,8 @@ use mimop::state::{RestoreState, StateError};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialPorts {
     pub(super) spi: [Spi; 5],
+    audio_link: Option<(SpiId, SpiId)>,
+    pub(super) extensions: [Option<Box<Spi>>; 2],
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
     dma_enabled: u8,
@@ -34,6 +36,8 @@ pub(super) struct SerialPorts {
 impl SerialPorts {
     pub(super) fn new<C: F4Chip>() -> Self {
         Self {
+            audio_link: None,
+            extensions: Default::default(),
             spi: SpiId::ALL.map(|id| Spi::with_instance(C::spi_capabilities(id))),
             i2c: I2cId::ALL.map(|_| I2c::new(true)),
             dma_enabled: 0,
@@ -49,11 +53,19 @@ impl SerialPorts {
         }
     }
     pub(super) fn valid_instances<C: F4Chip>(&self) -> bool {
-        SpiId::ALL
-            .into_iter()
-            .all(|id| C::SPI.contains(&id) || self.spi_ports[id.index()].is_empty())
+        self.audio_link.is_none_or(|(m, s)| {
+            m != s
+                && C::spi_capabilities(m).i2s
+                && C::spi_capabilities(s).i2s
+                && C::SPI.contains(&m)
+                && C::SPI.contains(&s)
+        }) && (C::SPI.len() == 5 || self.extensions.iter().all(Option::is_none))
+            && SpiId::ALL
+                .into_iter()
+                .all(|id| C::SPI.contains(&id) || self.spi_ports[id.index()].is_empty())
     }
     pub(super) fn inherit(&mut self, old: &mut Self) {
+        self.audio_link = old.audio_link;
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -68,7 +80,15 @@ impl SerialPorts {
                 ip.next_event(),
                 index,
                 1,
-                u16::from(enabled && ip.irq_line()),
+                u16::from(
+                    enabled
+                        && (ip.irq_line()
+                            || self
+                                .extensions
+                                .get(index.wrapping_sub(1))
+                                .and_then(Option::as_ref)
+                                .is_some_and(|ext| ext.irq_line())),
+                ),
             )
         } else {
             let i = index - self.spi.len();
@@ -94,7 +114,18 @@ impl SerialPorts {
         for i in 0..self.spi.len() + self.i2c.len() {
             if self.deadlines.at(i).is_some_and(|d| d <= now) {
                 if i < self.spi.len() {
-                    if let Some((master, slave, j)) =
+                    if let Some((m, s)) = self.audio_link
+                        && m.index() == i
+                        && self.spi[i].i2s_selected()
+                    {
+                        let [main, secondary] = self.spi.get_disjoint_mut([i, s.index()]).unwrap();
+                        main.sync_extension(now, secondary);
+                        self.update(s.index(), gates & (1 << s.peripheral_id() as usize) != 0);
+                    } else if self.spi[i].i2s_selected()
+                        && let Some(Some(ext)) = self.extensions.get_mut(i.wrapping_sub(1))
+                    {
+                        self.spi[i].sync_extension(now, ext);
+                    } else if let Some((master, slave, j)) =
                         self.wire.as_ref().and_then(|w| w.pair(&mut self.spi, i))
                     {
                         master.sync_wired(now, slave);
@@ -138,7 +169,11 @@ impl SerialPorts {
 }
 impl RestoreState for SerialPorts {
     fn validate_restored(&self) -> Result<(), StateError> {
-        for spi in &self.spi {
+        for spi in self
+            .spi
+            .iter()
+            .chain(self.extensions.iter().filter_map(Option::as_deref))
+        {
             spi.validate_restored()?;
         }
         let invalid = |key: u16| usize::from(key) / 16 >= self.cs.len();
@@ -226,6 +261,24 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
         i2c_line::result(&mut self.ports.i2c)
+    }
+    /// Join CK and WS without coupling the two independent SD streams.
+    pub fn wire_i2s(
+        &mut self,
+        main: SpiId,
+        secondary: SpiId,
+    ) -> Result<(), mimop::board_io::InputError> {
+        if main == secondary
+            || [main, secondary]
+                .into_iter()
+                .any(|id| !C::SPI.contains(&id) || !C::spi_capabilities(id).i2s)
+        {
+            return Err(mimop::board_io::InputError::InvalidArgument(
+                "I2S pair".into(),
+            ));
+        }
+        self.ports.audio_link = Some((main, secondary));
+        Ok(())
     }
     pub fn wire_spi(
         &mut self,
@@ -323,7 +376,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         n
     }
+    pub fn extension_audio_port(
+        &mut self,
+        id: SpiId,
+    ) -> Option<&mut mimop::components::audio::AudioPort> {
+        self.ports
+            .extensions
+            .get_mut(id.index().wrapping_sub(1))?
+            .as_mut()?
+            .audio_port()
+    }
     pub fn i2s_input(&mut self, id: SpiId, ck: bool, ws: bool, sd: bool) -> Option<bool> {
+        if let Some(Some(ext)) = self.ports.extensions.get_mut(id.index().wrapping_sub(1)) {
+            ext.i2s_input(ck, ws, false, self.now);
+        }
         let output = self.ports.spi[id.index()].i2s_input(ck, ws, sd, self.now);
         self.ports.update(id.index(), true);
         self.bump_boundary_generation();
@@ -445,6 +511,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(super) fn decode_ports(address: u32) -> Option<Target> {
         let base = address & !0x3ff;
         let off = address & 0x3ff;
+        if C::SPI.len() == 5 && matches!(base, 0x40003400 | 0x40004000) {
+            return Some(Target::I2sExt(if base == 0x40003400 { 1 } else { 2 }, off));
+        }
         C::SPI
             .iter()
             .find(|id| id.base() == base)
@@ -470,6 +539,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.now,
             );
             spi.set_clock_enabled(enabled, self.now);
+            if let Some(Some(ext)) = self.ports.extensions.get_mut(id.index().wrapping_sub(1)) {
+                ext.set_clock_enabled(enabled, self.now);
+            }
             if spi.i2s_selected() {
                 let (num, den) = self.rcc.i2s_ratio(id.apb2()).unwrap_or_default();
                 spi.set_i2s_clock(num, den, self.now);
@@ -528,6 +600,25 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(super) fn port_access(&mut self, target: Target, lanes: u32, write: Option<u32>) -> u32 {
         let now = self.now;
         let (index, result, unsupported) = match target {
+            Target::I2sExt(i, o) => {
+                self.ports.sync(now, self.enabled_mask);
+                let ext = self.ports.extensions[i - 1].get_or_insert_with(|| Box::new(Spi::new()));
+                let o = o & !3;
+                let value = if let Some(v) = write {
+                    if o == crate::spi::reg::I2SCFGR && v & lanes & 0x200 != 0 {
+                        self.attention
+                            .set_unsupported("unsupported: I2S extension master".into());
+                        return 0;
+                    }
+                    if matches!(o, 4 | 8 | 12 | 28) {
+                        ext.write(o, v, lanes, now);
+                    }
+                    0
+                } else {
+                    ext.read_lanes(o, lanes, now)
+                };
+                (i, value, ext.unsupported())
+            }
             Target::Spi(i, o) => {
                 if self.ports.deadlines.at(i).is_some_and(|end| end <= now) {
                     self.ports.sync(now, self.enabled_mask);
@@ -592,6 +683,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     pub(super) fn port_request(&self, request: SerialRequest, dir: u32) -> bool {
         match request {
+            SerialRequest::I2sExt(id) => {
+                self.enabled(Target::Spi(id.index(), 0))
+                    && self.ports.extensions[id.index() - 1]
+                        .as_ref()
+                        .is_some_and(|ext| {
+                            if dir == 0 {
+                                ext.rx_dma_request()
+                            } else {
+                                ext.tx_dma_request()
+                            }
+                        })
+            }
             SerialRequest::Spi(id) => {
                 let ip = &self.ports.spi[id.index()];
                 self.enabled(Target::Spi(id.index(), 0))

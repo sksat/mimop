@@ -29,6 +29,7 @@ pub(super) struct Audio {
     right: bool,
     running: bool,
     lost: bool,
+    queued: bool,
     side: bool,
     word: u32,
     pub(super) buffer: Option<u16>,
@@ -186,7 +187,14 @@ impl Audio {
             self.running = false;
         }
     }
-    pub(super) fn sync(&mut self, cfg: u32, pr: u32, now: Tick, errors: &mut u32) {
+    pub(super) fn sync(
+        &mut self,
+        cfg: u32,
+        pr: u32,
+        now: Tick,
+        errors: &mut u32,
+        mut extension: Option<&mut Spi>,
+    ) {
         while let Some(t) = self.due.filter(|t| *t <= now) {
             self.due = None;
             if pr & MCK != 0 {
@@ -200,6 +208,9 @@ impl Audio {
                     if self.pins.ck != (cfg & 8 != 0) {
                         self.load(cfg, t);
                         self.sample(cfg, t, errors);
+                    }
+                    if let Some(ext) = extension.as_mut() {
+                        ext.i2s_input(self.pins.ck, self.pins.ws, false, t);
                     }
                 }
             }
@@ -237,9 +248,18 @@ impl<I: Generation> Controller<I> {
             a.running = true;
             if cfg & RX != 0 {
                 if a.bit == 0 {
-                    a.word = 0;
+                    let value = a
+                        .port
+                        .as_mut()
+                        .and_then(|p| p.try_input(now, u8::from(a.right)));
+                    a.queued = value.is_some();
+                    a.word = (value.unwrap_or_default() as u32
+                        & (u32::MAX >> (32 - Audio::width(cfg))))
+                        << Audio::shift(cfg);
                 }
-                a.word |= u32::from(sd) << (slot - 1 - a.bit);
+                if !a.queued {
+                    a.word |= u32::from(sd) << (slot - 1 - a.bit);
+                }
                 a.pins.sd = sd;
             } else {
                 if (a.bit == 0 || a.bit == 16 && Audio::parts(cfg) == 2) && a.buffer.is_none() {
@@ -315,6 +335,20 @@ impl<I: Generation> Controller<I> {
             }
         } else if matches!(self.active, Shift::Audio(_)) {
             self.active = Shift::Idle;
+        }
+    }
+}
+
+impl Spi {
+    pub fn sync_extension(&mut self, now: Tick, extension: &mut Spi) {
+        if let Shift::Audio(a) = &mut self.active {
+            a.sync(
+                self.i2scfgr,
+                self.i2spr,
+                now,
+                &mut self.errors,
+                Some(extension),
+            );
         }
     }
 }
