@@ -1,0 +1,466 @@
+//! RP2040 §4.1.2.9 and RP2350 §12.7.3.9. Time is absolute FS bit periods.
+use super::{transfer::*, *};
+use mimop::usb::link::{Peer, PeerState, duration};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Port {
+    peer: Option<Peer>,
+    e3: bool,
+    e4: bool,
+    run: Run,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Run {
+    frame: Option<u64>,
+    idle: Option<u64>,
+    reset: Option<u64>,
+    start: Option<u64>,
+    active: bool,
+    setup: bool,
+    sync: bool,
+    second: bool,
+    polls: u32,
+    wait: [u16; 16],
+    flight: Option<Flight>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Flight {
+    end: u64,
+    slot: usize,
+    address: u8,
+    control: u32,
+    half: u16,
+    offset: usize,
+    setup: bool,
+    input: bool,
+    low: bool,
+    answer: Answer,
+    error: u32,
+}
+impl Controller {
+    pub(super) fn hosting(&self) -> bool {
+        self.registers[MAIN_CTRL] & HOST_ENABLED == HOST_ENABLED
+    }
+    fn read_ram(&self, i: usize) -> u32 {
+        u32::from_le_bytes(self.ram[i..i + 4].try_into().unwrap())
+    }
+    fn power(&self) -> bool {
+        let p = self.registers[USB_PWR];
+        if p & USB_PWR_VBUS_EN_OVERRIDE_EN != 0 {
+            p & USB_PWR_VBUS_EN != 0
+        } else {
+            self.registers[SIE_CTRL] & SIE_CTRL_VBUS_EN != 0
+        }
+    }
+}
+impl<const F: u64> Link<F> {
+    pub fn vbus_enabled(&self) -> bool {
+        self.device.power()
+    }
+    pub fn peer_state(&self) -> Option<PeerState> {
+        self.port.peer.as_ref().map(Peer::state)
+    }
+    pub fn peer_input(&mut self, spec: &str, bytes: &[u8]) -> Result<(), String> {
+        if matches!(
+            spec.split(':').next(),
+            Some("input" | "connect" | "disconnect" | "sector" | "drain")
+        ) {
+            return Ok(self
+                .port
+                .peer
+                .as_mut()
+                .ok_or("no USB peer")?
+                .inject(spec, bytes)?);
+        }
+        if !bytes.is_empty() {
+            return Err("unexpected USB payload".into());
+        }
+        let peer = if spec == "detach" {
+            None
+        } else {
+            Some(spec.parse()?)
+        };
+        self.port.reset();
+        self.cable = peer.is_some();
+        self.port.peer = peer;
+        Ok(())
+    }
+}
+impl Port {
+    pub(super) fn valid(&self, d: &Controller) -> bool {
+        let r = &self.run;
+        self.peer.as_ref().is_none_or(UsbDevicePort::valid_port)
+            && (!d.is_rp2350() || !(self.e3 || self.e4))
+            && r.polls & !0xfffe == 0
+            && r.wait.iter().all(|&v| v < 1024)
+            && (d.registers[SIE_STATUS] & SPEED != SPEED)
+            && (d.hosting() && self.peer.is_some() || *r == Run::default())
+            && r.flight.as_ref().is_none_or(|f| {
+                f.slot < 16
+                    && f.address < 128
+                    && f.offset <= 4096
+                    && f.offset + (f.half & LENGTH) as usize <= 4096
+                    && !matches!(f.answer,Answer::Data(_,p) if !p.valid())
+                    && r.start.is_none()
+            })
+    }
+    pub(super) fn reset(&mut self) {
+        if let Some(f) = self.run.flight.take()
+            && let Some(p) = self.peer.as_mut().and_then(|p| p.destination(f.address))
+        {
+            p.handshake(f.end, false)
+        }
+        self.run = Run::default();
+    }
+    pub(super) fn inject(&mut self, event: BusEvent) -> Result<(), &'static str> {
+        let f = self
+            .run
+            .flight
+            .as_mut()
+            .ok_or("no pending USB transaction")?;
+        f.error = match event {
+            BusEvent::Timeout => SIE_STATUS_RX_TIMEOUT,
+            BusEvent::Sequence => SIE_STATUS_DATA_SEQ_ERROR,
+            BusEvent::Crc => SIE_STATUS_CRC_ERROR,
+            BusEvent::BitStuff => SIE_STATUS_BIT_STUFF_ERROR,
+            _ => return Err("use host SIE controls"),
+        };
+        Ok(())
+    }
+    pub(super) fn command(&mut self, x: u32) {
+        if x & 0x2000 != 0 {
+            self.reset();
+            self.run.reset = Some(0);
+        } else if x & 16 != 0 {
+            self.run.active = false;
+            self.run.start = None;
+        } else if x & 1 != 0 && self.run.flight.as_ref().is_none_or(|f| f.slot != 0) {
+            self.run.active = true;
+            self.run.sync = true;
+            self.run.second = false;
+            self.run.setup = true;
+        }
+    }
+    pub(super) fn next(&self) -> Option<u64> {
+        let r = &self.run;
+        [
+            r.frame,
+            r.idle,
+            r.reset,
+            r.start,
+            r.flight.as_ref().map(|f| f.end),
+            self.peer
+                .as_ref()
+                .filter(|_| r.frame.is_some() || r.idle.is_some())
+                .and_then(UsbDevicePort::next_event),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+    pub(super) fn schedule(&mut self, d: &mut Controller, at: u64) {
+        let sie = d.registers[SIE_CTRL];
+        let speed = if d.hosting()
+            && d.cable
+            && d.clock
+            && d.registers[MAIN_CTRL] & MAIN_CTRL_PHY_ISO == 0
+            && d.registers[USB_MUXING]
+                & (USB_MUXING_TO_PHY | USB_MUXING_USBPHY_AS_GPIO | USB_MUXING_SWAP_DPDM)
+                == 1
+            && sie & SIE_CTRL_TRANSCEIVER_PD == 0
+            && (d.power() || d.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN == 0 || d.vbus)
+        {
+            self.peer
+                .as_ref()
+                .filter(|p| p.pull_up())
+                .map_or(0, |p| if p.low_speed() { 256 } else { 512 })
+        } else {
+            0
+        };
+        if d.registers[SIE_STATUS] & SPEED != speed {
+            d.registers[SIE_STATUS] =
+                d.registers[SIE_STATUS] & !(SPEED | SIE_STATUS_SUSPENDED) | speed;
+            d.edges |= INTR_HOST_CONN_DIS;
+        }
+        if speed == 0 {
+            if self.run.flight.is_some() {
+                d.registers[SIE_STATUS] |= SIE_STATUS_RX_TIMEOUT;
+            }
+            self.reset();
+            return;
+        }
+        let p = self.peer.as_mut().unwrap();
+        let r = &mut self.run;
+        if r.reset == Some(0) {
+            p.bus_reset(at);
+            r.reset = Some(at + 120000);
+        }
+        if r.reset.is_some() {
+            return;
+        }
+        let enabled =
+            sie & if speed == 256 {
+                SIE_CTRL_KEEP_ALIVE_EN
+            } else {
+                SIE_CTRL_SOF_EN
+            } != 0;
+        if enabled {
+            r.frame.get_or_insert(at + 12000);
+            r.idle = None;
+            if d.registers[SIE_STATUS] & SIE_STATUS_SUSPENDED != 0 {
+                p.resume(at);
+                d.registers[SIE_STATUS] &= !SIE_STATUS_SUSPENDED;
+            }
+        } else {
+            r.frame = None;
+            if d.registers[SIE_STATUS] & SIE_STATUS_SUSPENDED == 0 {
+                r.idle.get_or_insert(at + 36000);
+            } else if p.remote_wake() {
+                d.registers[SIE_STATUS] |= SIE_STATUS_RESUME;
+            }
+        }
+        if r.flight.is_some() {
+            return;
+        }
+        if r.active {
+            r.sync &= sie & SIE_CTRL_SOF_SYNC != 0;
+            r.setup &= sie & SIE_CTRL_SEND_SETUP != 0;
+        }
+        r.polls &= d.registers[INT_EP_CTRL];
+        if r.active && !r.sync && (r.setup || r.ready(d, 0)) || r.polls != 0 {
+            r.start.get_or_insert(at + 1);
+        }
+    }
+    pub(super) fn step(&mut self, d: &mut Controller, at: u64) {
+        let Some(p) = self.peer.as_mut() else { return };
+        let r = &mut self.run;
+        p.service(at);
+        if r.reset == Some(at) {
+            r.reset = None;
+            return;
+        }
+        if r.frame == Some(at) {
+            let n = (d.registers[SOF_RD] + 1) & FRAME_NUMBER;
+            d.registers[SOF_RD] = n;
+            d.edges |= INTR_HOST_SOF;
+            if d.is_rp2350() {
+                d.registers[SOF_TIMESTAMP_LAST] = timestamp(at);
+            }
+            if !p.low_speed() {
+                p.sof(at, n as u16);
+            }
+            r.frame = Some(at + 12000);
+            r.sync = false;
+            for i in 1..16 {
+                if d.registers[INT_EP_CTRL] & (1 << i) == 0 {
+                    r.wait[i] = 0;
+                } else if r.wait[i] > 0 {
+                    r.wait[i] -= 1;
+                } else {
+                    r.polls |= 1 << i;
+                    r.wait[i] = (d.read_ram(8 * i) >> 16) as u16 & 1023;
+                }
+            }
+        }
+        if r.idle == Some(at) {
+            r.idle = None;
+            p.suspend(at);
+            d.registers[SIE_STATUS] |= SIE_STATUS_SUSPENDED;
+        }
+        if r.flight.as_ref().is_some_and(|f| f.end == at) {
+            self.finish(d, at);
+        } else if r.start == Some(at) {
+            r.start = None;
+            r.begin(d, p, at);
+        }
+    }
+    fn finish(&mut self, d: &mut Controller, at: u64) {
+        let r = &mut self.run;
+        let f = r.flight.take().unwrap();
+        let mut err = f.error;
+        let mut len = f.half & LENGTH;
+        if let Answer::Data(pid, data) = f.answer {
+            len = data.bytes().len() as u16;
+            if (pid == Pid::Data1) != (f.half & PID != 0) {
+                err = SIE_STATUS_DATA_SEQ_ERROR;
+            }
+            if len > f.half & LENGTH {
+                err = SIE_STATUS_RX_OVERFLOW;
+            }
+            if err == 0 {
+                d.ram[f.offset..f.offset + len as usize].copy_from_slice(data.bytes());
+            }
+        }
+        if let Some(p) = self.peer.as_mut().unwrap().destination(f.address) {
+            p.handshake(at, err == 0);
+        }
+        if err != 0 {
+            d.registers[SIE_STATUS] |= err;
+        } else {
+            match f.answer {
+                Answer::Silent => d.registers[SIE_STATUS] |= SIE_STATUS_RX_TIMEOUT,
+                Answer::Stall => d.registers[SIE_STATUS] |= SIE_STATUS_STALL_REC,
+                Answer::Nak => {
+                    if f.slot != 0 {
+                        return;
+                    }
+                    d.registers[SIE_STATUS] |= SIE_STATUS_NAK_REC;
+                    let poll = d.registers[NAK_POLL];
+                    if poll & NAK_POLL_STOP_EPX_ON_NAK != 0 {
+                        d.registers[NAK_POLL] |= STOPPED;
+                        r.active = false;
+                    } else if r.active {
+                        r.start = Some(
+                            at + 12 * u64::from((poll >> if f.low { 0 } else { 16 }) & 1023).max(1),
+                        );
+                    }
+                    return;
+                }
+                Answer::Ack | Answer::Data(..) => {
+                    if !f.input {
+                        d.registers[SIE_STATUS] |= SIE_STATUS_ACK_REC;
+                    }
+                    if f.setup {
+                        r.setup = false;
+                        if d.registers[SIE_CTRL] & 12 != 0 {
+                            return;
+                        }
+                    } else {
+                        let second = f.slot == 0
+                            && r.second
+                            && (self.e4 || f.control & DOUBLE_BUFFERED != 0);
+                        let off = 128 + 8 * f.slot + 2 * usize::from(second);
+                        let value = f.half & (PID | LAST) | len | if f.input { FULL } else { 0 };
+                        d.ram[off..off + 2].copy_from_slice(&value.to_le_bytes());
+                        let bit = 1 << (f.slot * 2);
+                        if f.control & INT_PER_BUFFER != 0
+                            || second && f.control & INT_PER_DOUBLE_BUFFER != 0
+                        {
+                            let selected = second || f.slot != 0 && self.e3 && r.second;
+                            if d.registers[BUFF_STATUS] & bit == 0 {
+                                d.registers[BUFF_STATUS] |= bit;
+                                if selected {
+                                    d.registers[BUFF_CPU_SHOULD_HANDLE] |= bit;
+                                }
+                            } else if selected != (d.registers[BUFF_CPU_SHOULD_HANDLE] & bit != 0) {
+                                d.queued |= bit;
+                            }
+                        }
+                        if f.slot != 0 {
+                            return;
+                        }
+                        r.second = !r.second;
+                        if f.half & LAST == 0 && !(f.input && len == 0) {
+                            return;
+                        }
+                    }
+                    d.registers[SIE_STATUS] |= SIE_STATUS_TRANS_COMPLETE;
+                }
+            }
+        }
+        if f.slot == 0 {
+            r.active = false;
+        }
+    }
+}
+impl Run {
+    fn buffer(&self, d: &Controller, i: usize) -> (u32, u16, bool, bool) {
+        let ctrl = d.read_ram(if i == 0 { 256 } else { 8 * i });
+        let second = i == 0 && self.second && ctrl & DOUBLE_BUFFERED != 0;
+        let half = (d.read_ram(128 + 8 * i) >> if second { 16 } else { 0 }) as u16;
+        let input = if i == 0 {
+            d.registers[SIE_CTRL] & SIE_CTRL_RECEIVE_DATA != 0
+        } else {
+            d.registers[i] & ADDR_ENDP1_INTEP_DIR == 0
+        };
+        (ctrl, half, second, input)
+    }
+    fn ready(&self, d: &Controller, i: usize) -> bool {
+        let (ctrl, h, _, input) = self.buffer(d, i);
+        ctrl & EP_ENABLE != 0 && h & AVAILABLE != 0 && (h & FULL == 0) == input
+    }
+    fn begin(&mut self, d: &mut Controller, p: &mut Peer, at: u64) {
+        let i = if self.active && !self.sync && (self.setup || self.ready(d, 0)) {
+            0
+        } else {
+            loop {
+                if self.polls == 0 {
+                    return;
+                }
+                let n = self.polls.trailing_zeros() as usize;
+                self.polls &= !(1 << n);
+                if self.ready(d, n) {
+                    break n;
+                }
+            }
+        };
+        let setup = i == 0 && self.setup;
+        let (control, half, second, input) = if setup {
+            (0, 8, false, false)
+        } else {
+            self.buffer(d, i)
+        };
+        let offset = (control as usize & BUFFER_ADDRESS) + 64 * usize::from(second);
+        let len = usize::from(half & LENGTH);
+        let addr = d.registers[i];
+        let address = (addr & 127) as u8;
+        let ep = ((addr >> 16) & 15) as u8;
+        let pre = if i == 0 {
+            d.registers[SIE_CTRL] & SIE_CTRL_PREAMBLE_EN != 0
+        } else {
+            addr & ADDR_ENDP1_INTEP_PREAMBLE != 0
+        };
+        let root_low = p.low_speed();
+        let low = root_low || pre;
+        if offset + len > 4096 || len > if low { 8 } else { 64 } {
+            d.registers[SIE_STATUS] |= SIE_STATUS_RX_OVERFLOW;
+            if i == 0 {
+                self.active = false;
+            }
+            return;
+        }
+        if self
+            .frame
+            .is_some_and(|t| t - at < if low { 1400 } else { 606 })
+        {
+            if i == 0 {
+                self.sync = true;
+            }
+            return;
+        }
+        let pid = if half & PID == 0 {
+            Pid::Data0
+        } else {
+            Pid::Data1
+        };
+        let kind = if setup {
+            Kind::Setup(Pid::Data0, d.ram[..8].try_into().unwrap())
+        } else if input {
+            Kind::In
+        } else {
+            Kind::Out(pid, Packet::new(&d.ram[offset..offset + len]).unwrap())
+        };
+        let token = Token { address, ep, kind };
+        let answer = p
+            .destination(address)
+            .filter(|target| target.low_speed() == low && !(root_low && pre))
+            .map_or(Answer::Silent, |target| target.token(at, token));
+        let end = at + duration(token, answer) * if low { 8 } else { 1 } + if pre { 46 } else { 0 };
+        self.flight = Some(Flight {
+            end,
+            slot: i,
+            address,
+            control,
+            half,
+            offset,
+            setup,
+            input,
+            low,
+            answer,
+            error: 0,
+        });
+        if self.idle.is_some() {
+            self.idle = Some(end + 36000);
+        }
+    }
+}

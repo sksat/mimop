@@ -172,3 +172,7 @@ pub(super) const DEV_SM_WATCHDOG_FIRED: u32 = 0x00100000;
 pub(super) const DEV_SM_WATCHDOG_RESET: u32 = 0x00080000;
 pub(super) const DEV_SM_WATCHDOG_ENABLE: u32 = 0x00040000;
 pub(super) const DEV_SM_WATCHDOG_LIMIT: u32 = 0x0003ffff;
+pub(super) const SOF_WR: usize = 0x44 / 4;
+pub(super) const SPEED: u32 = 3 << 8;
+pub(super) const STOPPED: u32 = 1 << 27;
+pub(super) const HOST_EDGES: u32 = INTR_HOST_SOF | INTR_HOST_CONN_DIS;

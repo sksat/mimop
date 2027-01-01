@@ -730,14 +730,14 @@ fn usb_registers_and_reset_reach_the_device_under_both_policies() {
 }
 
 #[test]
-fn usb_host_mode_stops_the_writer() {
+fn usb_host_mode_accepts_the_write() {
     let mut sys = system(MmioPolicy::Strict);
     cpu(&mut sys).r[0] = 3;
     cpu(&mut sys).r[1] = 0x5011_0040;
     sys.bus.sram_mut().load(PC, &STR.to_le_bytes());
     cpu(&mut sys).set_pc(PC);
     sys.step_one();
-    assert_eq!(sys.halt_reason(), Some("unsupported: USBCTRL host mode"));
+    assert_eq!(sys.halt_reason(), None);
 }
 
 #[test]

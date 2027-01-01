@@ -11,7 +11,9 @@ pub const REGS: Range<u32> = 0x5011_0000..0x5011_1000;
 pub const DPRAM: Range<u32> = 0x5010_0000..0x5010_1000;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Link<const MHZ: u64> {
-    device: Box<Controller>,
+    pub(super) device: Box<Controller>,
+    pub(super) port: Box<super::host::Port>,
+
     pub host: Host,
     pub cable: bool,
     stopped: u64,
@@ -23,6 +25,7 @@ pub struct Link<const MHZ: u64> {
 impl<const MHZ: u64> Default for Link<MHZ> {
     fn default() -> Self {
         Self {
+            port: Default::default(),
             device: Box::new(Controller::new(Self::VARIANT)),
             host: Host::default(),
             cable: false,
@@ -34,7 +37,8 @@ impl<const MHZ: u64> Default for Link<MHZ> {
 }
 impl<const MHZ: u64> RestoreState for Link<MHZ> {
     fn validate_restored(&self) -> Result<(), StateError> {
-        if self.device.variant() != Self::VARIANT
+        if !self.port.valid(&self.device)
+            || self.device.variant() != Self::VARIANT
             || (!self.cable && self.host.status() != Status::Detached)
         {
             return Err(StateError::InvalidState("RP USB link".into()));
@@ -75,6 +79,7 @@ impl<const MHZ: u64> Link<MHZ> {
         self.due = self.due.saturating_add(n);
     }
     pub fn reset(&mut self) {
+        self.port.reset();
         self.device.reset();
     }
     pub fn write(
@@ -83,7 +88,12 @@ impl<const MHZ: u64> Link<MHZ> {
         value: u32,
         kind: WriteKind,
     ) -> Result<(), UnsupportedHostMode> {
-        self.device.write((addr - REGS.start) as usize, value, kind)
+        let off = (addr - REGS.start) as usize;
+        self.device.write(off, value, kind)?;
+        if off == 0x4c && kind != WriteKind::Clr && self.device.hosting() {
+            self.port.command(value);
+        }
+        Ok(())
     }
     // Round each absolute deadline once. A write at its tick precedes the token.
     fn tick(bit: u64) -> u64 {
@@ -124,6 +134,9 @@ impl<const MHZ: u64> Link<MHZ> {
         result
     }
     fn next(&self, now: u64) -> Option<u64> {
+        if self.device.hosting() {
+            return self.port.next();
+        }
         self.host
             .next_due(&*self.device, Self::first_bit(now))
             .into_iter()
@@ -134,6 +147,9 @@ impl<const MHZ: u64> Link<MHZ> {
     pub fn bus_event(&mut self, now: u64, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
         use mimop::usb::BusEvent::*;
         let at = Self::first_bit(now.saturating_sub(self.stopped));
+        if self.device.hosting() {
+            return self.port.inject(event);
+        }
         if !self.device.pull_up() {
             return Err("USB link detached");
         }
@@ -178,6 +194,7 @@ impl<const MHZ: u64> Link<MHZ> {
         let now = now.saturating_sub(self.stopped);
         let stable_at = stable_at.map(|t| t.saturating_sub(self.stopped));
         self.device.set_link(self.cable, clock, self.device.vbus);
+        self.port.schedule(&mut self.device, Self::first_bit(now));
         if std::mem::take(&mut self.device.remote_wake) {
             self.host.restart(Self::first_bit(now));
         }
@@ -200,6 +217,10 @@ impl<const MHZ: u64> Link<MHZ> {
         if let Some(bit) = self.next(now)
             && Self::tick(bit) <= now
         {
+            if self.device.hosting() {
+                self.port.step(&mut self.device, bit);
+                return;
+            }
             self.device.advance(bit);
             if self.host.next_due(&*self.device, bit) == Some(bit) {
                 self.host.step(&mut *self.device, bit);

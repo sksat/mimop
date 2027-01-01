@@ -78,7 +78,7 @@ fn link_reset_and_interrupts() {
         d.reset();
         assert_eq!(d.dpram()[42], 9);
         assert!(!d.pull_up());
-        assert_eq!(d.write(0x40, 3, Normal), Err(UnsupportedHostMode));
+        d.write(0x40, 3, Normal).unwrap();
     }
 }
 // §4.1.2.8.1–2 / §12.7.3.8.1–2
@@ -612,4 +612,56 @@ fn wake_fix_observes_rx_override() {
             assert_eq!(d.read(0x50, 0) & SIE_STATUS_RESUME, 0);
         }
     }
+}
+
+// RP2040 §4.1.2.9, RP2350 §12.7.3.9. EPx setup followed by descriptor IN.
+fn host<const F: u64>(spec: &str) -> Link<F> {
+    let mut l = Link::default();
+    l.peer_input(spec, &[]).unwrap();
+    for (offset, value) in [(0x74, 1), (0x40, 3), (0x4c, 0x8e00), (0x90, 1)] {
+        l.write(REGS.start + offset, value, Normal).unwrap();
+    }
+    l.schedule(0, true, None);
+    assert!(l.irq);
+    l.write(REGS.start + 0x50, 768, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert!(!l.irq);
+    l
+}
+fn event<const F: u64>(l: &mut Link<F>) {
+    let t = l.due;
+    assert_ne!(t, u64::MAX);
+    l.step(t);
+    l.schedule(t, true, None);
+}
+fn descriptor<const F: u64>() {
+    let mut l = host::<F>("cdc");
+    for (offset, value) in [
+        (0, 0x01000680),
+        (4, 8 << 16),
+        (128, 0x6408),
+        (256, 0xa0000180),
+    ] {
+        l.write_word(DPRAM.start + offset, value);
+    }
+    l.write(REGS.start + 0x4c, 0x8e0b, Normal).unwrap();
+    l.schedule(0, true, None);
+    event(&mut l);
+    let mut copy: Link<F> = restore(&l);
+    copy.validate_restored().unwrap();
+    copy.schedule(l.due - 1, true, None);
+    for _ in 0..3 {
+        event(&mut l);
+        event(&mut copy);
+    }
+    assert_eq!(l, copy);
+    assert_eq!(l.word(DPRAM.start + 0x180).unwrap() & 65535, 0x112);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0xe008));
+    assert_eq!(l.read(REGS.start + 0x58, 0), 1);
+    assert_ne!(l.read(REGS.start + 0x50, 0) & (1 << 18), 0);
+}
+#[test]
+fn host_setup_and_in() {
+    descriptor::<125>();
+    descriptor::<150>();
 }
