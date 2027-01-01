@@ -1004,7 +1004,7 @@ CPU cycle when the divider changes.
 | probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection. The 0.32.0 user flash algorithm passes a direct CPU test. End-to-end flashing unverified |
 | QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
-| TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and divided ETR gating |
+| TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break and divided ETR gating |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
 | I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
@@ -1030,7 +1030,7 @@ inversion follows §12.2.2.3 despite the RO label on ETP in §12.4.3. The duty
 cycle of divided ETR is unspecified, so gating on that signal is unsupported.
 RM §12.4.3 gives no cycle count for the MSM delay. It also leaves the order
 of simultaneous feedback triggers open. TIM1 and TIM2 drive
-complementary PWM with dead time, BKIN, automatic recovery and register locks. The
+complementary PWM with dead time, BKIN, automatic recovery, COMG and rising TRGI commutation with DMA, and register locks. The
 transition to the idle level on break is immediate. Update, compare, capture and
 trigger events can request DMA transfers for timer registers, GPIO, memory or mapped
 serial and ADC data registers. TIM1 and TIM2 DMAADR bursts use DBL + 1 halfword

@@ -4,6 +4,7 @@ pub(super) const CH2CVR: u32 = 56;
 pub(super) const CH3CVR: u32 = 60;
 pub(super) const CH4CVR: u32 = 64;
 mod output;
+const COM: u32 = 32;
 const BIF: u32 = 128;
 const CC1IF: u32 = 2;
 const CC_FLAGS: u32 = 0x1e;
@@ -39,6 +40,7 @@ pub struct Timer {
     etr_count: u8,
     mode: [u32; 2],
     ccer: u32,
+    preload: [u32; 3],
     bdtr: u32,
     out: output::Output,
     shadow: [u32; 4],
@@ -74,6 +76,7 @@ impl Default for Timer {
             etr_count: 0,
             mode: [0; 2],
             ccer: 0,
+            preload: [0; 3],
             bdtr: 0,
             out: Default::default(),
             shadow: [0; 4],
@@ -124,15 +127,39 @@ impl Timer {
         };
         self.requests |= (request & (self.enable >> 8)) as u8;
     }
+    fn transfer_control(&mut self) {
+        self.mode = [self.preload[0], self.preload[1]];
+        self.ccer = self.preload[2];
+    }
+    fn commute(&mut self) {
+        if self.out.idle & 1 != 0 {
+            self.transfer_control();
+            self.event(COM);
+            if self.timed() {
+                self.refresh()
+            }
+        }
+    }
+    fn trigger_selected(&self) -> bool {
+        self.slave & 7 >= 4 || self.out.idle & 5 == 5
+    }
+    pub fn selects_itr(&self, off: u32, value: u32) -> bool {
+        let slave = if off == 8 { value } else { self.slave };
+        let control = if off == 4 { value } else { self.out.idle };
+        (slave & 7 >= 4 || control & 5 == 5) && slave & 0x70 < 0x20
+    }
     pub fn itr_enabled(&self) -> bool {
-        self.slave & 7 >= 4 && self.slave & 0x70 < 0x20
+        self.trigger_selected() && self.slave & 0x70 < 0x20
     }
     pub fn internal_trigger(&mut self, source: &mut Self) {
         let level = source.trgo;
         let pulse = source.signals & 1 != 0;
         let edge = level != self.itr;
         self.itr = level;
-        if pulse || edge && self.slave & 7 == 5 {
+        if pulse && self.out.idle & 4 != 0 {
+            self.commute()
+        }
+        if pulse && self.slave & 7 >= 4 || edge && self.slave & 7 == 5 {
             self.trigger(false);
             if self.timed() {
                 self.refresh()
@@ -195,7 +222,7 @@ impl Timer {
     }
     /// Whether the external trigger clocks or controls the counter.
     pub fn uses_etr(&self) -> bool {
-        self.slave & ECE != 0 || self.slave >> 4 & 7 == 7 && self.slave & 7 != 0
+        self.slave & ECE != 0 || self.slave >> 4 & 7 == 7 && self.trigger_selected()
     }
     pub fn capture(&mut self, c: usize, high: bool) {
         if self.filter(c) == 0 {
@@ -232,7 +259,7 @@ impl Timer {
         self.levels[c]
     }
     pub fn sampling(&self) -> bool {
-        self.slave != 0 || self.filtering
+        self.slave != 0 || self.filtering || self.out.idle & 5 == 5
     }
 
     fn input_level(&self, c: usize) -> bool {
@@ -347,6 +374,9 @@ impl Timer {
             if self.slave & ECE != 0 {
                 self.clock_edge(general);
             }
+        }
+        if self.out.idle & 4 != 0 && (ts == 4 && c == 0 || ts == 5 + c as u32 && rising) {
+            self.commute();
         }
         if sms < 4 || !((ts == 4 && c == 0) || (ts == 5 + c as u32 && (rising || sms == 5))) {
             return;
@@ -520,7 +550,7 @@ impl Timer {
     }
 
     pub fn trigger_irq(&self) -> bool {
-        self.flags & self.enable & TIF != 0
+        self.flags & self.enable & (TIF | COM) != 0
     }
     pub fn irqs(&self) -> (bool, bool) {
         let pending = self.flags & self.enable;
@@ -540,7 +570,8 @@ impl Timer {
         } else {
             w
         };
-        let mask = TIF | if general { 7 } else { 0x5f9f };
+        let mask = TIF | if general { 7 } else { 0x7fbf };
+        let staging = self.out.idle & 1 != 0;
         let reg = match a {
             24 | 28
                 if (!general || a == 24)
@@ -552,7 +583,20 @@ impl Timer {
                 &mut self.mode[((a - 24) / 4) as usize]
             }
             32 if v & !channels == 0 => &mut self.ccer,
-            4 if !general && v & !0x7f38 == 0 => &mut self.out.idle,
+            4 if !general && v & !0x7f3d == 0 => {
+                if let Some(val) = w {
+                    if self.out.idle & 1 == 0 && val & 1 != 0 {
+                        self.preload = [self.mode[0], self.mode[1], self.ccer];
+                    } else if self.out.idle & 1 != 0 && val & 1 == 0 {
+                        self.transfer_control();
+                    }
+                }
+                &mut self.out.idle
+            }
+            SWEVGR if !general && v == COM => {
+                self.commute();
+                return Ok(0);
+            }
             68 if !general && v <= 65535 => &mut self.bdtr,
             SWEVGR if v == TIF => {
                 self.event(TIF);
@@ -632,10 +676,30 @@ impl Timer {
             }
             _ => return Err(format!("unsupported TIM{} +{a:#x} value {v:#x}", i + 1)),
         };
-        if let Some(val) = w {
-            *reg = val & 65535
-        }
-        let value = *reg;
+        let value = if matches!(a, 24 | 28 | 32) && staging {
+            let index = ((a - 24) / 4) as usize;
+            if let Some(val) = w {
+                // Keep input filter fields and channel 4 live.
+                let mask = if a == 32 {
+                    0x555
+                } else {
+                    (if val & 3 == 0 { 0x70 } else { 0 })
+                        | (if a == 24 && val & 0x300 == 0 {
+                            0x7000
+                        } else {
+                            0
+                        })
+                };
+                self.preload[index] = val;
+                *reg = *reg & mask | val & !mask;
+            }
+            self.preload[index]
+        } else {
+            if let Some(val) = w {
+                *reg = val & 65535
+            }
+            *reg
+        };
         if w.is_some() && matches!(a, 8 | 24 | 28) {
             self.filtering = (0..5).any(|c| self.filter(c) != 0);
             match a {
@@ -661,13 +725,14 @@ impl Timer {
             && (!general
                 || self.ctl & (CMS | DIR | OE_MODE) == 0 && self.repeat == 0 && self.remaining == 0)
             && (self.ctl & CMS == 0 || !matches!(self.slave & 7, 1..=3))
+            && self.preload.iter().all(|&v| v <= 65535)
             && self.etr_count < 8
             && self.output_valid(general)
             && self.repeat <= 255
-            && self.flags & !(BIF | TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
-            && self.enable & !(if general { 0x47 } else { 0x5fdf }) == 0
+            && self.flags & !(BIF | COM | TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
+            && self.enable & !(if general { 0x47 } else { 0x7fff }) == 0
             && self.dma_config & !0x1f1f == 0
-            && self.requests & !0x5f == 0
+            && self.requests & !0x7f == 0
             && self.count <= self.arr
             && self.arr <= 65535
             && self.reload <= 65535
@@ -678,4 +743,40 @@ impl Timer {
             && self.phase < self.div
             && (self.until_event == 0 || self.until_event == self.distance())
     }
+}
+
+// RM §§12.4.2, 12.4.5–6. Only complementary channels wait for COM.
+#[test]
+fn commutation() {
+    let mut t = Timer::default();
+    for (off, v) in [
+        (0, 1),
+        (68, 0x8000),
+        (4, 5),
+        (24, 0x60),
+        (28, 0x6000),
+        (32, 0x1001),
+        (52, 4),
+        (64, 4),
+        (12, 0x2020),
+    ] {
+        t.access(0, off, Some(v)).unwrap();
+    }
+    assert_eq!(t.output(0, true), None);
+    assert_eq!(t.output(3, true), Some(true));
+    t.access(0, SWEVGR, Some(32)).unwrap();
+    assert!(t.trigger_irq());
+    assert_eq!(t.take_requests(), 32);
+    assert_eq!(t.output(0, true), Some(true));
+    t.access(0, INTFR, Some(0)).unwrap();
+    t.access(0, 24, Some(0x70)).unwrap();
+    t.access(0, 8, Some(0x55)).unwrap();
+    assert_eq!(t.output(0, true), Some(true));
+    t.transition(0, true, false);
+    assert_eq!(t.output(0, true), Some(false));
+    assert!(t.trigger_irq());
+    assert_eq!(t.take_requests(), 32);
+    t.access(0, INTFR, Some(0)).unwrap();
+    t.transition(0, false, false);
+    assert!(!t.trigger_irq());
 }

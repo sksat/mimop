@@ -375,10 +375,9 @@ impl Fabric {
                     return Err(format!("TIM{} clock/reset or width {n}", i + 1));
                 }
                 if i < 2
-                    && off == 8
+                    && matches!(off, 4 | 8)
                     && let Some(v) = w
-                    && v & 7 >= 4
-                    && v & 0x70 < 0x20
+                    && self.tim[i].selects_itr(off, v)
                     && self.tim[1 - i].itr_enabled()
                 {
                     return Err("unsupported circular TIM1/TIM2 triggers".into());

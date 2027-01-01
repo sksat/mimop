@@ -19,7 +19,7 @@ pub(super) struct Output {
 impl Timer {
     pub(super) fn output_valid(&self, general: bool) -> bool {
         self.bdtr <= 65535
-            && self.out.idle & !0x7f38 == 0
+            && self.out.idle & !0x7f3d == 0
             && self.out.pending.is_none_or(|bits| bits & !(BKE | BKP) == 0)
             && self.out.delay.iter().all(|&d| d <= 4032)
             && (!general || self.bdtr == 0 && self.out == Output::default())

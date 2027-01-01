@@ -21,8 +21,8 @@ const TEIF: u32 = 8;
 const FLAGS: u32 = TCIF | HTIF | TEIF;
 // RM §9.2.3. The same channel can receive several timer event sources.
 const TIMER_EVENTS: [[u8; 8]; 2] = [
-    [0, 2, 4, 16 | 64, 1, 8, 0, 0],
-    [8, 1, 0, 0, 2, 0, 4 | 16, 64],
+    [0, 2, 4, 16 | 32 | 64, 1, 8, 0, 0],
+    [8, 1, 0, 0, 2, 0, 4 | 16, 32 | 64],
 ];
 fn timer_index(addr: u32) -> Option<usize> {
     match addr & !1023 {
