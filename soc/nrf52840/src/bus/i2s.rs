@@ -271,10 +271,10 @@ impl I2s {
         self.schedule(s);
         Some(())
     }
+    pub(super) fn slave_running(&self) -> bool {
+        self.slave != 0 && self.run.is_some()
+    }
     pub fn slave_edge(&mut self, now: u64, pads: u64, ram: &mut Dma<'_>) -> Option<bool> {
-        if self.slave == 0 || self.run.is_none() {
-            return Some(false);
-        }
         let clk = pads & self.pin(1) != 0;
         let mut s = self.run.take()?;
         if clk == s.sck {

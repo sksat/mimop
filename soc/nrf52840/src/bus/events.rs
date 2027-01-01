@@ -154,13 +154,14 @@ impl Bus {
     }
     pub(super) fn resolve(&mut self) {
         self.resolve_pins();
-        if self
-            .i2s
-            .slave_edge(self.now, self.pads, &mut self.power.dma(&mut self.ram))
-            .unwrap_or_else(|| {
-                self.failure = Some("I2S slave EasyDMA range".into());
-                false
-            })
+        if self.i2s.slave_running()
+            && self
+                .i2s
+                .slave_edge(self.now, self.pads, &mut self.power.dma(&mut self.ram))
+                .unwrap_or_else(|| {
+                    self.failure = Some("I2S slave EasyDMA range".into());
+                    false
+                })
         {
             self.resolve_pins();
             self.finish_device(26, I2S);
