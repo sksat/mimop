@@ -241,6 +241,11 @@ impl GpioMut<'_> {
         let changed = pin < 16 && self.bus.gpio[self.index].external_inputs()[pin] != level;
         self.bus.gpio[self.index].set_external(pin, level);
         if changed {
+            // Preserve distinct external NSS and clock edges within a CPU tick.
+            if self.bus.routes.spi_ports & (1 << self.index) != 0 {
+                self.bus.dirty_ports |= 1 << self.index;
+                self.bus.sample_ports();
+            }
             self.bus.spdif_pad(self.index, pin);
             self.bus.slave_input(self.index, pin);
         }

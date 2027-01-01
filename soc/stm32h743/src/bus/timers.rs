@@ -3,7 +3,7 @@ use super::*;
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
-    spi_ports: u16,
+    pub(super) spi_ports: u16,
     pub(super) spi: [SpiRoute; 6],
     cts_ports: u16,
     cts: Vec<(usize, usize, usize)>,
