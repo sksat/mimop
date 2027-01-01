@@ -6,6 +6,7 @@
 //! `dma_cselr` and `dmamux` model request selection independently of both.
 //! SoC crates own instance identities and capability tables, base addresses, RCC identities,
 //! IRQ/DMA request wiring, clocks, and bus decode.
+pub mod adc;
 pub mod crc;
 pub mod cryp;
 mod crypto;
@@ -35,6 +36,7 @@ pub mod tim;
 pub mod usart;
 pub mod usart_v2;
 pub mod usb_fs;
+pub mod vrefbuf;
 pub use mimop::usb::link as usb_link;
 pub mod wwdg;
 
