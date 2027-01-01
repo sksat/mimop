@@ -7069,6 +7069,9 @@ impl Rp2040System {
         match decode_mmio(address) {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
+            MmioRegion::Sio { offset: 4 } => {
+                Some(self.periph.peripheral_input(self.periph.sio.gpio.input()))
+            }
             MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
             MmioRegion::Ppb => self
                 .core0
@@ -11363,6 +11366,7 @@ mod tests {
         sys.settle_gpio();
         assert_eq!(sys.pin_levels() & 1, 1);
         assert_eq!(sys.periph.peripheral_input(sys.pin_levels()) & 1, 0);
+        assert_eq!(sys.debug_read_peripheral(0xD000_0004).unwrap() & 1, 0);
         assert_eq!(
             sys.periph.read_io(0x4001_4000),
             1 << 9 | 1 << 13 | 1 << 17 | 1 << 24
