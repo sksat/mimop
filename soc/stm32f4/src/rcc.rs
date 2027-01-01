@@ -569,6 +569,47 @@ impl<C: F4Chip> F4Rcc<C> {
             && m >= 2
             && u64::from(self.source_hz()) * u64::from(n) == 48_000_000 * u64::from(m * div)
     }
+    // RM0383 RCC_CFGR.I2SSRC and RM0390 RCC_DCKCFGR.I2SxSRC.
+    pub(crate) fn i2s_ratio(&self, apb2: bool) -> Result<(u64, u64), &'static str> {
+        let mux = if C::rcc_writable_mask(reg::CFGR) & (1 << 23) != 0 {
+            self.read(reg::CFGR) >> 23 & 1
+        } else {
+            self.read(reg::DCKCFGR) >> (if apb2 { 27 } else { 25 }) & 3
+        };
+        let cpu = u64::from(self.clocks().hclk_hz);
+        let source = u64::from(self.source_hz());
+        let (reg, ready) = match mux {
+            0 => (reg::PLLI2SCFGR, bit::CR_PLLI2SRDY),
+            1 => return Err("I2S_CKIN"),
+            2 => (reg::PLLCFGR, bit::CR_PLLRDY),
+            _ => {
+                return Ok((
+                    cpu,
+                    if self.read(reg::CR)
+                        & (if self.read(reg::PLLCFGR) & bit::PLLCFGR_PLLSRC == 0 {
+                            2
+                        } else {
+                            1 << 17
+                        })
+                        != 0
+                    {
+                        source
+                    } else {
+                        0
+                    },
+                ));
+            }
+        };
+        let cfg = self.read(reg);
+        let m = u64::from(cfg & 63);
+        let n = u64::from(cfg >> 6 & 511);
+        let r = u64::from(cfg >> 28 & 7);
+        if self.read(reg::CR) & ready == 0 || r < 2 {
+            return Ok((0, 0));
+        }
+        Ok((cpu * m * r, source * n))
+    }
+
     fn source_hz(&self) -> u32 {
         if self.regs[reg::PLLCFGR as usize / 4] & bit::PLLCFGR_PLLSRC != 0 {
             self.hse.unwrap_or(0)

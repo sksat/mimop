@@ -323,6 +323,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         n
     }
+    pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
+        self.ports.spi[id.index()].audio_port()
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         assert!(C::SPI.contains(&id));
         &self.ports.spi_ports[id.index()]
@@ -459,6 +462,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.now,
             );
             spi.set_clock_enabled(enabled, self.now);
+            if spi.i2s_selected() {
+                let (num, den) = self.rcc.i2s_ratio(id.apb2()).unwrap_or_default();
+                spi.set_i2s_clock(num, den, self.now);
+            }
         }
         for id in I2cId::ALL {
             let enabled = self.enabled(Target::I2c(id.index(), 0));
@@ -529,7 +536,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 } else {
                     spi.read_lanes(offset, lanes, now)
                 };
-                (i, value, spi.unsupported())
+                let mut reason = spi.unsupported();
+                if write.is_some() && offset == crate::spi::reg::I2SCFGR && spi.i2s_selected() {
+                    match self.rcc.i2s_ratio(SpiId::ALL[i].apb2()) {
+                        Ok((num, den)) => spi.set_i2s_clock(num, den, now),
+                        Err(e) => reason = Some(e),
+                    }
+                }
+                (i, value, reason)
             }
             Target::I2c(i, o) => {
                 if write.is_none()

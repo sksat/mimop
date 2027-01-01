@@ -45,7 +45,7 @@ fn gates_reset_and_irq() {
         assert_eq!(r(b, a + 1020), 0);
         if i < 5 {
             assert_eq!(r(b, a + 8), 2);
-            w(b, a + 28, 1 << 11);
+            w(b, a + 28, 3 << 10);
             assert_eq!(b.take_unsupported().is_some(), i != 3 || SPI_COUNT == 5);
             w(b, a + 28, 0);
             w(b, a, 0x354);
@@ -579,11 +579,39 @@ fn tx_dma_appends_pec_on_eot() {
     r(&mut bus, i + 24);
     assert_eq!(r(&mut bus, s + 4), 0);
     bus.set_now(Tick(112));
-    assert_eq!(r(&mut bus,i+20) & 4,0);
+    assert_eq!(r(&mut bus, i + 20) & 4, 0);
     bus.set_now(Tick(148));
-    assert_ne!(r(&mut bus,i+20) & 4,0);
-    w(&mut bus,i,0x223);
+    assert_ne!(r(&mut bus, i + 20) & 4, 0);
+    w(&mut bus, i, 0x223);
     bus.set_now(Tick(152));
-    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {panic!()};
-    assert_eq!(memory[2..4],[0x5a,0xe3]);
+    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {
+        panic!()
+    };
+    assert_eq!(memory[2..4], [0x5a, 0xe3]);
+}
+
+// RM0383 §§6.3.20,20.4.5 and RM0390 §§6.3.23,26.6. HSI / 8 * 100 / 2.
+#[test]
+fn plli2s_drives_all_master_instances() {
+    for id in SpiId::ALL
+        .into_iter()
+        .take(if SPI_COUNT == 5 { 5 } else { 3 })
+    {
+        let mut b = Bus::new(None);
+        let a = id.base();
+        let (reg, bit) = [(68, 12), (64, 14), (64, 15), (68, 13), (68, 20)][id.index()];
+        w(&mut b, RCC + reg, 1 << bit);
+        w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+        w(&mut b, a + 32, 2);
+        w(&mut b, a + 28, 0xe00);
+        assert_eq!(b.take_unsupported(), None);
+        b.audio_port(id).unwrap();
+        w(&mut b, a + 12, 0x1234);
+        b.set_now(Tick(16));
+        assert!(b.audio_port(id).unwrap().take().is_none());
+        w(&mut b, RCC, 0x04000083);
+        b.set_now(Tick(27));
+        let sample = b.audio_port(id).unwrap().take().unwrap();
+        assert_eq!((sample.channel, sample.value), (0, 0x1234));
+    }
 }
