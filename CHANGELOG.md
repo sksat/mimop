@@ -21,18 +21,20 @@ All crates in the workspace share one version and are released together.
   software flash sleep with wake interrupts are available. SPI supports pin
   clocks, master MOSI, single-wire slave transfers and CRC. Other additions
   include I2C slave mode, clock synchronization, ARP address recognition and SMBus
-  alert input, a PIOC instruction subset with indirect addressing, arithmetic,
-  Timer0 output, code reads, sleep, pin interrupts and PWM and Manchester codecs, flash sector, first 32 KiB and mass erase,
-  option bytes, read and write protection, PC3 reset, USB PD CC filtering, wake-up
-  and per-bit RX flags, BMC frames with DMA and isochronous USB transfers, EP1–3
-  double buffering and resume on host traffic. USBFS host mode supports DMA,
-  SOF, a low-speed HID keyboard and a full-speed CDC device. GDB data watchpoints include XW and
-  atomic accesses. USART1–4 support synchronous, half-duplex, smart-card and
-  RTS/CTS modes. They use the SIR transceiver pin polarities, time low-power
-  pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the
-  shared pad and report noise when the three samples disagree. It runs about three
-  times faster while firmware polls registers or memory, which lets the browser
-  client keep up with real time.
+  alert input. PIOC supports indirect addressing, arithmetic, code reads,
+  Timer0 output, sleep, pin interrupts and PWM and Manchester codecs.
+  Flash supports sector, first 32 KiB and mass erase, option bytes, read and
+  write protection and PC3 reset. USB PD gains CC filtering, wake-up
+  and per-bit RX flags and BMC frames with DMA. USBFS adds isochronous
+  device transfers, EP1–3 double buffering and resume on host traffic.
+  USBFS host mode supports DMA, SOF, a low-speed HID keyboard and a
+  full-speed CDC device. GDB data watchpoints include XW and atomic accesses.
+  USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes.
+  They use the SIR transceiver pin polarities, time low-power pulses from PSC
+  and generate LIN sync breaks.
+  Half-duplex receivers sample the shared pad and report noise when the three
+  samples disagree. It runs about three times faster while firmware polls
+  registers or memory, which lets the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,

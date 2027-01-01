@@ -1226,7 +1226,9 @@ channel number.
 PIOC uses the last 4 KiB of SRAM, starting at word 1. RM §22 gives the
 clock and stack depth. The [PIOC supplement and instruction tables](https://gist.github.com/lhartmann/c75a084064932e3a8ce49a31ce69cc34)
 §§3, 5 specify sleep, Timer0, codec and flag behaviour. Encodings follow
-pioc-core 0.1.1. Taken jumps and program reads occupy two clocks. IO0
+pioc-core 0.1.1. The host can exchange commands and data with byte,
+halfword or word accesses. Reading CTRL_RD clears the unread flag and
+writing it acknowledges IRQ47. Taken jumps and program reads occupy two clocks. IO0
 uses PC18 or PC7 and IO1 uses PC19. Enabled pin changes request IRQ47
 and wake the core. A clock gate restart also wakes it. SLEEPX shares the
 documented sleep behaviour for all operands. Timer0 drives IO0 with a
@@ -1234,8 +1236,8 @@ divided clock or PWM and can reset the core during WAITB.
 For PWM and Manchester the model samples at mid-bit, comparing with
 the initial level for Manchester, following [pioc-vm](https://github.com/ch32-rs/pioc/blob/main/pioc-vm/src/lib.rs).
 Manchester sends zero low and one high then low. Half-clock input
-sampling uses the previous HCLK sample. The exact phase and initial
-polarity are unverified. CLRWDT and nonzero RCODE selectors halt with
+sampling uses the previous HCLK sample. The exact phase, Manchester starting
+polarity and rounding of fractional bit widths are unverified. CLRWDT and nonzero RCODE selectors halt with
 a diagnostic. Only one program image is documented.
 
 USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
