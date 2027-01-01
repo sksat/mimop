@@ -5937,6 +5937,14 @@ impl Rp2350System {
                 continue;
             }
             if self.current_tick.0 >= retry_at {
+                // A clock restart has a known duration. Do not extend the
+                // window retry backoff past the tick when the core can run.
+                if self.restarting() {
+                    if !self.step_one() {
+                        break;
+                    }
+                    continue;
+                }
                 if let Some((end, inline_pio, inline_dma, spi_wired)) = self.cpu_only_window(limit)
                 {
                     self.batch_windows += 1;
