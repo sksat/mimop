@@ -87,7 +87,11 @@ impl Exti {
     }
     pub fn sample(&mut self, levels: [u16; 5]) -> u32 {
         let mut edge = 0;
-        for pin in 0..16 {
+        // DAC and ADC listen on lines 9 and 11 independently of EXTI masks.
+        let mut lines = (self.rtsr | self.ftsr | (1 << 9) | (1 << 11)) & 0xffff;
+        while lines != 0 {
+            let pin = lines.trailing_zeros() as usize;
+            lines &= lines - 1;
             let port = (self.exticr[pin / 4] >> ((pin % 4) * 8)) & 15;
             let index = match port {
                 0 => 0,
