@@ -79,6 +79,9 @@ pub struct Uart {
     lcr_h: u32,
     ibrd: u32,
     fbrd: u32,
+    /// Divisor in 1/64 latched by the last UARTLCR_H write (RP2040 §4.2.7, SDK listing).
+    divisor: u32,
+    ilpr: u32,
     imsc: u32,
     ris: u32,
     n_cts: bool,
@@ -150,6 +153,8 @@ impl Default for Uart {
             lcr_h: 0,
             ibrd: 0,
             fbrd: 0,
+            divisor: 0,
+            ilpr: 0,
             imsc: 0,
             ris: 0,
             n_cts: false,
@@ -192,6 +197,8 @@ const LCR_H_WLEN_SHIFT: u32 = 5; // Word length: 5 + WLEN data bits
 
 const TX_FIFO_SIZE: usize = 32;
 const RX_FIFO_SIZE: usize = 32;
+/// UARTPERIPHID0-3, UARTPCELLID0-3.
+const ID: [u32; 8] = [0x11, 0x10, 0x34, 0, 0x0d, 0xf0, 0x05, 0xb1];
 
 impl Uart {
     pub fn defer(&mut self, now: u64, ticks: u64) {
@@ -313,7 +320,7 @@ impl Uart {
         if !self.tx_wire_enabled
             || !self.is_enabled()
             || !self.is_tx_enabled()
-            || (self.ibrd == 0 && self.fbrd == 0)
+            || self.divisor == 0
             || self.lcr_h & LCR_H_FEN != 0
         {
             TX_FIFO_SIZE
@@ -363,7 +370,7 @@ impl Uart {
             && self.is_tx_enabled()
             && self.can_send()
             && !self.tx_fifo.is_empty()
-            && (self.ibrd != 0 || self.fbrd != 0)
+            && self.divisor != 0
         {
             // An idle transmitter with queued data starts at the next service tick.
             0
@@ -448,6 +455,7 @@ impl Uart {
                 }
                 flags
             }
+            0x020 => self.ilpr,
             0x024 => self.ibrd,
             0x028 => self.fbrd,
             0x02C => self.lcr_h,
@@ -457,6 +465,7 @@ impl Uart {
             0x03C => self.ris,
             0x040 => self.ris & self.imsc, // MIS = RIS & IMSC
             0x048 => self.dmacr,
+            0xfe0..=0xffc if offset & 3 == 0 => ID[(offset as usize - 0xfe0) / 4],
             _ => 0,
         }
     }
@@ -537,6 +546,10 @@ impl Uart {
                 self.rsr = 0;
                 None
             }
+            0x020 => {
+                self.ilpr = value & 0xFF;
+                None
+            }
             0x024 => {
                 self.ibrd = value & 0xFFFF;
                 None
@@ -547,6 +560,7 @@ impl Uart {
             }
             0x02C => {
                 self.lcr_h = value & 0xFF;
+                self.divisor = self.ibrd * 64 + self.fbrd;
                 // TODO(pl011 fidelity): the real part flushes both FIFOs on a
                 // UARTLCR_H write; queued frames are kept here because every
                 // existing RX test injects before configuring LCR_H. Growing
@@ -770,11 +784,11 @@ impl Uart {
     }
 
     fn programmed_bit_ticks(&self) -> Option<(u64, u64)> {
-        if self.ibrd == 0 && self.fbrd == 0 {
+        if self.divisor == 0 {
             return None;
         }
         Some((
-            (64 * u64::from(self.ibrd) + u64::from(self.fbrd)) * self.sys_clk_hz,
+            u64::from(self.divisor) * self.sys_clk_hz,
             4 * self.ref_clk_hz,
         ))
     }
@@ -1712,6 +1726,7 @@ mod tests {
         };
         // Switch to a much slower baud (bigger divisor) mid-flight.
         uart.write(0x024, 260);
+        uart.write(0x02c, uart.lcr_h);
         let RxEnqueue::Accepted { due: second } = uart.enqueue_rx_paced(b'B', 0) else {
             panic!("expected acceptance");
         };
@@ -1868,11 +1883,24 @@ mod tests {
         let mut uart = Uart::new();
         uart.write(0x024, 67);
         uart.write(0x028, 52);
+        assert_eq!(uart.programmed_bit_ticks(), None);
+        uart.write(0x02c, 0);
         let old = uart.programmed_bit_ticks().unwrap();
         uart.set_ref_clk_hz(125_000_000);
         let new = uart.programmed_bit_ticks().unwrap();
         assert_eq!(old.0, new.0);
         assert_eq!(new.1, 500_000_000);
+    }
+
+    /// RP2040 §4.2.8.
+    #[test]
+    fn identification_registers() {
+        let uart = Uart::new();
+        let id = |i| uart.read(0xfe0 + 4 * i);
+        assert_eq!(
+            std::array::from_fn(|i| id(i as u32)),
+            [0x11, 0x10, 0x34, 0, 0x0d, 0xf0, 0x05, 0xb1]
+        );
     }
 
     #[test]
