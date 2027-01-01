@@ -8352,6 +8352,11 @@ fn decode_mmio(address: u32) -> MmioRegion {
             write_kind,
         };
     }
+    // §2.6.3. SSI and XIP control use the same atomic address bits.
+    if matches!(address & !0x3fff, 0x1400_0000 | 0x1800_0000) {
+        let (write_kind, addr) = WriteKind::from_apb_address(address);
+        return MmioRegion::Other { addr, write_kind };
+    }
     MmioRegion::Other { addr, write_kind }
 }
 
@@ -11889,6 +11894,18 @@ mod tests {
                 "{base:#x}"
             );
         }
+        // An implicit POP read would replace the accumulator with lane feedback.
+        bus.write8(&MasterId::Cpu0, 0xd000_0095, 0).unwrap();
+        assert_eq!(
+            bus.read32(&MasterId::Cpu0, 0xd000_0080).unwrap(),
+            0xf00d_f00d
+        );
+        bus.write32(&MasterId::Cpu0, 0x1800_0018, 0).unwrap();
+        bus.write8(&MasterId::Cpu0, 0x1800_201b, 0xa5).unwrap();
+        assert_eq!(bus.read32(&MasterId::Cpu0, 0x1800_0018).unwrap(), 0xa5);
+        bus.write8(&MasterId::Cpu0, 0x1400_3001, 1).unwrap();
+        assert_eq!(bus.read32(&MasterId::Cpu0, 0x1400_0000).unwrap() & 1, 0);
+
         assert!(bus.write8(&MasterId::Cpu0, 0xe000_e400, 1).is_err());
     }
 

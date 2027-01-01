@@ -164,7 +164,7 @@ mod tests {
             .load(0x2000_0000, &0x6008u16.to_le_bytes());
         system.core0.cpu.pc = 0x2000_0000;
         system.core0.cpu.r[0] = 0x1234_5678;
-        system.core0.cpu.r[1] = 0x1800_1000;
+        system.core0.cpu.r[1] = 0x4003_0000;
         system.step_one();
         assert!(!system.is_halted());
         assert_eq!(system.lenient_mmio_warnings().len(), 1);
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(restored.lenient_mmio_warnings(), warnings);
         let mut fork = restored.fork().unwrap();
         assert_eq!(fork.save_state().unwrap(), bytes);
-        fork.core0.cpu.r[1] = 0x1800_1004;
+        fork.core0.cpu.r[1] = 0x4003_0004;
         fork.core0.cpu.pc = 0x2000_0000;
         fork.step_one();
         assert_eq!(fork.lenient_mmio_warnings().len(), 2);

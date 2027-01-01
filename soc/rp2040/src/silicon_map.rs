@@ -1,7 +1,7 @@
 //! RP2040 peripheral slaves from pico-sdk `addressmap.h` and datasheet §2.2.
 //!
 //! Register blocks with atomic aliases occupy 0x4000-byte slots. USBCTRL_DPRAM
-//! has only its 4 KiB memory window, and XIP_CTRL/XIP_SSI have no aliases.
+//! has only its 4 KiB memory window.
 //! SIO is excluded because it has no aliases; ROM, SRAM, flash, XIP SRAM, and
 //! PPB are not peripheral slaves.
 
@@ -14,13 +14,13 @@ pub const PERIPHERAL_SLAVES: &[PeripheralSlave] = &[
         name: "XIP_CTRL",
         base: 0x1400_0000,
         size: SLAVE_SLOT_SIZE,
-        aliases: false,
+        aliases: true,
     },
     PeripheralSlave {
         name: "XIP_SSI",
         base: 0x1800_0000,
         size: SLAVE_SLOT_SIZE,
-        aliases: false,
+        aliases: true,
     },
     PeripheralSlave {
         name: "SYSINFO",
@@ -288,7 +288,7 @@ mod tests {
         let expected: Vec<_> = ADDRESSMAP_H_SLAVES
             .iter()
             .map(|&(name, base)| {
-                let aliases = !matches!(name, "XIP_CTRL" | "XIP_SSI" | "USBCTRL_DPRAM");
+                let aliases = !matches!(name, "USBCTRL_DPRAM");
                 let size = if name == "USBCTRL_DPRAM" {
                     0x1000
                 } else {

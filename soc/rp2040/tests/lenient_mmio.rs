@@ -64,11 +64,11 @@ fn rom_flash_modelled_qspi_blocks_bypass_the_lenient_store() {
 #[test]
 fn rom_flash_closed_xip_gate_still_halts_in_lenient_mode() {
     let mut sys = rom_flash_system(MmioPolicy::Lenient);
-    assert_eq!(read32(&mut sys, 0x1800_1000), 0);
+    assert_eq!(read32(&mut sys, 0x4003_0000), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
-    assert!(sys.lenient_mmio_warnings()[0].contains("XIP_SSI"));
+    assert!(sys.lenient_mmio_warnings()[0].contains("BUSCTRL"));
     let mut strict = rom_flash_system(MmioPolicy::Strict);
-    strict.core0.cpu.r[1] = 0x1800_1000;
+    strict.core0.cpu.r[1] = 0x4003_0000;
     strict.bus.sram_mut().load(PC, &LDR.to_le_bytes());
     strict.core0.cpu.pc = PC;
     strict.step_one();
@@ -93,12 +93,12 @@ fn rom_flash_closed_xip_gate_still_halts_in_lenient_mode() {
 #[test]
 fn load_flash_bytes_clears_lenient_history() {
     let mut sys = rom_flash_system(MmioPolicy::Lenient);
-    write32(&mut sys, 0x1800_1000, 0x1234_5678);
-    assert_eq!(read32(&mut sys, 0x1800_1000), 0x1234_5678);
+    write32(&mut sys, 0x4003_0000, 0x1234_5678);
+    assert_eq!(read32(&mut sys, 0x4003_0000), 0x1234_5678);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     sys.load_flash_bytes(0x1000_0100, &[0xfe, 0xe7]).unwrap();
     assert!(sys.lenient_mmio_warnings().is_empty());
-    assert_eq!(read32(&mut sys, 0x1800_1000), 0);
+    assert_eq!(read32(&mut sys, 0x4003_0000), 0);
 }
 
 fn spin_elf() -> Vec<u8> {
@@ -385,17 +385,12 @@ fn usb_dpram_stays_on_the_modelled_path_in_both_policies() {
 }
 
 #[test]
-fn non_aliased_register_window_keeps_alias_shaped_offsets_distinct() {
+fn xip_control_alias_uses_the_same_lenient_register() {
     let mut sys = system(MmioPolicy::Lenient);
     write32(&mut sys, XIP_RESERVED, 0x1122_3344);
     write8(&mut sys, XIP_RESERVED + 0x2001, 0xa5);
-
-    assert_eq!(read32(&mut sys, XIP_RESERVED), 0x1122_3344);
-    assert_eq!(read32(&mut sys, XIP_RESERVED + 0x2000), 0xa5a5_a5a5);
-    let warnings = sys.lenient_mmio_warnings();
-    assert_eq!(warnings.len(), 2);
-    assert!(warnings[0].contains("register 0x14000040"));
-    assert!(warnings[1].contains("register 0x14002040"));
+    assert_eq!(read32(&mut sys, XIP_RESERVED), 0xb5a7_b7e5);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 }
 
 #[test]

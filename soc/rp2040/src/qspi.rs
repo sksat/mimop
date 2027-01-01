@@ -346,14 +346,10 @@ impl Qspi {
         let lines = self.lines();
         match base {
             0x1800_0000 => {
-                let effective = if kind == WriteKind::Normal {
+                let effective = if kind == WriteKind::Normal || (0x60..=0xec).contains(&offset) {
                     value
                 } else {
-                    kind.apply(
-                        self.ssi
-                            .read_reg(offset, now, &mut self.flash, storage, lines),
-                        value,
-                    )
+                    kind.apply(self.ssi.peek_reg(offset), value)
                 };
                 self.ssi
                     .write_reg(offset, effective, now, &mut self.flash, storage, lines);
