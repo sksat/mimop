@@ -78,6 +78,18 @@ impl<I: TimInstance> Tim<I> {
         (self.get(CR2) >> 4 & 7) as usize
     }
     /// Earliest candidate for a subscribed signal. No pad route is needed.
+    pub fn blanking(&self, ch: usize) -> (bool, Option<Tick>) {
+        if ch == 4 && self.six_channels() {
+            return (self.reference(ch), self.extra_deadline(ch));
+        }
+        if ch >= 4 {
+            return (false, None);
+        }
+        (
+            self.trigger_levels() & (2 << ch) != 0,
+            self.trigger_deadline(Some(ch)),
+        )
+    }
     pub fn trigger_deadline(&self, channel: Option<usize>) -> Option<Tick> {
         let ch = match channel {
             Some(ch) if ch != TRGO2 => ch,

@@ -226,6 +226,32 @@ impl Lptim {
             a[i].sample(2, high);
         }
     }
+    /// COMP1 and COMP2 can feed both the trigger and the pulse counter.
+    pub fn comparators(&mut self, levels: u32, now: Tick) {
+        let Some(a) = self.0.as_mut() else {
+            return;
+        };
+        for (i, t) in a[..2].iter_mut().enumerate() {
+            let sel = t.cfgr >> 13 & 7;
+            if sel < 6 && t.mux == 0 {
+                continue;
+            }
+            t.sync(now);
+            if sel >= 6 {
+                t.sample(2, levels & (1 << (sel - 6)) != 0);
+            }
+            if i == 0 {
+                if t.mux & 3 == 1 {
+                    t.sample(0, levels & 1 != 0);
+                }
+                if t.mux >> 4 & 3 == 1 {
+                    t.sample(1, levels & 2 != 0);
+                }
+            } else if t.mux & 3 != 0 {
+                t.sample(0, levels & t.mux & 3 != 0);
+            }
+        }
+    }
     /// Sample the RTC signals connected to each trigger mux.
     pub fn rtc(&mut self, levels: [u32; 2], now: Tick) {
         let Some(a) = self.0.as_mut() else { return };
@@ -541,6 +567,27 @@ mod tests {
         }
     }
 
+    // RM0444 tables 138–139 and RM0433 tables 358–359.
+    #[test]
+    fn comparator_triggers_are_selected_independently() {
+        let mut p = Lptim::default();
+        for i in 0..2 {
+            p.clock(i, Tick(0), 1, 1, true, false);
+            for (reg, v) in [
+                (12, 1 << 17 | (6 + i as u32) << 13),
+                (16, 1),
+                (24, 99),
+                (16, 5),
+            ] {
+                p.write(i, reg, v, !0, Tick(0)).unwrap();
+            }
+        }
+        p.comparators(2, Tick(2));
+        assert_eq!(p.read(0, 0, Tick(2)) & 4, 0);
+        assert_eq!(p.read(1, 0, Tick(2)) & 4, 4);
+        p.comparators(3, Tick(3));
+        assert_eq!(p.read(0, 0, Tick(3)) & 4, 4);
+    }
     // RM0433 tables 358–362. Disconnected and SAI sources must never alias RTC.
     #[test]
     fn inactive_trigger_sources_stay_armed() {

@@ -279,6 +279,47 @@ impl<I: TimInstance> Tim<I> {
             1 => (high == (bd & 0x2000 != 0), bd >> 16 & 15),
             _ => (high == (bd & 0x2000000 != 0), bd >> 20 & 15),
         };
+        let mut combined = active;
+        if pin != 0 {
+            let bit = 1 << pin;
+            if active || self.bridge.is_some() {
+                let b = self.bridge.get_or_insert_with(Default::default);
+                b.pad_break = (b.pad_break & !bit) | (u8::from(active) << pin);
+                combined |= b.internal_break & bit != 0;
+            }
+        }
+        self.sample_combined(pin, combined, code, now)
+    }
+    /// Comparator polarity is applied before the wired break sources reach the filter.
+    pub fn analog_break(&mut self, cmp: u32, df: u32, now: Tick) -> bool {
+        if !self.enabled || self.bridge.is_none() {
+            return false;
+        }
+        let bd = self.get(reg::BDTR);
+        let mut changed = false;
+        for pin in 1..=2 {
+            let r = self.route_register(0x5c + 4 * pin as u32);
+            let bit = 1 << pin;
+            let (enable, polarity, code) = if pin == 1 {
+                (4096, 8192, bd >> 16 & 15)
+            } else {
+                (1 << 24, 1 << 25, bd >> 20 & 15)
+            };
+            let high = if bd & polarity != 0 { cmp } else { !cmp };
+            let active = bd & enable != 0
+                && (((high << 1) ^ (r >> 9)) & r & 6 != 0
+                    || r & 256 != 0 && df & (1 << (pin - 1)) != 0);
+            let b = self.bridge.as_mut().unwrap();
+            if !active && b.internal_break & bit == 0 {
+                continue;
+            }
+            b.internal_break = (b.internal_break & !bit) | (u8::from(active) << pin);
+            let combined = active || r & 1 != 0 && b.pad_break & bit != 0;
+            changed |= self.sample_combined(pin, combined, code, now);
+        }
+        changed
+    }
+    fn sample_combined(&mut self, pin: usize, active: bool, code: u32, now: Tick) -> bool {
         if self.filter_due.is_none() && active == self.bridge.as_ref().is_some_and(|b| b.aux[pin]) {
             return false;
         }
@@ -374,7 +415,9 @@ impl<I: TimInstance> Tim<I> {
     }
     pub(super) fn broken(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| {
-            b.break_drive != 0 || (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2))
+            b.break_drive != 0
+                || (1..=2)
+                    .any(|p| b.aux[p] && (self.uses_aux(p) || b.internal_break & (1 << p) != 0))
         })
     }
     pub(super) fn cancel_filter(&mut self, source: usize) {
