@@ -466,3 +466,25 @@ fn ti1s_combines_three_pads_but_keeps_ti2_independent() {
     }
     assert_eq!(t.peek(tim::CCR2), 8);
 }
+// RM0383 tables 49 and 53 allow TIM1 and TIM2 to reset each other.
+// The manuals do not specify delays around a loop. Deliver each edge once per cascade.
+#[test]
+fn cyclic_reset_returns_to_the_origin_and_drains() {
+    use mimop_stm32f4::tim::TimDmaRequests;
+    let mut r = TimDmaRequests::<8>::default();
+    let mut timers = TimId::ALL.map(Tim::new);
+    for (i, sm) in [(0, 0x14), (1, 4)] {
+        timers[i].set_clock(true, 1, Tick(0));
+        assert_eq!(r.write(i, &mut timers[i], tim::SMCR, sm, !0, Tick(0)), None);
+        r.propagate(&mut timers, Tick(0));
+    }
+    for at in [Tick(3), Tick(7)] {
+        r.write(0, &mut timers[0], tim::EGR, 1, !0, at);
+        assert!(r.propagate(&mut timers, at));
+        assert!(!r.propagate(&mut timers, at));
+        for t in &mut timers[..2] {
+            assert_ne!(t.peek(tim::SR) & 64, 0);
+            t.write(tim::SR, 0, !0, at);
+        }
+    }
+}

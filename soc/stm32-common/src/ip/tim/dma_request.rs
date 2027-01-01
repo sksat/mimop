@@ -179,11 +179,15 @@ impl<const N: usize> TimDmaRequests<N> {
             let level = timers[m].trigger_levels() & (1 << usize::from(cc)) != 0;
             timers[i].bridge.get_or_insert_with(Default::default).gate = level;
         }
-        for _ in 0..N {
+        // Feedback may return to the origin. Consume each polarity once per route
+        // in instance order, draining duplicates before returning to the scheduler.
+        let mut delivered = [0u8; N];
+        loop {
             let mut any = false;
             for (i, t) in timers.iter_mut().enumerate() {
                 let links = self.1.as_mut().unwrap();
-                let edge = std::mem::take(&mut links.pending[i]);
+                let edge = std::mem::take(&mut links.pending[i]) & !delivered[i];
+                delivered[i] |= edge;
                 if edge == 0 {
                     continue;
                 }
@@ -276,13 +280,8 @@ impl<const N: usize> TimDmaRequests<N> {
         {
             let links = self.1.get_or_insert_with(Default::default);
             links.pending[i] = 0;
-            let mut parent = t.itr();
-            for _ in 0..N {
-                let Some((m, _)) = parent else { break };
-                if m == i || m >= N {
-                    return Some("unsupported: cyclic TIM trigger route");
-                }
-                parent = links.routes[m];
+            if t.itr().is_some_and(|(m, _)| m >= N) {
+                return Some("unsupported: TIM trigger source outside timer bank");
             }
             links.routes[i] = t.itr();
             links.prime = t.itr().map(|_| i);
