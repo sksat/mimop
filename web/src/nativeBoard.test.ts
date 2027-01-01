@@ -6,3 +6,13 @@ it("keeps sparse GPIO indices and port groups", () => {
   expect(view.pins[0].at.x).not.toBe(view.pins[1].at.x);
   expect(view.buttons[0].name).toBe("B1");
 });
+
+it("selects a registered link target before loading firmware",async()=>{
+  const {setNativeBoard,selectSharedBoard,registeredBoard}=await import("./nativeBoard");
+  const selected:string[]=[];
+  setNativeBoard("pico",undefined,undefined,["panel"],async id=>{selected.push(id)});
+  const id="panel";
+  if(registeredBoard(id)) await selectSharedBoard(id);
+  expect(selected).toEqual(["panel"]);
+  setNativeBoard("pico");
+});

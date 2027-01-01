@@ -1,4 +1,4 @@
-import { nativeReady } from "../nativeBoard";
+import { nativeReady, selectSharedBoard } from "../nativeBoard";
 import { nativeToken } from "../session/websocket";
 import { useCallback, useEffect, useState } from "react";
 import type { Board } from "../wasm";
@@ -23,7 +23,11 @@ export function useIncomingShare(board: Board, onReady?: (board: Board) => void)
     const hash = location.hash;
     if (!isShareFragment(hash)) return;
     let active = true;
-    void (nativeToken ? nativeReady() : Promise.resolve()).then(()=>decodeShareFragment(hash)).then(
+    void (nativeToken ? nativeReady() : Promise.resolve()).then(async () => {
+      const state = await decodeShareFragment(hash);
+      if (active && nativeToken) await selectSharedBoard(state.board);
+      return state;
+    }).then(
       (state) => {
         if (active) {
           onReady?.(state.board);

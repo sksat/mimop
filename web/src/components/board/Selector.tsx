@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Board } from "../../wasm";
-import { nativeBoard } from "../../nativeBoard";
+import { nativeBoard, registeredIds } from "../../nativeBoard";
 import { getBoardInfo } from "../../boards";
 import { Icon } from "../Icon";
 import { BoardPicture } from "@sksat/mimop-component-view";
@@ -24,6 +24,7 @@ interface BoardSelectorProps {
 }
 
 export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps) {
+  const registered = registeredIds();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -81,7 +82,7 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
               options.at(next[event.key] % options.length)?.focus();
             }
           }}>
-          {(nativeBoard(board) ? [{ name: "Connected", boards: [board] }, ...groups] : groups).map(({ name, boards }) => (
+          {(registered.length ? [{ name: "Connected", boards: registered }, ...groups] : groups).map(({ name, boards }) => (
             <div key={name} role="group" aria-label={name}>
               <div aria-hidden="true">{name}</div>
               {boards.map(id => (

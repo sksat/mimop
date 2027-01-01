@@ -21,6 +21,7 @@ type Props = Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvaila
 };
 
 interface Channel {
+  label?: string;
   name: string;
   port: TerminalPort;
   peer: string;
@@ -52,7 +53,7 @@ function PortLabel({ channel, active, select }: {
     };
   }, [port]);
   const title = unread ? peer + " · New output" : peer;
-  const content = <>{name}<span ref={dot} aria-hidden="true" className="tx-dot" /></>;
+  const content = <>{channel.label ?? name}<span ref={dot} aria-hidden="true" className="tx-dot" /></>;
   return select
     ? <button title={title} aria-pressed={active} data-unread={unread} onClick={select}>{content}</button>
     : <span title={title} data-unread={unread}>{content}</span>;
@@ -113,7 +114,8 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const raw = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasOutput);
   const decoded = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasOutput);
   const channels: Channel[] = uartPortsForBoard(board).map(uart => ({
-    name: nativeBoard(board)?.view?.uarts.find(u=>u.port===uart)?.label ?? "UART" + uart, port: terminals.uart[uart], uart,
+    label: nativeBoard(board)?.view?.uarts.find(u => u.port === uart)?.label,
+    name: "UART" + uart, port: terminals.uart[uart], uart,
     peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
   }));
   if (usb) channels.push({ name:"USB", port:terminals.usb, peer:"USB serial" });

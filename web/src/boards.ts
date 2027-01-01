@@ -68,7 +68,8 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
  * fires — and hand the drain loop a `Function` to iterate.
  */
 export function uartPortsForBoard(board: string): readonly number[] {
-  if (nativeBoard(board)) return nativeBoard(board)!.inventory.ports;
+  const native = nativeBoard(board);
+  if (native) return native.inventory.ports;
   return Object.hasOwn(BOARD_UART_PORTS, board)
     ? (BOARD_UART_PORTS as Record<string, readonly number[]>)[board]
     : [0];

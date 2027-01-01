@@ -60,12 +60,12 @@ it("requires the registered board for projects and shares",async()=>{
   const {setNativeBoard}=await import("./nativeBoard");
   const {decodeShareFragment}=await import("./share/link");
   const panel="panel" as import("./wasm").Board;
-  setNativeBoard(panel,{pins:[],ports:[0],leds:1,profile:"nucleo-f411re"},[]);
+  setNativeBoard(panel,{pins:[],ports:[0],leds:1,profile:"nucleo-f411re"});
   const zip=await projectArchive(panel,"Panel","blink.elf",Uint8Array.of(1),[],new Arrangement({}),"","0");
   expect((await openProject(panel,zip,"panel.zip")).project.boards).toEqual([panel]);
   const hash="#v=1&board=panel";
   expect((await decodeShareFragment(hash)).board).toBe(panel);
-  setNativeBoard("pico",undefined,[]);
+  setNativeBoard("pico");
   await expect(openProject("pico",zip,"panel.zip")).rejects.toThrow(/panel/);
   await expect(decodeShareFragment(hash)).rejects.toThrow(/panel/);
 });

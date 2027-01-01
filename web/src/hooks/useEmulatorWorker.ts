@@ -138,6 +138,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     const transport = transportRef.current;
     if (transport?.status.connection.state === "open") transport.send(cmd);
   }, []);
+  const requestBoard = useCallback((next: Board) => new Promise<void>((resolve, reject) => {
+    if (!allowed("firmware") || boardRequest.current) return reject(new Error("Emulator unavailable."));
+    boardRequest.current = { board: next, resolve, reject };
+    send({ type: "init", board: next });
+  }), [allowed, send]);
+
   const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(activeBoard, send, allowed);
   const resetSessionOutput = useCallback(() => {
     clearCapture();
@@ -264,7 +270,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           const buttons = [...(event.inputs?.buttons ?? []), ...(event.inputs?.reset ? ["RESET"] : [])];
           const view = inventory && (event.view ? parseBoardView(event.view) :
             outline(event.board, inventory.pins, inventory.leds, buttons));
-          setNativeBoard(event.board, inventory, buttons, view, event.registered);
+          setNativeBoard(event.board, inventory, view, event.registered, requestBoard);
           setJoinedBoard(event.board);
           setUsb(event.usb);
           if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {
@@ -586,7 +592,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
+  }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, requestBoard]);
 
   const stopToLoad = useCallback(() => {
     if (!running) return;
@@ -650,12 +656,6 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     }),[allowed, loadElf, send]);
 
   /** Starts over on a board, in a session that outlives its boards. */
-  const requestBoard = useCallback((next: Board) => new Promise<void>((resolve, reject) => {
-    if (!allowed("firmware") || boardRequest.current) return reject(new Error("Emulator unavailable."));
-    boardRequest.current = { board: next, resolve, reject };
-    send({ type: "init", board: next });
-  }), [allowed, send]);
-
   const reset = useCallback(() => {
     if (!allowed("run") || !loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
     if (!nativeToken) beginReload();
