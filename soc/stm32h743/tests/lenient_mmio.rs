@@ -101,12 +101,14 @@ fn firmware_spi2_access() {
 }
 
 #[test]
-fn mdma_hardware_requests_halt_in_both_modes() {
+fn reserved_mdma_hardware_requests_halt_in_both_modes() {
     use mimop::board::MmioPolicy;
     for mode in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         let mut s = program(&[0x7008]);
         s.set_mmio_policy(mode);
         s.cpu_write32(R + 0xd4, 1).unwrap();
+        // RM0433 Table 106. TSEL 30 is reserved.
+        s.cpu_write32(0x52000428, 30).unwrap();
         s.cpu_mut().r[0] = 1;
         s.cpu_mut().r[1] = 0x5200040c;
         assert!(!s.step_one());
