@@ -392,7 +392,9 @@ impl<T: GdbDebuggee> target::ext::breakpoints::Breakpoints for GdbTarget<T> {
     fn support_hw_watchpoint(
         &mut self,
     ) -> Option<target::ext::breakpoints::HwWatchpointOps<'_, Self>> {
-        self.sys.watches()?;
+        if self.sys.dwt().is_none() {
+            self.sys.watches()?;
+        }
         Some(self)
     }
     #[inline(always)]
@@ -558,6 +560,18 @@ impl<T: GdbDebuggee> target::ext::breakpoints::HwBreakpoint for GdbTarget<T> {
 }
 impl<T: GdbDebuggee> target::ext::breakpoints::HwWatchpoint for GdbTarget<T> {
     fn add_hw_watchpoint(&mut self, a: u32, n: u32, k: WatchKind) -> TargetResult<bool, Self> {
+        if let Some(dwt) = self.sys.dwt() {
+            return Ok(dwt.watch(
+                a,
+                n,
+                match k {
+                    WatchKind::Read => 5,
+                    WatchKind::Write => 6,
+                    WatchKind::ReadWrite => 7,
+                },
+                true,
+            ));
+        }
         let w = self.sys.watches().ok_or(TargetError::NonFatal)?;
         if n == 0 {
             return Ok(false);
@@ -566,6 +580,18 @@ impl<T: GdbDebuggee> target::ext::breakpoints::HwWatchpoint for GdbTarget<T> {
         Ok(true)
     }
     fn remove_hw_watchpoint(&mut self, a: u32, n: u32, k: WatchKind) -> TargetResult<bool, Self> {
+        if let Some(dwt) = self.sys.dwt() {
+            return Ok(dwt.watch(
+                a,
+                n,
+                match k {
+                    WatchKind::Read => 5,
+                    WatchKind::Write => 6,
+                    WatchKind::ReadWrite => 7,
+                },
+                false,
+            ));
+        }
         let w = self.sys.watches().ok_or(TargetError::NonFatal)?;
         let old = w.len();
         w.retain(|x| *x != (a, n, k));

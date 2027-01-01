@@ -228,6 +228,12 @@ pub struct ArmV7EMFpu;
 
 /// Register set and cores currently visible to a debugger.
 pub trait CortexMDebug: mimop::debug::DebugTarget {
+    fn dwt(&mut self) -> Option<&mut crate::v7m::scs::Dwt> {
+        None
+    }
+    fn dwt_hit(&self) -> Option<(u32, u32)> {
+        None
+    }
     /// Select the thread's private peripheral view for a debugger memory request.
     fn select_memory_core(&mut self, _core: u8) {}
     type Profile;

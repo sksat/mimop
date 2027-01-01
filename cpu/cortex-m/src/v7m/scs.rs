@@ -377,6 +377,8 @@ impl CoreScs for CortexM4r0p1Scs {
     }
 }
 
+mod dwt;
+pub use dwt::Dwt;
 mod m7;
 pub use m7::CortexM7r1p1Scs;
 
@@ -407,6 +409,7 @@ pub struct Scs<C: V7mChip> {
     // Postcard inlines the core registers here in the original snapshot order.
     core: C::Core,
     demcr: u32,
+    pub dwt: Dwt,
     dwt_ctrl: u32,
     dwt_cycle_base: u32,
     dwt_cycle_tick: u64,
@@ -489,6 +492,7 @@ impl<C: V7mChip> Scs<C> {
             fault_address: 0,
             core: C::Core::default(),
             demcr: 0,
+            dwt: Default::default(),
             dwt_ctrl: 0,
             dwt_cycle_base: 0,
             dwt_cycle_tick: 0,
@@ -574,7 +578,11 @@ impl<C: V7mChip> Scs<C> {
                 },
             ));
         }
-        self.read(address)
+        let v = self.read(address)?;
+        if C::DWT_COMPARATORS && (0xe0001020..0xe0001060).contains(&address) && address & 15 == 8 {
+            self.dwt.clear(address);
+        }
+        Ok(v)
     }
     /// Write a SysTick register at the CPU access tick.
     #[doc(hidden)]
@@ -945,7 +953,13 @@ impl<C: V7mChip> Scs<C> {
                 Some(locked) => 1 | u32::from(locked) << 1,
                 None => 0,
             },
-            _ if address == 0xe000_1000 => self.dwt_ctrl,
+            _ if address == 0xe000_1000 => {
+                self.dwt_ctrl | if C::DWT_COMPARATORS { 4 << 28 } else { 0 }
+            }
+            _ if C::DWT_COMPARATORS && (0xe0001020..0xe0001060).contains(&address) => self
+                .dwt
+                .read(address)
+                .ok_or(BusError::Unmapped { address })?,
             _ if address == 0xe000_1004 => self.dwt_cycle_base,
             _ => return Err(BusError::Unmapped { address }),
         };
@@ -1029,6 +1043,9 @@ impl<C: V7mChip> Scs<C> {
             _ if self.core.write(offset, value) => {}
             _ if address == 0xe000_1fb0 => self.core.lock_dwt(value != 0xc5ac_ce55),
             _ if matches!(address, 0xe000_1000..=0xe000_1fff) && self.dwt_locked() => {}
+            _ if C::DWT_COMPARATORS && (0xe0001020..0xe0001060).contains(&address) => {
+                self.dwt.write(address, value)?
+            }
             _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
             _ if address == 0xe000_1004 => self.dwt_cycle_base = value,
             _ => {

@@ -8,6 +8,9 @@ use mimop::{
 };
 
 pub trait Machine: DebugTarget {
+    fn dwt_trapped(&self) -> bool {
+        false
+    }
     const DEVICE: u32;
     fn memory_accessible(&self, _ap: u8) -> bool {
         true
@@ -336,7 +339,11 @@ impl<S: Machine> DebugExecution for Target<S> {
                 None => limit,
             };
             if let StopReason::Breakpoint(_) = self.system.run_until_stop(Tick(limit)) {
-                self.halt(DFSR_BKPT)
+                self.halt(if self.system.dwt_trapped() {
+                    1 << 2
+                } else {
+                    DFSR_BKPT
+                })
             }
         }
         !self.reached_limit() && !DebugTarget::is_halted(&self.system, 0)

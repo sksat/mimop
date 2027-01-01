@@ -99,6 +99,7 @@ pub trait V7mChip: 'static {
     const SYSTICK_REFERENCE_DIVIDER: u32;
     /// SYST_CALIB is independent of SYSTICK_REFERENCE_DIVIDER.
     const SYSTICK_CALIB: u32;
+    const DWT_COMPARATORS: bool = false;
     /// SoC can handle SLEEPDEEP after architectural sleep arbitration.
     const SUPPORTS_DEEP_SLEEP: bool = false;
     /// Unified PMSAv7 regions, zero retains the legacy window policy.

@@ -18,6 +18,7 @@ impl V7mChip for Chip {
     type Irqs = Chip;
     const SYSTICK_REFERENCE_DIVIDER: u32 = 1;
     const SYSTICK_CALIB: u32 = 1 << 31;
+    const DWT_COMPARATORS: bool = true;
     const MPU_REGIONS: usize = 8;
     const MPU_RAZ_WI: bool = false;
 }

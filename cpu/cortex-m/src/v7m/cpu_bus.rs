@@ -39,6 +39,7 @@ pub struct AccessContext {
     pub mode: ExecMode,
     pub control: u8,
     pub negative_priority: bool,
+    instruction: bool,
     ignore_data_faults: bool,
 }
 
@@ -52,6 +53,7 @@ impl AccessContext {
             mode: cpu.mode(),
             control: cpu.control(),
             negative_priority,
+            instruction: true,
             ignore_data_faults: negative_priority && scs.bfhfnmign(),
         }
     }
@@ -62,6 +64,7 @@ impl AccessContext {
             mode: ExecMode::Thread,
             control: u8::from(!privileged),
             negative_priority,
+            instruction: false,
             ignore_data_faults: false,
         }
     }
@@ -308,7 +311,16 @@ impl<
                 self.record_ignored_fault(address);
                 Ok(self.bus.ignored_load(address, width))
             }
-            result => result,
+            result => {
+                if B::Chip::DWT_COMPARATORS
+                    && self.scs.dwt.active()
+                    && self.privileged.into().instruction
+                    && result.is_ok()
+                {
+                    self.scs.dwt_data(address, false);
+                }
+                result
+            }
         }
     }
     fn read_data(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -365,7 +377,16 @@ impl<
                 self.record_ignored_fault(address);
                 Ok(())
             }
-            result => result,
+            result => {
+                if B::Chip::DWT_COMPARATORS
+                    && self.scs.dwt.active()
+                    && self.privileged.into().instruction
+                    && result.is_ok()
+                {
+                    self.scs.dwt_data(address, true);
+                }
+                result
+            }
         }
     }
     fn write_data(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -443,6 +464,9 @@ impl<
         self.write(a, AccessWidth::Word, v)
     }
     fn read_words_fast(&mut self, _: &(), addr: u32, out: &mut [u32]) -> bool {
+        if B::Chip::DWT_COMPARATORS && self.scs.dwt.active() {
+            return false;
+        }
         let Some(src) = self.sram_words(addr, out.len(), Access::Read) else {
             return false;
         };
@@ -452,6 +476,9 @@ impl<
         true
     }
     fn write_words_fast(&mut self, _: &(), addr: u32, words: &[u32]) -> bool {
+        if B::Chip::DWT_COMPARATORS && self.scs.dwt.active() {
+            return false;
+        }
         let Some(dst) = self.sram_words(addr, words.len(), Access::Write) else {
             return false;
         };

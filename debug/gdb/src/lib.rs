@@ -20,6 +20,9 @@ mod tests;
 pub trait GdbDebuggee: DebugTarget {
     fn mark_hardware(&mut self, _addr: u32, _enabled: bool) {}
     fn select_memory_core(&mut self, _core: u8) {}
+    fn dwt(&mut self) -> Option<&mut mimop_cortex_m::v7m::scs::Dwt> {
+        None
+    }
     fn watches(&mut self) -> Option<&mut Vec<Watch>> {
         None
     }
@@ -37,6 +40,25 @@ where
     T::Profile: CortexMProfile,
 {
     type Profile = T::Profile;
+    fn dwt(&mut self) -> Option<&mut mimop_cortex_m::v7m::scs::Dwt> {
+        mimop_cortex_m::debug::CortexMDebug::dwt(self)
+    }
+    fn hit(&self) -> Option<(u8, Watch)> {
+        let (addr, f) = self.dwt_hit()?;
+        Some((
+            0,
+            (
+                addr,
+                1,
+                match f {
+                    5 => WatchKind::Read,
+                    6 => WatchKind::Write,
+                    7 => WatchKind::ReadWrite,
+                    _ => return None,
+                },
+            ),
+        ))
+    }
     fn select_memory_core(&mut self, core: u8) {
         mimop_cortex_m::debug::CortexMDebug::select_memory_core(self, core)
     }

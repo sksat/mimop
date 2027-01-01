@@ -211,8 +211,16 @@ impl System {
         } else {
             InsnFlags::EXIT
         };
+        let watching = self.scs.dwt.active();
+        if watching {
+            self.scs.dwt_begin(self.cpu.pc(), self.tick.0 + 1);
+        }
         let check_fetch = self.bus.acl_enabled || self.scs.mpu_enabled();
-        let until = if self.bus.track_fetch(self.cpu.pc()) || self.bus.watching() || check_fetch {
+        let until = if self.bus.track_fetch(self.cpu.pc())
+            || self.bus.watching()
+            || check_fetch
+            || watching
+        {
             until.min(Tick(self.tick.0 + 1))
         } else {
             until
@@ -246,6 +254,9 @@ impl System {
             );
             self.tick.0 += 1;
             self.executed += 1;
+            if DEBUG && watching && view.scs.dwt.hit().is_some() {
+                self.debug.trap();
+            }
             if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
                 let result = fused.finish(outcome);
                 if DEBUG
@@ -422,6 +433,12 @@ mod debug {
     mimop_cortex_m::impl_cortex_m_debug!([] System,v7m,mimop::debug::arm_reg::S31+1);
     impl mimop_cortex_m::debug::CortexMDebug for System {
         type Profile = mimop_cortex_m::debug::ArmV7EMFpu;
+        fn dwt(&mut self) -> Option<&mut mimop_cortex_m::v7m::scs::Dwt> {
+            Some(&mut self.scs.dwt)
+        }
+        fn dwt_hit(&self) -> Option<(u32, u32)> {
+            self.scs.dwt.hit()
+        }
     }
     impl System {
         fn reset(&mut self) -> Result<(), String> {
@@ -523,6 +540,9 @@ fn probe_contract() {
 
 use mimop_cortex_m::{bmp, debug::Ap};
 impl bmp::Machine for System {
+    fn dwt_trapped(&self) -> bool {
+        self.scs.dwt.hit().is_some()
+    }
     const DEVICE: u32 = 0;
     const CORE: u32 = 4;
     fn tick(&self) -> u64 {
@@ -648,4 +668,49 @@ fn recover_locked_device() {
     assert_eq!(bytes, [255; 4]);
     assert!(t.read(0, 0x20000000, &mut bytes));
     assert_eq!(bytes, [0; 4]);
+}
+
+// PS §4.8 and CMSIS core_cm4.h DWT_Type, DWT_FUNCTION_MATCHED.
+#[test]
+fn dwt_contract() {
+    use mimop::debug::DebugTarget;
+    for (func, addr, op) in [
+        (4, 0, 0xbf00u16),
+        (5, 0x20000000, 0x6801),
+        (6, 0x20000000, 0x6001),
+        (7, 0x20000000, 0x6801),
+        (0x84, 1, 0xbf00),
+    ] {
+        let mut s = System::default();
+        s.bus.flash[..2].copy_from_slice(&op.to_le_bytes());
+        s.write_register(0, 0, 0x20000000);
+        for (a, v) in [
+            (0xe000edfc, 1u32 << 24),
+            (0xe0001000, 1),
+            (0xe0001020, addr),
+            (0xe0001024, 2),
+            (0xe0001028, func),
+        ] {
+            s.cpu_write_sized(a, &v.to_le_bytes()).unwrap();
+        }
+        assert_eq!(s.debug_read_word(0xe0001000), Some(0x40000001));
+        s.run_until_stop(Tick(1));
+        assert_eq!(s.debug_read_word(0xe0001028), Some(func | 1 << 24));
+        assert_eq!(s.debug_read_word(0xe0001028), Some(func));
+    }
+}
+
+// PS §4.8. Host watchpoints share the four physical comparators.
+#[test]
+fn debugger_watch_contract() {
+    use mimop::debug::{DebugTarget, StopReason};
+    for (f, op) in [(5, 0x6801u16), (6, 0x6001), (7, 0x6001)] {
+        let mut s = System::default();
+        s.bus.flash[..2].copy_from_slice(&op.to_le_bytes());
+        s.write_register(0, 0, 0x20000000);
+        assert!(s.scs.dwt.watch(0x20000000, 4, f, true));
+        assert_eq!(s.run_until_stop(Tick(5)), StopReason::Breakpoint(2));
+        assert_eq!(s.scs.dwt.hit(), Some((0x20000000, f)));
+        assert!(s.scs.dwt.watch(0x20000000, 4, f, false));
+    }
 }
