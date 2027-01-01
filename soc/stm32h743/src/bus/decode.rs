@@ -172,6 +172,11 @@ impl Stm32h743Bus {
         if !address.is_multiple_of(len) {
             return Err(BusError::Alignment { address, width });
         }
+        // Naturally aligned accesses cannot straddle the end of the 128 KiB TCM.
+        let offset = address.wrapping_sub(m::DTCM_BASE);
+        if offset < 128 * 1024 {
+            return Ok(Some((m::DTCM, offset as usize)));
+        }
         Ok(m::window(address, len))
     }
 

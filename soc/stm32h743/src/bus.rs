@@ -1098,7 +1098,7 @@ impl Stm32h743Bus {
                 .map(|v| v as u32)
                 .ok_or(BusError::Unmapped { address });
         }
-        if matches!(address >> 28, 6..=8 | 12 | 13) {
+        if address >= 0x6000_0000 && m::fmc_external(address).is_some() {
             let value = self.external_access(address, width, None)?;
             self.wait_fmc(address, mimop::bus::width_bytes(width), false);
             return Ok(value);
@@ -1277,8 +1277,20 @@ impl Stm32h743Bus {
             }
         }
         if !self.ram_checks.is_empty() {
-            self.ecc_access(i, index, n, true);
+            return self.store_checked_ram(i, index, n, value);
         }
+        self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
+        Ok(())
+    }
+    #[cold]
+    fn store_checked_ram(
+        &mut self,
+        i: usize,
+        index: usize,
+        n: usize,
+        value: u32,
+    ) -> Result<(), BusError> {
+        self.ecc_access(i, index, n, true);
         self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
         Ok(())
     }
@@ -1289,7 +1301,7 @@ impl Stm32h743Bus {
         width: AccessWidth,
         value: u32,
     ) -> Result<(), BusError> {
-        if matches!(address >> 28, 6..=8 | 12 | 13) {
+        if address >= 0x6000_0000 && m::fmc_external(address).is_some() {
             self.external_access(address, width, Some(value))?;
             if CPU {
                 self.wait_fmc(address, mimop::bus::width_bytes(width), true);

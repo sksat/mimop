@@ -438,7 +438,7 @@ impl Stm32h743System {
     where
         F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P, FLASH, SYNC_FROM>>,
     {
-        let before = self.executed;
+        let before = if FLASH { self.executed } else { self.tick.0 };
         let mut fused = FusedState::new();
         let peripheral_end = if SYNC_FROM == u32::MAX {
             self.bus.next_event().map_or(limit, |due| due.min(limit))
@@ -491,8 +491,8 @@ impl Stm32h743System {
                 self.tick = Tick(self.tick.0 + 1);
                 if FLASH {
                     self.tick = wrapper.bus.flash_if.retire(self.tick);
+                    self.executed += 1;
                 }
-                self.executed += 1;
                 if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs {
                     break (pc, Some(fused.finish(outcome)));
                 }
@@ -506,7 +506,14 @@ impl Stm32h743System {
             };
             (pc, cold, wrapper.poll_paused, wrapper.touched_mmio)
         };
-        let ran = self.executed - before;
+        // Only the timed memory path can retire an instruction in more than one tick.
+        let ran = if FLASH {
+            self.executed - before
+        } else {
+            let count = self.tick.0 - before;
+            self.executed += count;
+            count
+        };
         if polling && cold.is_none() && paused && self.tick < batch_end {
             self.poll_pause(batch_end);
             // Pure reads cannot affect arbitration before the proven deadline.
