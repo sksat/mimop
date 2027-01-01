@@ -97,6 +97,10 @@ impl<const N: usize> Deadlines<N> {
             earliest(min, due)
         });
     }
+    /// A batch can span several distinct deadlines.
+    pub fn scheduled_mask(&self) -> u16 {
+        self.scheduled.get()
+    }
     /// Instances sharing the earliest deadline. A single active timer needs no scan.
     pub fn due_mask(&self) -> u16 {
         let mask = self.scheduled.get();

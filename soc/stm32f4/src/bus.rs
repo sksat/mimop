@@ -2005,6 +2005,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Gpio(index, address - base));
             }
         }
+        if let Some(port) = Self::decode_ports(address) {
+            return Some(port);
+        }
         for (index, usart) in UsartId::ALL[..C::USART_IRQS.len()].iter().enumerate() {
             let base = usart.base();
             if address >= base && address < base + 0x400 {
@@ -2045,9 +2048,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if (base..base + 0x400).contains(&address) {
                 return Some(Target::Dma(index, address - base));
             }
-        }
-        if let Some(port) = Self::decode_ports(address) {
-            return Some(port);
         }
         // Keep rare windows after the common memory and peripheral decodes.
         if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {

@@ -166,7 +166,8 @@ impl SerialPorts {
             }
             self.update_sai();
         }
-        for i in 0..self.spi.len() + self.i2c.len() {
+        let scheduled = self.deadlines.scheduled_mask() & 0xff;
+        for i in mimop_stm32_common::boundary::indices(scheduled.into()) {
             if self.deadlines.at(i).is_some_and(|d| d <= now) {
                 if i < self.spi.len() {
                     if let Some((m, s)) = self.audio.as_ref().and_then(|a| a.pair)
