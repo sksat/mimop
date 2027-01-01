@@ -561,7 +561,12 @@ impl<I: Generation> Controller<I> {
         }
         let bits = I::bits(self.cr1, self.cr2);
         let br = (self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT;
-        let duration = engine::frame_cycles(bits, br) * u64::from(self.apb);
+        let clocks = if self.cr2 & CR2_FRF != 0 {
+            bits + 1 + u8::from(bits <= 5 && !self.receiving_only())
+        } else {
+            bits
+        };
+        let duration = engine::frame_cycles(clocks, br) * u64::from(self.apb);
         self.active = Shift::Spi(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
@@ -629,6 +634,16 @@ impl<I: Generation> Controller<I> {
                 break;
             }
             self.start(frame.end);
+            if let Shift::Spi(next) = &mut self.active {
+                let period = engine::frame_cycles(1, (self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT)
+                    * u64::from(self.apb);
+                if self.cr2 & CR2_FRF != 0 {
+                    // The previous LSB (or short-word dummy) carried the next sync.
+                    next.end.0 = next.end.0.saturating_sub(period);
+                } else if I::pulse(self.cr1, self.cr2) {
+                    next.end.0 = next.end.0.saturating_add(2 * period);
+                }
+            }
         }
     }
 

@@ -267,3 +267,57 @@ fn ti_short_word_dummy_clock() {
         assert_eq!(s.read(DR, Tick(end)), 0x0709);
     }
 }
+
+// RM0444 §§35.5.12–13 and RM0351 §§42.4.12–13. The frame bus keeps
+// one deadline per word, with the same idle periods as the pad transport.
+#[test]
+fn pulse_and_ti_batch_timing() {
+    for (format, bits, first, end) in [
+        (CR2_FRF, 4, 12, 22),
+        (CR2_FRF, 5, 14, 26),
+        (CR2_FRF, 8, 18, 34),
+        (CR2_NSSP | CR2_SSOE, 8, 16, 36),
+    ] {
+        let mut s = SpiV2::new(Caps::I2S);
+        s.write(CR2, format | CR2_FRXTH | ((bits - 1) << 8), !0, Tick(0));
+        s.write(CR1, CR1_MSTR | CR1_SPE, !0, Tick(0));
+        s.write(DR, 0x0709, 0xffff, Tick(0));
+        let mut p = spi_common::loopback();
+        assert_eq!(s.next_event(), Some(Tick(first)));
+        s.sync(Tick(first), &mut p);
+        assert_eq!(s.next_event(), Some(Tick(end)));
+        s.sync(Tick(end), &mut p);
+        assert_eq!(s.read(DR, Tick(end)), 0x0709);
+    }
+}
+
+// RM0444 Fig. 369 and RM0351 Fig. 471. SCK remains idle during NSSP.
+#[test]
+fn motorola_pulse_pads() {
+    for mode in [0, CR1_CPOL, CR1_CPHA, CR1_CPOL | CR1_CPHA] {
+        let mut m = SpiV2::new(Caps::I2S);
+        let mut s = SpiV2::new(Caps::I2S);
+        m.write(
+            CR2,
+            CR2_NSSP | CR2_SSOE | CR2_DS_8BIT | CR2_FRXTH,
+            !0,
+            Tick(0),
+        );
+        m.write(CR1, CR1_MSTR | CR1_SPE | mode, !0, Tick(0));
+        m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+        s.write(CR1, CR1_SPE | mode, !0, Tick(0));
+        m.write(DR, 0xc381, 65535, Tick(0));
+        let pulse = mode & CR1_CPHA == 0;
+        let end = if pulse { 36 } else { 32 };
+        for t in 1..=end {
+            m.sync_wired(Tick(t), &mut s);
+            let mut levels = [None; 4];
+            m.publish_master(|k, v| levels[k as usize] = v);
+            assert_eq!(levels[0], Some(pulse && (17..19).contains(&t)), "tick {t}");
+            if pulse && (17..=20).contains(&t) {
+                assert_eq!(levels[1], Some(mode & CR1_CPOL != 0));
+            }
+        }
+        assert_eq!(s.read(DR, Tick(end)), 0xc381);
+    }
+}

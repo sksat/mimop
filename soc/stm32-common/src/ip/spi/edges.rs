@@ -28,20 +28,15 @@ impl<I: Generation> Controller<I> {
         if !matches!(self.active, Shift::Spi(_)) {
             return;
         }
-        let Shift::Spi(mut frame) = std::mem::take(&mut self.active) else {
+        let Shift::Spi(frame) = std::mem::take(&mut self.active) else {
             return;
         };
         let half = u64::from(self.apb) << ((self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT);
-        let due = Tick(
-            frame
-                .end
-                .0
-                .saturating_sub((2 * u64::from(frame.bits) - 1) * half),
-        );
         let ti = self.cr2 & CR2_FRF != 0;
         let prefix = 2 * u8::from(ti);
         let dummy = 2 * u8::from(ti && frame.bits <= 5 && !self.receiving_only());
-        frame.end = Tick(frame.end.0.saturating_add(half * u64::from(prefix + dummy)));
+        let remaining = 2 * frame.bits + prefix + dummy - 1;
+        let due = Tick(frame.end.0.saturating_sub(u64::from(remaining) * half));
         self.active = Shift::Master(Box::new(Master {
             frame,
             half,
@@ -160,6 +155,15 @@ impl<I: Generation> Controller<I> {
             let ti = self.cr2 & CR2_FRF != 0;
             let idle = !ti && self.cr1 & CR1_CPOL != 0;
             let phase = ti || self.cr1 & CR1_CPHA != 0;
+            if !ti && m.edge < m.prefix {
+                // RM0444 Fig. 369. NSS rises half a cycle after the trailing edge.
+                if let Some(s) = peer.as_mut() {
+                    s.slave_pads(m.edge < 2, idle, false);
+                }
+                m.edge += 1;
+                m.due.0 = m.due.0.saturating_add(m.half);
+                continue;
+            }
             let end_edge = m.prefix + 2 * m.frame.bits + m.dummy;
             if ti && m.edge == end_edge - 2 {
                 m.chained = !self.tx.is_empty() || self.cr1 & CR1_CRCNEXT != 0;
@@ -205,6 +209,13 @@ impl<I: Generation> Controller<I> {
             if peer.is_some() {
                 self.observe_frame();
             }
+            if !ti
+                && I::pulse(self.cr1, self.cr2)
+                && let Shift::Master(next) = &mut self.active
+            {
+                next.prefix = 4;
+                next.frame.end.0 = next.frame.end.0.saturating_add(4 * next.half);
+            }
             if done.chained
                 && let Shift::Master(next) = &mut self.active
             {
@@ -228,7 +239,7 @@ impl<I: Generation> Controller<I> {
             }
             Shift::Master(m) => {
                 m.half > 0
-                    && matches!(m.prefix, 0 | 2)
+                    && (matches!(m.prefix, 0 | 2) || m.prefix == 4 && I::pulse(self.cr1, self.cr2))
                     && matches!(m.dummy, 0 | 2)
                     && u16::from(m.edge)
                         < 2 * u16::from(m.frame.bits) + u16::from(m.prefix + m.dummy)
@@ -410,13 +421,21 @@ impl<I: Generation> Controller<I> {
                 / 2)
             .min(m.frame.bits - 1);
             let bit = if m.frame.lsb { i } else { m.frame.bits - 1 - i };
-            (idle ^ (m.edge % 2 != 0), m.frame.word & (1 << bit) != 0)
+            (
+                idle ^ (m.edge >= m.prefix && m.edge % 2 != 0 || ti && m.edge == 1),
+                m.frame.word & (1 << bit) != 0,
+            )
         } else {
             (idle, false)
         };
         set(p.clock, enabled.then_some(clock));
         if let Some(k) = p.select {
-            set(k,enabled.then_some(ti && matches!(&self.active,Shift::Master(m) if (m.edge>0 && m.edge<=m.prefix)||m.chained)));
+            let pulse = match &self.active {
+                Shift::Master(m) if ti => (m.edge > 0 && m.edge <= m.prefix) || m.chained,
+                Shift::Master(m) => m.prefix == 4 && matches!(m.edge, 1 | 2),
+                _ => false,
+            };
+            set(k, enabled.then_some(pulse));
         }
         // CPHA=1 samples the final bit on the edge that ends the frame.
         if let Some(k) = p.data {
