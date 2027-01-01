@@ -118,7 +118,7 @@ impl Master {
                 Some(Ack(ack))
             }
             Write(_) | Ack(_) => {
-                let Some(cmd) = m.tx_fifo.pop_front() else {
+                let Some(cmd) = m.finish_cmd() else {
                     return Some(Stop);
                 };
                 let stop = match cmd {
@@ -135,7 +135,7 @@ impl Master {
                 // Exclude the failed command from TX_FLUSH_CNT. Keep TX_EMPTY
                 // low until the SDK can observe the abort and STOP together.
                 if self.abort & !ABRT_USER_ABRT != 0 {
-                    m.tx_fifo.pop_front();
+                    m.finish_cmd();
                 }
                 if self.abort != 0 {
                     m.abort_fifo(std::mem::take(&mut self.abort));

@@ -240,9 +240,7 @@ impl Network {
             if !abort && (c.peek_cmd().is_none() || c.enable & ENABLE_TX_CMD_BLOCK != 0) {
                 continue;
             }
-            let Some(period) = c.byte_cycles() else {
-                continue;
-            };
+            let period = c.scl_period();
             if self.lines.iter().any(|l| l.masters[i].is_some()) {
                 continue;
             }
@@ -254,7 +252,7 @@ impl Network {
             let line = &mut self.lines[index];
             if line.bus.owner().is_none() {
                 line.bus
-                    .claim(Owner::Controller(i as u8), period / 9, 1)
+                    .claim(Owner::Controller(i as u8), period, 1)
                     .unwrap();
                 line.started = now;
                 line.missed = 0;
@@ -269,8 +267,8 @@ impl Network {
             });
             if line.external.is_none() && line.masters.iter().all(Option::is_some) {
                 // Wired SCL stays low until both release it, then falls at the first low drive.
-                let (h0, l0) = chips[0].scl_counts();
-                let (h1, l1) = chips[1].scl_counts();
+                let (h0, l0) = chips[0].scl_times();
+                let (h1, l1) = chips[1].scl_times();
                 line.set_period(h0.min(h1) + l0.max(l1));
                 line.bus.schedule(now, Start);
             }
@@ -345,7 +343,15 @@ impl Line {
             && !self.stretch(chips, event, false)
         {
             self.timeout = None;
-            self.bus.resume(now)
+            // SDA needs its set-up time before SCL rises (RP2040 §4.3.17, IC_SDA_SETUP).
+            let setup = match event {
+                Read => (0..2)
+                    .filter(|i| self.addressed & (1 << i) != 0)
+                    .map(|i| chips[i].sda_setup.saturating_sub(1))
+                    .max(),
+                _ => None,
+            };
+            self.bus.resume(now + u64::from(setup.unwrap_or(0)))
         }
         if self.bus.phase().is_none() {
             self.schedule(now, chips, other, connected)?;
@@ -369,7 +375,7 @@ impl Line {
             // The first differing bit decides the byte. Equal drivers continue together.
             for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
                 if m.as_ref().is_some_and(|d| d.next != Some(event)) {
-                    c.tx_fifo.pop_front();
+                    c.finish_cmd();
                     lost = true;
                     c.abort_fifo(ARB_LOST);
                     c.activity = false;
@@ -384,9 +390,8 @@ impl Line {
             if lost
                 && self.external.is_none()
                 && let Some(winner) = self.masters.iter().position(Option::is_some)
-                && let Some(period) = chips[winner].byte_cycles()
             {
-                self.set_period(period / 9);
+                self.set_period(chips[winner].scl_period());
             }
             if matches!(event, Start | Restart) {
                 self.missed = stopped;
@@ -449,7 +454,7 @@ impl Line {
         connected: u8,
     ) -> Result<(), &'static str> {
         let mut choice = self.host_event;
-        for (m, c) in self.masters.iter_mut().zip(chips.iter()) {
+        for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
             let Some(d) = m else { continue };
             if d.next.is_none() {
                 d.next = d.command(c)
@@ -458,6 +463,9 @@ impl Line {
                 self.wait_for_clock(now);
                 return Ok(());
             };
+            if matches!(next, Read | Write(_)) && !d.low {
+                c.shifting = true;
+            }
             choice = Some(match choice {
                 None => next,
                 Some(prev) => prev.arbitrate(next)?,

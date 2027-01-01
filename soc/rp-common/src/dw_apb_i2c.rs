@@ -47,8 +47,10 @@ const IC_RXFLR: u32 = 0x78;
 const IC_SDA_HOLD: u32 = 0x7c;
 const IC_TX_ABRT_SOURCE: u32 = 0x80;
 const IC_DMA_CR: u32 = 0x88;
+const IC_SDA_SETUP: u32 = 0x94;
 const IC_ACK_GENERAL_CALL: u32 = 0x98;
 const IC_ENABLE_STATUS: u32 = 0x9c;
+const IC_FS_SPKLEN: u32 = 0xa0;
 const IC_COMP_PARAM_1: u32 = 0xf4;
 const IC_COMP_VERSION: u32 = 0xf8;
 const IC_COMP_TYPE: u32 = 0xfc;
@@ -114,6 +116,7 @@ const IC_DMA_TDLR: u32 = 0x8c;
 const IC_DMA_RDLR: u32 = 0x90;
 const STATUS_SLV_ACTIVITY: u32 = 1 << 6;
 const CON_STOP_DET_IFADDRESSED: u32 = 1 << 7;
+const CON_TX_EMPTY_CTRL: u32 = 1 << 8;
 const CON_RX_FIFO_FULL_HLD_CTRL: u32 = 1 << 9;
 const CON_10BIT_MASTER: u32 = 1 << 4;
 const CON_10BIT_SLAVE: u32 = 1 << 3;
@@ -209,6 +212,8 @@ pub struct I2c {
     nack: bool,
     ack_general: bool,
     sda_hold: u32,
+    sda_setup: u32,
+    spklen: u32,
     ss_scl_hcnt: u32,
     ss_scl_lcnt: u32,
     fs_scl_hcnt: u32,
@@ -219,6 +224,8 @@ pub struct I2c {
     /// IC_TX_ABRT_SOURCE latch (cleared by reading IC_CLR_TX_ABRT).
     tx_abrt_source: u32,
     activity: bool,
+    /// The head of `tx_fifo` is in the shift register and no longer counts as queued.
+    shifting: bool,
 }
 
 impl Default for I2c {
@@ -240,6 +247,8 @@ impl Default for I2c {
             nack: false,
             ack_general: true,
             sda_hold: 1,
+            sda_setup: 0x64,
+            spklen: 7,
             // DW_apb_i2c reset SCL counts (RP2040 reset values).
             ss_scl_hcnt: 0x0028,
             ss_scl_lcnt: 0x002f,
@@ -248,6 +257,7 @@ impl Default for I2c {
             raw_latched: 0,
             tx_abrt_source: 0,
             activity: false,
+            shifting: false,
         }
     }
 }
@@ -315,7 +325,11 @@ impl I2c {
     /// Number of entries occupying the TX FIFO (write + read commands both
     /// consume a TX FIFO slot in real hardware).
     pub fn tx_level(&self) -> usize {
-        self.tx_fifo.len()
+        self.tx_fifo.len() - usize::from(self.shifting)
+    }
+    fn finish_cmd(&mut self) -> Option<Cmd> {
+        self.shifting = false;
+        self.tx_fifo.pop_front()
     }
 
     /// Number of entries in the RX FIFO.
@@ -361,7 +375,8 @@ impl I2c {
                 raw &= !INT_RX_FULL;
             }
             // TX_EMPTY: TX FIFO level <= TX_TL.
-            if self.tx_level() <= self.tx_tl as usize {
+            let shifting = self.shifting && self.con & CON_TX_EMPTY_CTRL != 0;
+            if self.tx_level() <= self.tx_tl as usize && !shifting {
                 raw |= INT_TX_EMPTY;
             } else {
                 raw &= !INT_TX_EMPTY;
@@ -457,6 +472,8 @@ impl I2c {
             IC_TXFLR => self.tx_level() as u32,
             IC_RXFLR => self.rx_fifo.len() as u32,
             IC_SDA_HOLD => self.sda_hold,
+            IC_SDA_SETUP => self.sda_setup,
+            IC_FS_SPKLEN => self.spklen,
             IC_TX_ABRT_SOURCE => self.tx_abrt_source,
             IC_DMA_TDLR => self.dma_tx,
             IC_DMA_RDLR => self.dma_rx,
@@ -585,10 +602,17 @@ impl I2c {
             IC_DATA_CMD => {
                 self.write_data_cmd(value);
             }
-            IC_SS_SCL_HCNT => self.ss_scl_hcnt = value & 0xFFFF,
-            IC_SS_SCL_LCNT => self.ss_scl_lcnt = value & 0xFFFF,
-            IC_FS_SCL_HCNT => self.fs_scl_hcnt = value & 0xFFFF,
-            IC_FS_SCL_LCNT => self.fs_scl_lcnt = value & 0xFFFF,
+            // The timing registers keep their value while the block is enabled, and the
+            // hardware raises too small a count to the minimum (RP2040 §4.3.17).
+            IC_SS_SCL_HCNT | IC_SS_SCL_LCNT | IC_FS_SCL_HCNT | IC_FS_SCL_LCNT | IC_SDA_HOLD
+            | IC_SDA_SETUP | IC_FS_SPKLEN
+                if self.is_enabled() => {}
+            IC_SS_SCL_HCNT => self.ss_scl_hcnt = (value & 0xFFFF).max(6),
+            IC_SS_SCL_LCNT => self.ss_scl_lcnt = (value & 0xFFFF).max(8),
+            IC_FS_SCL_HCNT => self.fs_scl_hcnt = (value & 0xFFFF).max(6),
+            IC_FS_SCL_LCNT => self.fs_scl_lcnt = (value & 0xFFFF).max(8),
+            IC_SDA_SETUP => self.sda_setup = value & 0xFF,
+            IC_FS_SPKLEN => self.spklen = (value & 0xFF).max(1),
             IC_INTR_MASK => self.intr_mask = value & INT_ALL_MASK,
             IC_RX_TL => self.rx_tl = value & 0xFF,
             IC_TX_TL => self.tx_tl = value & 0xFF,
@@ -609,6 +633,7 @@ impl I2c {
                 self.enable = (value & ENABLE_EN) | block | abort;
                 if !self.is_enabled() {
                     self.tx_fifo.clear();
+                    self.shifting = false;
                     self.rx_fifo.clear();
                     self.activity = false;
                     self.tx_abrt_source = 0;
@@ -656,26 +681,18 @@ impl I2c {
         }
     }
 
-    /// Transfer time, in I2C functional-clock cycles, of a single byte (9 SCL
-    /// periods: 8 data bits + ACK). Uses the SCL HCNT/LCNT counts for the
-    /// configured speed. Returns `None` when the counts are unconfigured (0).
-    pub fn byte_cycles(&self) -> Option<u32> {
-        let (hcnt, lcnt) = self.scl_counts();
-        let period = hcnt + lcnt;
-        (period != 0).then_some(period * 9)
+    /// SCL period in cycles of the I2C clock.
+    fn scl_period(&self) -> u32 {
+        let (high, low) = self.scl_times();
+        high + low
     }
-    fn scl_counts(&self) -> (u32, u32) {
-        match self.speed() {
+    /// High and low time of SCL (RP2040 §4.3.14.1).
+    fn scl_times(&self) -> (u32, u32) {
+        let (hcnt, lcnt) = match self.speed() {
             1 => (self.ss_scl_hcnt, self.ss_scl_lcnt),
             _ => (self.fs_scl_hcnt, self.fs_scl_lcnt),
-        }
-    }
-
-    /// Total transfer time, in functional-clock cycles, for all currently
-    /// outstanding TX/read commands. Returns `None` if unconfigured.
-    pub fn transfer_cycles(&self) -> Option<u32> {
-        let per_byte = self.byte_cycles()?;
-        Some(per_byte * (self.tx_level() as u32))
+        };
+        (hcnt + self.spklen + 7, lcnt + 1)
     }
 
     /// Peek the command at the head of the ordered TX FIFO without consuming it.
@@ -692,7 +709,7 @@ impl I2c {
     pub fn drain_tx(&mut self) -> Vec<TxByte> {
         let mut out = Vec::new();
         while let Some(Cmd::Write(_)) = self.tx_fifo.front() {
-            if let Some(Cmd::Write(b)) = self.tx_fifo.pop_front() {
+            if let Some(Cmd::Write(b)) = self.finish_cmd() {
                 out.push(b);
             }
         }
@@ -711,7 +728,7 @@ impl I2c {
         if !matches!(self.tx_fifo.front(), Some(Cmd::Read(_))) {
             return false;
         }
-        self.tx_fifo.pop_front();
+        self.finish_cmd();
         if self.rx_fifo.len() < FIFO_DEPTH {
             self.rx_fifo.push_back(byte);
         } else {
@@ -746,6 +763,7 @@ impl I2c {
         self.tx_abrt_source = source;
         self.raw_latched |= INT_TX_ABRT;
         self.tx_fifo.clear();
+        self.shifting = false;
     }
 
     /// Latch STOP_DET (transfer completed). Used by the SoC scheduler when a
@@ -783,7 +801,8 @@ impl DreqSource for I2c {
 
 impl mimop::state::RestoreState for I2c {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        if self.tx_fifo.len() <= FIFO_DEPTH && self.rx_fifo.len() <= FIFO_DEPTH {
+        let queued = self.tx_fifo.len().checked_sub(self.shifting.into());
+        if queued.is_some_and(|n| n <= FIFO_DEPTH) && self.rx_fifo.len() <= FIFO_DEPTH {
             Ok(())
         } else {
             Err(mimop::state::StateError::InvalidState(
@@ -1202,15 +1221,21 @@ mod tests {
     #[test]
     fn scl_count_timing() {
         let mut i2c = I2c::new();
-        // Standard speed, HCNT+LCNT = 0x28 + 0x2f.
+        // Standard speed, HCNT = 0x28, LCNT = 0x2f, SPKLEN = 7.
         i2c.write(IC_CON, CON_MASTER_MODE | (1 << CON_SPEED_SHIFT));
-        let period = 0x28 + 0x2f;
-        assert_eq!(i2c.byte_cycles(), Some(period * 9));
-        // Two queued bytes -> two byte-times.
+        assert_eq!(i2c.scl_times(), (0x28 + 7 + 7, 0x2f + 1));
+        // Values below the minimum are raised.
+        i2c.write(IC_FS_SPKLEN, 0);
+        i2c.write(IC_SS_SCL_HCNT, 0);
+        i2c.write(IC_SS_SCL_LCNT, 0);
+        assert_eq!(i2c.read(IC_FS_SPKLEN), 1);
+        assert_eq!(i2c.scl_times(), (6 + 1 + 7, 8 + 1));
         enable(&mut i2c);
-        i2c.write(IC_DATA_CMD, 0x00);
-        i2c.write(IC_DATA_CMD, 0x00);
-        assert_eq!(i2c.transfer_cycles(), Some(period * 9 * 2));
+        for register in [IC_SS_SCL_HCNT, IC_FS_SPKLEN, IC_SDA_SETUP, IC_SDA_HOLD] {
+            let old = i2c.read(register);
+            i2c.write(register, 99);
+            assert_eq!(i2c.read(register), old);
+        }
     }
 
     #[test]
