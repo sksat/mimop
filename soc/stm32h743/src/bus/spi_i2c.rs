@@ -347,23 +347,38 @@ impl Stm32h743Bus {
                 .publish(&mut self.links.spi_ports, port, levels);
         }
     }
-    pub(super) fn sample_spi_nss(&mut self, dirty: u16) {
+    pub(super) fn sample_spi_inputs(&mut self, dirty: &mut u16) {
         use crate::spi::{bit::*, reg};
         for (i, pads) in self.routes.nss.iter().enumerate() {
-            if pads.is_empty() {
+            let route = &self.routes.spi[i];
+            let spi = &mut self.links.spi[i];
+            let cfg = spi.peek(reg::CFG2).unwrap();
+            let level =
+                |(port, pin): (usize, usize)| self.gpio[port].pad_levels() & (1 << pin) != 0;
+            let high = cfg & CFG2_SSIOP != 0;
+            let active = pads.iter().any(|&pad| level(pad) == high);
+            if cfg & CFG2_MASTER != 0 {
+                if !active || !spi.master_conflict() {
+                    continue;
+                }
+                self.links.events.invalidate(1 << i);
+            } else if let Some(clock) = route.clock {
+                let input = if cfg & CFG2_COMM_MASK == CFG2_COMM_MASK {
+                    route.miso
+                } else {
+                    route.mosi
+                };
+                let output = spi.slave_pads(active == high, level(clock), input.is_some_and(level));
+                if let Some((port, pin)) = route.miso {
+                    self.gpio[port].set_af_output(pin, output);
+                    *dirty |= 1 << port;
+                }
+            } else {
                 continue;
             }
-            let spi = &mut self.links.spi[i];
-            let high = spi.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
-            if pads.iter().any(|&(port, pin)| {
-                dirty & (1 << port) != 0 && (self.gpio[port].pad_levels() & (1 << pin) != 0) == high
-            }) && spi.master_conflict()
-            {
-                self.links.events.invalidate(1 << i);
-                self.links.dirty |= 1 << i;
-                self.links_dirty = true;
-                self.deadline.set(None);
-            }
+            self.links.dirty |= 1 << i;
+            self.links_dirty = true;
+            self.deadline.set(None);
         }
         self.refresh_link_deadline();
     }
@@ -545,8 +560,11 @@ impl Stm32h743Bus {
         self.refresh_link_deadline();
         if value.is_some()
             && matches!(off, crate::spi::reg::CR1 | crate::spi::reg::CFG2)
-            && self.drive_nss(id.index())
+            && (self.drive_nss(id.index()) || self.routes.spi[id.index()].clock.is_some())
         {
+            if let Some((port, _)) = self.routes.spi[id.index()].clock {
+                self.dirty_ports |= 1 << port;
+            }
             self.sample_ports();
         }
         result

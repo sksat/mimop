@@ -171,6 +171,17 @@ struct Frame {
     word: u32,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct SlaveShift {
+    armed: bool,
+    selected: bool,
+    clock: bool,
+    samples: u8,
+    input: u32,
+    output: Option<u32>,
+    drive: Option<bool>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpiV3<I = SpiV3Capabilities> {
     id: I,
@@ -193,6 +204,7 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     tx: engine::ByteFifo,
     rx: engine::ByteFifo,
     active: Option<Frame>,
+    slave: SlaveShift,
     clock_enabled: bool,
     gated_at: Option<Tick>,
     num: u64,
@@ -232,6 +244,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             tx: engine::ByteFifo::default(),
             rx: engine::ByteFifo::default(),
             active: None,
+            slave: SlaveShift::default(),
             clock_enabled: true,
             gated_at: None,
             num: 1,
@@ -472,6 +485,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             self.crc_phase = false;
             self.active = None;
+            self.slave = SlaveShift::default();
             self.gated_at = None;
             self.tx.clear();
             self.rx.clear();
@@ -726,8 +740,13 @@ impl<I: SpiV3Instance> SpiV3<I> {
             && self.tx.len() < self.width();
         let word = self.outgoing();
         let lsb = self.cfg2 & CFG2_LSBFRST != 0;
-        self.finish(word, engine::wire_order(wire, bits, lsb));
-        if detection == 1
+        self.finish_slave(word, engine::wire_order(wire, bits, lsb));
+        (self.transmit() && !dummy).then(|| engine::wire_order(word, bits, lsb))
+    }
+
+    fn finish_slave(&mut self, word: u32, reply: u32) {
+        self.finish(word, reply);
+        if self.cfg1 & CFG1_UDRDET_MASK == 1 << CFG1_UDRDET_SHIFT
             && self.transmit()
             && !self.crc_phase
             && self.tx.len() < self.width()
@@ -735,7 +754,75 @@ impl<I: SpiV3Instance> SpiV3<I> {
         {
             self.flags |= SR_UDR;
         }
-        (self.transmit() && !dummy).then(|| engine::wire_order(word, bits, lsb))
+    }
+
+    /// Sample Motorola slave pads after the SoC has settled the levels for this tick.
+    pub fn slave_pads(&mut self, nss: bool, clock: bool, data: bool) -> Option<bool> {
+        if self.cr1 & CR1_SPE == 0
+            || self.cfg2 & (CFG2_MASTER | CFG2_SP_MASK) != 0
+            || !self.clock_enabled
+            || self.unsupported().is_some()
+        {
+            return None;
+        }
+        let software = self.cfg2 & CFG2_SSM != 0;
+        let level = if software {
+            self.cr1 & CR1_SSI != 0
+        } else {
+            nss
+        };
+        if level != (self.cfg2 & CFG2_SSIOP != 0) {
+            self.slave = SlaveShift {
+                armed: true,
+                clock,
+                ..Default::default()
+            };
+            return None;
+        }
+        if !self.slave.selected {
+            if !software && !self.slave.armed {
+                return None;
+            }
+            self.select_external();
+            self.slave.selected = true;
+            self.slave.clock = clock;
+        }
+        if self.size() != 0 && self.remaining == 0 && !self.crc_phase {
+            return None;
+        }
+        let changed = self.slave.clock != clock;
+        self.slave.clock = clock;
+        let leading = clock != (self.cfg2 & CFG2_CPOL != 0);
+        let second = self.cfg2 & CFG2_CPHA != 0;
+        let bits = self.frame_bits();
+        let lsb = self.cfg2 & CFG2_LSBFRST != 0;
+        if changed && leading && self.slave.output.is_none() {
+            self.slave.output = Some(self.outgoing());
+        }
+        if changed && leading != second {
+            self.slave.input = (self.slave.input << 1) | u32::from(data);
+            self.slave.samples += 1;
+            if self.slave.samples == bits {
+                let word = self.slave.output.take().unwrap_or_default();
+                let input = std::mem::take(&mut self.slave.input);
+                self.slave.samples = 0;
+                self.finish_slave(word, engine::wire_order(input, bits, lsb));
+            }
+        } else if self.transmit() && leading == second {
+            // CPHA=0 exposes the first bit before the first clock consumes the FIFO.
+            let word = self.slave.output.unwrap_or_else(|| {
+                if self.crc_phase {
+                    self.pattern(self.tx_crc)
+                } else if self.tx.len() >= self.width() && self.flags & SR_UDR == 0 {
+                    self.tx.clone().pop_word(self.width())
+                } else {
+                    self.udrdr
+                }
+            });
+            let wire = engine::wire_order(word, bits, lsb);
+            self.slave.drive = Some(wire & (1 << (bits - self.slave.samples - 1)) != 0);
+        }
+        self.slave.drive
     }
 
     fn start(&mut self, now: Tick) {
@@ -953,6 +1040,9 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.tx.len() > self.capacity()
             || self.rx.len() > self.capacity()
             || self.flags & SR_MODF != 0 && self.cr1 & (CR1_SPE | CR1_IOLOCK) != 0
+            || self.slave.samples >= self.frame_bits()
+            || self.slave.samples != 0 && self.slave.output.is_none()
+            || self.slave.selected && (self.cr1 & CR1_SPE == 0 || self.cfg2 & CFG2_MASTER != 0)
             || self.remaining > self.size()
             || self.end.is_some() && self.cr1 & CR1_CSTART == 0
             || self.cr1 & CR1_CSUSP != 0 && self.active.is_none()

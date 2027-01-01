@@ -127,7 +127,8 @@ All crates in the workspace share one version and are released together.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
   SPI masters can extend transfers through TSER and signal each reload with TSERF.
   Active NSS inputs trigger a mode fault in multimaster SPI. An overrun blocks
-  further reception until firmware clears OVR.
+  further reception until firmware clears OVR. SPI slaves can shift Motorola
+  frames on external clock edges with hardware or software slave selection.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

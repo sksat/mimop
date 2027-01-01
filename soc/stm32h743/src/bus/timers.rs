@@ -3,7 +3,8 @@ use super::*;
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
-    nss_ports: u16,
+    spi_ports: u16,
+    pub(super) spi: [SpiRoute; 6],
     cts_ports: u16,
     cts: Vec<(usize, usize, usize)>,
     data: Vec<(usize, usize, usize, bool)>,
@@ -12,6 +13,13 @@ pub(super) struct Routes {
     pins: Vec<(usize, usize, usize, usize)>,
     hr: Vec<(usize, usize, usize)>,
     pub(super) channels: [[bool; 4]; 14],
+}
+
+#[derive(Default, Debug, Clone)]
+pub(super) struct SpiRoute {
+    pub clock: Option<(usize, usize)>,
+    pub mosi: Option<(usize, usize)>,
+    pub miso: Option<(usize, usize)>,
 }
 
 impl Stm32h743Bus {
@@ -64,10 +72,43 @@ impl Stm32h743Bus {
                 self.dirty_ports |= 1 << port;
             }
         }
-        self.routes.nss_ports = 0;
+        self.routes.spi_ports = 0;
+        for route in &mut self.routes.spi {
+            if let Some((port, pin)) = route.miso {
+                self.gpio[port].set_af_output(pin, None);
+                self.dirty_ports |= 1 << port;
+            }
+            *route = SpiRoute::default();
+        }
+        // Resolve AF inputs only when the mux changes.
+        for port in PortId::ALL {
+            let index = port as usize;
+            let modes = self.gpio[index].config(gpio_reg::MODER);
+            let mut pins = (modes >> 1) & !modes & 0x5555_5555;
+            while pins != 0 {
+                let pin = pins.trailing_zeros() as usize / 2;
+                pins &= pins - 1;
+                use mimop::bus_component::BusSignal::*;
+                for (i, route) in self.routes.spi.iter_mut().enumerate() {
+                    for (signal, dest) in [
+                        (Sck, &mut route.clock),
+                        (Mosi, &mut route.mosi),
+                        (Miso, &mut route.miso),
+                    ] {
+                        if let Some(af) = crate::af::bus_af(port, pin, signal, i as u8 + 1)
+                            && Self::pad_alternate(&self.gpio[index], pin, af)
+                        {
+                            *dest = Some((index, pin));
+                            self.routes.spi_ports |= 1 << index;
+                            self.dirty_ports |= 1 << index;
+                        }
+                    }
+                }
+            }
+        }
         for &(port, pin, af, id) in crate::spi::NSS_PINS {
             if self.alternate(port, pin, af) {
-                self.routes.nss_ports |= 1 << port as usize;
+                self.routes.spi_ports |= 1 << port as usize;
                 self.routes.nss[id.index()].push((port as usize, pin));
             }
         }
@@ -390,8 +431,8 @@ impl Stm32h743Bus {
         if dirty & 0x104 != 0 && self.rtc_pins() {
             self.sample_rtc();
         }
-        if dirty & self.routes.nss_ports != 0 {
-            self.sample_spi_nss(dirty);
+        if dirty & self.routes.spi_ports != 0 {
+            self.sample_spi_inputs(&mut dirty);
         }
         if dirty & self.routes.cts_ports != 0 {
             self.sample_cts(false);

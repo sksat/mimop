@@ -759,3 +759,26 @@ fn overrun_discards_until_ack_and_disable_clears_errors() {
     s.write(CR1, 0, !0, Tick(4));
     assert!(!s.irq_line());
 }
+
+// RM0433 §50.4.7–8. A low NSS at enable is not a selection edge.
+#[test]
+fn slave_shift_register_restores_after_three_samples() {
+    let mut s = SpiV3::new(Caps::FULL);
+    s.write(CR1, CR1_SPE, !0, Tick(0));
+    s.write(TXDR, 0xb6, 255, Tick(0));
+    assert_eq!(s.slave_pads(false, false, false), None);
+    s.slave_pads(true, false, false);
+    assert_eq!(s.slave_pads(false, false, false), Some(true));
+    for bit in (0..8).rev() {
+        assert_eq!(
+            s.slave_pads(false, true, 0x37 & (1 << bit) != 0),
+            Some(0xb6 & (1 << bit) != 0)
+        );
+        if bit == 5 {
+            s = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            s.validate_restored().unwrap();
+        }
+        s.slave_pads(false, false, false);
+    }
+    assert_eq!(s.read(RXDR, Tick(20)), 0x37);
+}

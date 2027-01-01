@@ -703,3 +703,51 @@ fn pad_nss_mode_fault_aborts_the_shifter() {
         assert_eq!(r(&mut b, a + 20) & SR_RXP, 0);
     }
 }
+
+// RM0433 §§50.4.7–8. NSS qualifies the clock, and only the selected sample edge shifts data.
+#[test]
+fn external_spi6_edges_and_midword_deselect() {
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
+    for cpol in [false, true] {
+        for cpha in [false, true] {
+            let mut b = bus();
+            let a = SPI6_BASE;
+            route_nss(&mut b, SpiId::Spi6, G, 8, 5, 0);
+            w(&mut b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+            w(&mut b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+            b.gpio_mut(G).set_external(8, Some(true));
+            b.gpio_mut(G).set_external(13, Some(cpol));
+            let mode = (u32::from(cpol) * CFG2_CPOL) | (u32::from(cpha) * CFG2_CPHA);
+            w(&mut b, a + 12, mode);
+            w(&mut b, a + 16, IER_RXPIE);
+            w(&mut b, a, CR1_SPE);
+            w(&mut b, a + 32, 0x5a5a5a5a);
+            let mut tick = 0;
+            let mut drive = |b: &mut Bus, pin, high| {
+                b.gpio_mut(G).set_external(pin, Some(high));
+                tick += 1;
+                b.sync(Tick(tick));
+            };
+            for bits in [3, 8] {
+                drive(&mut b, 8, false);
+                for bit in (0..bits).rev() {
+                    let data = 0x96 & (1 << bit) != 0;
+                    drive(&mut b, 14, data);
+                    assert!(!b.irq_line(SpiId::Spi6.irq()));
+                    drive(&mut b, 13, !cpol);
+                    assert_eq!(
+                        b.gpio(G).pad_levels() & (1 << 12) != 0,
+                        0x5a & (1 << (8 - bits + bit)) != 0
+                    );
+                    if !cpha {
+                        drive(&mut b, 14, !data);
+                    }
+                    drive(&mut b, 13, cpol);
+                }
+                drive(&mut b, 8, true);
+                assert_eq!(b.irq_line(SpiId::Spi6.irq()), bits == 8);
+            }
+            assert_eq!(r(&mut b, a + 48), 0x96);
+        }
+    }
+}
