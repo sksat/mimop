@@ -878,3 +878,26 @@ fn configurable_battery() {
     b.set_now(Tick(30));
     assert_eq!(read(&mut b, ADC + 76), 819);
 }
+
+// RM0383 §11.12.3. JEXTSEL selects the EXTI15 edge independently of EXTSEL.
+#[test]
+fn injected_exti15_arms_after_adon() {
+    let mut s = Stm32f411System::new(None);
+    s.bus_mut().load_flash(0, &0x20020000u32.to_le_bytes());
+    s.bus_mut().load_flash(4, &0x08000009u32.to_le_bytes());
+    s.bus_mut().load_flash(8, &[0xfe, 0xe7]);
+    s.reset().unwrap();
+    s.cpu_write32(RCC + 0x30, 1).unwrap();
+    s.cpu_write32(RCC + 0x44, 256).unwrap();
+    s.cpu_write32(m::GPIOA_BASE + gpio::MODER, 0).unwrap();
+    s.bus_mut()
+        .gpio_mut(PortId::A)
+        .set_external(15, Some(false));
+    s.step_one();
+    s.cpu_write32(ADC + 8, 1).unwrap();
+    s.cpu_write32(ADC + 8, 1 | 15 << 16 | 1 << 20).unwrap();
+    s.bus_mut().gpio_mut(PortId::A).set_external(15, Some(true));
+    s.step_one();
+    s.run_until(Tick(80));
+    assert_eq!(read(s.bus_mut(), ADC) & 4, 4);
+}

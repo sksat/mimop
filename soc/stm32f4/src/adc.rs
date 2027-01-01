@@ -435,11 +435,14 @@ impl Adc {
         self.start_injected(now);
         true
     }
-    pub(crate) fn exti15(&mut self, edges: u32, now: Tick) -> bool {
+    pub(crate) fn watches_exti15(&self) -> bool {
         self.clock_enabled
             && self.regs[2] & bit::ADON != 0
             && self.regs[2] >> 16 & 15 == 15
-            && self.inject_edge(edges, now)
+            && self.regs[2] & (3 << 20) != 0
+    }
+    pub(crate) fn exti15(&mut self, edges: u32, now: Tick) -> bool {
+        self.watches_exti15() && self.inject_edge(edges, now)
     }
     fn start_injected(&mut self, now: Tick) {
         if self.injected {

@@ -294,6 +294,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     analog_timers: u16,
     #[serde(skip)]
+    analog_exti: bool,
+    #[serde(skip)]
     next_adc_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip, default = "default_events_dirty")]
     adc_deadline_dirty: std::cell::Cell<bool>,
@@ -524,7 +526,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_servicing = false;
         self.adc_irq_dirty = true;
         self.adc_irq_active = false;
-        self.refresh_analog_timers();
+        self.refresh_analog_triggers();
         self.next_adc_event.set(None);
         self.adc_deadline_dirty.set(true);
         self.refresh_dma_active();
@@ -841,6 +843,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             adc_irq_dirty: true,
             adc_irq_active: false,
             analog_timers: 0,
+            analog_exti: false,
             next_adc_event: std::cell::Cell::new(None),
             adc_deadline_dirty: std::cell::Cell::new(true),
             dma_servicing: false,
@@ -1035,7 +1038,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
     }
 
-    fn refresh_analog_timers(&mut self) {
+    fn refresh_analog_triggers(&mut self) {
         let mask = self
             .adcs()
             .flat_map(|a| [a.trigger(), a.injected_trigger()])
@@ -1045,6 +1048,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .fold(0u16, |mask, i| mask | (1 << i));
         self.tim_events.invalidate(mask ^ self.analog_timers);
         self.analog_timers = mask;
+        let exti = self.adcs().any(|a| {
+            a.watches_exti15()
+                || a.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
+        });
+        self.analog_exti = exti
+            || Self::EXTRA_ADCS != 0
+                && self
+                    .dac
+                    .watches(mimop_stm32_common::ip::dac::Trigger::Exti9);
     }
     fn adc_timers(&self, index: usize) -> impl Iterator<Item = Option<usize>> + '_ {
         self.adcs()
@@ -1877,7 +1889,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn sample_adc_irq(&mut self) -> bool {
         if self.adc_irq_dirty {
             self.adc_irq_dirty = false;
-            let active = self.adcs().any(Adc::irq);
+            let active =
+                self.adc.irq() || Self::EXTRA_ADCS != 0 && self.extra_adc.iter().any(Adc::irq);
             self.adc_irq_active = active;
         }
         self.adc_irq_active
@@ -2021,26 +2034,32 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let old_pending = self.exti.read(0x14);
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
         let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
-        let previous = self.exti.adc_lines();
+        let previous = self.analog_exti.then(|| self.exti.adc_lines());
         self.exti.sample(&ports, &codes);
-        self.finish_exti_sample(old_pending, previous)
+        if let Some(previous) = previous {
+            self.analog_exti_edges(previous);
+        }
+        self.finish_exti_sample(old_pending)
     }
     fn sample_exti_ports(&mut self, ports: u8) -> bool {
         self.bump_boundary_generation();
         self.exti_sample_dirty = false;
         let old_pending = self.exti.read(0x14);
-        let previous = self.exti.adc_lines();
+        let previous = self.analog_exti.then(|| self.exti.adc_lines());
         for index in 0..self.gpio.len() {
             if ports & (1 << index) != 0 {
                 self.exti.sample_port(index, self.gpio[index].pad_levels());
             }
         }
-        self.finish_exti_sample(old_pending, previous)
+        if let Some(previous) = previous {
+            self.analog_exti_edges(previous);
+        }
+        self.finish_exti_sample(old_pending)
     }
-    fn finish_exti_sample(&mut self, old_pending: u32, previous: [(u8, bool); 3]) -> bool {
+    fn analog_exti_edges(&mut self, previous: [(u8, bool); 3]) {
         let [(port, level), (jport, jlevel), (dp, dl)] = self.exti.adc_lines();
         let [previous, jprevious, (oldp, oldl)] = previous;
-        if dp == oldp && !oldl && dl {
+        if Self::EXTRA_ADCS != 0 && dp == oldp && !oldl && dl {
             if let Err(e) = self.dac.signal(
                 mimop_stm32_common::ip::dac::Trigger::Exti9,
                 self.now,
@@ -2062,6 +2081,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 changed = true;
             }
             if port == previous.0
+                && level != previous.1
                 && adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
                 && adc.external(
                     mimop_stm32_common::ip::tim::trgo::pad_edge(previous.1, level),
@@ -2075,6 +2095,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.propagate_adc();
             self.invalidate_adc_deadline();
         }
+    }
+    fn finish_exti_sample(&mut self, old_pending: u32) -> bool {
         self.exti_irq_dirty |= self.exti.read(0x14) != old_pending;
         if self.exti_irq_dirty {
             self.irq_sample_mask |= IRQ_EXTI;
@@ -2448,7 +2470,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.now,
         );
         self.check_adc_clock();
-        self.refresh_analog_timers();
+        self.refresh_analog_triggers();
         self.invalidate_adc_deadline();
         self.invalidate_all_tim_deadlines();
         self.refresh_ports();
@@ -2787,7 +2809,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.tim[i].sync(self.now);
                     self.tim_events.invalidate(1 << i);
                 }
-                self.refresh_analog_timers();
+                self.refresh_analog_triggers();
                 self.invalidate_adc_deadline();
             }
             Target::Adc(offset) => {
@@ -2802,8 +2824,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 if let Some(reason) = failure {
                     self.attention.set_unsupported(reason.into());
                 }
+                self.refresh_analog_triggers();
                 if old != new {
-                    self.refresh_analog_timers();
                     for (i, _) in old
                         .into_iter()
                         .chain(new)
@@ -3262,6 +3284,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             adc_irq_dirty: _,
             adc_irq_active: _,
             analog_timers: _,
+            analog_exti: _,
             next_adc_event: _,
             adc_deadline_dirty: _,
             timer_routes: _,
@@ -3342,6 +3365,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             adc_irq_dirty: _,
             adc_irq_active: _,
             analog_timers: _,
+            analog_exti: _,
             next_adc_event: _,
             adc_deadline_dirty: _,
             timer_routes: _,
