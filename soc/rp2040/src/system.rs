@@ -6932,6 +6932,12 @@ impl Rp2040System {
         };
         self.consume_step_effects();
         self.settle_gpio();
+        if self.periph.i2c_bus.wired() {
+            self.periph.sync_i2c(self.current_tick.0);
+        }
+        if self.periph.io_bank0.irq_enabled() {
+            self.sample_gpio_irq();
+        }
         self.refresh_system_deadline();
         result.is_ok()
     }
@@ -7260,52 +7266,12 @@ impl DebugTarget for Rp2040System {
     }
 
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-        // Debugger pokes happen between instructions. Settle immediately
-        // without leaving a CPU effect pending on the halted core.
-        if data.len() == 4
-            && addr & 3 == 0
-            && let MmioRegion::Other { addr, write_kind } = decode_mmio(addr)
-            && (0x4001_c004..=0x4001_c078).contains(&addr)
-            && sysctrl::write(
-                &mut self.periph,
-                &mut self.bus,
-                &mut StepEffects::default(),
-                addr,
-                u32::from_le_bytes(data.try_into().unwrap()),
-                write_kind,
-                self.current_tick.0,
-            )
-        {
-            self.effects.gpio_dirty = true;
-            self.settle_gpio();
-            if self.periph.i2c_bus.wired() {
-                self.periph.sync_i2c(self.current_tick.0);
-            }
-            if self.periph.io_bank0.irq_enabled() {
-                self.sample_gpio_irq();
-            }
-            return 4;
-        }
-        if data.len() == 4
-            && addr & 3 == 0
-            // Only registers without step-effect side channels: a debugger
-            // write lands between steps, so FRCE_OFF/RESET effects that the
-            // step loop applies would be lost or deferred.
-            && (Watchdog::contains(addr)
-                || (Psm::contains(addr) && addr & 0x3fff == 8)
-                || (Resets::contains(addr) && addr & 0x3fff == 4))
-            && sysctrl::write(
-                &mut self.periph,
-                &mut self.bus,
-                &mut self.effects,
-                addr,
-                u32::from_le_bytes(data.try_into().unwrap()),
-                WriteKind::Normal,
-                self.current_tick.0,
-            )
-        {
-            self.refresh_system_deadline();
-            return 4;
+        if addr >= 0x4000_0000 {
+            return if self.debug_io_write(0, addr, data) {
+                data.len()
+            } else {
+                0
+            };
         }
         let mut count = 0;
         for (i, &byte) in data.iter().enumerate() {

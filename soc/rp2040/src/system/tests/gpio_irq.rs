@@ -411,3 +411,19 @@ fn qspi_dma_force_wakes_and_repends() {
     s.run_until(Tick(12));
     assert_eq!(s.core0.cpu.ipsr, 30);
 }
+
+// RP2040 §§2.1.4, 2.3.1. SIO writes from either debugger reach the latch.
+#[test]
+fn debugger_sio_writes() {
+    let mut sys = Rp2040System::new();
+    assert_eq!(
+        DebugTarget::write_memory(&mut sys, 0xd0000014, &[5, 0, 0, 0]),
+        4
+    );
+    assert_eq!(sys.debug_read_peripheral(0xd0000010), Some(5));
+    assert_eq!(
+        DebugTarget::write_memory(&mut sys, 0xd000001c, &[1, 0, 0, 0]),
+        4
+    );
+    assert_eq!(sys.debug_read_peripheral(0xd0000010), Some(4));
+}

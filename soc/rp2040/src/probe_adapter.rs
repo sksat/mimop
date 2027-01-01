@@ -281,7 +281,11 @@ impl EmulatorProbe {
                 let idx = ((addr - core_debug::FP_COMP_BASE) / 4) as usize;
                 self.sys.fpb.write_comp(idx, value);
             }
-            _ => self.sys.write_memory(addr, &value.to_le_bytes()),
+            _ => {
+                if self.sys.write_memory(addr, &value.to_le_bytes()) != 4 {
+                    eprintln!("warning: unsupported probe write at {addr:#x}");
+                }
+            }
         }
     }
 }
@@ -458,7 +462,9 @@ impl probe_rs::MemoryInterface<ArmError> for EmulatorMemory<'_> {
     }
 
     fn write_8(&mut self, address: u64, data: &[u8]) -> Result<(), ArmError> {
-        self.probe().sys.write_memory(address as u32, data);
+        for (offset, byte) in data.iter().enumerate() {
+            self.probe().sys.write_memory(address as u32 + offset as u32, std::slice::from_ref(byte));
+        }
         Ok(())
     }
 

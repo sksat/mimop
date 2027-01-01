@@ -88,7 +88,7 @@ impl DapTarget for Target {
             if a >= 0x4000_0000 {
                 return self.sys.debug_io_write(self.selected, a, b);
             }
-            self.sys.write_memory(a, b);
+            return self.sys.write_memory(a, b) == b.len();
         }
         true
     }

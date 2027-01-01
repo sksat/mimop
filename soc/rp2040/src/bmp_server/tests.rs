@@ -248,3 +248,17 @@ fn narrow_mem_ap() {
     assert!(t.read(0, a, &mut block));
     assert_eq!(block, [1, 2, 3, 4, 5, 6, 7, 8]);
 }
+
+// RP2040 §2.3.1. MEM-AP observes the same SIO latch as GDB.
+#[test]
+fn probe_sio_write() {
+    let mut server = make_server(b"");
+    assert_eq!(
+        server.handle_command(b"Hm00002300005202d00000140000000405000000"),
+        b"0"
+    );
+    assert_eq!(
+        server.handle_command(b"HM000023000052d000001000000004"),
+        b"05000000"
+    );
+}
