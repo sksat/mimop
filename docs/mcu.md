@@ -142,9 +142,6 @@ See [debugging](debugging.md) for the separate probe-rs chip names.
 RP2040 and RP2350 firmware can talk to [USB devices](connecting.md#usb-devices)
 at full or low speed, directly or through a hub. Firmware starts transfers on EPx
 and can ask the controller to poll up to 15 interrupt endpoints in the background.
-The polling interval in milliseconds minus one occupies bits 25:18 (RP2040 Table
-416 and RP2350 Table 1304), so firmware using the Pico SDK’s
-`EP_CTRL_HOST_INTERRUPT_INTERVAL_LSB` of 16 gets polled more often than it asked for.
 
 mimop times packets without bit stuffing or cable delay, treats undriven lines as
 low and samples packets at the token. It uses the minimum two-bit gap and a

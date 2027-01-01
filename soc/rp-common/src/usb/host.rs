@@ -30,7 +30,7 @@ struct Run {
     retry_at: u64,
     retries: u32,
     polls: u32,
-    wait: [u8; 16],
+    wait: [u16; 16],
     flight: Option<Flight>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +169,7 @@ impl Port {
             && r.retries <= 1023
             && r.command & !(SIE_CTRL_SEND_DATA | SIE_CTRL_RECEIVE_DATA | SIE_CTRL_PREAMBLE_EN) == 0
             && r.polls & !0xfffe == 0
+            && r.wait.iter().all(|&v| v < 1024)
             && (d.registers[SIE_STATUS] & SPEED != SPEED)
             && (d.hosting() && (self.peer.is_some() || self.paired) || *r == Run::default())
             && r.flight.as_ref().is_none_or(|f| {
@@ -438,7 +439,7 @@ impl Port {
                     r.wait[i] -= 1;
                 } else {
                     r.polls |= 1 << i;
-                    r.wait[i] = (d.read_ram(8 * i) >> 18) as u8;
+                    r.wait[i] = (d.read_ram(8 * i) >> 16) as u16 & 1023;
                 }
             }
         }
@@ -502,16 +503,6 @@ impl Port {
         {
             let index = off + 1 + 2 * usize::from(r.second && f.control & DOUBLE_BUFFERED != 0);
             d.ram[index] = (d.ram[index] & !(AVAILABLE >> 8) as u8) | (FULL >> 8) as u8;
-        }
-        if err == 0 && matches!(f.answer, Answer::Nak | Answer::Stall) {
-            let enable = if f.answer == Answer::Nak {
-                INT_NAK
-            } else {
-                INT_STALL
-            };
-            if f.control & enable != 0 {
-                d.registers[EP_STATUS_STALL_NAK] |= 1 << (2 * f.slot);
-            }
         }
         if err != 0 {
             d.error(f.ep, err);

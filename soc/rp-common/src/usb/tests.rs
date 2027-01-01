@@ -739,7 +739,8 @@ fn configured<const F: u64>(spec: &str) -> Link<F> {
     l
 }
 #[test]
-// RP2040 Table 416 and RP2350 Table 1304. IRQ enables do not extend the interval.
+// RP2040 Table 416 and RP2350 Table 1304. The host interval takes the place of the
+// device's NAK and STALL interrupt bits: 0x007 is 8 ms.
 fn periodic_slot_fifteen_and_e3() {
     let mut l = configured::<125>("keyboard");
     l.port.e3 = true;
@@ -751,14 +752,14 @@ fn periodic_slot_fifteen_and_e3() {
         event(&mut l);
     }
     assert_eq!(l.read(REGS.start + 88, 0), 0);
-    assert_eq!(l.read(REGS.start + 0x70, 0), 1 << 30);
-    assert_ne!(l.read(REGS.start + 0x8c, 0) & (1 << 19), 0);
-    l.write(REGS.start + 0x70, 1 << 30, Normal).unwrap();
+    assert_eq!(l.read(REGS.start + 0x70, 0), 0);
+    assert_eq!(l.read(REGS.start + 0x8c, 0) & (1 << 19), 0);
+    assert_eq!(l.read(REGS.start + 72, 0), 1);
     l.peer_input("input", &[0, 0, 4, 0, 0, 0, 0, 0]).unwrap();
-    for _ in 0..4 {
+    while l.read(REGS.start + 88, 0) == 0 {
         event(&mut l);
     }
-    assert_eq!(l.read(REGS.start + 72, 0), 3);
+    assert_eq!(l.read(REGS.start + 72, 0), 9);
     assert_eq!(l.read(REGS.start + 88, 0), 1 << 30);
     assert_eq!(l.read(REGS.start + 92, 0), 1 << 30);
     assert_eq!(l.word(DPRAM.start + 384), Some(4 << 16));
@@ -950,7 +951,7 @@ fn host_low_speed_retry() {
     assert_eq!(l.due, 125000);
 }
 
-// RP2040 Table 416, RP2350 Table 1304. EPx uses status bit zero.
+// EP_STATUS_STALL_NAK is for devices (RP2040 §4.1.4, RP2350 §12.7.5); a host sees STALL_REC.
 #[test]
 fn host_stall_irq() {
     let mut l = host::<125>("cdc");
@@ -961,7 +962,8 @@ fn host_stall_irq() {
     event(&mut l);
     event(&mut l);
     assert_ne!(l.word(DPRAM.start + 128).unwrap() & 0x800, 0);
-    assert_eq!(l.read(REGS.start + 0x70, 0), 1);
+    assert_eq!(l.read(REGS.start + 0x70, 0), 0);
+    assert_ne!(l.read(REGS.start + 0x50, 0) & (1 << 29), 0);
     assert_eq!(l.read(REGS.start + 0x58, 0), 0);
 }
 
@@ -1050,7 +1052,7 @@ fn host_retry_across_frame() {
     let mut l = configured::<150>("cdc");
     l.write(REGS.start, 2 << 16, Normal).unwrap();
     l.write_word(DPRAM.start + 128, 0x4440);
-    l.write_word(DPRAM.start + 8, 0xac010180);
+    l.write_word(DPRAM.start + 8, 0xac000180);
     l.write_word(DPRAM.start + 136, 0x4408);
     l.write(REGS.start + 4, 1 << 16, Normal).unwrap();
     l.write(REGS.start + 84, 2, Normal).unwrap();
@@ -1062,7 +1064,7 @@ fn host_retry_across_frame() {
     for _ in 0..4 {
         event(&mut l);
     }
-    assert_eq!(l.read(REGS.start + 112, 0), 4);
+    // SOF and the unanswered background poll fit before the retry.
     assert_eq!(l.due, retry);
 }
 
