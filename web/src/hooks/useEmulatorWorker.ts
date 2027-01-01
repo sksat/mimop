@@ -650,11 +650,11 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     if (!staged) send({ type: "load_elf", data, name });
   }, [allowed, setLoadBusy, resetSessionOutput, setWarning, send]);
 
-  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[],peer?:import("../session/protocol").UsbPeer) =>
+  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[],peer?:import("../session/protocol").UsbPeer,fixedSysClock=false) =>
     new Promise<void>((resolve,reject) => {
       if (!allowed("firmware") || !allowed("wiring") || project.current) return reject(new Error("Emulator unavailable."));
       project.current = {peer,data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
-      send({type:"prepare_project",specs});
+      send({type:"prepare_project",specs,...(fixedSysClock && {fixedSysClock})});
     }),[allowed, loadElf, send]);
 
   /** Starts over on a board, in a session that outlives its boards. */

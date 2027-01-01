@@ -21,7 +21,7 @@ export type UsbCommand =
 
 export type SessionCommand =
   | UsbCommand
-  | { type: "prepare_project"; specs: string[] }
+  | { type: "prepare_project"; specs: string[]; fixedSysClock?: boolean }
   | { type: "load_project"; peer?: UsbPeer; data: Uint8Array; name: string }
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array; name?: string }

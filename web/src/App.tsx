@@ -105,7 +105,7 @@ function Workbench({
   const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
   const project = useProject({
     board, opened, loader: sampleLoader, components: emu.bootConfig.components,
-    draft: scenarioSource, seed: projectSeed, replace, linked,
+    fixedSysClock: emu.bootConfig.fixedSysClock, draft: scenarioSource, seed: projectSeed, replace, linked,
     ready: !initializing && !denied.firmware, loaded: emu.loaded,
     sharedReady: shared.notice?.kind === "info" && emu.bootConfigReady,
   });
@@ -505,7 +505,7 @@ function BoardSession({session, pending, settle, children, defer}: {
     if (started.current) return;
     started.current = true;
     const {bytes, project} = pending.opened;
-    void loadProject(bytes, project.file, project.components ?? [], project.peer).catch(e => settle(pending, e));
+    void loadProject(bytes, project.file, project.components ?? [], project.peer, project.fixedSysClock).catch(e => settle(pending, e));
   }, [pending, settle, wasmReady, bootConfigReady, error, loadProject, loaded, loadError]);
   return pending ? null : children(emu, boot);
 }
@@ -542,7 +542,7 @@ function NativeSession({active, pending, settle, follow, children}: {
     if (loading.current === pending) return;
     loading.current = pending;
     const {bytes, project} = pending.opened;
-    void loadProject(bytes, project.file, project.components ?? [], project.peer).catch(e => fail(pending, e));
+    void loadProject(bytes, project.file, project.components ?? [], project.peer, project.fixedSysClock).catch(e => fail(pending, e));
   }, [pending, ready, loaded, loadError, loadProject, settle]);
   useEffect(() => {
     if (!pending && board && board !== active.board) follow(board, true);

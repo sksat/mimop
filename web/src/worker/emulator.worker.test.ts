@@ -2207,6 +2207,16 @@ it("stages wiring before ELF and keeps the current board after rejection",()=>{
  expect(old.load_elf).toHaveBeenCalledTimes(2);
 });
 
+it("fixes clk_sys before a project loads its firmware", () => {
+  const next = { ...createMockBridge(), set_components: vi.fn(), set_fixed_sys_clock: vi.fn() };
+  const handle = createHandler(() => {}, vi.fn().mockReturnValueOnce(createMockBridge()).mockReturnValue(next));
+  handle({ type: "init", board: "pico" });
+  handle({ type: "prepare_project", specs: [] });
+  expect(next.set_fixed_sys_clock).not.toHaveBeenCalled();
+  handle({ type: "prepare_project", specs: [], fixedSysClock: true });
+  expect(next.set_fixed_sys_clock).toHaveBeenCalledWith(true);
+});
+
 it("drops inputs made before a project replaces the wiring", () => {
   const next = { ...createMockBridge(), set_components: vi.fn() };
   const handle = createHandler(() => {}, vi.fn().mockReturnValueOnce(createMockBridge()).mockReturnValue(next));

@@ -12,6 +12,7 @@ pub struct SessionConfig {
     pub mmio: MmioPolicy,
     pub components: Vec<ComponentSpec>,
     pub boot_rom: Option<WebBootRom>,
+    pub fixed_sys_clock: bool,
 }
 
 #[derive(Debug)]

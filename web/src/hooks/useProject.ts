@@ -12,6 +12,7 @@ interface Options {
   opened?: OpenedProject;
   loader: ReturnType<typeof useSampleLoader>;
   components: string[];
+  fixedSysClock?: boolean;
   draft: string;
   seed: string;
   replace: Replace;
@@ -28,7 +29,7 @@ type Request =
   | { id: string };
 
 export function useProject({
-  board, opened, loader, components, draft, seed, replace, linked, ready, loaded, sharedReady,
+  board, opened, loader, components, fixedSysClock, draft, seed, replace, linked, ready, loaded, sharedReady,
 }: Options) {
   const { source, arrangement } = loader;
   const title = opened?.project.title ?? "Untitled";
@@ -50,7 +51,7 @@ export function useProject({
 
   const save = source && loaded ? async () => {
     const { downloadProject } = await import("../projectFiles");
-    await downloadProject(board, title, source, components, arrangement, draft, seed);
+    await downloadProject(board, title, source, components, arrangement, draft, seed, fixedSysClock);
     setSaved(contents);
   } : undefined;
 

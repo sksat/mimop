@@ -5632,8 +5632,13 @@ impl Rp2040System {
         result
     }
 
+    /// Whether [`Self::fix_sys_clock`] is in effect.
+    pub fn sys_clock_fixed(&self) -> bool {
+        self.periph.sys_clock.fixed()
+    }
+
     /// Keeps clk_sys at its nominal frequency whatever the firmware selects. The setting
-    /// survives resets and [`Self::reset_for_load`].
+    /// survives resets and firmware loads.
     pub fn fix_sys_clock(&mut self, fixed: bool) {
         self.periph.fix_sys_clock(self.current_tick.0, fixed);
         self.refresh_system_deadline();

@@ -5099,6 +5099,11 @@ impl Rp2350System {
         }
     }
 
+    /// Whether [`Self::fix_sys_clock`] is in effect.
+    pub fn sys_clock_fixed(&self) -> bool {
+        self.periph.sysctrl.sys_clock.fixed()
+    }
+
     /// Keeps clk_sys at its nominal frequency whatever the firmware selects. The setting
     /// survives resets and [`Self::reset_for_load`].
     pub fn fix_sys_clock(&mut self, fixed: bool) {

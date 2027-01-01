@@ -78,6 +78,7 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     args.load_addr = args.load_addr.or(config.load_addr);
     args.xip_cache_exact |= config.xip_cache_exact;
     args.xip_strict |= config.xip_strict;
+    args.fixed_sys_clock |= config.fixed_sys_clock;
     args.gpin0_hz = args.gpin0_hz.or(config.gpin0_hz);
     args.gpin1_hz = args.gpin1_hz.or(config.gpin1_hz);
     args.timer2_clock = args.timer2_clock.take().or(config.timer2_clock);

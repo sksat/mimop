@@ -57,6 +57,7 @@ export async function projectArchive(
   arrangement: Arrangement,
   draft: string,
   seed: string,
+  fixedSysClock = false,
 ) {
   const file =
     /^[a-zA-Z0-9_-][\w.-]*$/.test(name) && !["scenario.ts", "mimop.toml"].includes(name)
@@ -71,6 +72,7 @@ export async function projectArchive(
     "type = " + quote(board),
     "firmware = " + quote(file),
   ];
+  if (fixedSysClock) lines.push("fixed_sys_clock = true");
   const view=nativeBoard(board)?.view;
   if(view) lines.push('view = "board-view.json"');
   const positions = arrangement.exportPositions();
@@ -122,6 +124,7 @@ export async function downloadProject(
   arrangement: Arrangement,
   draft: string,
   seed: string,
+  fixedSysClock = false,
 ) {
   const [name, bytes] =
     source.kind === "sample"
@@ -130,7 +133,7 @@ export async function downloadProject(
           source.bytes ?? (await loadSample(source.sample)),
         ] as const)
       : ([source.name, source.bytes] as const);
-  const zip = await projectArchive(board, title, name, bytes, specs, arrangement, draft, seed);
+  const zip = await projectArchive(board, title, name, bytes, specs, arrangement, draft, seed, fixedSysClock);
   const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
   const link = document.createElement("a");
   link.href = url;

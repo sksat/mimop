@@ -21,6 +21,7 @@ function snapshotError(error: unknown) {
 export interface EmulatorBridgeLike {
   set_boot_rom?(data: Uint8Array): string;
   clear_boot_rom?(): void;
+  set_fixed_sys_clock?(fixed: boolean): void;
   bus_component_support?(): boolean;
   set_components?(specs: string): void;
   set_components_with_image?(specs: string, image: Uint8Array): void;
@@ -910,6 +911,7 @@ export function createHandler(
             staged = createEmulator(board);
             staged.set_mmio_policy?.(parseBootConfig(emu.config_json!()).mmio);
             if (bootRomBytes) staged.set_boot_rom!(bootRomBytes);
+            if (cmd.fixedSysClock) staged.set_fixed_sys_clock!(true);
             staged.set_components!(cmd.specs.join("\n"));
             parseBootConfig(staged.config_json!());
             post({ type: "project_prepared" });

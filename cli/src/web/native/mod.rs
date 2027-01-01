@@ -373,6 +373,7 @@ impl Native {
                     }
                 }
                 if kind == "prepare_project" {
+                    candidate.set_fixed_sys_clock(v["fixedSysClock"] == true)?;
                     self.staged = Some(candidate);
                     return Ok(json!({"event":{"type":"project_prepared"}}));
                 }
@@ -585,6 +586,7 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         if let Some(m) = &p.board.mmio {
             n.emu.set_mmio_policy(policy(m)?)?
         }
+        n.emu.set_fixed_sys_clock(p.board.fixed_sys_clock)?;
         n.emu.set_components(
             &p.components
                 .iter()
