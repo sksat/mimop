@@ -429,7 +429,7 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
     use mimop_stm32g071::tim::{TimId, reg};
     for connected in [false, true] {
         let mut code = [0; 66];
-        for op in code[..64].chunks_exact_mut(2) {
+        for op in code[..64].as_chunks_mut::<2>().0 {
             op.copy_from_slice(&[0, 0xbf]);
         }
         code[64..].copy_from_slice(&[8, 0x68]);
