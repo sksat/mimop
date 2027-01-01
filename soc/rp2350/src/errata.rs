@@ -542,6 +542,7 @@ mod tests {
                         | "RP2350-E7"
                         | "RP2350-E8"
                         | "RP2350-E11"
+                        | "RP2350-E12"
                 ));
             }
             if entry.id == "RP2350-E5" {

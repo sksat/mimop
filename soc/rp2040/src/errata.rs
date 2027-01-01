@@ -311,7 +311,7 @@ mod tests {
             if matches!(entry.model, ModelStatus::Modelled) {
                 assert!(matches!(
                     entry.id,
-                    "RP2040-E1" | "RP2040-E2" | "RP2040-E3" | "RP2040-E4"
+                    "RP2040-E1" | "RP2040-E2" | "RP2040-E3" | "RP2040-E4" | "RP2040-E16"
                 ));
             }
         }
