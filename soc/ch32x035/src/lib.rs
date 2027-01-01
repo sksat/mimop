@@ -142,6 +142,7 @@ impl System {
 
     /// Execute instructions that no peripheral can observe, before the next event.
     /// Returns whether the last one jumped backward.
+    #[inline(always)]
     fn run_quiet(&mut self, end: u64) -> bool {
         let div = self.bus.div();
         let budget = (self.bus.due - self.bus.cycles).min((end - self.next_cpu).div_ceil(div));
