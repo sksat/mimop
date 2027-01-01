@@ -4837,6 +4837,11 @@ impl Rp2350System {
         }
     }
 
+    pub fn configure_xip_cache(&mut self, exact: bool, strict: bool) {
+        if let Some(q) = self.periph.qmi.as_mut() {
+            q.configure_cache(&mut self.bus, exact, strict);
+        }
+    }
     /// The `Err` arm of [`Self::step_core`]: classify the CPU error and
     /// deliver the fault, or halt. Out of line and cold so the per-
     /// instruction path carries none of it.
@@ -4851,6 +4856,11 @@ impl Rp2350System {
         deferred: Option<Deferred>,
         fifo_drained: bool,
     ) -> bool {
+        if let Some(a) = self.periph.qmi.as_ref().and_then(crate::qmi::Qmi::fault) {
+            self.halted = true;
+            self.halt_reason = Some(format!("stale XIP read at {a:#010x}"));
+            return false;
+        }
         let mut e = e;
         let mut deferred = deferred;
         let mut fifo_drained = fifo_drained;

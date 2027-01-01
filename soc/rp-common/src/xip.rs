@@ -12,6 +12,11 @@ struct Tag {
 pub struct XipCache {
     data: Vec<u8>,
     tags: Vec<Tag>,
+    pub exact: bool,
+    pub strict: bool,
+    pub fault: Option<u32>,
+    counts: [u32; 2],
+    warned: bool,
     rng: u32,
     next: Vec<bool>,
 }
@@ -21,6 +26,11 @@ impl Default for XipCache {
         Self {
             data: vec![0; 16384],
             tags: vec![Tag::default(); 2048],
+            exact: false,
+            strict: false,
+            fault: None,
+            counts: [0; 2],
+            warned: false,
             rng: 1,
             next: vec![false; 1024],
         }
@@ -30,6 +40,23 @@ impl Default for XipCache {
 pub type Writeback = (u32, [u8; 8]);
 
 impl XipCache {
+    pub fn record(&mut self, hit: bool) {
+        if self.exact {
+            self.counts[0] = self.counts[0].saturating_add(u32::from(hit));
+            self.counts[1] = self.counts[1].saturating_add(1);
+        }
+    }
+    pub fn counter(&mut self, offset: u32, clear: bool) -> u32 {
+        if !self.exact && !std::mem::replace(&mut self.warned, true) {
+            eprintln!("XIP counters require --xip-cache-exact");
+        }
+        let counter = &mut self.counts[usize::from(offset == 16)];
+        if clear {
+            *counter = 0
+        }
+        *counter
+    }
+
     pub fn valid(&self) -> bool {
         self.data.len() == 16384
             && self.tags.len() == 2048

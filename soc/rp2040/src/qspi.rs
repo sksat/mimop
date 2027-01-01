@@ -90,6 +90,45 @@ impl Qspi {
         let start = (addr & 0x3ffc) as usize;
         Some(&mut self.cache.ram()[start..start + 4])
     }
+    pub(crate) fn configure_cache(&mut self, exact: bool, strict: bool) {
+        self.cache.exact = exact;
+        self.cache.strict = strict;
+    }
+    pub(crate) fn fault(&self) -> Option<u32> {
+        self.cache.fault
+    }
+    pub(crate) fn counter(&mut self, offset: u32) -> u32 {
+        self.cache.counter(offset, false)
+    }
+    pub(crate) fn exact(&self) -> bool {
+        self.cache.exact
+    }
+    pub(crate) fn exact_word(&mut self, alias: u32, a: u32, data: &[u8]) -> Option<u32> {
+        let enabled = self.xip_ctrl[0] & 9 == 1;
+        let current: [u8; 8] = data.get((a & !7) as usize..)?.first_chunk().copied()?;
+        let hit = if enabled && alias < 0x12 {
+            self.cache.lookup(a, None)
+        } else {
+            None
+        };
+        self.cache.record(hit.is_some());
+        let line = hit.unwrap_or_else(|| {
+            if enabled && alias & 1 == 0 {
+                self.cache.fill(a, current, None, false);
+            }
+            current
+        });
+        if line != current && !self.stale_allowed(a) {
+            return None;
+        }
+        let start = (a & 4) as usize;
+        Some(u32::from_le_bytes(
+            line[start..start + 4].try_into().unwrap(),
+        ))
+    }
+    pub(crate) fn needs_lookup(&self) -> bool {
+        self.cache.exact || self.stale()
+    }
     pub(crate) fn stale(&self) -> bool {
         self.xip_ctrl[0] & 9 == 1
             && self
@@ -103,16 +142,25 @@ impl Qspi {
             return None;
         }
         let line = self.flash.changed_lines.as_ref()?.get(&(addr & !7))?;
-        if !std::mem::replace(&mut self.warned_stale, true) {
-            eprintln!(
-                "stale XIP read at {:#010x}, flush after modifying flash",
-                0x10000000 + addr
-            );
+        let line = *line;
+        if !self.stale_allowed(addr) {
+            return None;
         }
         let start = (addr & 4) as usize;
         Some(u32::from_le_bytes(
             line[start..start + 4].try_into().unwrap(),
         ))
+    }
+    fn stale_allowed(&mut self, a: u32) -> bool {
+        let address = 0x10000000 + a;
+        if self.cache.strict {
+            self.cache.fault = Some(address);
+            return false;
+        }
+        if !std::mem::replace(&mut self.warned_stale, true) {
+            eprintln!("stale XIP read at {address:#010x}, flush after modifying flash");
+        }
+        true
     }
     pub(crate) fn invalidate(&mut self, addr: u32) -> bool {
         if addr >> 24 == 0x10 {
@@ -264,7 +312,9 @@ impl Qspi {
             }
             0x1400_0000 if offset < 0x24 => {
                 let index = (offset / 4) as usize;
-                if index == 1 && kind.apply(0, value) & 1 != 0 {
+                if matches!(index, 3 | 4) {
+                    self.cache.counter(offset, true);
+                } else if index == 1 && kind.apply(0, value) & 1 != 0 {
                     self.cache.flush();
                     self.flash.changed_lines = Some(Default::default());
                     self.ready_at = now.saturating_add(1025);

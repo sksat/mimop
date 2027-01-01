@@ -161,8 +161,10 @@ impl Qmi {
         let flash = std::mem::take(&mut self.flash);
         let parked_flash = self.parked_flash.take();
         let generation = self.generation.wrapping_add(1);
+        let mode = (self.cache.exact, self.cache.strict);
         let psram = self.psram.take();
         *self = Self::with_capacity(flash.capacity);
+        (self.cache.exact, self.cache.strict) = mode;
         self.psram = psram;
         self.flash = flash;
         self.flash.changed_lines = Some(Default::default());
@@ -318,6 +320,24 @@ impl Qmi {
             _ => false,
         }
     }
+    pub fn configure_cache(&mut self, bus: &mut SimpleBus, exact: bool, strict: bool) {
+        self.cache.exact = exact;
+        self.cache.strict = strict;
+        self.sync_xip(bus);
+    }
+    pub(crate) fn fault(&self) -> Option<u32> {
+        self.cache.fault
+    }
+    fn stale_allowed(&mut self, address: u32) -> bool {
+        if self.cache.strict {
+            self.cache.fault = Some(address);
+            return false;
+        }
+        if !std::mem::replace(&mut self.warned_stale, true) {
+            eprintln!("stale XIP read at {address:#010x}, invalidate after modifying flash");
+        }
+        true
+    }
     pub(crate) fn read_alias<const N: usize>(
         &mut self,
         bus: &mut SimpleBus,
@@ -327,8 +347,35 @@ impl Qmi {
             return None;
         }
         if let Some(bytes) = self.read_cache_ram(address) {
+            self.cache.record(true);
+            if address >> 24 == 0x10
+                && !self.cache.pinned(address & 0xffffff, self.way())
+                && let Some(i) = self.translate_address(address)
+                && let Some(old) = self.cache.lookup(address & 0xffffff, self.way())
+                && let Some(now) = self
+                    .plain_bytes(bus)
+                    .get((i & !7) as usize..)
+                    .and_then(|s| s.first_chunk::<8>())
+                && now != &old
+                && !self.stale_allowed(address)
+            {
+                return None;
+            }
             return Some(bytes);
         }
+        if self.cache.exact && address >> 26 == 4 && self.xip_ctrl & 9 == 1 {
+            let line = self.downstream::<8>(bus, address & !7)?;
+            self.cache.record(false);
+            let victim = self.cache.fill(address & 0x3ffffff, line, self.way(), true);
+            self.writeback(victim);
+            let start = (address & 7) as usize;
+            return line.get(start..start + N)?.try_into().ok();
+        }
+        let result = self.downstream(bus, address)?;
+        self.cache.record(false);
+        Some(result)
+    }
+    fn downstream<const N: usize>(&mut self, bus: &mut SimpleBus, address: u32) -> Option<[u8; N]> {
         let (offset, m1, translated) = if (0x1000_0000..0x1100_0000).contains(&address) {
             ((address - 0x1000_0000) as usize, false, true)
         } else if (0x1400_0000..0x1500_0000).contains(&address) {
@@ -359,7 +406,8 @@ impl Qmi {
         if offset.checked_add(N)? > self.flash_size(bus) {
             return None;
         }
-        if address >> 24 == 0x10
+        if !self.cache.exact
+            && address >> 24 == 0x10
             && self.xip_ctrl & 9 == 1
             && let Some(old) = self
                 .flash
@@ -367,8 +415,9 @@ impl Qmi {
                 .as_ref()
                 .and_then(|lines| lines.get(&(self.translate_address(address)? & !7)))
         {
-            if !std::mem::replace(&mut self.warned_stale, true) {
-                eprintln!("stale XIP read at {address:#010x}, invalidate after modifying flash");
+            let old = *old;
+            if !self.stale_allowed(address) {
+                return None;
             }
             return old.get(offset % 8..offset % 8 + N)?.try_into().ok();
         }
@@ -432,7 +481,8 @@ impl Qmi {
     }
 
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
-        if self.read_path() == ReadPath::Plain
+        if !self.cache.exact
+            && self.read_path() == ReadPath::Plain
             && !((self.flash_pin
                 || self
                     .flash
@@ -466,6 +516,7 @@ impl Qmi {
     pub fn read_xip_ctrl(&mut self, offset: u32, storage: &mut [u8]) -> u32 {
         match offset {
             0 => self.xip_ctrl,
+            12 | 16 => self.cache.counter(offset, false),
             8 => [2, 0, 4][self.stream_fifo.len()],
             0x14 => self.stream_addr,
             0x18 => self.stream_ctr,
@@ -484,6 +535,9 @@ impl Qmi {
                 self.xip_ctrl = value & 0xffb;
                 self.generation = self.generation.wrapping_add(1);
                 self.refresh_read_path();
+            }
+            12 | 16 => {
+                self.cache.counter(offset, true);
             }
             0x14 => self.stream_addr = value & !3,
             0x18 => {

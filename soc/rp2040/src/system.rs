@@ -2956,7 +2956,9 @@ impl Rp2040System {
                 && system.bus.xip().size() != 0
                 && system.periph.qspi.readiness()
                     != mimop_rp_common::dw_apb_ssi::XipReadiness::Ready)
-            || (!rom_flash_boot && system.bus.xip().size() != map.xip_size)
+            || (!rom_flash_boot
+                && !system.periph.qspi.needs_lookup()
+                && system.bus.xip().size() != map.xip_size)
             || system.periph.qspi.io.bank.pin_count() != 6
             || system.periph.qspi.io.bank.base() != 0
             || (rom_flash_boot
@@ -5373,7 +5375,18 @@ impl Rp2040System {
         result
     }
 
+    pub fn configure_xip_cache(&mut self, exact: bool, strict: bool) {
+        self.periph.qspi.configure_cache(exact, strict);
+        if exact {
+            self.bus.set_xip_gate(false);
+        }
+    }
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
+        if let Some(a) = self.periph.qspi.fault() {
+            self.halted = true;
+            self.halt_reason = Some(format!("stale XIP read at {a:#010x}"));
+            return;
+        }
         if matches!(e, execute::CpuError::Breakpoint { imm8: 0 })
             && !self.periph.rom_flash
             && let Some(result) = self.rom_call(core_id)
