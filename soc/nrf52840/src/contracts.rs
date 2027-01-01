@@ -2280,6 +2280,13 @@ fn qspi_wip_and_extended_address() {
     assert_eq!(b.read32(&(), q + 0x638).unwrap() & 1, 1);
     b.set_now(done);
     assert_eq!(b.read32(&(), 0x12000000).unwrap(), !0);
+    // PS §6.19 figures 101–104. PP2O keeps all four address bytes.
+    b.write32(&(), 0x20000000, 0x12345678).unwrap();
+    writes(&mut b, q, &[(0x544, 72), (8, 1)]);
+    next(&mut b);
+    assert_eq!(b.read32(&(), 0x12000000).unwrap(), 0x12345678);
+    writes(&mut b, q, &[(0x540, 0)]);
+    assert_eq!(b.read32(&(), 0x12000000).unwrap(), !0);
 }
 
 // PS §§6.4.9.17–18. KSGEN needs space for the configured maximum even before CRYPT.

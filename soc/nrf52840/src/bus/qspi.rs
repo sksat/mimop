@@ -230,9 +230,6 @@ impl Qspi {
                     ((a & 255) + n).div_ceil(256)
                 };
                 if job == 8 {
-                    if wide && lanes != 1 {
-                        return None;
-                    }
                     extra = extra.checked_add(f.program_ticks.checked_mul(frames.into())?)?;
                 }
                 self.clocks(job, 0) * frames + 8 * n / lanes + 8 * frames * u32::from(job == 8)
