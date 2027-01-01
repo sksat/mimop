@@ -262,7 +262,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.6",
         fixed_by: "Documentation, Software. Not fixed in the RP2040 bootrom.",
-        model: ModelStatus::Partial("explicit host status loss only, no analogue clock phase"),
+        model: ModelStatus::Modelled,
     },
 ];
 

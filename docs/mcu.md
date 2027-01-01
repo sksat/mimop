@@ -69,7 +69,7 @@ uses one of the missing features.
 | RP2040-E6: Direct boot leaves GPIO26–29 digital inputs enabled | B0, B1 | 🟡 |
 | RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
 | RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
-| RP2040-E16: Inject missed USB host status with `lose_usb_host_status()` | B0, B1, B2 | 🟡 |
+| RP2040-E16: Inject missed USB host status with `lose_usb_host_status()` | B0, B1, B2 | ✅ |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
@@ -78,7 +78,7 @@ uses one of the missing features.
 | RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |
 | RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
 | RP2350-E9: Released GPIO can remain high despite a pull-down | A2 | 🟡 |
-| RP2350-E12: Inject missed USB host status with `lose_usb_host_status()` | A2, A3, A4 | 🟡 |
+| RP2350-E12: Inject missed USB host status with `lose_usb_host_status()` | A2, A3, A4 | ✅ |
 | RP2350-E13: Earlier RP2040 IMAGE_DEF prevents direct boot | A2 | 🟡 |
 | RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
 | RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |

@@ -237,7 +237,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.11.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::Partial("explicit host status loss only, no analogue clock phase"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E13",
