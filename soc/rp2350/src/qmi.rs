@@ -1020,3 +1020,34 @@ fn physical_pin_and_bypass() {
     q.maintain(&mut bus, 0x18000002);
     assert_eq!(bus.xip().read8(0x10000000), Some(7));
 }
+
+#[test]
+fn psram_qpi_write_back() {
+    // RP2350 §4.4.1.1 and §12.14. DIRECT_CSR selects CS1 for QPI entry.
+    let mut q = Qmi::default();
+    q.attach_psram().unwrap();
+    let mut bus = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    for (reg, value) in [
+        (0, 9),
+        (4, 0x100035),
+        (0, 0),
+        (0x20, 0x40000004),
+        (0x24, 0x612aa),
+        (0x28, 0xeb),
+        (0x2c, 0x12aa),
+        (0x30, 0x38),
+    ] {
+        q.write_mapped(&mut bus, reg, value, LineLevels::default());
+    }
+    q.write_xip_ctrl_mapped(&mut bus, 0, 0x883);
+    let a = 0x11000000;
+    let before = q.read_alias::<1>(&mut bus, 0x15000000).unwrap();
+    assert!(q.write_cache_ram(a, [42]));
+    assert_eq!(q.read_alias::<1>(&mut bus, a), Some([42]));
+    assert_eq!(q.read_alias::<1>(&mut bus, 0x15000000), Some(before));
+    q.maintain(&mut bus, 0x19000003);
+    assert_eq!(q.read_alias::<1>(&mut bus, 0x15000000), Some([42]));
+    assert!(q.write_cache_ram(a, [99]));
+    q.maintain(&mut bus, 0x19000002);
+    assert_eq!(q.read_alias::<1>(&mut bus, a), Some([42]));
+}

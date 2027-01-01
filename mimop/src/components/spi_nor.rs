@@ -135,11 +135,9 @@ impl SpiNor {
 
     fn remember_erased(&mut self, base: usize, data: &[u8]) {
         if let Some(lines) = &mut self.changed_lines {
-            for (i, line) in data.chunks_exact(8).enumerate() {
+            for (i, line) in data.as_chunks::<8>().0.iter().copied().enumerate() {
                 if line != [0xff; 8] {
-                    lines
-                        .entry((base + i * 8) as u32)
-                        .or_insert_with(|| line.try_into().unwrap());
+                    lines.entry((base + i * 8) as u32).or_insert(line);
                 }
             }
         }
