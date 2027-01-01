@@ -427,12 +427,14 @@ fn multiple_frames_can_end_on_one_tick() {
 }
 
 #[test]
+// RM0433 §§50.4.11, 50.4.14. DMA must wait for SPE before writing the FIFO.
 fn dma_preload_and_halfword_frames() {
     let mut s = SpiV3::new(Caps::BASIC);
     s.write(CFG1, 15 | CFG1_RXDMAEN | CFG1_TXDMAEN, !0, Tick(0));
     s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(0));
-    assert!(s.tx_dma_request());
+    assert!(!s.tx_dma_request());
     s.write(CR1, GO, !0, Tick(0));
+    assert!(s.tx_dma_request());
     s.write(TXDR, 0xab00, 0xff00, Tick(0));
     assert_eq!(s.next_event(), None);
     s.write(TXDR, 0x12, 255, Tick(0));
@@ -1151,4 +1153,33 @@ fn fifo_packet_limit() {
             }
         }
     }
+}
+
+// RM0433 §50.4.11. Disabled writes are discarded, even before the first enable.
+#[test]
+fn disabled_tx_fifo_stays_empty() {
+    let mut s = SpiV3::new(Caps::FULL);
+    s.write(CFG1, 7, !0, Tick(0));
+    s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(0));
+    s.write(TXDR, 0xa5, 255, Tick(0));
+    s.write(CR1, GO, !0, Tick(1));
+    assert_eq!(s.next_event(), None);
+}
+
+// RM0433 §50.4.11. A final partial packet needs only one byte of free space.
+#[test]
+fn short_last_packet_unblocks_dma() {
+    let mut s = setup(Caps::BASIC, 7 | (3 << 5) | CFG1_TXDMAEN, CFG2_SSM, 9);
+    s.write(IER, IER_TXPIE, !0, Tick(0));
+    s.write(TXDR, 0x03020100, !0, Tick(0));
+    s.write(TXDR, 0x07060504, !0, Tick(0));
+    assert!(!s.tx_dma_request_for(4) && !s.irq_line());
+    s.write(CR1, GO, !0, Tick(1));
+    assert!(s.tx_dma_request_for(4) && s.irq_line());
+    s.write(TXDR, 0xffeedd08, !0, Tick(1));
+    assert_eq!(sr(&s) & (SR_TXTF | SR_TXP), SR_TXTF);
+    assert!(!s.tx_dma_request() && !s.irq_line());
+    let mut bus = Trace::default();
+    s.sync(Tick(145), &mut bus);
+    assert_eq!(bus.0, (0..9).map(|i| (i, 8)).collect::<Vec<_>>());
 }

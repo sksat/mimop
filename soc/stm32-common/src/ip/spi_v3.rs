@@ -396,7 +396,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return sr | SR_TXP | if self.active.is_none() { SR_TXC } else { 0 };
         }
         let packet = self.packet();
-        if self.tx.len() + packet <= self.capacity()
+        if (self.tx.len() + packet <= self.capacity()
+            || self.remaining != 0 && self.tx_fits(packet))
             && (self.size() == 0 || self.flags & SR_TXTF == 0)
         {
             sr |= SR_TXP;
@@ -436,6 +437,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     pub fn tx_dma_request(&self) -> bool {
         self.cfg1 & CFG1_TXDMAEN != 0
+            && self.cr1 & CR1_SPE != 0
             && self.transmit()
             && self.status() & SR_TXP != 0
             && !self.filled()
@@ -444,7 +446,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     /// A packed DMA beat must fit atomically even when FTHLV is smaller.
     pub fn tx_dma_request_for(&self, width: usize) -> bool {
-        self.tx_dma_request() && self.fifo_access(width) <= self.capacity() - self.tx.len()
+        self.tx_dma_request() && self.tx_fits(self.fifo_access(width))
     }
 
     pub fn rx_dma_request(&self) -> bool {
@@ -498,6 +500,26 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     fn pending_frames(&self) -> usize {
         usize::from(self.remaining) + usize::from(self.extension())
+    }
+
+    // RM0433 §50.4.11. Ignore padding at each TSIZE boundary.
+    fn tx_count(&self, bytes: usize) -> usize {
+        if self.remaining == 0 {
+            return bytes;
+        }
+        let left = usize::from(self.remaining) - usize::from(self.active.is_some());
+        let boundary = left * self.width();
+        let limit = if self.tx.len() < boundary {
+            boundary
+        } else {
+            boundary + usize::from(self.extension()) * self.width()
+        };
+        bytes.min(limit.saturating_sub(self.tx.len()))
+    }
+
+    fn tx_fits(&self, bytes: usize) -> bool {
+        let count = self.tx_count(bytes);
+        count != 0 && self.tx.len() + count <= self.capacity()
     }
 
     fn filled(&self) -> bool {
@@ -590,24 +612,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             IER => self.ier = update(self.ier),
             IFCR => self.flags &= !update(0),
-            TXDR if self.is_audio() && self.cr1 & CR1_SPE == 0 => return,
+            TXDR if self.cr1 & CR1_SPE == 0 => return,
             TXDR => {
                 let width = self.fifo_access(lanes.count_ones() as usize / 8);
-                // A packed access is atomic. Drop writes that cannot fit, and
-                // ignore padding beyond the last frame of a finite DMA burst.
-                if self.tx.len() + width <= self.capacity() && !self.filled() {
-                    let mut count = width;
-                    if self.remaining != 0 {
-                        // A packed write discards padding at each TSIZE boundary (RM0433 §50.4.11).
-                        let left = usize::from(self.remaining) - usize::from(self.active.is_some());
-                        let boundary = left * self.width();
-                        let limit = if self.tx.len() < boundary {
-                            boundary
-                        } else {
-                            boundary + usize::from(self.extension()) * self.width()
-                        };
-                        count = count.min(limit - self.tx.len());
-                    }
+                let count = self.tx_count(width);
+                if self.tx.len() + count <= self.capacity() && self.flags & SR_TXTF == 0 {
                     self.tx
                         .push_word(value >> lanes.trailing_zeros() >> self.data_shift(), count);
                     self.check_fill();
