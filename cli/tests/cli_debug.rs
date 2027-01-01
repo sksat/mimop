@@ -1300,6 +1300,12 @@ fn gdb_pipe() {
                 0,
                 &[1, 224, 0x98, 0x95],
             ),
+            "m33" => serve(
+                mimop_rp2350::system::debug::Target::new(Rp2350System::new(), u64::MAX),
+                15,
+                0x20000000,
+                &[1, 32, 1, 0x49, 8, 0x60, 0, 0xbe, 0, 1, 0, 0x20],
+            ),
             "nrf" => serve(mimop_nrf52840::System::default(), 15, 0, &[1, 32, 0, 190]),
             "rp" => serve(
                 Session::<_, Hazard3>::new(Rp2350System::with_arch(ArchSel {
@@ -1319,6 +1325,7 @@ fn gdb_pipe() {
         };
     }
     for (m, arch, reg) in [
+        ("m33", "arm", "r0"),
         ("nrf", "arm", "r0"),
         ("rp", "riscv:rv32", "ra"),
         ("ch", "riscv:rv32", "ra"),
@@ -1351,8 +1358,13 @@ fn gdb_pipe() {
                     "target remote | '{}' --exact gdb_pipe --nocapture",
                     exe.display()
                 ),
-                "-ex",
-                "stepi",
+            ])
+            .args(if m == "m33" {
+                &["-ex", "watch *(unsigned int*)0x20000100", "-ex", "continue"][..]
+            } else {
+                &["-ex", "stepi"][..]
+            })
+            .args([
                 "-ex",
                 &format!("printf \"RESULT=%d\\n\", ${reg}"),
                 "-ex",
@@ -1366,6 +1378,13 @@ fn gdb_pipe() {
                 && String::from_utf8_lossy(&o.stdout).contains("RESULT=1"),
             "{m}: {o:?}"
         );
+        if m == "m33" {
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(
+                out.contains("Hardware watchpoint") && out.contains("New value = 1"),
+                "{out}"
+            );
+        }
     }
 }
 
