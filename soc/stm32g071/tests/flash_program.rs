@@ -23,6 +23,7 @@ fn pair_and_page() {
     assert_eq!(b.read32(&(), a), Ok(!0));
     assert_eq!(b.read8(&(), a + 2048), Ok(0));
 }
+// RM0444 §3.3 and RM0351 §3.3. A busy bank must stall the same reads after restore.
 #[test]
 fn pending_word_survives_restore_but_not_reset() {
     use mimop::state::SaveState;
@@ -44,7 +45,18 @@ fn pending_word_survives_restore_but_not_reset() {
     assert_eq!(s.peek(a, 4), Some(!0));
     s.restore_state(&saved).unwrap();
     s.cpu_write32(a + 4, 17).unwrap();
-    s.run_until(Tick(2000));
+    s.run_until(Tick(37));
+    let mut t = s.fork().unwrap();
+    let mut seed = 37u32;
+    while s.current_tick() < Tick(2000) {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(s.current_tick().0 + u64::from(seed % 501 + 1));
+        while t.current_tick() < end {
+            assert!(t.step_one());
+        }
+        s.run_until(end);
+        assert!(s.save_state().unwrap() == t.save_state().unwrap());
+    }
     assert_eq!(s.peek(a, 4), Some(42));
 }
 

@@ -294,8 +294,17 @@ impl Stm32l476Bus {
             u.inherit_wire_input(old);
         }
         let optr = bus.programmer.options();
-        if self.programmer.launch {
+        if (optr ^ self.programmer.options()) & 0x0100_0700 != 0 {
+            bus.attention.push_op_limit((
+                "FLASH_OPTR BOR and SRAM2 parity effects unavailable".into(),
+                format!("OPTR={optr:#010x}"),
+            ));
+        }
+        if self.programmer.launch || self.power.shutdown() {
             bus.watchdog_options = optr;
+        }
+        if optr & (1 << 25) == 0 {
+            bus.sram[m::SRAM1_SIZE as usize..].fill(0);
         }
         if optr & (1 << 16) == 0 {
             bus.write_iwdg(0, 0xcccc, !0);

@@ -23,6 +23,7 @@ fn pair_and_page() {
     assert_eq!(b.read32(&(), a), Ok(!0));
     assert_eq!(b.read8(&(), a + 2048), Ok(0));
 }
+// RM0444 §3.3 and RM0351 §3.3. A busy bank must stall the same reads after restore.
 #[test]
 fn pending_word_survives_restore_but_not_reset() {
     use mimop::state::SaveState;
@@ -44,7 +45,18 @@ fn pending_word_survives_restore_but_not_reset() {
     assert_eq!(s.peek(a, 4), Some(!0));
     s.restore_state(&saved).unwrap();
     s.cpu_write32(a + 4, 17).unwrap();
-    s.run_until(Tick(2000));
+    s.run_until(Tick(37));
+    let mut t = s.fork().unwrap();
+    let mut seed = 37u32;
+    while s.current_tick() < Tick(2000) {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(s.current_tick().0 + u64::from(seed % 501 + 1));
+        while t.current_tick() < end {
+            assert!(t.step_one());
+        }
+        s.run_until(end);
+        assert!(s.save_state().unwrap() == t.save_state().unwrap());
+    }
     assert_eq!(s.peek(a, 4), Some(42));
 }
 
@@ -64,12 +76,19 @@ fn option_reload_protects_only_selected_pages() {
         s.cpu_write32(f + 12, k).unwrap();
     }
     assert_eq!(s.cpu_read32(f + 20).unwrap() >> 30, 0);
+    // RM0351 §3.7.8. SRAM2_RST leaves SRAM1 intact.
+    s.cpu_write32(0x10000000, 17).unwrap();
+    s.cpu_write32(0x20000000, 23).unwrap();
+    let options = s.cpu_read32(f + 32).unwrap();
+    s.cpu_write32(f + 32, options & !(1 << 25)).unwrap();
     s.cpu_write32(f + 44, 0x10001).unwrap();
     s.cpu_write32(f + 20, 1 << 17).unwrap();
     assert_ne!(s.cpu_read32(f + 16).unwrap() & 65536, 0);
     s.run_until(Tick(500000));
     s.cpu_write32(f + 20, 1 << 27).unwrap();
     s.run_until(Tick(500010));
+    assert_eq!(s.cpu_read32(0x10000000), Ok(0));
+    assert_eq!(s.cpu_read32(0x20000000), Ok(23));
     assert_eq!(s.cpu_read32(f + 20).unwrap() >> 30, 3);
     for k in [0x45670123, 0xcdef89ab] {
         s.cpu_write32(f + 8, k).unwrap();

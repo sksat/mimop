@@ -537,7 +537,13 @@ impl Stm32g071Bus {
             .exti
             .set_previous(fresh.gpio.each_ref().map(GpioPort::pad_levels));
         let optr = fresh.programmer.options();
-        if self.programmer.launch {
+        if (optr ^ self.programmer.options()) & 0x3840_1f00 != 0 {
+            fresh.attention.push_op_limit((
+                "FLASH_OPTR BOR, RAM parity and reset pin effects unavailable".into(),
+                format!("OPTR={optr:#010x}"),
+            ));
+        }
+        if self.programmer.launch || self.shutdown() {
             fresh.flash_if[8] = optr;
         }
         if optr & (1 << 16) == 0 {
