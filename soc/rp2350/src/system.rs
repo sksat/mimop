@@ -9371,6 +9371,41 @@ mod tests {
         }
     }
 
+    // RP2350 §2.1.5. APB scratch, compare, alarm, DMA and SIO interpolator accumulator.
+    #[test]
+    fn narrow_bus_words() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        let mut bus = test_bus(&mut sys, &mut effects);
+        for base in [
+            0x400d_800c,
+            0x400a_800c,
+            0x400b_0010,
+            0x5000_0040,
+            0xd000_0080,
+        ] {
+            bus.write8(&(), base + 3, 0xa5).unwrap();
+            assert_eq!(bus.read32(&(), base).unwrap(), 0xa5a5_a5a5, "{base:#x}");
+            bus.write16(&(), base + 2, 0xf00d).unwrap();
+            assert_eq!(bus.read32(&(), base).unwrap(), 0xf00d_f00d, "{base:#x}");
+        }
+        for base in [0x400d_800c, 0x400a_800c, 0x5000_0040] {
+            for (alias, expected) in [
+                (0, 0x0012_0000),
+                (0x1000, 0xffed_ffff),
+                (0x2000, 0xffff_ffff),
+                (0x3000, 0xffed_ffff),
+            ] {
+                bus.write32(&(), base, u32::MAX).unwrap();
+                bus.write8(&(), base + 0x4002 + alias, 0x12).unwrap();
+                assert_eq!(bus.read32(&(), base).unwrap(), expected);
+            }
+        }
+        bus.write32(&(), 0xe000_e400, 0x1010_1010).unwrap();
+        bus.write8(&(), 0xe000_e401, 0x70).unwrap();
+        assert_eq!(bus.read32(&(), 0xe000_e400).unwrap(), 0x1010_7010);
+    }
+
     #[test]
     fn data_access_memory_edges() {
         let (mut actual, mut reference) = (Rp2350System::new(), Rp2350System::new());
@@ -10449,7 +10484,7 @@ mod tests {
                     assert_eq!(state(actual), state(&old), "{address:#010x}");
                 }
             }
-            // Sub-word CPU writes use a read-modify-write fallback on ordinary registers.
+            // RP2350 §2.1.5. Replicate before applying the PIO alias.
             for alias in 0..4u32 {
                 let address = base + alias * 0x1000 + 0x038;
                 let offset = 0x038;
@@ -10460,10 +10495,8 @@ mod tests {
                     _ => WriteKind::Clr,
                 };
                 for lane in 0..4u32 {
-                    let current = old.read_reg_mut(offset);
-                    let mask = 0xffu32 << (lane * 8);
                     let value = 0x5au8;
-                    let next = (current & !mask) | ((value as u32) << (lane * 8));
+                    let next = 0x5a5a_5a5a;
                     bus.write8(&(), address + lane, value).unwrap();
                     old.write_reg(offset, next, kind, Tick(0));
                     let actual = match index {
@@ -10474,10 +10507,8 @@ mod tests {
                     assert_eq!(state(actual), state(&old), "byte {:#010x}", address + lane);
                 }
                 for lane in [0u32, 2] {
-                    let current = old.read_reg_mut(offset);
-                    let mask = 0xffffu32 << (lane * 8);
                     let value = 0xa53cu16;
-                    let next = (current & !mask) | ((value as u32) << (lane * 8));
+                    let next = 0xa53c_a53c;
                     bus.write16(&(), address + lane, value).unwrap();
                     old.write_reg(offset, next, kind, Tick(0));
                     let actual = match index {
@@ -14616,7 +14647,7 @@ mod tests {
             sys.periph.hstx.step_cycle(Tick(t));
         }
         let got = words_from_samples(&sys.periph.hstx.take_trace());
-        assert_eq!(got, [0xDEAD_BEEF, 0xA5, 0x1234]);
+        assert_eq!(got, [0xDEAD_BEEF, 0xa5a5_a5a5, 0x1234_1234]);
     }
 
     /// Reassemble 32-bit words from byte-lane samples (N_SHIFTS=2,

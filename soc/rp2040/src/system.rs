@@ -9533,15 +9533,13 @@ mod tests {
                     assert_eq!(state(actual), state(&old), "{address:#010x}");
                 }
             }
-            // Sub-word CPU writes use a read-modify-write fallback on ordinary registers.
+            // RP2040 §2.1.4. Replicate before applying the PIO alias.
             for alias in 0..4u32 {
                 let address = base + alias * 0x1000 + 0x038;
                 let (offset, kind) = pio_decode_alias(address, base);
                 for lane in 0..4u32 {
-                    let current = old.read_reg_mut(offset);
-                    let mask = 0xffu32 << (lane * 8);
                     let value = 0x5au8;
-                    let next = (current & !mask) | ((value as u32) << (lane * 8));
+                    let next = 0x5a5a_5a5a;
                     bus.write8(&MasterId::Cpu0, address + lane, value).unwrap();
                     old.write_reg(offset, next, kind, Tick(0));
                     let actual = if index == 0 {
@@ -9552,10 +9550,8 @@ mod tests {
                     assert_eq!(state(actual), state(&old), "byte {:#010x}", address + lane);
                 }
                 for lane in [0u32, 2] {
-                    let current = old.read_reg_mut(offset);
-                    let mask = 0xffffu32 << (lane * 8);
                     let value = 0xa53cu16;
-                    let next = (current & !mask) | ((value as u32) << (lane * 8));
+                    let next = 0xa53c_a53c;
                     bus.write16(&MasterId::Cpu0, address + lane, value).unwrap();
                     old.write_reg(offset, next, kind, Tick(0));
                     let actual = if index == 0 {
@@ -11939,6 +11935,46 @@ mod tests {
         assert_eq!(peek, 0x1234_5678);
         // The real CPU read still pops the value.
         assert_eq!(sys.periph.sio.read(0, 0x058), 0x1234_5678);
+    }
+
+    // RP2040 §2.1.4. APB scratch, compare, alarm, DMA and SIO interpolator accumulator.
+    #[test]
+    fn narrow_bus_words() {
+        let mut sys = Rp2040System::new();
+        let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
+        let mut bus = SystemBus {
+            bus: &mut sys.bus,
+            nvic,
+            ipsr: [0; 2],
+            core_id: 0,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            current_tick: sys.current_tick,
+            profile: &mut sys.profile,
+            effects: &mut sys.effects,
+        };
+
+        for base in [
+            0x4005_800c,
+            0x4005_000c,
+            0x4005_4010,
+            0x5000_0040,
+            0xd000_0080,
+        ] {
+            bus.write8(&MasterId::Cpu0, base + 3, 0xa5).unwrap();
+            assert_eq!(
+                bus.read32(&MasterId::Cpu0, base).unwrap(),
+                0xa5a5_a5a5,
+                "{base:#x}"
+            );
+            bus.write16(&MasterId::Cpu0, base + 2, 0xf00d).unwrap();
+            assert_eq!(
+                bus.read32(&MasterId::Cpu0, base).unwrap(),
+                0xf00d_f00d,
+                "{base:#x}"
+            );
+        }
+        assert!(bus.write8(&MasterId::Cpu0, 0xe000_e400, 1).is_err());
     }
 
     /// CPU byte-store to UART DR must take the native sub-word path, NOT a

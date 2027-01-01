@@ -489,6 +489,51 @@ mod tests {
         }
         sys.step_dma();
     }
+    // RP2040 §2.1.4. Resume a byte stream while PWM writes are in flight.
+    #[test]
+    fn narrow_dma_pwm_replay() {
+        for (offset, expected) in [(0, 0xabab_abab)] {
+            use mimop::state::SaveState;
+            let mut reference = System::new();
+            reference.bus.sram_mut().load(0x20000000, &[0xfe, 0xe7]);
+            reference.core0.cpu.pc = 0x20000000;
+            let mut seed = 73u32;
+            let data = std::array::from_fn::<_, 32, _>(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            });
+            reference.bus.sram_mut().load(RAM, &data);
+            reference.bus.sram_mut().load(RAM + 31, &[0xab]);
+            for (off, v) in [
+                (0, RAM),
+                (4, 0x4005_000c + offset),
+                (8, 32),
+                (12, 17 | (63 << 15)),
+            ] {
+                reference.dma.write_reg(off, v, WriteKind::Normal);
+            }
+            let mut fast = System::new();
+            fast.restore_state(&reference.save_state().unwrap())
+                .unwrap();
+            let mut limit = 0;
+            for byte in data {
+                limit += 1 + u64::from(byte % 7);
+                while reference.current_tick.0 < limit {
+                    reference.step_one();
+                    assert!(!reference.is_halted());
+                }
+                fast.run_until(Tick(limit));
+                let state = fast.save_state().unwrap();
+                assert!(state == reference.save_state().unwrap(), "tick {limit}");
+                fast.restore_state(&state).unwrap();
+                if limit >= 32 {
+                    break;
+                }
+            }
+            assert_eq!(fast.make_dma_bus().read32(0x4005_000c), Some(expected));
+        }
+    }
+
     #[test]
     fn dma_split_execution() {
         use mimop::state::SaveState;
@@ -579,8 +624,8 @@ mod tests {
             assert_eq!(sys.dma.read_reg(0x40), want);
         }
         beat(&mut sys, RAM, 0x5000_0041, 0);
-        assert_eq!(sys.dma.read_reg(0x40), 0x403);
+        assert_eq!(sys.dma.read_reg(0x40), 0x0404_0404);
         beat(&mut sys, 0x5000_1040, RAM, 2);
-        assert_eq!(sys.bus.read32(&MasterId::Dma, RAM).unwrap(), 0x403);
+        assert_eq!(sys.bus.read32(&MasterId::Dma, RAM).unwrap(), 0x0404_0404);
     }
 }

@@ -143,3 +143,6 @@ if(PICO_BOARD STREQUAL "pico2")
     endforeach()
   endforeach()
 endif()
+
+add_executable(narrow_io_write EXCLUDE_FROM_ALL "${PICO_EXAMPLES_PATH}/system/narrow_io_write/narrow_io_write.c")
+target_link_libraries(narrow_io_write pico_stdlib)

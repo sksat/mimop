@@ -89,13 +89,13 @@ fn narrow_pwm_w1c_alias_and_plain_rw() {
     sys.periph.pwm.step();
     assert_eq!(sys.periph.pwm.read(0xf4) & 0x101, 0x101);
     cpu_narrow_write(&mut sys, PWM_BASE + 0xf4, 1, 1);
-    assert_eq!(sys.periph.pwm.read(0xf4) & 0x101, 0x100);
+    assert_eq!(sys.periph.pwm.read(0xf4) & 0x101, 0);
 
     sys.periph.pwm.write(0x0c, 0x1234_5678);
     cpu_narrow_write(&mut sys, PWM_BASE + 0x0d, 0xab, 1);
-    assert_eq!(sys.periph.pwm.read(0x0c), 0x1234_ab78);
+    assert_eq!(sys.periph.pwm.read(0x0c), 0xabab_abab);
     cpu_narrow_write(&mut sys, PWM_BASE + 0x300c, 0x08, 1);
-    assert_eq!(sys.periph.pwm.read(0x0c), 0x1234_ab70);
+    assert_eq!(sys.periph.pwm.read(0x0c), 0xa3a3_a3a3);
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn dma_narrow_pwm_alias_clears_only_selected_lane() {
     sys.bus.sram_mut().load(0x2000_1000, &[0x08]);
     for (offset, value) in [
         (0, 0x2000_1000),
-        (4, PWM_BASE + 0x300c),
+        (4, PWM_BASE + 0x700c),
         (8, 1),
         (12, 1 | (0x3f << 17)),
     ] {
