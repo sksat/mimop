@@ -40,12 +40,37 @@ impl Bus {
         }
     }
     pub fn take_transmissions(&mut self) -> Medium {
-        std::mem::take(&mut self.radio.output)
+        let r = &mut self.radio;
+        let mut air = std::mem::take(&mut r.output);
+        // Early export predicts the unsampled tail. A peer owns its copy from here on.
+        if let Some(tx) = &mut r.tx
+            && !tx.exported
+        {
+            tx.exported = true;
+            let mut bytes = tx.bytes.clone();
+            bytes.extend_from_slice(&self.ram[tx.next..tx.end]);
+            let start = tx.start;
+            if let Some(packet) = r.transmit(start, &bytes) {
+                air.packets.push(packet)
+            } else {
+                self.failure = Some("invalid RADIO TX frame".into())
+            }
+        }
+        air
     }
 }
 
 #[derive(Serialize, Deserialize)]
+struct Tx {
+    start: u64,
+    bytes: Vec<u8>,
+    next: usize,
+    end: usize,
+    exported: bool,
+}
+#[derive(Serialize, Deserialize)]
 pub(super) struct Radio {
+    tx: Option<Tx>,
     pub signal: Signal,
     reg: [u32; 25],
     power: u32,
@@ -86,6 +111,7 @@ impl Default for Radio {
 
         reg[21] = 0x40;
         Self {
+            tx: None,
             reg,
             signal: Default::default(),
             power: 1,
@@ -123,7 +149,10 @@ impl Default for Radio {
 
 impl Radio {
     pub fn valid(&self) -> bool {
-        self.signal.valid(MASK)
+        self.tx
+            .as_ref()
+            .is_none_or(|t| t.next <= t.end && t.end <= super::SIZE as usize)
+            && self.signal.valid(MASK)
             && self.pending.iter().map(|e| e.0).min() == self.signal.due
             && self.reg[11] < 8
             && self.matched < 8
@@ -205,6 +234,7 @@ impl Radio {
             self.disable(now, false)
         }
         if !busy && self.shorts & 0x21000 != 0 {
+            self.tx = None;
             self.pending.clear();
             self.schedule();
             self.state = 2;
@@ -253,6 +283,7 @@ impl Radio {
     }
     fn disable(&mut self, now: u64, end: bool) {
         self.counter = None;
+        self.tx = None;
         self.pending.clear();
         self.schedule();
         self.waiting = false;
@@ -395,10 +426,8 @@ impl Radio {
                     self.queue(now + lead, 1);
                     return Some(());
                 }
-                let p = self.transmit_dma(now, ram, i)?;
                 self.state = 11;
-                self.frame(now, p.duration, self.prefix(self.reg[11] as usize).len());
-                self.output.packets.push(p);
+                self.begin_dma(now, ram, i)?;
             }
             _ => return None,
         }
@@ -417,6 +446,20 @@ impl Radio {
         while let Some(i) = self.pending.iter().position(|e| e.0 == now) {
             let (_, event) = self.pending.remove(i);
             self.schedule();
+            if event == 31 && self.state == 11 {
+                let mut tx = self.tx.take()?;
+                tx.bytes.push(ram.byte(tx.next)?);
+                tx.next += 1;
+                if tx.next < tx.end {
+                    self.tx = Some(tx);
+                    self.queue(now + 8 * self.bit(), 31);
+                } else if !tx.exported {
+                    self.output
+                        .packets
+                        .push(self.transmit(tx.start, &tx.bytes)?);
+                }
+                continue;
+            }
             if event == 31 {
                 self.receive(ram, self.prefix(self.matched as usize).len(), Some(now))?;
                 self.next_byte(now);
@@ -453,14 +496,14 @@ impl Radio {
                     if self.state == 11
                         && let Some(start) = self.deferred_tx.take()
                     {
-                        let p = if crypto.encrypting() && crypto.feeds_tx(self.ptr) {
-                            self.transmit(start, &crypto.tx_packet(ram, self.ptr)?)?
+                        if crypto.encrypting() && crypto.feeds_tx(self.ptr) {
+                            let p = self.transmit(start, &crypto.tx_packet(ram, self.ptr)?)?;
+                            self.frame(start, p.duration, self.prefix(self.reg[11] as usize).len());
+                            self.output.packets.push(p)
                         } else {
-                            self.transmit_dma(start, ram, Bus::sram_offset(self.ptr, 1)?)?
-                        };
-                        self.frame(start, p.duration, self.prefix(self.reg[11] as usize).len());
+                            self.begin_dma(start, ram, Bus::sram_offset(self.ptr, 1)?)?;
+                        }
                         self.cancel(1);
-                        self.output.packets.push(p)
                     }
                     self.waiting = false;
                     if self.shorts & 16 != 0 {
@@ -556,6 +599,7 @@ impl Radio {
             (12, Some(1)) if matches!(self.state, 3 | 11) => {
                 self.state -= 1;
                 self.counter = None;
+                self.tx = None;
                 self.pending.clear();
                 self.waiting = false;
                 self.schedule()

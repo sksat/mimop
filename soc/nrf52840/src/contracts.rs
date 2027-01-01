@@ -2446,3 +2446,22 @@ fn dma_observes_power_at_writeback() {
     assert!(b.failure.is_some());
     assert_eq!(&b.ram[4096..4112], &[0; 16]);
 }
+
+// PS §6.20.1. Use the first bit of each payload byte as the DMA sampling point.
+#[test]
+fn radio_tx_samples_bytes_in_order() {
+    let mut b = Bus::default();
+    writes(
+        &mut b,
+        0x40001000,
+        &[(0x504, 0x20000000), (0x518, 0x30202), (0x200, 1), (0, 1)],
+    );
+    next(&mut b);
+    b.ram[..2].copy_from_slice(&[1, 2]);
+    next(&mut b);
+    b.ram[..2].copy_from_slice(&[3, 4]);
+    while b.next_event().is_some() {
+        next(&mut b)
+    }
+    assert_eq!(&b.take_transmissions().packets[0].bytes[5..], &[1, 4]);
+}

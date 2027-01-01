@@ -1177,7 +1177,7 @@ because the bootloader and UF2 files are not supported.
 | TEMP | ✅ | Defaults to 25 °C. Set −40 to 85 °C with `--temperature`, `BoardInput::set_temperature`, a `temperature` input event, or scenario `set_temperature` (Rust) or `setTemperature` (TypeScript). Values are rounded to 0.25 °C. |
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
-| Radio | 🟡 | BLE and Nordic 1M/2M, partial-byte LENGTH and S1 up to eight bits each, progressive RX DMA at byte boundaries after the header, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. BLE coded S=2 and S=8 require an intact access address and coding indicator. CCA accepts measured peaks via `bus.cca_peak`. `bus.configure_mhr_match(compare_ones, little_endian)` selects an explicit four-octet MHR comparison after a mask write. PS omits mask polarity, byte order, match timing and RF correlation amplitudes. No wider header fields or TX DMA pacing. |
+| Radio | 🟡 | BLE and Nordic 1M/2M, partial-byte LENGTH and S1 up to eight bits each, progressive RX DMA at byte boundaries after the header, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. BLE coded S=2 and S=8 require an intact access address and coding indicator. CCA accepts measured peaks via `bus.cca_peak`. `bus.configure_mhr_match(compare_ones, little_endian)` selects an explicit four-octet MHR comparison after a mask write. PS omits mask polarity, byte order, match timing and RF correlation amplitudes. No wider header fields. TX samples the header at START and each payload byte at its first bit. |
 | CCM and AAR | 🟡 | Standalone and PPI-driven TX encryption, RX decryption and address resolution. RATEOVERRIDE rescales standalone transfer time. KSGEN checks the entire scratch range. PS §6.4.9.17 gives its size but no layout. Byte-level DMA arbitration remains open. |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |
@@ -1198,7 +1198,7 @@ Pass the resulting `mimop::air::Medium` to each peer with `bus.inject_air(batch.
 before advancing it past the preamble. Timestamps and durations use 64 MHz ticks.
 The sender supplies TXPOWER as the initial level. Set each packet’s level in dBm to model path loss.
 Overlapping packets on the same frequency fail CRC. There is no automatic loopback.
-TX snapshots the packet at START (at ADDRESS when CCM feeds TX). RX writes the complete header, then each payload byte as it arrives.
+Early export snapshots the unsampled tail for the peer. For final TX data, drain after PAYLOAD. CCM supplies a full encrypted packet at ADDRESS. RX writes the complete header, then each payload byte as it arrives.
 BCMATCH exposes the bytes received so far to AAR. Device address checks run at PAYLOAD.
 Stopping a transmission does not retract a packet already routed to another board.
 

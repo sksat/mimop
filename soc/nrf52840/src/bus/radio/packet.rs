@@ -185,7 +185,7 @@ impl Radio {
         let c = self.reg[5];
         ((c >> 8 & 1) as usize, c & 15, c & 0x1f0000 != 0)
     }
-    pub(super) fn transmit_dma(&self, now: u64, ram: &Dma<'_>, i: usize) -> Option<Packet> {
+    pub(super) fn begin_dma(&mut self, now: u64, ram: &Dma<'_>, i: usize) -> Option<()> {
         let (s0, l, s1) = self.packing();
         let head = s0 + usize::from(l != 0) + usize::from(s1);
         let length = if l == 0 {
@@ -193,7 +193,34 @@ impl Radio {
         } else {
             ram.get(i..i + head)?[s0] & low(l)
         };
-        self.transmit(now, ram.get(i..i + head + self.payload(length)?)?)
+        let n = self.payload(length)?;
+        Bus::sram_offset(self.ptr, (head + n).max(1) as u32)?;
+        let bytes = ram.get(i..i + head)?.to_vec();
+        let prefix = self.prefix(self.reg[11] as usize).len();
+        let coded = matches!(self.mode, 5 | 6);
+        let lead = if coded {
+            376 * 64
+        } else {
+            prefix as u64 * 8 * self.bit()
+        };
+        let payload = now + lead + (self.header() as u64 * 8 - self.padding()) * self.bit();
+        let duration = payload - now
+            + ((n as u64 + u64::from(self.reg[13] & 3)) * 8 + if coded { 3 } else { 0 })
+                * self.bit();
+        self.frame(now, duration, prefix);
+        if n == 0 {
+            self.output.packets.push(self.transmit(now, &bytes)?);
+        } else {
+            self.tx = Some(super::Tx {
+                start: now,
+                bytes,
+                next: i + head,
+                end: i + head + n,
+                exported: false,
+            });
+            self.queue(payload, 31);
+        }
+        Some(())
     }
     pub(super) fn transmit(&self, now: u64, ram: &[u8]) -> Option<Packet> {
         let mut bytes = self.prefix(self.reg[11] as usize);
