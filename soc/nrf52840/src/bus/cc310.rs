@@ -1,10 +1,11 @@
-use super::register;
+use super::{Bus, V7mBus, ecb, power::Power, register};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Host {
     enabled: u32,
     rng: Entropy,
+    dma: Dma,
     unmasked: u32,
     pending: u32,
     key: u32,
@@ -19,10 +20,16 @@ impl Host {
             && matches!(self.lifecycle, None | Some(0 | 2))
             && self.written <= 15
     }
-    pub fn access(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(&mut self, o: u32, w: Option<u32>, ram: &mut [u8], power: &Power) -> Option<u32> {
         match (o, w) {
             (0x500, _) => register(&mut self.enabled, w, 1),
             _ if self.enabled == 0 => None,
+            (0x1c2c, Some(n)) => {
+                self.dma.transfer(n, ram, power)?;
+                self.pending |= 3 << 6;
+                Some(0)
+            }
+            (0x1400..=0x19ff | 0x1c00..=0x1dff, _) => self.dma.register(o - 0x1000, w),
             (0x1a00, None) => Some(self.pending),
             (0x1a04, _) => {
                 if let Some(v) = w {
@@ -126,5 +133,94 @@ impl super::Bus {
             h.pending |= 1 << 10
         }
         true
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Dma {
+    aes_clk: u32,
+    dma_clk: u32,
+    engine: u32,
+    src: u32,
+    dst: u32,
+    size: u32,
+    mode: u32,
+    key: u128,
+    written: u8,
+    iv: u128,
+}
+impl Dma {
+    fn register(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+        match o {
+            0x810 => register(&mut self.aes_clk, w, 1),
+            0x820 => register(&mut self.dma_clk, w, 1),
+            0x900 => register(&mut self.engine, w, 1),
+            0x910 | 0xc20 | 0xd20 if w.is_none() => Some(0),
+            0xc28 => {
+                self.src = w?;
+                Some(0)
+            }
+            0xd28 => {
+                self.dst = w?;
+                Some(0)
+            }
+            0xd2c => {
+                self.size = w?;
+                Some(0)
+            }
+            _ if self.aes_clk == 0 => None,
+            0x470 if w.is_none() => Some(0),
+            0x4c0 if matches!(w, None | Some(0 | 4)) => register(&mut self.mode, w, 4),
+            0x400..=0x40c | 0x440..=0x44c => {
+                let i = (o & 15) / 4;
+                let word = if o < 0x440 {
+                    w?;
+                    self.written |= 1 << i;
+                    &mut self.key
+                } else {
+                    &mut self.iv
+                };
+                let shift = i * 32;
+                if let Some(v) = w {
+                    *word = (*word & !(u128::from(u32::MAX) << shift)) | u128::from(v) << shift;
+                }
+                Some((*word >> shift) as u32)
+            }
+            _ => None,
+        }
+    }
+    fn transfer(&mut self, n: u32, ram: &mut [u8], power: &Power) -> Option<()> {
+        if self.dma_clk != 1 || n == 0 || n != self.size {
+            return None;
+        }
+        let a = Bus::sram_offset(self.src, n)?;
+        let b = Bus::sram_offset(self.dst, n)?;
+        let len = n as usize;
+        if !power.accessible(a, len) || !power.accessible(b, len) || (a != b && a.abs_diff(b) < len)
+        {
+            return None;
+        }
+        match self.engine {
+            0 => ram.copy_within(a..a + len, b),
+            1 if self.aes_clk == 1
+                && self.written == 15
+                && n.is_multiple_of(16)
+                && matches!(self.mode, 0 | 4) =>
+            {
+                for i in (0..len).step_by(16) {
+                    let input = u128::from_be_bytes(ram[a + i..a + i + 16].try_into().ok()?);
+                    let chain = if self.mode == 4 { self.iv } else { 0 };
+                    let output =
+                        ecb::encrypt(self.key.to_be_bytes(), (input ^ chain).to_be_bytes());
+                    if self.mode == 4 {
+                        self.iv = u128::from_be_bytes(output);
+                    }
+                    ram[b + i..b + i + 16].copy_from_slice(&output);
+                }
+            }
+            _ => return None,
+        }
+        self.size = 0;
+        Some(())
     }
 }

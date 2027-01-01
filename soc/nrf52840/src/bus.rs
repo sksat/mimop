@@ -398,12 +398,15 @@ impl Bus {
         }
         match base {
             0x5002a000 | 0x5002b000 => {
-                return self.cc310.access(a - 0x5002a000, w).or_else(|| {
-                    self.failure = Some(format!(
-                        "unsupported CryptoCell engine or host access at {a:#010x}"
-                    ));
-                    None
-                });
+                return self
+                    .cc310
+                    .access(a - 0x5002a000, w, &mut self.ram, &self.power)
+                    .or_else(|| {
+                        self.failure = Some(format!(
+                            "unsupported CryptoCell engine or host access at {a:#010x}"
+                        ));
+                        None
+                    });
             }
             0x40014000..=0x40019000 => return self.device(base, o, w),
             ADC | WDT | RNG | TEMP | QDEC | COMP | NFCT | PDM | QSPI | RADIO | CRYPTO | ECB

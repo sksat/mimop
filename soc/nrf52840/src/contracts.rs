@@ -2343,3 +2343,77 @@ fn sleeping_power_fail() {
     b.cpu_sleep(false);
     assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
 }
+
+// PS §6.6, nrf-pac 0.4 CC_AES, CC_CTL, CC_MISC, CC_DIN and CC_DOUT.
+// FIPS 197 Appendix C.1, with AES_KEY_0[0] holding bits 31:0.
+#[test]
+fn cc310_aes_dma() {
+    let mut b = Bus::default();
+    b.ram[..16].copy_from_slice(&0x00112233445566778899aabbccddeeffu128.to_be_bytes());
+    b.write32(&(), 0x5002a500, 1).unwrap();
+    let c = 0x5002b000;
+    writes(
+        &mut b,
+        c,
+        &[
+            (0x810, 1),
+            (0x820, 1),
+            (0x900, 1),
+            (0x4c0, 0),
+            (0x400, 0x0c0d0e0f),
+            (0x404, 0x08090a0b),
+            (0x408, 0x04050607),
+            (0x40c, 0x00010203),
+            (0xd28, 0x20000020),
+            (0xd2c, 16),
+            (0xc28, 0x20000000),
+            (0xc2c, 16),
+        ],
+    );
+    assert_eq!(
+        b.ram[32..48],
+        0x69c4e0d86a7b0430d8cdb78070b4c55au128.to_be_bytes()
+    );
+    assert_eq!(b.read32(&(), c + 0x910).unwrap(), 0);
+    assert_eq!(b.read32(&(), c + 0xa00).unwrap(), 0xc0);
+}
+
+// PS §6.6, CC_AES CBC mode. NIST SP 800-38A F.2.1.
+#[test]
+fn cc310_cbc_in_place() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x5002a500, 1).unwrap();
+    let c = 0x5002b000;
+    writes(
+        &mut b,
+        c,
+        &[
+            (0x810, 1),
+            (0x820, 1),
+            (0x900, 1),
+            (0x4c0, 4),
+            (0xd28, 0x20000000),
+            (0xc28, 0x20000000),
+        ],
+    );
+    for (offset, word) in [
+        (0x400, 0x2b7e151628aed2a6abf7158809cf4f3cu128),
+        (0x440, 0x000102030405060708090a0b0c0d0e0f),
+    ] {
+        for i in 0..4 {
+            b.write32(&(), c + offset + 4 * i, (word >> (32 * i)) as u32)
+                .unwrap();
+        }
+    }
+    b.ram[..16].copy_from_slice(&0x6bc1bee22e409f96e93d7e117393172au128.to_be_bytes());
+    b.ram[16..32].copy_from_slice(&0xae2d8a571e03ac9c9eb76fac45af8e51u128.to_be_bytes());
+    writes(&mut b, c, &[(0xd2c, 32), (0xc2c, 32)]);
+    assert_eq!(
+        b.ram[..16],
+        0x7649abac8119b246cee98e9b12e9197du128.to_be_bytes()
+    );
+    assert_eq!(
+        b.ram[16..32],
+        0x5086cb9b507219ee95db113a917678b2u128.to_be_bytes()
+    );
+}

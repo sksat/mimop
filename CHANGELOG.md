@@ -34,7 +34,8 @@ All crates in the workspace share one version and are released together.
   bias and timed oversampling of the SAADC, and USB isochronous transfers and remote
   wakeup. Added per-device identity, supply monitoring, RAM power control, ACL and MWU,
   CTRL-AP recovery, trace pin selection, SAADC scan averaging, CCA peak input, NFC-A
-  prefix selection, QSPI erase polling and CryptoCell entropy input.
+  prefix selection, QSPI erase polling, partial radio headers, RX byte timing,
+  configurable cache profiling and CryptoCell entropy input and AES-128 DMA.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
