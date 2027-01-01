@@ -1,5 +1,12 @@
 //! Instance connections bypass AF routing. Both modes use active-low GPIO CS.
 use super::*;
+use mimop_stm32_common::ip::spdifrx::Receiver;
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+struct Audio {
+    pair: Option<(SpiId, SpiId)>,
+    rx: Option<Receiver>,
+}
+
 use crate::{
     dma_map::SerialRequest,
     gpio::{Pad, pad_key},
@@ -12,7 +19,7 @@ use mimop::state::{RestoreState, StateError};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialPorts {
     pub(super) spi: [Spi; 5],
-    audio_link: Option<(SpiId, SpiId)>,
+    audio: Option<Box<Audio>>,
     pub(super) extensions: [Option<Box<Spi>>; 2],
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
@@ -36,7 +43,7 @@ pub(super) struct SerialPorts {
 impl SerialPorts {
     pub(super) fn new<C: F4Chip>() -> Self {
         Self {
-            audio_link: None,
+            audio: None,
             extensions: Default::default(),
             spi: SpiId::ALL.map(|id| Spi::with_instance(C::spi_capabilities(id))),
             i2c: I2cId::ALL.map(|_| I2c::new(true)),
@@ -53,19 +60,31 @@ impl SerialPorts {
         }
     }
     pub(super) fn valid_instances<C: F4Chip>(&self) -> bool {
-        self.audio_link.is_none_or(|(m, s)| {
-            m != s
-                && C::spi_capabilities(m).i2s
-                && C::spi_capabilities(s).i2s
-                && C::SPI.contains(&m)
-                && C::SPI.contains(&s)
-        }) && (C::SPI.len() == 5 || self.extensions.iter().all(Option::is_none))
+        self.audio
+            .as_ref()
+            .and_then(|a| a.rx.as_ref())
+            .is_none_or(|r| C::SPI.len() == 4 && r.valid())
+            && self
+                .audio
+                .as_ref()
+                .and_then(|a| a.pair)
+                .is_none_or(|(m, s)| {
+                    m != s
+                        && C::spi_capabilities(m).i2s
+                        && C::spi_capabilities(s).i2s
+                        && C::SPI.contains(&m)
+                        && C::SPI.contains(&s)
+                })
+            && (C::SPI.len() == 5 || self.extensions.iter().all(Option::is_none))
             && SpiId::ALL
                 .into_iter()
                 .all(|id| C::SPI.contains(&id) || self.spi_ports[id.index()].is_empty())
     }
     pub(super) fn inherit(&mut self, old: &mut Self) {
-        self.audio_link = old.audio_link;
+        self.audio = old.audio.take();
+        if let Some(a) = &mut self.audio {
+            a.rx = None;
+        }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -114,7 +133,7 @@ impl SerialPorts {
         for i in 0..self.spi.len() + self.i2c.len() {
             if self.deadlines.at(i).is_some_and(|d| d <= now) {
                 if i < self.spi.len() {
-                    if let Some((m, s)) = self.audio_link
+                    if let Some((m, s)) = self.audio.as_ref().and_then(|a| a.pair)
                         && m.index() == i
                         && self.spi[i].i2s_selected()
                     {
@@ -277,7 +296,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 "I2S pair".into(),
             ));
         }
-        self.ports.audio_link = Some((main, secondary));
+        self.ports.audio.get_or_insert_with(Default::default).pair = Some((main, secondary));
         Ok(())
     }
     pub fn wire_spi(
@@ -511,6 +530,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(super) fn decode_ports(address: u32) -> Option<Target> {
         let base = address & !0x3ff;
         let off = address & 0x3ff;
+        if C::SPI.len() == 4 && base == 0x40004000 {
+            return Some(Target::Spdif(off));
+        }
         if C::SPI.len() == 5 && matches!(base, 0x40003400 | 0x40004000) {
             return Some(Target::I2sExt(if base == 0x40003400 { 1 } else { 2 }, off));
         }
@@ -525,7 +547,69 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     .map(|id| Target::I2c(id.index(), off))
             })
     }
+    fn spdif_enabled(&self) -> bool {
+        C::SPI.len() == 4 && self.rcc.read(0x40) & !self.rcc.read(0x20) & (1 << 16) != 0
+    }
+    fn spdif_rx(&self) -> Option<&Receiver> {
+        self.ports.audio.as_ref()?.rx.as_ref()
+    }
+    fn spdif_irq(&mut self) {
+        let old = self.ports.levels;
+        self.ports.levels = (old & !(1 << 11))
+            | (u16::from(self.spdif_enabled() && self.spdif_rx().is_some_and(Receiver::irq)) << 11);
+        self.ports.changed |= old ^ self.ports.levels;
+        self.invalidate_ports();
+    }
+    /// One recovered unit interval, with duration in SPDIFRX kernel cycles.
+    pub fn spdif_symbol(&mut self, input: u8, level: bool, clocks: u16) {
+        if !self.spdif_enabled() {
+            return;
+        }
+        let ready = if self.rcc.read(0x94) & (1 << 29) != 0 {
+            1 << 27
+        } else {
+            1 << 25
+        };
+        if self.rcc.read(0) & ready == 0 {
+            return;
+        }
+        if let Some(rx) = self.ports.audio.as_mut().and_then(|a| a.rx.as_mut()) {
+            rx.symbol(input, level, clocks);
+            self.spdif_irq();
+            self.service_dma();
+        }
+    }
+    pub(super) fn spdif_access(&mut self, o: u32, lanes: u32, value: Option<u32>) -> u32 {
+        if !self.spdif_enabled() {
+            return 0;
+        }
+        let rx = self
+            .ports
+            .audio
+            .get_or_insert_with(Default::default)
+            .rx
+            .get_or_insert_with(Default::default);
+        let result = if let Some(v) = value {
+            if let Err(e) = rx.write(o & !3, v, lanes) {
+                self.attention.set_unsupported(format!("unsupported: {e}"));
+            }
+            0
+        } else {
+            rx.read(o & !3)
+        };
+        self.spdif_irq();
+        self.bump_boundary_generation();
+        self.service_dma();
+        result
+    }
     pub(super) fn refresh_ports(&mut self) {
+        if C::SPI.len() == 4
+            && let Some(a) = &mut self.ports.audio
+        {
+            if self.rcc.read(0x20) & (1 << 16) != 0 {
+                a.rx = None;
+            }
+        }
         let clocks = self.rcc.clocks();
         for &id in C::SPI {
             let enabled = self.enabled(Target::Spi(id.index(), 0));
@@ -559,6 +643,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.ports.changed = 0;
         self.ports.deadlines = Default::default();
         self.ports.levels = 0;
+        if C::SPI.len()==4 {
+            self.ports.changed|=1<<11;
+            self.spdif_irq();
+        }
         for &id in C::SPI {
             let i = id.index();
             self.ports.update(i, self.enabled(Target::Spi(i, 0)));
@@ -583,7 +671,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         while changed != 0 {
             let bit = changed.trailing_zeros() as usize;
             changed &= changed - 1;
-            let irq = if bit < 5 {
+            let irq = if bit == 11 {
+                94
+            } else if bit < 5 {
                 SpiId::ALL[bit].irq()
             } else {
                 let id = I2cId::ALL[(bit - 5) / 2];
@@ -683,6 +773,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     pub(super) fn port_request(&self, request: SerialRequest, dir: u32) -> bool {
         match request {
+            SerialRequest::Spdif(control) => {
+                self.spdif_enabled()
+                    && self.spdif_rx().is_some_and(|r| {
+                        if control {
+                            r.control_dma()
+                        } else {
+                            r.data_dma()
+                        }
+                    })
+            }
             SerialRequest::I2sExt(id) => {
                 self.enabled(Target::Spi(id.index(), 0))
                     && self.ports.extensions[id.index() - 1]

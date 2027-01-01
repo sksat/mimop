@@ -124,6 +124,7 @@ All crates in the workspace share one version and are released together.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
   F411 and F446 support I2S master samples with PLLI2S and the SPI DMA and IRQ paths.
   F411 adds I2S2ext and I2S3ext. F446 can link the clocks of two I2S instances.
+  F446 accepts recovered SPDIFRX signals with parity checks, channel status, DMA and interrupts.
   G071 preserves the transfer width for SPI data packing and CRC input.
   G071 clocks SPI1 I2S master samples from SYSCLK, PLLP or HSI16.
   G071 and L476 report a split SPI CRC16 mismatch after the second byte.

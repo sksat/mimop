@@ -1,7 +1,7 @@
 //! RM0390 §27 and RM0433 §52. The input is sampled once per recovered unit interval.
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Receiver {
     cr: u32,
     imr: u32,

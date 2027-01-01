@@ -23,7 +23,7 @@ fn check(system: &System, expected: &str) {
 fn default_payload_hash() {
     check(
         &System::new(None),
-        "8d9678f6a52aecb28583eca835b6b9dd94e6d9cd4fb0194eacba4e5a5c470676",
+        "934206f26466da723b7613c6fa4c29960b33c454e98255388243d69d925639ed",
     );
 }
 
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
     system.run_until(mimop::time::Tick(100));
     check(
         &system,
-        "ee819ab9f5f1b1ae893181437e8def4d369f32946affb2dffb166f0dd38d0754",
+        "1963a9f19a3252c201735fc82e8d1df12e41f1f65af41f7e4772c87e021dbcba",
     );
 }
 
@@ -54,11 +54,11 @@ fn lenient_payload_hash() {
     system.reset().unwrap();
     system.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
     system.cpu_mut().r[0] = 0x1234_5678;
-    system.cpu_mut().r[1] = 0x4000_4000;
+    system.cpu_mut().r[1] = 0x4000_6000;
     assert!(system.step_one());
     system.bus_mut().load_flash(0x40, &0x6808u16.to_le_bytes());
     system.cpu_mut().set_pc(0x0800_0040);
-    system.cpu_mut().r[1] = 0x4000_4004;
+    system.cpu_mut().r[1] = 0x4000_6004;
     assert!(system.step_one());
     let warnings = system.lenient_mmio_warnings();
     assert_eq!(warnings.len(), 2);
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
     );
     check(
         &system,
-        "32b791b9c0697852b03b440e662e320cd100d42f3b48f40a779ddaa0a46916f6",
+        "9c6602386147fde7ed15508f4405fab97fd17bfa061cc9ed778cd9081e688313",
     );
 }
 
@@ -112,6 +112,6 @@ fn glue_payload_hash() {
     assert_eq!(scs.nvic_priority[71], 0xb0);
     check(
         &system,
-        "034045a5fac4eaafc58a1fd1c08e1184344163165296e83b0b59b42efe00dde4",
+        "c5e1406ee510290f85ed6969f9874c0cc8b67e682272a73ef5933bd7ea385406",
     );
 }
