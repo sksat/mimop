@@ -103,9 +103,9 @@ impl CodeLineMap {
         if offset >= RP2040_MEMORY_MAP.sram_size as u32 || width == 0 {
             return;
         }
-        self.highest = self
-            .highest
-            .max(address.saturating_add(width - 1) | (CODE_LINE_BYTES - 1));
+        if address > self.highest {
+            self.highest = address | (CODE_LINE_BYTES - 1);
+        }
         let first = (offset / CODE_LINE_BYTES) as usize;
         self.bits[first / 64] |= 1u64 << (first % 64);
         if width <= CODE_LINE_BYTES - (address & (CODE_LINE_BYTES - 1)) {
@@ -117,6 +117,9 @@ impl CodeLineMap {
     #[cold]
     #[inline(never)]
     fn mark_more_lines(&mut self, address: u32, width: u32, first: usize) {
+        self.highest = self
+            .highest
+            .max(address.saturating_add(width - 1) | (CODE_LINE_BYTES - 1));
         let last = Self::line(address.saturating_add(width - 1)).unwrap_or(CODE_LINE_COUNT - 1);
         for line in first + 1..=last {
             self.bits[line / 64] |= 1u64 << (line % 64);
