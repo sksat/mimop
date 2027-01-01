@@ -20,7 +20,7 @@ pub trait Wiring: Sized {
         + serde::de::DeserializeOwned;
 }
 impl<W: Wiring> Board<W> {
-    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::Runtime>) -> Self {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
         self
     }
@@ -51,7 +51,7 @@ const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 pub struct Board<W: Wiring> {
     companion: Option<Box<mimop_rp_common::usb::Companion<150, Rp2350System>>>,
     wiring: std::marker::PhantomData<W>,
-    config: Option<std::sync::Arc<mimop::definition::Runtime>>,
+    config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     pub system: Rp2350System,
     host_drive: mimop::board_io::GpioDrive,
     host_adc: W::Adc,
@@ -136,7 +136,7 @@ impl<W: Wiring> Board<W> {
         if let Some(c) = &self.config {
             let gpio = &self.system.resolved_gpio;
             return c
-                .led
+                .leds[0]
                 .is_some_and(|(pin, low)| gpio.pin_oe(pin) && gpio.pin_out(pin) != low);
         }
         let gpio = &self.system.resolved_gpio;
@@ -538,7 +538,7 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         }
     }
     fn led_states(&self) -> LedStates {
-        if self.config.as_ref().is_some_and(|c| c.led.is_none()) {
+        if self.config.as_ref().is_some_and(|c| c.leds[0].is_none()) {
             return LedStates::None;
         }
         LedStates::Single { on: self.led_on() }

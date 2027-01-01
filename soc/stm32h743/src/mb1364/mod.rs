@@ -73,6 +73,9 @@ pub const FIXED_PINS: &[(&str, u8, &str, &str)] = &[
 
 pub trait Model: Sized + Send + Sync + 'static {
     const PART: Part;
+    const LEDS:[u8;3]=[16,65,30];
+    const BUTTON:u8 = BUTTON_PIN;
+    const SIGNALS: &'static [(&'static str,u8)] = &[];
     const BOARD_ID: &'static str;
     fn connect(_board: &mut Mb1364<Self>) {}
 }
@@ -200,11 +203,11 @@ impl<M: Model> Mb1364<M> {
             for pin in 0..16 {
                 let linear = index * 16 + pin;
                 let bit = 1u64 << linear;
-                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                let level = if linear == usize::from(M::BUTTON) && self.button_pressed {
                     Some(true)
                 } else if self.host_drive.drive & bit != 0 {
                     Some(self.host_drive.level & bit != 0)
-                } else if linear == usize::from(BUTTON_PIN) {
+                } else if linear == usize::from(M::BUTTON) {
                     Some(false)
                 } else {
                     None
@@ -219,7 +222,9 @@ impl<M: Model> Mb1364<M> {
     }
     /// LD1 green, LD2 yellow and LD3 red.
     pub fn leds(&self) -> [bool; 3] {
-        [(PortId::B, 0), (PortId::E, 1), (PortId::B, 14)].map(|(port, pin)| {
+        M::LEDS.map(|gpio| {
+            let port=port_at(usize::from(gpio/16)).expect("LED port");
+            let pin=gpio%16;
             let gpio = self.system.bus().gpio(port);
             gpio.config(gpio_reg::MODER) >> (pin * 2) & 3 == 1
                 && gpio.pad_levels() & (1 << pin) != 0
@@ -664,7 +669,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
         Ok(())
     }
     fn button_gpio_mask(&self) -> u64 {
-        1 << BUTTON_PIN
+        1 << M::BUTTON
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
@@ -795,11 +800,14 @@ impl<M: Model> BoardSignals for Mb1364<M> {
         (port == 0).then(|| self.uart_config(9)).flatten()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some((_,pin))=M::SIGNALS.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())) {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
-            "LD1" | "LED" => return Some(LED_PIN),
-            "LD3" => return Some(30),
-            "B1" | "USER" => return Some(BUTTON_PIN),
+            "LD1" | "LED" => return Some(M::LEDS[0]),
+            "LD3" => return Some(M::LEDS[2]),
+            "B1" | "USER" => return Some(M::BUTTON),
             "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
             "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
             _ => {}

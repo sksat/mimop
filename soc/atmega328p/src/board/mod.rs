@@ -46,7 +46,7 @@ type ArduinoUno = Board<TestWiring>;
 /// (D13 LED on PB5).
 pub struct Board<W> {
     wiring: std::marker::PhantomData<W>,
-    config: Option<std::sync::Arc<mimop::definition::Runtime>>,
+    config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Atmega328pSystem,
     host_drive: mimop::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
@@ -55,7 +55,7 @@ pub struct Board<W> {
 }
 
 impl<W: Wiring> Board<W> {
-    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::Runtime>) -> Self {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
         self
     }
@@ -169,7 +169,7 @@ impl<W: Wiring> Board<W> {
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.gpio;
         if let Some(c) = &self.config {
-            let Some((pin, low)) = c.led else {
+            let Some((pin, low)) = c.leds[0] else {
                 return false;
             };
             let (port, bit) = match pin {
@@ -734,7 +734,7 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         }
     }
     fn led_states(&self) -> LedStates {
-        if self.config.as_ref().is_some_and(|c| c.led.is_none()) {
+        if self.config.as_ref().is_some_and(|c| c.leds[0].is_none()) {
             return LedStates::None;
         }
         LedStates::Single { on: self.led_on() }

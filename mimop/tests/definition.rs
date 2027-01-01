@@ -1,4 +1,4 @@
-use mimop::definition::BoardConfig;
+use mimop::definition::Definition;
 
 // Arduino UNO Rev3 schematic, POWER, ADCL and IOH headers. SDA is also A4.
 const UNO: &str = r#"
@@ -16,7 +16,7 @@ pads = [{ position = 1, signal = "A4" }, { position = 2, signal = "A4" }]
 
 #[test]
 fn shared_signal_has_unambiguous_names_and_contacts() {
-    let parse = |s: &str| BoardConfig::parse("uno.toml", s);
+    let parse = |s: &str| Definition::parse("uno.toml", s);
     let board = parse(UNO).unwrap();
     assert_eq!(board.pin("sda"), Some(12));
     for (bad, key) in [
@@ -35,7 +35,7 @@ fn published_definitions() {
     for entry in std::fs::read_dir("../board").unwrap() {
         let path = entry.unwrap().path().join("board.toml");
         if path.exists() {
-            let b = BoardConfig::parse(
+            let b = Definition::parse(
                 path.to_str().unwrap(),
                 &std::fs::read_to_string(&path).unwrap(),
             )
@@ -88,7 +88,7 @@ fn starter_boards() {
 fn morpho_positions_are_keys() {
     // UM1724 rev 17 tables 29 and 32, CN10 pin 18.
     let src = include_str!("../../board/nucleo-l476rg/board.toml");
-    let parse = |s: &str| BoardConfig::parse("l476.toml", s);
+    let parse = |s: &str| Definition::parse("l476.toml", s);
     let board = parse(src).unwrap();
     let cn = board.connectors.iter().find(|c| c.id == "CN10").unwrap();
     assert_eq!(cn.pads[17].signal.as_deref(), Some("PB11"));
@@ -105,7 +105,7 @@ fn morpho_positions_are_keys() {
 fn solder_bridge_selects_one_route() {
     // UM2407 rev 6 tables 14 and 18, SB33/SB35.
     let src = include_str!("../../board/nucleo-h743zi2/board.toml");
-    let parse = |s: &str| BoardConfig::parse("h743.toml", s);
+    let parse = |s: &str| Definition::parse("h743.toml", s);
     let default = parse(src).unwrap();
     assert_eq!(default.pin("D11"), default.pin("D22"));
     let alternate = parse(&src.replace("default = \"SB35\"", "default = \"SB33\"")).unwrap();

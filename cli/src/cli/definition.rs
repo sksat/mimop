@@ -1,10 +1,10 @@
 use super::{Arc, Factory, OnceLock};
-use mimop::definition::{BoardConfig, Runtime};
+use mimop::definition::{Definition, BoardConfig};
 use std::path::Path;
 
-static FILE: OnceLock<(Arc<Runtime>, Factory)> = OnceLock::new();
+static FILE: OnceLock<(Arc<BoardConfig>, Factory)> = OnceLock::new();
 
-pub(super) fn installed() -> Option<(&'static Runtime, &'static Factory)> {
+pub(super) fn installed() -> Option<(&'static BoardConfig, &'static Factory)> {
     FILE.get()
         .map(|(config, factory)| (config.as_ref(), factory))
 }
@@ -26,7 +26,7 @@ pub(crate) fn install(path: &Path) -> Result<&'static str, String> {
     Ok(id)
 }
 
-pub(super) fn read(path: &Path) -> Result<(Arc<Runtime>, Factory), String> {
+pub(super) fn read(path: &Path) -> Result<(Arc<BoardConfig>, Factory), String> {
     use std::io::Read;
     let file = path.display().to_string();
     let mut source = String::new();
@@ -36,8 +36,8 @@ pub(super) fn read(path: &Path) -> Result<(Arc<Runtime>, Factory), String> {
     load(&file, &source)
 }
 
-fn load(file: &str, source: &str) -> Result<(Arc<Runtime>, Factory), String> {
-    let b = BoardConfig::parse(file, source)?;
+fn load(file: &str, source: &str) -> Result<(Arc<BoardConfig>, Factory), String> {
+    let b = Definition::parse(file, source)?;
     let config = Arc::new(resolve(&b, source).map_err(|e| format!("{file}: {e}"))?);
     macro_rules! factory {
         ($board:ty) => {{
@@ -51,7 +51,7 @@ fn load(file: &str, source: &str) -> Result<(Arc<Runtime>, Factory), String> {
             }
         }};
     }
-    let mut factory = match config.mcu.as_str() {
+    let mut factory = match config.mcu {
         "rp2040" => factory!(mimop_pico::Pico),
         "rp2350" => factory!(mimop_pico2::Pico2),
         "atmega328p" => factory!(mimop_arduino_uno::ArduinoUno),
@@ -80,7 +80,7 @@ fn intern(value: String) -> &'static str {
     id
 }
 
-fn resolve(b: &BoardConfig, source: &str) -> Result<Runtime, String> {
+fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
     let e = b.electrical.as_ref().ok_or("missing electrical")?;
     let id = b.identity.id.as_deref().unwrap();
     if !id
@@ -161,9 +161,9 @@ fn resolve(b: &BoardConfig, source: &str) -> Result<Runtime, String> {
         .iter()
         .map(|l| (b.pin(&l.signal).unwrap(), l.active_low))
         .collect();
-    let rgb = match leds.as_slice() {
-        [] | [_] => None,
-        [(r, true), (g, true), (b, true)] if mcu == "rp2040" => Some([*r, *g, *b]),
+    match leds.as_slice() {
+        [] | [_] => (),
+        [(_, true), (_, true), (_, true)] if mcu == "rp2040" => (),
         _ => return Err("leds: use one LED or three active-low RP2040 channels".into()),
     };
     let pixel = e
@@ -192,15 +192,16 @@ fn resolve(b: &BoardConfig, source: &str) -> Result<Runtime, String> {
     for v in hash {
         write!(digest, "{v:02x}").unwrap();
     }
-    Ok(Runtime {
+    Ok(BoardConfig {
         id: intern(id.into()),
         state_id: intern(format!("{id}-{digest}")),
-        mcu: mcu.into(),
+        mcu: intern(mcu.into()),
         names,
-        led: leds.last().copied(),
+        leds: std::array::from_fn(|i|leds.get(i).copied()),
+        buttons:[None;4],
         vbus,
         pixel,
-        rgb,
+
     })
 }
 

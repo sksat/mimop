@@ -15,7 +15,7 @@ pub trait Wiring: Sized {
     const RGB: Option<[u8; 3]> = None;
 }
 impl<W: Wiring> Board<W> {
-    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::Runtime>) -> Self {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
         self
     }
@@ -37,7 +37,7 @@ impl<W: Wiring> Board<W> {
         let gpio = &self.system.resolved_gpio;
         self.config
             .as_ref()
-            .map_or(W::RGB, |c| c.rgb)
+            .map_or(W::RGB, |c| c.rgb())
             .is_some_and(|pins| gpio.pin_oe(pins[n]) && !gpio.pin_out(pins[n]))
     }
     pub fn led_red_on(&self) -> bool {
@@ -92,7 +92,7 @@ impl From<RuntimeError> for ComponentError {
 pub struct Board<W: Wiring> {
     companion: Option<Box<mimop_rp_common::usb::Companion<125, Rp2040System>>>,
     wiring: std::marker::PhantomData<W>,
-    config: Option<std::sync::Arc<mimop::definition::Runtime>>,
+    config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Rp2040System,
     bootsel_pressed: bool,
     circuit: Option<GpioComponents>,
@@ -194,7 +194,7 @@ impl<W: Wiring> Board<W> {
         if let Some(c) = &self.config {
             let gpio = &self.system.resolved_gpio;
             return c
-                .led
+                .leds[0]
                 .is_some_and(|(pin, low)| gpio.pin_oe(pin) && gpio.pin_out(pin) != low);
         }
         self.system.resolved_gpio.is_output_high(W::LED)
@@ -789,10 +789,10 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
     }
     fn led_states(&self) -> mimop::board::LedStates {
         use mimop::board::LedStates;
-        if self.config.as_ref().is_some_and(|c| c.led.is_none()) {
+        if self.config.as_ref().is_some_and(|c| c.leds[0].is_none()) {
             return LedStates::None;
         }
-        if self.config.as_ref().map_or(W::RGB, |c| c.rgb).is_some() {
+        if self.config.as_ref().map_or(W::RGB, |c| c.rgb()).is_some() {
             LedStates::Rgb {
                 red: self.led_red_on(),
                 green: self.led_green_on(),

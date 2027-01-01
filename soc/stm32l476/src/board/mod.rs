@@ -48,6 +48,8 @@ const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 const HSE_HZ: u32 = 8_000_000;
 
 pub trait Wiring: Sized {
+    const BUTTON:u8 = BUTTON_PIN;
+    const SIGNALS: &'static [(&'static str,u8)] = &[];
     const ID: &'static str;
     const LED_PIN: u8;
     const SCHEMA_VERSION: u32 = 20;
@@ -143,11 +145,11 @@ impl<W: Wiring> Board<W> {
                     continue;
                 }
                 let bit = 1u64 << linear;
-                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                let level = if linear == usize::from(W::BUTTON) && self.button_pressed {
                     Some(false)
                 } else if self.host_drive.drive & bit != 0 {
                     Some(self.host_drive.level & bit != 0)
-                } else if linear == usize::from(BUTTON_PIN) {
+                } else if linear == usize::from(W::BUTTON) {
                     Some(true)
                 } else {
                     None
@@ -467,7 +469,7 @@ impl<W: Wiring> BoardInput for Board<W> {
         Ok(())
     }
     fn button_gpio_mask(&self) -> u64 {
-        1 << BUTTON_PIN
+        1 << W::BUTTON
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
@@ -608,10 +610,13 @@ impl<W: Wiring> BoardSignals for Board<W> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some((_,pin))=W::SIGNALS.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())) {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
             "LD2" | "LED" => return Some(W::LED_PIN),
-            "B1" | "USER" => return Some(BUTTON_PIN),
+            "B1" | "USER" => return Some(W::BUTTON),
             "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
             "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
             _ => {}

@@ -2,7 +2,7 @@ use crate::web_json::WebBoard;
 use mimop::board_view::BoardView;
 
 pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView, String> {
-    let v = mimop::definition::BoardConfig::parse("board.toml", source)?.into_view()?;
+    let v = mimop::definition::Definition::parse("board.toml", source)?.into_view()?;
     validate(v, board)
 }
 

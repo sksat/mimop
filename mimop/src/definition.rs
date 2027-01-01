@@ -10,7 +10,7 @@ macro_rules! record {
         pub struct $name { $($(#[$attr])* pub $field: $ty,)* }
     }
 }
-record!(BoardConfig {
+record!(Definition {
     version: u8,
     layout: Option<String>,
     configurations: Option<Configurations>,
@@ -67,7 +67,7 @@ record!(Look {
     #[serde(default)] uarts: Vec<Uart>,
 });
 
-impl BoardConfig {
+impl Definition {
     pub fn parse(file: &str, source: &str) -> Result<Self, String> {
         if source.len() > 512 * 1024 {
             return Err(format!("{file}: board exceeds 512 KiB"));
@@ -338,20 +338,32 @@ impl BoardConfig {
     }
 }
 
-/// Resolved once by the native factory. The board and its forks share the same wiring.
+pub type StaticConfig = BoardConfig<&'static [(&'static str,u8)]>;
+
+/// Generated profiles borrow their name tables. File-backed profiles own them.
 #[derive(Debug)]
-pub struct Runtime {
+pub struct BoardConfig<N = Vec<(String,u8)>> {
     pub id: &'static str,
     pub state_id: &'static str,
-    pub mcu: String,
-    pub names: Vec<(String, u8)>,
-    pub led: Option<(u8, bool)>,
+    pub mcu: &'static str,
+    pub names: N,
+    pub leds: [Option<(u8, bool)>; 4],
+    pub buttons: [Option<u8>;4],
     pub vbus: Option<u8>,
     pub pixel: Option<(u8, u8)>,
-    pub rgb: Option<[u8; 3]>,
+
 }
 
-impl Runtime {
+impl<N> BoardConfig<N> {
+    pub const fn rgb(&self)->Option<[u8;3]> {
+        match self.leds {
+            [Some((r,true)),Some((g,true)),Some((b,true)),None]=>Some([r,g,b]),
+            _=>None
+        }
+    }
+}
+
+impl BoardConfig {
     pub fn pin(&self, name: &str) -> Option<u8> {
         self.names
             .iter()

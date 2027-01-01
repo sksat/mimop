@@ -16,10 +16,10 @@ categories = ["emulators", "embedded"]
 include = ["/board.toml", "/board.svg", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
+mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-stm32f4 = { path = "../../soc/stm32f4", version = "0.1.0" }
 
 [dev-dependencies]
-mimop = { path = "../../mimop" }
 mimop-nucleo-f411re = { path = "../nucleo-f411re" }
 mimop-testkit = { path = "../../testkit" }
 roxmltree = "0.21.2"

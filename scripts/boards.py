@@ -20,6 +20,8 @@ def pins(board):
 
 def meta(board, name):
     gpio = pins(board)
+    part = board["identity"]["mcu"]
+    channels = tomllib.loads((ROOT / "soc" / part / "pads.toml").read_text())[part]["adc"]
     rows = []
     for header in board["connectors"]:
         if header["side"] == "bottom":
@@ -27,7 +29,7 @@ def meta(board, name):
         for pad in header["pads"]:
             if "signal" in pad:
                 g = gpio[pad["signal"]]
-                function = f"GpioAdc({g}, {g - 26})" if 26 <= g <= 29 else f"Gpio({g})"
+                function = f"GpioAdc({g}, {channels.index(g)})" if g in channels else f"Gpio({g})"
             else:
                 function = RAILS[pad["rail"]]
             rows.append((pad["position"], function))
@@ -41,12 +43,39 @@ def meta(board, name):
     return out + "    ];\n}\n"
 
 
+def static_config(board):
+    info = board["identity"]
+    e = board["electrical"]
+    gpio = pins(board)
+    def array(values):
+        if len(values) > 4:
+            raise ValueError(f"{info['id']}: at most four channels")
+        return "[" + ", ".join([f"Some({v})" for v in values] + ["None"] * (4 - len(values))) + "]"
+    leds = [f"({gpio[l['signal']]}, {str(l['active_low']).lower()})" for l in e.get("leds", [])]
+    buttons = [gpio[b["signal"]] for b in e.get("buttons", [])]
+    vbus = e.get("usb", {}).get("vbus")
+    pixel = e.get("pixel")
+    signals = "".join(f"        ({json.dumps(n, ensure_ascii=False)}, {g}),\n" for n, g in gpio.items())
+    return f"""pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConfig {{
+    id: "{info['id']}",
+    state_id: "{info.get('state_id', info['id'])}",
+    mcu: "{info['mcu']}",
+    names: &[
+{signals}    ],
+    leds: {array(leds)},
+    buttons: {array(buttons)},
+    vbus: {f"Some({gpio[vbus]})" if vbus else "None"},
+    pixel: {f"Some(({gpio[pixel['power']]}, {gpio[pixel['data']]}))" if pixel else "None"},
+}};
+"""
+
+
 def rust(board, name):
     info = board["identity"]
     e = board["electrical"]
     gpio = pins(board)
     leds = [gpio[l["signal"]] for l in e["leds"]]
-    out = NOTICE
+    out = NOTICE + static_config(board)
     if name in ("Pico", "XiaoRp2040", "XiaoRp2350"):
         out += meta(board, name)
     nrf = info["mcu"] == "nrf52840"
@@ -61,25 +90,31 @@ def rust(board, name):
         board.connect_mb1364();
     }}
     const PART: Part = Part::{info['mcu'][5:9].upper()};
-    const BOARD_ID: &'static str = "{info['id']}";
+    const BOARD_ID: &'static str = CONFIG.id;
+    const SIGNALS: &'static [(&'static str,u8)] = CONFIG.names;
+    const LEDS: [u8; 3] = [CONFIG.leds[0].unwrap().0, CONFIG.leds[1].unwrap().0, CONFIG.leds[2].unwrap().0];
+    const BUTTON: u8 = CONFIG.buttons[0].unwrap();
 }}
 """
-    out += f'    const ID: &\'static str = "{info["id"]}";\n'
+    out += "    const ID: &'static str = CONFIG.id;\n"
+    if info["mcu"].startswith("stm32") or info["id"] == "arduino-uno":
+        out += "    const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;\n"
     if info["mcu"].startswith("rp"):
-        out += f'    const STATE_ID: &\'static str = "{info.get("state_id", info["id"])}";\n'
-        out += f"    const LED: u8 = {leds[-1]};\n"
-        if "vbus" in e["usb"]:
-            out += f'    const VBUS: Option<u8> = Some({gpio[e["usb"]["vbus"]]});\n'
+        out += "    const STATE_ID: &'static str = CONFIG.state_id;\n"
+        out += f"    const LED: u8 = CONFIG.leds[{len(leds)-1}].unwrap().0;\n"
+        out += "    const PIXEL: Option<(u8, u8)> = CONFIG.pixel;\n"
         if info["mcu"] == "rp2350":
-            out += f'    const ACTIVE_LOW: bool = {str(e["leds"][0]["active_low"]).lower()};\n'
-            out += f"    type Adc = [Option<u32>; {sum(26 <= g <= 29 for g in set(gpio.values()))}];\n"
-        if len(leds) == 3:
-            out += f"    const RGB: Option<[u8; 3]> = Some({leds});\n"
-        if pixel := e.get("pixel"):
-            out += f'    const PIXEL: Option<(u8, u8)> = Some(({gpio[pixel["power"]]}, {gpio[pixel["data"]]}));\n'
-            out += "    fn pin_by_name(name: &str) -> Option<u8> {\n        match name.trim().to_ascii_uppercase().as_str() {\n"
-            out += "".join(f'            "{n}" => Some({g}),\n' for n, g in gpio.items() if not n.startswith("GP"))
-            out += "            _ => mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30),\n        }\n    }\n"
+            out += "    const ACTIVE_LOW: bool = CONFIG.leds[0].unwrap().1;\n"
+            adc = tomllib.loads((ROOT / "soc/rp2350/pads.toml").read_text())["rp2350"]["adc"]
+            out += f"    type Adc = [Option<u32>; {len(set(adc).intersection(gpio.values()))}];\n"
+        else:
+            out += "    const RGB: Option<[u8; 3]> = CONFIG.rgb();\n"
+            out += "    const VBUS: Option<u8> = CONFIG.vbus;\n"
+        out += """    fn pin_by_name(name: &str) -> Option<u8> {
+        mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
+            .or_else(|| CONFIG.names.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())).map(|(_,p)|*p))
+    }
+"""
     elif nrf:
         out += '    const USB: bool = true;\n'
         out += f'    const QSPI: Option<[u8; 3]> = Some({e["flash"]["jedec"]});\n'
@@ -97,20 +132,17 @@ def rust(board, name):
         chip = info["mcu"][5:9]
         out += f"    type Chip = mimop_stm32f4::{chip}::Stm32{chip};\n"
         out += "    const SCHEMA_VERSION: u32 = 20;\n"
-        out += f"    const LED_PIN: u8 = {leds[0]};\n"
+        out += "    const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;\n"
         out += f'    const BUTTON_PIN: u8 = {gpio[e["buttons"][0]["signal"]]};\n'
-    elif info["id"] != "arduino-uno":
+    else:
+        if info["id"].startswith("nucleo-"):
+            out += "    const BUTTON: u8 = CONFIG.buttons[0].unwrap();\n"
         if info["mcu"] == "ch32x035":
             out += f"""    const DIGITAL: &'static [u8] = &{[gpio[f'D{i}'] for i in range(18)]};\n"""
             out += f"""    const BUTTONS: [u8; 2] = {[gpio[b['signal']] for b in e['buttons']]};\n"""
         if "usb" in e:
             out += "    const USB: bool = true;\n"
-        out += f"    const LED_PIN: u8 = {leds[0]};\n"
-    else:
-        out += f"    const LED_PIN: u8 = {leds[0]};\n"
-        out += "    const SIGNALS: &'static [(&str, u8)] = &[\n"
-        out += "".join(f'        ("{n}", {g}),\n' for n, g in gpio.items())
-        out += "    ];\n"
+        out += "    const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;\n"
     return out + "}\n"
 
 
@@ -294,6 +326,8 @@ def main():
             pads = {f"{h['id']}:{p['position']}": p for h in board["connectors"] for p in h["pads"]}
             for k, label in config["routes"][config["default"]].items():
                 pads[k]["signal"] = label
+                signal = next(s for s in board["electrical"]["signals"] if s["label"] == label)
+                signal.setdefault("aliases", []).append(pads[k]["label"])
         if "layout" in board:
             headers = {h["id"]: h for h in board["connectors"]}
             board["connectors"] = [headers[k] for k in LAYOUT]
