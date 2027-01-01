@@ -1,6 +1,6 @@
 //! One deterministic cable per session. Board images are supplied by the client.
 use super::Emulator;
-use mimop::can::{CanFrame, CanSession, Event, Kind};
+use mimop::can::{CanFrame, CanSession, Event, Kind, Timing};
 use mimop::record::time::parse_time_fs;
 use serde::Deserialize;
 
@@ -45,6 +45,9 @@ struct Injection {
     bitrate: std::num::NonZeroU32,
     /// The bit rate after the switch in a frame with `brs`.
     data_bitrate: Option<std::num::NonZeroU32>,
+    /// Part of the bit before the sample point.
+    sample_point: Option<f64>,
+    data_sample_point: Option<f64>,
     frame: FrameSpec,
 }
 /// The length of the data decides the DLC, except in a remote frame.
@@ -69,12 +72,8 @@ struct FrameSpec {
 impl FrameSpec {
     fn frame(self) -> Result<CanFrame, String> {
         let length = self.data.len();
-        let dlc = match length {
-            0..=8 => length,
-            12 | 16 | 20 | 24 => 6 + length / 4,
-            32 | 48 | 64 => 11 + length / 16,
-            _ => return Err(format!("{length} bytes of data do not fit a CAN frame")),
-        };
+        let dlc = CanFrame::dlc_for(length)
+            .ok_or_else(|| format!("{length} bytes of data do not fit a CAN frame"))?;
         let f = CanFrame {
             id: self.id,
             extended: self.extended,
@@ -82,7 +81,7 @@ impl FrameSpec {
             fd: self.fd || self.brs || self.esi,
             brs: self.brs,
             esi: self.esi,
-            dlc: self.dlc.unwrap_or(dlc as u8),
+            dlc: self.dlc.unwrap_or(dlc),
             data: self.data,
         };
         f.validate()?;
@@ -111,8 +110,20 @@ fn run_spec(s: &mut CanSession, spec: Spec) -> Result<Vec<Event>, String> {
                 "data_bitrate {data}: must be from the bitrate to 8000000 bit/s"
             ));
         }
-        let length = |rate: u32| 1_000_000_000_000 / u64::from(rate);
-        let node = s.bus.source(length(bitrate), length(data), at);
+        let sample = |name, point: Option<f64>| match point {
+            Some(p) if !(0.5..1.0).contains(&p) => {
+                Err(format!("{name} {p}: must be at least 0.5 and less than 1"))
+            }
+            _ => Ok(point.map(|p| (p * 1000.0).round() as u16)),
+        };
+        let node = s.bus.source(
+            Timing::from_rate(input.bitrate, sample("sample_point", input.sample_point)?),
+            Timing::from_rate(
+                input.data_bitrate.unwrap_or(input.bitrate),
+                sample("data_sample_point", input.data_sample_point)?,
+            ),
+            at,
+        );
         s.bus.inject(node, at, input.frame.frame()?)?;
     }
     let events = s.run_until(picoseconds(&spec.until)?)?;
@@ -206,6 +217,7 @@ mod tests {
             r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":0,"frame":{"id":1}}]}"#,
             r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":1000001,"frame":{"id":1}}]}"#,
             r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":500000,"data_bitrate":250000,"frame":{"id":1}}]}"#,
+            r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":500000,"sample_point":87.5,"frame":{"id":1}}]}"#,
             r#"{"until":"5ms","expect":[{"id":1}]}"#,
         ] {
             assert!(run(&mut s, json).is_err(), "{json}");

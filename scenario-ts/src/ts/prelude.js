@@ -91,13 +91,17 @@ function __ethernet() {
     frame
   } : {plug: unsupportedEthernet, unplug: unsupportedEthernet, send: unsupportedEthernet, frame: unsupportedEthernet};
 }
+// Bytes of data for each DLC. Codes above 8 need a CAN FD frame.
+const canSizes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
 function can(controller = 0) {
   const input = request => invoke('input', {kind: 'can', request: {controller, ...request}, site: site()});
   return {
     acknowledge: (on = true) => input({ack: on}),
     send: frame => {
       const data = Array.from(frame.data ?? []);
-      input({send: {...frame, data, dlc: frame.dlc ?? data.length}});
+      const dlc = frame.dlc ?? canSizes.indexOf(data.length);
+      if (dlc < 0) throw new Error(`no CAN frame has ${data.length} bytes of data`);
+      input({send: {...frame, data, dlc}});
     },
     frame: (match = {}) => ({kind: 'can', controller, match: {...match, data: match.data && Array.from(match.data)}})
   };

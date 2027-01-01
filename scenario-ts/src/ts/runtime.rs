@@ -711,6 +711,9 @@ impl JsDriver {
                     "id": f.id,
                     "extended": f.extended,
                     "remote": f.remote,
+                    "fd": f.fd,
+                    "brs": f.brs,
+                    "esi": f.esi,
                     "dlc": f.dlc,
                     "data": f.data,
                 });

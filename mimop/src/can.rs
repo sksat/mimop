@@ -1,6 +1,7 @@
 //! Deterministic CAN wire. Time is in the caller's integer clock domain.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 pub type Node = usize;
 
@@ -22,7 +23,29 @@ pub struct CanFrame {
     pub data: Vec<u8>,
 }
 
+/// Bytes of data for each DLC of a CAN FD frame.
+const SIZES: [usize; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
+
 impl CanFrame {
+    /// The DLC of `length` bytes, or `None` for a length that no frame has.
+    pub fn dlc_for(length: usize) -> Option<u8> {
+        SIZES.iter().position(|&n| n == length).map(|n| n as u8)
+    }
+    /// A CAN FD frame, with a higher bit rate for the data if `brs` is set.
+    pub fn fd(id: u32, extended: bool, brs: bool, data: &[u8]) -> Result<Self, &'static str> {
+        let f = Self {
+            id,
+            extended,
+            remote: false,
+            fd: true,
+            brs,
+            esi: false,
+            dlc: Self::dlc_for(data.len()).ok_or("invalid CAN FD data length")?,
+            data: data.to_vec(),
+        };
+        f.validate()?;
+        Ok(f)
+    }
     pub fn data(id: u32, extended: bool, data: &[u8]) -> Result<Self, &'static str> {
         let f = Self {
             id,
@@ -38,7 +61,6 @@ impl CanFrame {
         Ok(f)
     }
     pub fn validate(&self) -> Result<(), &'static str> {
-        let sizes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
         if self.id >= 1 << if self.extended { 29 } else { 11 }
             || self.dlc > 15
             || (!self.fd && (self.brs || self.esi))
@@ -47,7 +69,7 @@ impl CanFrame {
                 != if self.remote {
                     0
                 } else if self.fd {
-                    sizes[self.dlc as usize]
+                    SIZES[self.dlc as usize]
                 } else {
                     // ISO 11898-1: codes above 8 also mean eight bytes.
                     self.dlc.min(8).into()
@@ -184,6 +206,21 @@ impl Timing {
             sample: bit - bit / 4,
             sjw: bit / 8,
             delay: 0,
+        }
+    }
+    /// A bit rate in picoseconds. Without a `sample` point in permille of the bit, this is the
+    /// default of the Linux drivers.
+    pub fn from_rate(rate: NonZeroU32, sample: Option<u16>) -> Self {
+        let rate = rate.get();
+        let sample = sample.unwrap_or(match rate {
+            0..=500_000 => 875,
+            500_001..=800_000 => 800,
+            _ => 750,
+        });
+        let t = Self::new(PS / u64::from(rate));
+        Self {
+            sample: t.bit * u64::from(sample) / 1000,
+            ..t
         }
     }
 }
@@ -349,22 +386,22 @@ impl CanBus {
         });
         id
     }
-    /// The node outside the boards that sends with these bit times. It is one node for all
+    /// The node outside the boards that sends with these timings. It is one node for all
     /// frames, so they do not acknowledge each other, unless frames start together.
-    pub fn source(&mut self, bit: u64, data: u64, at: u64) -> Node {
+    pub fn source(&mut self, timing: Timing, data: Timing, at: u64) -> Node {
         let fd = Fd {
-            data: Timing::new(data),
+            data,
             iso: true,
             exceptions: true,
         };
         let free = self.ports.iter().enumerate().position(|(id, p)| {
             p.source
-                && p.timing == Timing::new(bit)
+                && p.timing == timing
                 && p.fd == Some(fd)
                 && !self.queue.contains_key(&(at, id))
         });
         free.unwrap_or_else(|| {
-            let id = self.attach(Timing::new(bit), false);
+            let id = self.attach(timing, false);
             self.ports[id].source = true;
             self.ports[id].fd = Some(fd);
             id

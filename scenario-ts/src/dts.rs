@@ -295,8 +295,14 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     id: number; extended?: boolean; data?: Bytes;
     /** A remote frame has no data and asks for dlc bytes. */
     remote?: boolean; dlc?: number;
+    /** A CAN FD frame has up to 64 bytes: 0 to 8, 12, 16, 20, 24, 32, 48 or 64. */
+    fd?: boolean;
+    /** Sends the data of a CAN FD frame at the data bit rate of the firmware. */
+    brs?: boolean;
+    /** Marks the sender of a CAN FD frame as error passive. */
+    esi?: boolean;
   }
-  export interface CanEvent extends ScenarioEvent { readonly kind: "can"; readonly controller: number; readonly id: number; readonly extended: boolean; readonly remote: boolean; readonly dlc: number; readonly data: Uint8Array }
+  export interface CanEvent extends ScenarioEvent { readonly kind: "can"; readonly controller: number; readonly id: number; readonly extended: boolean; readonly remote: boolean; readonly fd: boolean; readonly brs: boolean; readonly esi: boolean; readonly dlc: number; readonly data: Uint8Array }
   /** The other node on the cable of a CAN controller. */
   export interface Can {
     /** Starts off. Without a node that acknowledges, the firmware gets an error and retries. */
@@ -304,7 +310,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     /** Needs a firmware that has set up its bit timing and pins. */
     send(frame: CanFrame): void;
     /** Matches only acknowledged firmware frames that finish after registration. */
-    frame(match?: { id?: number; extended?: boolean; remote?: boolean; data?: Bytes }): Cond<CanEvent>;
+    frame(match?: { id?: number; extended?: boolean; remote?: boolean; fd?: boolean; brs?: boolean; data?: Bytes }): Cond<CanEvent>;
   }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
