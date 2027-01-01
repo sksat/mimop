@@ -8097,6 +8097,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.read32_mmio(address)
     }
 
+    #[inline(never)]
     fn write8(
         &mut self,
         ctx: &MasterId,
@@ -8110,6 +8111,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.write_narrow(address, value.into(), 1)
     }
 
+    #[inline(never)]
     fn write16(
         &mut self,
         ctx: &MasterId,
