@@ -659,3 +659,19 @@ fn gate_deadline<T>(pending: &mut Option<(u64, T)>, cycles: u64, old: u32, new: 
         };
     }
 }
+
+impl super::System {
+    /// Inject a single CSS break event into TIM1 and TIM2 (RM §12.3.8).
+    pub fn clock_failure(&mut self) -> Result<(), String> {
+        self.bus.now = self.now;
+        self.bus.sync();
+        for i in 0..2 {
+            if self.bus.running(i) && self.bus.tim[i].braking() {
+                self.bus.tim[i].trip();
+            }
+        }
+        self.bus.resolve()?;
+        self.bus.external_change(&mut self.hart.pfic);
+        Ok(())
+    }
+}

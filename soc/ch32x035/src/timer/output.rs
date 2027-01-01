@@ -39,7 +39,7 @@ impl Timer {
         self.out.brake = active;
         changed
     }
-    pub(super) fn trip(&mut self) {
+    pub(crate) fn trip(&mut self) {
         self.bdtr &= !MOE;
         self.flags |= BIF;
     }

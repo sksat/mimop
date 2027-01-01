@@ -2397,3 +2397,24 @@ fn probe_rs_user_flash() {
         call(&mut s, 0x166, [op, 0, 0]);
     }
 }
+
+// RM §12.3.8. A CSS event bypasses BKIN polarity, AOE recovers at update.
+#[test]
+fn css_break() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.access(0x40021018, 4, Some(2048)).unwrap();
+    for (off, v) in [(12, 128), (68, 0xf000), (44, 7), (0, 1)] {
+        s.bus.access(0x40012c00 + off, 2, Some(v)).unwrap();
+    }
+    for _ in 0..3 {
+        s.step_one().unwrap();
+    }
+    s.clock_failure().unwrap();
+    assert_eq!(s.bus.access(0x40012c44, 2, None).unwrap(), 0x7000);
+    assert_ne!(s.hart.pfic.access(0x24, 4, None).unwrap() & 4, 0);
+    for _ in 0..6 {
+        s.step_one().unwrap();
+    }
+    assert_eq!(s.bus.access(0x40012c44, 2, None).unwrap(), 0xf000);
+}
