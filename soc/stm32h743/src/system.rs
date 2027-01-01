@@ -808,8 +808,8 @@ impl Stm32h743System {
             }
             self.sleep.event |= self.bus.take_exti_event();
             if std::mem::take(&mut self.bus.exti_lines_dirty) {
-                for irq in crate::exti::IRQS {
-                    self.scs.nvic.set_line(irq, self.bus.exti.irq(irq));
+                for (irq, high) in self.bus.exti.lines() {
+                    self.scs.nvic.set_line(irq, high);
                 }
             }
             for i in mimop_stm32_common::boundary::indices(std::mem::take(

@@ -115,8 +115,8 @@ impl Exti {
     pub(crate) fn take_event(&mut self) -> bool {
         std::mem::take(&mut self.event)
     }
-    pub fn irq(&self, irq: usize) -> bool {
-        let mask = match irq {
+    const fn mask(irq: usize) -> u32 {
+        match irq {
             137 => 3 << 20,
             41 => 1 << 17,
             2 => 1 << 18,
@@ -125,8 +125,28 @@ impl Exti {
             23 => 0x3e0,
             40 => 0xfc00,
             _ => 0,
-        };
+        }
+    }
+    fn asserted(&self) -> u32 {
         let b = &self.banks[0];
-        b.pending & b.imr & mask != 0
+        b.pending & b.imr
+    }
+    pub fn irq(&self, irq: usize) -> bool {
+        self.asserted() & Self::mask(irq) != 0
+    }
+    pub(crate) fn lines(&self) -> impl Iterator<Item = (usize, bool)> {
+        const ROUTES: [(usize, u32); IRQS.len()] = {
+            let mut routes = [(0, 0); IRQS.len()];
+            let mut i = 0;
+            while i < IRQS.len() {
+                routes[i] = (IRQS[i], Exti::mask(IRQS[i]));
+                i += 1;
+            }
+            routes
+        };
+        let active = self.asserted();
+        ROUTES
+            .into_iter()
+            .map(move |(irq, mask)| (irq, active & mask != 0))
     }
 }

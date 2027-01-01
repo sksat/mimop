@@ -391,3 +391,20 @@ fn gated_master_and_extended_itr_do_not_alias() {
     assert_eq!(r(&mut b, t3 + 36), 5);
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §§20.3, 20.6. COMP1 and COMP2 share IRQ 137 across the two pending bits.
+#[test]
+fn comparator_pending_bits_hold_shared_line() {
+    let mut s = program(&[0xe7fe]);
+    let both = 3 << 20;
+    s.cpu_write32(X + 128, both).unwrap();
+    s.cpu_write32(X + 8, both).unwrap();
+    assert!(s.step_one());
+    assert!(s.scs().nvic.is_pending(137));
+    for (line, still_high) in [(20, true), (21, false)] {
+        s.cpu_write32(X + 136, 1 << line).unwrap();
+        s.cpu_write32(0xe000_e290, 1 << 9).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.scs().nvic.is_pending(137), still_high);
+    }
+}
