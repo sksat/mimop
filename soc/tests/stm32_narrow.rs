@@ -73,3 +73,17 @@ fn gpio_bridge_and_native_lanes() {
         assert_eq!(b.read8(&(), reg + 1).unwrap(), (want >> 8) as u8);
     }
 }
+
+// RM0008 §3.1, RM0383 §2.1.7, RM0390 §2.1.8, RM0444 §2.1,
+// RM0351 §2.1.6, RM0433 §16.4.6. MEM-AP must issue one sized transfer.
+#[test]
+fn debug_port_keeps_transfer_width() {
+    use mimop_stm32_common::bmp::{DapTarget, Target};
+    let mut s = system();
+    enable(&mut s);
+    let mut port = Target::new(s);
+    assert!(port.write(0, WWDG + 1, &[0x49]));
+    let mut data = [0; 2];
+    assert!(port.read(0, WWDG, &mut data));
+    assert_eq!(data, [0x49, 0]);
+}

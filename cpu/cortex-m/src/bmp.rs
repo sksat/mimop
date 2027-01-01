@@ -25,6 +25,12 @@ pub trait Machine: DebugTarget {
     fn warnings(&self) -> Vec<String>;
     fn mapped(&mut self, ap: u8, a: u32) -> Option<u32>;
     fn bus_write(&mut self, a: u32, b: &[u8]) -> bool;
+    fn narrow_read(&mut self, _a: u32, _b: &mut [u8]) -> Option<bool> {
+        None
+    }
+    fn narrow_write(&mut self, _a: u32, _b: &[u8]) -> Option<bool> {
+        None
+    }
     fn view(ap: u8, a: u32) -> (u8, u32) {
         (ap, a)
     }
@@ -267,6 +273,11 @@ impl<S: Machine> DapTarget for Target<S> {
         if !self.system.memory_accessible(i) {
             return false;
         }
+        if S::view(i, a).0 != 2
+            && let Some(ok) = self.system.narrow_read(a, b)
+        {
+            return ok;
+        }
         if self
             .memory(i)
             .is_some_and(|core| core.read_memory(a, b) == b.len())
@@ -283,6 +294,11 @@ impl<S: Machine> DapTarget for Target<S> {
     fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
         if !self.system.memory_accessible(i) {
             return false;
+        }
+        if S::view(i, a).0 != 2
+            && let Some(ok) = self.system.narrow_write(a, b)
+        {
+            return ok;
         }
         // Only SRAM uses the bulk debugger patch path. Flash stores need PG.
         if i != 2 && (0x20000000..0x40000000).contains(&a) {

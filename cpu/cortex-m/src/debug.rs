@@ -160,6 +160,9 @@ macro_rules! impl_cortex_m_debug {
             }
             fn read_memory_mut(&mut self, addr: u32, buf: &mut [u8]) -> usize {
                 $(if !self.bus.$visible() { return 0; })?
+                if let Some(ok) = $crate::bmp::Machine::narrow_read(self, addr, buf) {
+                    return if ok { buf.len() } else { 0 };
+                }
                 let mut n = 0;
                 while n < buf.len() {
                     let Some(a) = addr.checked_add(n as u32) else {
@@ -183,6 +186,9 @@ macro_rules! impl_cortex_m_debug {
             }
             fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
                 $(if !self.bus.$visible() { return 0; })?
+                if let Some(ok) = $crate::bmp::Machine::narrow_write(self, addr, data) {
+                    return if ok { data.len() } else { 0 };
+                }
                 if data.is_empty() {
                     return 0;
                 }
