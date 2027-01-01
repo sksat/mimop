@@ -300,7 +300,7 @@ impl<I: Generation> Controller<I> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn status(&self) -> u32 {
         // Polling a single frame normally sees both queues empty until RXNE.
         if matches!(self.active, Shift::Spi(_)) && (self.tx.len() | self.rx.len()) == 0 {
@@ -308,6 +308,10 @@ impl<I: Generation> Controller<I> {
                 || self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) != CR1_MSTR | CR1_BIDIMODE;
             return self.errors | SR_TXE | if busy { SR_BSY } else { 0 };
         }
+        self.buffered_status()
+    }
+
+    fn buffered_status(&self) -> u32 {
         if let Shift::Audio(a) = &self.active {
             return self.errors | a.status(self.i2scfgr);
         }
