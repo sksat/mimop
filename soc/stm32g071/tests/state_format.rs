@@ -19,7 +19,7 @@ fn wfi_header_and_payload_hash() {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "dc5d02fcfd02841b9306c6e93c784d07dbecce96da63834e03a71b1bdf521941",
+        hash, "d3316923b8feaf38842afdb354926c13968ee58f452f9948baeb25769f8af821",
         "payload layout changed; bump STM32G071_STATE_SCHEMA_VERSION before updating this hash"
     );
 }

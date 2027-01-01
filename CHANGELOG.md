@@ -131,6 +131,7 @@ All crates in the workspace share one version and are released together.
   core lockup and RAM and flash double errors. TIM2 and TIM5 accept OTG2 FS SOF.
   F103 adds option halfword programming, write protection and readout regression.
   F411 and F446 support stream FIFO packing, burst transfers and suspension.
+  G071 supports synchronized DMA requests and request generation from EXTI, LPTIM and TIM14.
   F446 adds independent ADC2 and ADC3 conversions with DMA2 requests.
   F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
