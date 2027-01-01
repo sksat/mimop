@@ -579,7 +579,7 @@ TIM counts up, down or on both slopes. A qualified TI or ETR edge can reset,
 gate, start or clock a counter. Encoder mode reads the levels on both pins.
 TI1S combines three pad levels by XOR. A TRC capture from an internal timer
 samples CNT before a slave reset. Input prescaling applies to these captures.
-Filtered TRC and TRC from a pad are incomplete. OCxCE can hold the reference
+TRC requires an internal trigger (RM0383 §13.4.7). Filtered TRC is unsupported. OCxCE can hold the reference
 low from a qualified ETR edge until update. UIFREMAP copies UIF to CNT bit 31
 on G071, L476 and H7.
 
@@ -607,10 +607,10 @@ have no producer and remain inactive.
 
 H743 and H753 HRTIM has a master and five timing units. CKPSC values 5–7
 divide the timer or CPU clock by 1, 2 or 4. There is no DLL. Compare and
-rollover events feed repetition, interrupt and DMA requests, the local and
-master set/reset selectors and ADC1R–4R. Capture accepts software, timer
+rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
+timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
 compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity
-and complementary dead time. The model lacks full cross-timer routing,
+and complementary dead time. Synchronization and update events cannot drive the crossbar. The model lacks
 preload and update gating, chopper, burst mode, external events, fault
 handling, and burst DMA.
 

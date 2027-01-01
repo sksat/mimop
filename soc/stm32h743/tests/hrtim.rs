@@ -127,3 +127,30 @@ fn complementary_pads_wait_for_positive_deadtime() {
     }
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §37.3, Table 310. E CMP3 is A's TIMEVNT8. A shared source toggles once.
+#[test]
+fn adjacent_compare_toggles_enabled_destination() {
+    let mut b = bus();
+    let e = H + 5 * 128;
+    for (addr, value) in [
+        (R + 0xf0, 1 << 29),
+        (A, 13),
+        (A + 0x3c, 1 << 19),
+        (A + 0x40, 1 << 19),
+        (e, 13),
+        (e + 20, 12),
+        (e + 40, 4),
+        (H, 0x20000d),
+    ] {
+        w(&mut b, addr, value);
+    }
+    b.sync(Tick(4));
+    assert_eq!(r(&mut b, A + 4) & (1 << 20), 0);
+    w(&mut b, H, 0x22000d);
+    b.sync(Tick(16));
+    assert_ne!(r(&mut b, A + 4) & (1 << 20), 0);
+    b.sync(Tick(28));
+    assert_eq!(r(&mut b, A + 4) & (1 << 20), 0);
+    assert_eq!(b.take_unsupported(), None);
+}

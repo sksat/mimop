@@ -5,6 +5,65 @@ use serde::{Deserialize, Serialize};
 pub(crate) const GATE: (u32, u32) = (crate::rcc::registers::APB2ENR, 29);
 const CMP: [usize; 4] = [7, 9, 10, 11];
 
+// RM0433 Table 310. Each destination selects nine of the twenty compare events.
+const ADJACENT: [[(usize, u32); 9]; 5] = [
+    [
+        (2, 1),
+        (2, 2),
+        (2, 4),
+        (3, 2),
+        (3, 3),
+        (4, 1),
+        (4, 2),
+        (5, 3),
+        (5, 4),
+    ],
+    [
+        (1, 1),
+        (1, 2),
+        (1, 4),
+        (3, 3),
+        (3, 4),
+        (4, 3),
+        (4, 4),
+        (5, 1),
+        (5, 2),
+    ],
+    [
+        (1, 2),
+        (1, 3),
+        (2, 2),
+        (2, 3),
+        (4, 2),
+        (4, 4),
+        (5, 2),
+        (5, 3),
+        (5, 4),
+    ],
+    [
+        (1, 1),
+        (1, 4),
+        (2, 2),
+        (2, 4),
+        (3, 1),
+        (3, 3),
+        (3, 4),
+        (5, 1),
+        (5, 4),
+    ],
+    [
+        (1, 3),
+        (1, 4),
+        (2, 3),
+        (2, 4),
+        (3, 1),
+        (3, 2),
+        (4, 1),
+        (4, 2),
+        (4, 4),
+    ],
+];
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Unit {
     regs: [u32; 27],
@@ -188,14 +247,22 @@ impl Hrtim {
             self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
             let master = (events[0] & 15) << 8 | (events[0] & 8192) >> 6;
             let mut captures = 0;
+            let enabled = self.units[0].regs[0] >> 16;
             for (i, u) in self.units.iter_mut().enumerate().skip(1) {
                 let mut e = events[i];
-                let signals = master | (e & 15) << 3 | (e & 8192) >> 11;
-                for ch in 0..2 {
-                    let set = u.regs[15 + ch * 2] & signals != 0;
-                    let reset = u.regs[16 + ch * 2] & signals != 0;
-                    if set || reset {
-                        e |= u.output(ch, !reset, self.anchor, self.clock);
+                if enabled & (1 << i) != 0 {
+                    let mut signals = master | (e & 15) << 3 | (e & 8192) >> 11;
+                    for (n, (source, cmp)) in ADJACENT[i - 1].iter().copied().enumerate() {
+                        signals |= (events[source] >> (cmp - 1) & 1) << (12 + n);
+                    }
+                    for ch in 0..2 {
+                        let set = u.regs[15 + ch * 2] & signals;
+                        let reset = u.regs[16 + ch * 2] & signals;
+                        if set | reset != 0 {
+                            let high = u.regs[1] & (1 << (20 + ch)) != 0;
+                            let active = reset & !set == 0 && (set & !reset != 0 || !high);
+                            e |= u.output(ch, active, self.anchor, self.clock);
+                        }
                     }
                 }
                 u.regs[1] |= e;
@@ -372,7 +439,7 @@ impl Hrtim {
                 u.regs[25] = v;
             }
             15..=18 if i != 0 => {
-                if v & !0xffd != 0 {
+                if v & !0x1f_fffd != 0 {
                     return Err("HRTIM output event source");
                 }
                 u.regs[w] = v & !1;
