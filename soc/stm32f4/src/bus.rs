@@ -2888,12 +2888,6 @@ impl<C: F4Chip> BusAccessor<()> for Stm32f4Bus<C> {
         if address & 1 != 0 {
             return None;
         }
-        let i = address & !m::FLASH_BASE;
-        if i < C::FLASH_SIZE {
-            return Some(u16::from_le_bytes(
-                self.flash.as_chunks::<2>().0[i as usize / 2],
-            ));
-        }
         self.peek(address, 2).map(|x| x as u16)
     }
 
