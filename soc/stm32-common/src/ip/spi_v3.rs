@@ -176,7 +176,15 @@ struct Frame {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+enum SelectPhase {
+    Data,
+    BeforePulse,
+    Inactive,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct MasterShift {
+    select: SelectPhase,
     count: u8,
     received: u32,
     num: u64,
@@ -1026,7 +1034,14 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     #[inline(never)]
     fn observed_deadline(&self, frame: &Frame, edges: &MasterShift) -> Tick {
-        let left = 2 * (self.frame_bits() + u8::from(self.ti())) - edges.count - 1;
+        // Fig. 620 places the pulse one half cycle later with CPHA=1.
+        let data = 2 * self.frame_bits();
+        let offset = u8::from(self.cfg2 & CFG2_CPHA != 0);
+        let left = match edges.select {
+            SelectPhase::BeforePulse => data + 1 + 2 * self.pulse_periods() - offset,
+            SelectPhase::Inactive => data + 1 - offset,
+            SelectPhase::Data => data + 2 * u8::from(self.ti()) - edges.count - 1,
+        };
         let br = self.cfg1 >> CFG1_MBR_SHIFT;
         let back = (((u128::from(left) * u128::from(edges.num)) << br)
             + u128::from(edges.rounding))
@@ -1039,6 +1054,16 @@ impl<I: SpiV3Instance> SpiV3<I> {
         )
     }
 
+    fn pulse_periods(&self) -> u8 {
+        if self.cfg2 & (CFG2_SP_MASK | CFG2_SSOE | CFG2_SSM | CFG2_SSOM) != CFG2_SSOE | CFG2_SSOM {
+            return 0;
+        }
+        (((self.cfg2 & CFG2_MIDI_MASK) >> CFG2_MIDI_SHIFT) as u8).saturating_sub(1)
+    }
+    pub fn nss_active(&self) -> bool {
+        self.cr1 & CR1_CSTART != 0
+            && !matches!(self.active.as_ref().and_then(|f| f.edges.as_ref()),Some(e) if matches!(e.select,SelectPhase::Inactive))
+    }
     pub fn observing_edges(&self) -> bool {
         self.active.as_ref().is_some_and(|f| f.edges.is_some())
     }
@@ -1062,6 +1087,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return false;
         }
         frame.edges = Some(MasterShift {
+            select: SelectPhase::Data,
             count: 0,
             received: 0,
             num: self.num,
@@ -1103,6 +1129,17 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 });
             let frame = self.active.as_mut().unwrap();
             let Some(edges) = &mut frame.edges else { break };
+            if !matches!(edges.select, SelectPhase::Data) {
+                let inactive = matches!(edges.select, SelectPhase::BeforePulse);
+                edges.select = if inactive {
+                    SelectPhase::Inactive
+                } else {
+                    SelectPhase::Data
+                };
+                let first = if inactive { None } else { self.initial_mosi() };
+                exchange(idle, first, inactive);
+                continue;
+            }
             let leading = edges.count % 2 == 0;
             if ti && edges.count < 2 {
                 exchange(leading, None, true);
@@ -1125,8 +1162,14 @@ impl<I: SpiV3Instance> SpiV3<I> {
                     break;
                 }
                 self.start(frame.end);
-                if self.observe_edges() && ti {
-                    self.active.as_mut().unwrap().edges.as_mut().unwrap().count = 2;
+                if self.observe_edges() {
+                    let interleave = self.pulse_periods() != 0;
+                    let next = self.active.as_mut().unwrap().edges.as_mut().unwrap();
+                    if ti {
+                        next.count = 2;
+                    } else if interleave {
+                        next.select = SelectPhase::BeforePulse;
+                    }
                 }
             }
         }
@@ -1168,8 +1211,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 engine::exchange_word(peer, frame.word, self.frame_bits(), self.lsb_first());
             self.finish(frame.word, reply);
             if self.cfg2 & CFG2_SP_MASK != 0
-                || self.cfg2 & (CFG2_SSOE | CFG2_SSM | CFG2_SSOM) == CFG2_SSOE | CFG2_SSOM
-                    && self.cr1 & CR1_CSTART != 0
+                || self.pulse_periods() != 0 && self.cr1 & CR1_CSTART != 0
             {
                 peer.pulse();
             }
@@ -1287,6 +1329,8 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
                 self.end != Some(f.end)
                     || f.edges.as_ref().is_some_and(|e| {
                         e.count >= 2 * (self.frame_bits() + u8::from(self.ti()))
+                            || !matches!(e.select, SelectPhase::Data)
+                                && (e.count != 0 || self.pulse_periods() == 0)
                             || e.num == 0
                             || e.rounding >= e.den
                     })

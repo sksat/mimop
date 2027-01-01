@@ -1047,3 +1047,45 @@ fn sai_slave_edges() {
     }
     assert_eq!(r(&mut b, base + 32), 0x8215);
 }
+
+// RM0433 §50.4 Fig. 620. MIDI=3 leaves NSS inactive for two SCK periods.
+#[test]
+fn spi6_interleaved_nss_replay() {
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
+    for phase in [0, CFG2_CPHA] {
+        for polarity in [0, CFG2_SSIOP] {
+            let mut s = program(&[0xe7fe]);
+            let b = s.bus_mut();
+            let a = SPI6_BASE;
+            route_nss(b, SpiId::Spi6, G, 8, 5, CFG2_SSOM | 0x31 | phase | polarity);
+            w(b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+            w(b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+            b.gpio_mut(G).set_external(12, Some(true));
+            w(b, a + 4, 2);
+            w(b, a, CR1_SPE);
+            w(b, a + 32, 0x3412);
+            w(b, a, CR1_SPE | CR1_CSTART);
+            let released = 19 + u64::from(phase != 0);
+            let selected = |sys: &mimop_stm32h743::system::Stm32h743System| {
+                (sys.bus().gpio(G).pad_levels() & 256 != 0) == (polarity != 0)
+            };
+            s.run_until(Tick(18));
+            assert!(selected(&s));
+            assert_eq!(s.bus().next_event(), Some(Tick(released)));
+            s.run_until(Tick(released));
+            assert!(!selected(&s));
+            assert_eq!(s.bus().next_event(), Some(Tick(released + 4)));
+            let mut other = program(&[0xe7fe]);
+            other.restore_state(&s.save_state().unwrap()).unwrap();
+            for end in [released + 3, released + 4, 25, 40] {
+                s.run_until(Tick(end));
+                while other.current_tick() < Tick(end) {
+                    assert!(other.step_one());
+                }
+                assert_eq!(selected(&s), (released + 4..40).contains(&end));
+                assert_eq!(selected(&s), selected(&other));
+            }
+            assert_eq!(r(s.bus_mut(), a + 48), 0xffff);
+        }
+    }
+}

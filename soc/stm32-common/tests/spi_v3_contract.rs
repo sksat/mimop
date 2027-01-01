@@ -919,3 +919,30 @@ fn underrun_capture_edges() {
         assert!(s.irq_line());
     }
 }
+
+// RM0433 §50.4, Fig. 620. MIDI=0 and MIDI=1 leave no room for an NSS pulse.
+#[test]
+fn interleaved_select_threshold() {
+    #[derive(Default)]
+    struct Peer(u8);
+    impl SpiBus for Peer {
+        fn exchange(&mut self, word: u16, _: u8) -> u16 {
+            word
+        }
+        fn pulse(&mut self) {
+            self.0 += 1;
+        }
+    }
+    for gap in 0..=15 {
+        let mut s = setup(Caps::FULL, 7, CFG2_SSOE | CFG2_SSOM | gap << 4, 2);
+        s.write(TXDR, 0xa534, 65535, Tick(0));
+        s.write(CR1, GO, !0, Tick(0));
+        let mut peer = Peer::default();
+        assert_eq!(s.next_event(), Some(Tick(16)));
+        s.sync(Tick(16), &mut peer);
+        assert_eq!(peer.0, u8::from(gap > 1), "MIDI={gap}");
+        assert_eq!(s.next_event(), Some(Tick(32 + 2 * u64::from(gap))));
+        s.sync(Tick(70), &mut peer);
+        assert_eq!(peer.0, u8::from(gap > 1));
+    }
+}

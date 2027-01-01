@@ -483,8 +483,6 @@ impl Stm32h743Bus {
         self.refresh_link_deadline();
     }
 
-    // CSTART spans the transaction. SSOM inter-frame pulses and MSSI/MIDI
-    // edge timing are not modelled.
     pub(super) fn drive_nss(&mut self, i: usize) -> bool {
         use crate::spi::{bit::*, reg};
         if self.links.spi[i].is_audio() {
@@ -505,7 +503,7 @@ impl Stm32h743Bus {
             return true;
         }
         let output = cfg & (CFG2_MASTER | CFG2_SSOE | CFG2_SSM) == CFG2_MASTER | CFG2_SSOE;
-        let active = controller.peek(reg::CR1).unwrap() & CR1_CSTART != 0;
+        let active = controller.nss_active();
         let active_high = cfg & CFG2_SSIOP != 0;
         for &(port, pin) in &self.routes.nss[i] {
             self.gpio[port].set_af_output(pin, output.then_some(active == active_high));
@@ -585,8 +583,11 @@ impl Stm32h743Bus {
                 drive(route.mosi, data);
                 drive(other.clock, Some(clock));
                 drive(other.mosi, data);
-                let reply =
-                    slave.slave_pads(if ti { pulse } else { high }, clock, data.unwrap_or(false));
+                let reply = slave.slave_pads(
+                    if ti { pulse } else { high ^ pulse },
+                    clock,
+                    data.unwrap_or(false),
+                );
                 drive(other.miso, reply);
                 drive(route.miso, reply);
                 reply.unwrap_or(false)
