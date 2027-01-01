@@ -80,7 +80,7 @@ pub struct Qmi {
     stream_addr: u32,
     stream_ctr: u32,
     stream_fifo: std::collections::VecDeque<u32>,
-    parked_flash: Option<FlatMemory>,
+    pub(crate) parked_flash: Option<FlatMemory>,
     read_path: ReadPath,
     cache: mimop_rp_common::xip::XipCache,
     psram: Option<psram::Psram>,
@@ -260,6 +260,39 @@ impl Qmi {
             return None;
         }
         Some(((((reg & 0xfff) + sector) & 0xfff) << 12) | (virtual_address & 0xfff))
+    }
+
+    /// Bound direct instruction fetches by the nearest exceptional lines.
+    pub(crate) fn fetch_range(&self, pc: u32) -> Option<std::ops::Range<u32>> {
+        let flash = self.parked_flash.as_ref()?;
+        if self.cache.exact
+            || self.read_path != ReadPath::Plain
+            || !flash.contains(pc)
+            || pc & 1 != 0
+        {
+            return None;
+        }
+        let offset = pc - flash.base();
+        let mut lo = 0;
+        let mut hi = flash.size() as u32;
+        if let Some(lines) = &self.flash.changed_lines {
+            if let Some((&a, _)) = lines.range(..=offset).next_back() {
+                lo = a + 8
+            }
+            if let Some((&a, _)) = lines.range(offset..).next() {
+                hi = hi.min(a)
+            }
+        }
+        if self.flash_pin {
+            for a in self.cache.pins() {
+                if a <= offset {
+                    lo = lo.max(a + 8)
+                } else {
+                    hi = hi.min(a)
+                }
+            }
+        }
+        (lo <= offset && offset < hi).then(|| flash.base() + lo..flash.base() + hi)
     }
 
     pub fn plain_bytes<'a>(&'a self, bus: &'a SimpleBus) -> &'a [u8] {

@@ -83,6 +83,12 @@ impl XipCache {
         Some(self.bytes(self.index(a, way)?))
     }
 
+    pub fn pins(&self) -> impl Iterator<Item = u32> + '_ {
+        self.tags
+            .iter()
+            .filter(|tag| tag.pinned)
+            .filter_map(|tag| tag.address)
+    }
     pub fn has_flash_pin(&self) -> bool {
         self.tags
             .iter()

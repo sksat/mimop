@@ -126,7 +126,15 @@ impl BusAccessor<()> for HartBus<'_> {
             return Ok(0x8082);
         }
         self.check(address, self.fetch, false)?;
-        if !self.inner.bus.xip().contains(address) && !self.inner.bus.sram().contains(address) {
+        if !self.inner.bus.xip().contains(address)
+            && !self.inner.bus.sram().contains(address)
+            && !self
+                .inner
+                .periph
+                .qmi
+                .as_ref()
+                .is_some_and(|q| q.alias_readable(self.inner.bus, address, 2))
+        {
             return Err(BusError::AccessViolation { address });
         }
         self.inner.fetch16(ctx, address)

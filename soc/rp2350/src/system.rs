@@ -8351,7 +8351,18 @@ impl<'a, L> SystemBus<'a, L> {
 impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
     #[inline(always)]
     fn fetch_memory(&self, memory: Memory) -> &mimop_rp_common::memory::FlatMemory {
-        self.bus.memory(memory as usize)
+        let mem = self.bus.memory(memory as usize);
+        if mem.size() == 0
+            && matches!(memory, Memory::Xip)
+            && let Some(flash) = self
+                .periph
+                .qmi
+                .as_ref()
+                .and_then(|q| q.parked_flash.as_ref())
+        {
+            return flash;
+        }
+        mem
     }
 
     #[cold]
@@ -8364,6 +8375,16 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
             _ => return FetchWindow::EMPTY,
         };
         let mem = self.bus.memory(memory as usize);
+        if mem.size() == 0
+            && matches!(memory, Memory::Xip)
+            && let Some(r) = self.periph.qmi.as_ref().and_then(|q| q.fetch_range(pc))
+        {
+            return FetchWindow {
+                lo: r.start,
+                len: r.end - r.start,
+                memory,
+            };
+        }
         let w = FetchWindow {
             lo: mem.base(),
             len: mem.size() as u32,
@@ -8381,7 +8402,7 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
 
     #[cfg(test)]
     fn window_read16(&self, w: &FetchWindow, addr: u32) -> u16 {
-        let mem = self.bus.memory(w.memory as usize);
+        let mem = <Self as WindowFetch<Ctx>>::fetch_memory(self, w.memory);
         let off = (addr - mem.base()) as usize;
         u16::from_le_bytes(mem.as_slice()[off..off + 2].try_into().unwrap())
     }
@@ -8886,7 +8907,11 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
-        self.bus.read16_memory(address)
+        self.bus.read16_memory(address).or_else(|| {
+            let q = self.periph.qmi.as_ref()?;
+            q.fetch_range(address)?;
+            q.parked_flash.as_ref()?.read16(address)
+        })
     }
 
     #[inline(always)]
