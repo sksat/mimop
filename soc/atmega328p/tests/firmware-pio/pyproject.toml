@@ -7,4 +7,5 @@ dependencies = [
 ]
 
 [tool.uv]
-dev-dependencies = []
+# PlatformIO keeps an old starlette for its web UI, which the tests do not start.
+override-dependencies = ["starlette>=1.3.1"]

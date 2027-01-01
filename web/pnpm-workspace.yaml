@@ -1,2 +1,5 @@
 packages:
   - packages/*
+overrides:
+  # monaco-editor pins a version with known vulnerabilities.
+  monaco-editor>dompurify: 3.5.2
