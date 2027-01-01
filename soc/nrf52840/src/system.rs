@@ -733,6 +733,16 @@ fn debugger_watch_contract() {
         assert!(s.scs.dwt.watch(0x20000000, 4, f, true));
         assert_eq!(s.run_until_stop(Tick(5)), StopReason::Breakpoint(2));
         assert_eq!(s.scs.dwt.hit(), Some((0x20000000, f)));
+        // The debugger still owns its comparator after a restore.
+        let meta = mimop::state::StateMeta {
+            id: "test",
+            variant: &[],
+            schema_version: 1,
+            firmware_fingerprint: None,
+        };
+        let codec = mimop::state::StateCodec::Postcard;
+        let saved = mimop::state::encode_state_with(meta, &s, codec).unwrap();
+        let (_, mut s) = mimop::state::decode_state::<System>(&saved, "test", 1).unwrap();
         assert!(s.scs.dwt.watch(0x20000000, 4, f, false));
         assert_eq!(s.scs.dwt.hit(), None);
     }

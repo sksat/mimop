@@ -6,7 +6,6 @@ struct Comparator {
     address: u32,
     mask: u32,
     function: u32,
-    #[serde(skip)]
     host: bool,
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]

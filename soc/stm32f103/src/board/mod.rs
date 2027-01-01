@@ -119,7 +119,7 @@ fn bonded(pin: u8) -> bool {
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 18;
+    const SCHEMA_VERSION: u32 = 19;
     fn connect(_board: &mut Board<Self>) {}
 }
 
