@@ -18,6 +18,67 @@ def pins(board):
             for name in [s["label"], *s.get("aliases", [])]}
 
 
+def validate_wiring(path, board):
+    """Reject changes that cannot be expressed by the MCU's Wiring trait."""
+    mcu = board["identity"]["mcu"]
+    e = board["electrical"]
+    gpio = pins(board)
+
+    def require(key, ok):
+        if not ok:
+            raise ValueError(f"{path}: electrical.{key}: unsupported wiring for {mcu}")
+
+    h7 = mcu.startswith("stm32h")
+    f1 = mcu.startswith("stm32f1")
+    rp = mcu.startswith("rp")
+    nrf = mcu == "nrf52840"
+    ch32 = mcu == "ch32x035"
+    avr = mcu == "atmega328p"
+    if not mcu.startswith("stm32g"):
+        hz = 16000000 if avr else 12000000 if rp else 8000000 if mcu.startswith("stm32") else None
+    else:
+        hz = None
+    require("clocks", e.get("clocks", {}).get("external_hz") == hz)
+    require("usb", ("usb" in e) == (rp or nrf or ch32 or f1 or h7))
+    require("usb.vbus", mcu == "rp2040" or "vbus" not in e.get("usb", {}))
+    require("pixel", rp or "pixel" not in e)
+
+    bridge = e.get("serial_bridge")
+    route = None
+    if avr:
+        route = ("USART0", 16, 15)
+    elif ch32:
+        route = ("USART1", 26, 27)
+    elif h7:
+        route = ("USART3", 56, 57)
+    elif mcu.startswith("stm32") and not f1:
+        route = ("USART2", 2, 3)
+    actual = bridge and (bridge["peripheral"], gpio.get(bridge["tx"]), gpio.get(bridge["rx"]))
+    require("serial_bridge", actual == route)
+
+    leds = [l["active_low"] for l in e["leds"]]
+    if mcu == "rp2040":
+        require("leds", leds in ([False], [True] * 3))
+    elif nrf:
+        require("leds", leds in ([True] * 3, [True] * 4))
+    elif mcu != "rp2350":
+        require("leds", leds == [f1 or ch32] * (3 if h7 else 1))
+    else:
+        require("leds", len(leds) == 1)
+
+    switches = [(b["pressed_low"], b["pull"]) for b in e.get("buttons", [])]
+    expected = []
+    if h7:
+        expected = [(False, "down")]
+    elif ch32:
+        expected = [(True, "up"), (False, "none")]
+    elif nrf and len(leds) == 4:
+        expected = [(True, "up")] * 4
+    elif mcu.startswith("stm32") and not f1:
+        expected = [(True, "up")]
+    require("buttons", switches == expected)
+
+
 def meta(board, name):
     gpio = pins(board)
     part = board["identity"]["mcu"]
@@ -320,6 +381,7 @@ def main():
     outputs = {}
     for path in sorted(ROOT.glob("board/*/board.toml")):
         board = tomllib.loads(path.read_text())
+        validate_wiring(path, board)
         if config := board.get("configurations"):
             pads = {f"{h['id']}:{p['position']}": p for h in board["connectors"] for p in h["pads"]}
             for k, label in config["routes"][config["default"]].items():
