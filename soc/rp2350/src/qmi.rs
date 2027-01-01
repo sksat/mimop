@@ -87,6 +87,8 @@ pub struct Qmi {
     flash_override: bool,
     warned_stale: bool,
     #[serde(skip)]
+    warned_timing: bool,
+    #[serde(skip)]
     nonsecure: bool,
     #[serde(skip)]
     restricted: bool,
@@ -129,6 +131,7 @@ impl Default for Qmi {
             e11: false,
             flash_override: false,
             warned_stale: false,
+            warned_timing: false,
             nonsecure: false,
             restricted: false,
             timing: Default::default(),
@@ -523,9 +526,15 @@ impl Qmi {
         }
     }
     pub fn configure_cache(&mut self, bus: &mut SimpleBus, exact: bool, strict: bool) {
+        if self.cache.exact != exact {
+            self.cache_maintenance();
+        }
         self.cache.exact = exact;
         self.cache.strict = strict;
         self.sync_xip(bus);
+    }
+    pub(crate) fn exact(&self) -> bool {
+        self.cache.exact
     }
     pub(crate) fn fault(&self) -> Option<u32> {
         self.cache.fault
@@ -965,6 +974,19 @@ impl Qmi {
         undriven: LineLevels,
         storage: &mut [u8],
     ) {
+        if !self.cache.exact
+            && !self.warned_timing
+            && match offset {
+                0 => (value ^ self.direct_csr) & 0xffc0_0000 != 0,
+                0x0c | 0x20 => (value ^ self.registers[(offset / 4) as usize]) & 0xf3ff_f7ff != 0,
+                _ => false,
+            }
+        {
+            self.warned_timing = true;
+            eprintln!(
+                "QMI timing register {offset:#x} changed, use --xip-cache-exact for serial delays"
+            );
+        }
         match offset {
             0 => {
                 if value & 8 == 0

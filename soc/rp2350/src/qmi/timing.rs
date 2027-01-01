@@ -1,35 +1,6 @@
 //! QMI serial bus occupancy in system clock cycles.
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    /// RP2350 §12.14 Tables 1406–7. Suffix and address use both edges in DTR.
-    #[test]
-    fn formats() {
-        let quad = 0x1000 | 0x8000 | 4 << 16 | 0x2a8;
-        assert_eq!(clocks(0x1000, 8, false), 96);
-        assert_eq!(clocks(quad, 8, false), 36);
-        assert_eq!(clocks(quad | 1 << 28, 8, false), 48);
-        assert_eq!(clocks(quad | 1 << 28, 8, true), 16);
-        assert_eq!(clocks(quad & !0x1000, 8, false), 28);
-    }
-
-    /// RP2350 §12.14 M0_TIMING. A page break ends continuation even within COOLDOWN.
-    #[test]
-    fn burst_restore() {
-        let mut t = Timing::default();
-        let cfg = 0x50000004;
-        t.transfer(0, 0xf0, 8, false, cfg, 0x1000);
-        assert_eq!(t.done, 384);
-        let mut t: Timing = postcard::from_bytes(&postcard::to_allocvec(&t).unwrap()).unwrap();
-        t.transfer(384, 0xf8, 8, false, cfg, 0x1000);
-        assert_eq!(t.done, 640);
-        t.transfer(640, 0x100, 8, false, cfg, 0x1000);
-        assert_eq!(t.done, 1028);
-    }
-}
-
 fn clocks(fmt: u32, bytes: u32, continuation: bool) -> u64 {
     let dtr = (fmt >> 28) & 1;
     let phase = |bits: u32, shift: u32| bits >> ((fmt >> shift) & 3);
@@ -118,5 +89,69 @@ impl Timing {
             .saturating_add(1 + u64::from(cfg >> 23 & 3))
             .max(falling.saturating_add(half));
         self.deselect = half + u64::from(cfg >> 12 & 31);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// RP2350 §12.14 Tables 1406–7. Suffix and address use both edges in DTR.
+    #[test]
+    fn formats() {
+        let quad = 0x1000 | 0x8000 | 4 << 16 | 0x2a8;
+        assert_eq!(clocks(0x1000, 8, false), 96);
+        assert_eq!(clocks(quad, 8, false), 36);
+        assert_eq!(clocks(quad | 1 << 28, 8, false), 48);
+        assert_eq!(clocks(quad | 1 << 28, 8, true), 16);
+        assert_eq!(clocks(quad & !0x1000, 8, false), 28);
+    }
+
+    /// RP2350 §12.14 M0_TIMING. A page break ends continuation even within COOLDOWN.
+    #[test]
+    fn burst_restore() {
+        let mut t = Timing::default();
+        let cfg = 0x50000004;
+        t.transfer(0, 0xf0, 8, false, cfg, 0x1000);
+        assert_eq!(t.done, 384);
+        let mut t: Timing = postcard::from_bytes(&postcard::to_allocvec(&t).unwrap()).unwrap();
+        t.transfer(384, 0xf8, 8, false, cfg, 0x1000);
+        assert_eq!(t.done, 640);
+        t.transfer(640, 0x100, 8, false, cfg, 0x1000);
+        assert_eq!(t.done, 1028);
+    }
+
+    /// RP2350 Table 1406. A late RX sample extends hold. A transfer may overrun MAX_SELECT.
+    #[test]
+    fn sample_hold_and_select_limits() {
+        let mut t = Timing::default();
+        let cfg = 1 << 30 | 1 << 25 | 3 << 23 | 1 << 17 | 5 << 12 | 7 << 8 | 2;
+        t.transfer(0, 0, 4, false, cfg, 0x1000);
+        assert_eq!(t.done, 134);
+        assert_eq!(t.release, 138);
+        assert_eq!(t.deselect, 6);
+        t.transfer(134, 4, 4, false, cfg, 0x1000);
+        assert_eq!(t.done, 278);
+        assert_eq!(divider(0), 256);
+    }
+
+    /// RP2350 Tables 1407 and 1409. Widths are independent even for DTR commands.
+    #[test]
+    fn independent_widths() {
+        for code in 0..243 {
+            let mut encoding = code;
+            let mut lanes = [0; 5];
+            let mut fmt = 0x71000 | 0x8000;
+            for (phase, lane) in lanes.iter_mut().enumerate() {
+                *lane = 1 << (encoding % 3);
+                fmt |= (encoding % 3) << (2 * phase);
+                encoding /= 3;
+            }
+            let single = 8 / lanes[0] + 28 / lanes[3];
+            let both = 24 / lanes[1] + 8 / lanes[2] + 32 / lanes[4];
+            for dtr in 0..2 {
+                assert_eq!(clocks(fmt | dtr << 28, 4, false), (single << dtr) + both);
+                assert_eq!(clocks(fmt | dtr << 28, 4, true), 32 / lanes[4]);
+            }
+        }
     }
 }
