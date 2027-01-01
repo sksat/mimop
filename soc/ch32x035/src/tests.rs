@@ -2174,3 +2174,31 @@ fn pd_cc_levels() {
     s.bus.access(base, 2, Some(0xe0)).unwrap();
     assert_eq!(s.bus.access(base, 2, None).unwrap(), 0xe2);
 }
+
+// RM §§17.2.1, 17.2.3, 17.3.3–6. Separate locks protect the amplifier and comparator muxes.
+#[test]
+fn analog_routes() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    let base = 0x40026000;
+    assert_eq!(s.bus.access(base + 4, 4, None).unwrap(), 0x81d801d8);
+    for offset in [12, 16] {
+        for key in [0x45670123, 0xcdef89ab] {
+            s.bus.access(base + offset, 4, Some(key)).unwrap();
+        }
+    }
+    s.set_adc_mv(8, 300).unwrap();
+    s.bus.access(base + 4, 4, Some(0xe1)).unwrap();
+    assert_eq!(s.opa_output_mv(1), Some(1200));
+    s.set_adc_mv(0, 1200).unwrap();
+    s.set_adc_mv(13, 1300).unwrap();
+    s.bus.access(base + 8, 4, Some(11)).unwrap();
+    assert!(!s.pad(PortId::A, 1).unwrap().high);
+    s.set_adc_mv(0, 1400).unwrap();
+    assert!(s.pad(PortId::A, 1).unwrap().high);
+    s.bus.access(0x40021018, 4, Some(512)).unwrap();
+    s.bus.access(0x40012434, 4, Some(3)).unwrap();
+    s.bus.access(0x40012408, 4, Some(0x5e0001)).unwrap();
+    s.run_until(420).unwrap();
+    assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), 1489);
+}

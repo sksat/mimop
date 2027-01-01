@@ -1,3 +1,4 @@
+mod opa;
 mod pd;
 mod usbfs;
 use mimop::usb::link::{Controller, Link};
@@ -39,6 +40,7 @@ pub struct Fabric {
     pub usb: Box<Link<usbfs::Device>>,
     usb_reset: bool,
     pd: pd::Pd,
+    amplifiers: opa::Analog,
     #[serde(skip)]
     usb_due: u64,
     pub g8u6: bool,
@@ -89,6 +91,7 @@ impl Default for Fabric {
             usb: Box::new(Link::new(Default::default(), false)),
             usb_reset: false,
             pd: Default::default(),
+            amplifiers: Default::default(),
             usb_due: u64::MAX,
             g8u6: false,
             buses: Default::default(),
@@ -152,6 +155,7 @@ impl Fabric {
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
         fresh.analog = self.analog;
+        fresh.amplifiers.extra = self.amplifiers.extra;
         fresh.pd.mv = self.pd.mv;
         fresh.power.mv = self.power.mv;
         fresh.update_pvd();
@@ -339,6 +343,7 @@ impl Fabric {
             0x40020000..=0x400203ff if n == 4 && self.ahb & DMA1EN != 0 => {
                 return self.dma_access(a - 0x40020000, w);
             }
+            0x40026004..=0x40026010 if n == 4 => return self.analog_access(a & 1023, w),
             0x40027000..=0x40027013 if self.ahb & pd::GATE != 0 && !self.pd.reset => {
                 return self.pd.access(a & 1023, n, w);
             }

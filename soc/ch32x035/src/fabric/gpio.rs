@@ -101,6 +101,13 @@ impl Fabric {
         self.spi_nss(&mut af)?;
         let selected = self.host_select();
         self.timer_drives(&mut af)?;
+        for (i, pin) in [1, 26, 27].into_iter().enumerate() {
+            if let Some(high) = self.cmp(i, true)
+                && af[pin / 24][pin % 24].replace(high).is_some()
+            {
+                return Err("CMP output conflict".into());
+            }
+        }
         for port in [PortId::A, PortId::B, PortId::C] {
             let bank = port as usize;
             for pin in 0..24 {
@@ -147,6 +154,7 @@ impl Fabric {
                                     && let Some(c) = Self::timer_routes(self.pcfr, i)
                                         .iter()
                                         .position(|&n| n == bank * 24 + pin)
+                                    && (i != 1 || c >= 3 || self.cmp(c, false).is_none())
                                 {
                                     self.tim[i].capture(c, high);
                                 }
@@ -166,14 +174,26 @@ impl Fabric {
             }
         }
         for i in 0..3 {
-            if self.tim[i].sampling() && self.running(i) {
+            if (self.tim[i].sampling() || i == 1 && self.amplifiers.ctrl[1] & 0x421 != 0)
+                && self.running(i)
+            {
                 let [a, b, c, d] = Self::timer_routes(self.pcfr, i);
                 let etr = Self::etr_route(self.pcfr, i);
-                let levels = [a, b, c, d, etr].map(|pad| {
+                let mut levels = [a, b, c, d, etr].map(|pad| {
                     pad < 72
                         && self.gpio[pad / 24].input(pad % 24)
                         && self.pads[pad / 24][pad % 24].high
                 });
+                if i == 1 {
+                    for (c, level) in levels[..3].iter_mut().enumerate() {
+                        if let Some(high) = self.cmp(c, false) {
+                            if self.tim[i].enabled() && self.tim[i].level(c) != high {
+                                self.tim[i].capture(c, high);
+                            }
+                            *level = high;
+                        }
+                    }
+                }
                 self.tim[i].sample(levels, i == 2);
             }
         }

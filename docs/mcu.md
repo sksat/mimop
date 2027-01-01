@@ -1016,7 +1016,7 @@ CPU cycle when the divider changes.
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 | Programmable protocol I/O (PIOC) | ❌ | RM §22 omits RISC8B opcodes, SFR layout, stack and pin-control semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
-| Operational amplifiers and comparators | ❌ | |
+| Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
 | USB PD | 🟡 | BMC frames, DMA, interrupts, reset signalling and wake-up |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
@@ -1064,6 +1064,12 @@ discontinuous and automatic injected conversions, timer and EXTI triggers, signe
 offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
 1.2 V value. The register encoding for DISCNUM takes precedence over the conflicting
 examples in RM §10.2.4.
+
+OPA1 and OPA2 support internal PGA gains of 4, 8, 16 and 32 with ideal
+clipping at the ADC reference. Read `opa_output_mv` or sample the selected
+ADC pad. CMP1–3 compare inputs set by `set_adc_mv` or `set_analog_pin_mv`
+and drive GPIO or TIM2. The model switches immediately and uses a strict
+greater-than comparison. RM §17 gives no hysteresis width.
 
 TKEY uses the first regular rank. Write CHGOFFSET and ACT_DCG, then read
 RDATAR after EOC. The model samples the voltage supplied through `set_adc_mv`

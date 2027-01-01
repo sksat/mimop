@@ -268,7 +268,7 @@ impl System {
             .analog
             .get_mut(channel as usize)
             .ok_or("invalid ADC1 channel")? = Some(mv);
-        Ok(())
+        self.analog_change()
     }
 }
 

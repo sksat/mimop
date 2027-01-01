@@ -228,6 +228,9 @@ impl Timer {
             || !general && ts < 2
             || ts >= 4 && !(sms == 5 && (ts == 4 || ts == 7 && v & 0x3000 != 0))
     }
+    pub fn level(&self, c: usize) -> bool {
+        self.levels[c]
+    }
     pub fn sampling(&self) -> bool {
         self.slave != 0 || self.filtering
     }

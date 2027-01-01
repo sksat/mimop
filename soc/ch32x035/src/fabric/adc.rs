@@ -210,11 +210,10 @@ impl Fabric {
         if self.g8u6 && c == 10 {
             mv = if self.pads[1][9].high { mv / 2 } else { 0 };
         }
-        a.pending = Some((
-            self.cycles + (17 + u64::from(sample) + extra) * div,
-            (mv.min(3300) * 4095 + 1650) / 3300,
-        ));
+        let end = self.cycles + (17 + u64::from(sample) + extra) * div;
         a.status |= 16 >> g;
+        mv = self.amplified(c).unwrap_or(mv);
+        self.adc.pending = Some((end, (mv.min(3300) * 4095 + 1650) / 3300));
     }
     fn adc_trigger(&mut self, g: usize) {
         let a = &mut self.adc;
