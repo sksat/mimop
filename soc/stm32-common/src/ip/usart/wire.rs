@@ -257,6 +257,7 @@ impl Usart {
                 }
                 Action::IrPulse(period, width) => self.wire().ir_pulse(t, period, width),
                 Action::IrIdle => self.wire().ir_idle(),
+                Action::PadStart => self.idle_due = None,
                 Action::PadBreak if self.enabled_rx() && self.cr2 & bit::CR2_LINEN != 0 => {
                     self.sr |= SR_LBD
                 }

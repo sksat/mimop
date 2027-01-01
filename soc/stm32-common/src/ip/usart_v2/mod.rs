@@ -258,7 +258,12 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 s |= bit::ISR_RXFT
             }
         }
-        if self.rx_shift.is_some() {
+        if self.rx_shift.is_some()
+            || self
+                .timing
+                .as_ref()
+                .is_some_and(|w| w.pad_busy || w.rx_retries != 0)
+        {
             s |= bit::ISR_BUSY
         }
         if self.clock_enabled && self.r(reg::CR1) & bit::CR1_UE != 0 {

@@ -949,3 +949,21 @@ fn smartcard_pad_nack() {
     assert_ne!(u.tx_pad_at(Tick(384)), Some(false));
     assert_eq!(u.read(reg::ISR, Tick(384)) & bit::ISR_RXFNE, 0);
 }
+
+// RM0444 §33.5.21 p.1033. Only a validated start bit wakes Stop, at its end.
+#[test]
+fn pad_start_wakes_at_end_of_start_bit() {
+    let mut u = uart(Id::Full, 32, 7);
+    u.write(reg::CR3, bit::WUS_START | bit::CR3_WUFIE, !0, Tick(0));
+    u.set_stop_mode(true);
+    u.rx_pad(false, Tick(0));
+    u.rx_pad(true, Tick(2));
+    u.sync(Tick(64));
+    assert!(!u.wake_irq());
+    u.rx_pad(false, Tick(65));
+    u.sync(Tick(96));
+    assert!(!u.wake_irq());
+    u.sync(Tick(97));
+    assert!(u.wake_irq());
+    assert_ne!(u.read(reg::ISR, Tick(97)) & bit::ISR_BUSY, 0);
+}

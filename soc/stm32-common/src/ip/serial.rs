@@ -29,6 +29,7 @@ pub(crate) enum Action {
     CardClock(u64),
     BreakStop,
     PadBreak,
+    PadStart,
     IrPulse(u64, u8),
     IrIdle,
     Sample(u8, bool),
@@ -48,6 +49,7 @@ pub(crate) enum Action {
 pub(crate) struct Timing {
     pub break_active: bool,
     pub pad_readback: bool,
+    pub pad_busy: bool,
     pub baud_start: Option<Tick>,
     pub baud_edges: u8,
     low: bool,
@@ -88,6 +90,9 @@ impl Timing {
             && self.pending.iter().map(|e| e.0).is_sorted()
             && self.pending.front().is_none_or(|e| e.0 >= now)
             && self.retries <= 7
+            && self.rx_retries <= 7
+            && self.width <= 9
+            && self.votes <= 2
             && self.slave_edges < 18
             && !self
                 .pending
@@ -334,6 +339,7 @@ impl Timing {
         self.votes = 0;
         self.errors = 0;
         self.sampled = 0;
+        self.schedule(Tick(at.0.saturating_add(period)), Action::PadStart);
         self.sample_slots(at, period, over8, 0);
     }
 
@@ -346,7 +352,8 @@ impl Timing {
         one: bool,
         elapsed: u8,
     ) {
-        self.pending.retain(|e| !matches!(e.1, Action::Sample(..)));
+        self.pending
+            .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
         if elapsed <= 2 {
             self.errors = 0;
             self.sampled = u16::from(elapsed == 2);
@@ -402,7 +409,8 @@ impl Timing {
         }
         if slot <= 1 {
             if high {
-                self.pending.retain(|e| !matches!(e.1, Action::Sample(..)));
+                self.pending
+                    .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
                 self.width = 0;
             }
         } else if slot == self.width + 2 {

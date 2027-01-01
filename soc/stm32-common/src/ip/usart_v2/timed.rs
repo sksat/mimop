@@ -487,13 +487,21 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 Action::Detect if self.enabled_rx() => self.regs[7] |= bit::ISR_LBDF,
                 Action::IrPulse(period, width) => self.timing().ir_pulse(t, period, width),
                 Action::IrIdle => self.timing().ir_idle(),
+                Action::PadStart if self.enabled_rx() => {
+                    self.idle_due = None;
+                    self.timing().timeout = None;
+                    self.timing().pad_busy = true;
+                    self.wake_on(bit::WUS_START);
+                }
                 Action::PadBreak if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
                     self.regs[7] |= bit::ISR_LBDF
                 }
                 Action::Sample(slot, last) => {
-                    if let Some((data, errors)) = self.timing().vote(slot, last)
-                        && self.enabled_rx()
-                    {
+                    if let Some((data, errors)) = self.timing().vote(slot, last) {
+                        self.timing().pad_busy = false;
+                        if !self.enabled_rx() {
+                            continue;
+                        }
                         let mut errors = errors;
                         if self.timing().baud_start.take().is_some() {
                             let expected = if self.regs[1] >> 21 & 3 == 2 {
@@ -533,7 +541,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
                                     Tick(t.0.saturating_add(period)),
                                     Action::CardDrive(false),
                                 );
-                                self.regs[7] |= bit::ISR_BUSY;
                                 continue;
                             }
                             self.timing().rx_retries = 0;
