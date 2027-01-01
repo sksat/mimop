@@ -973,3 +973,57 @@ fn passive_probe_mid_word() {
         assert_eq!(r(&mut b, SPI + 12) & 255, if late { 0xe0 } else { 0xa5 });
     }
 }
+
+// RM0383 §20.4.2 and RM0390 §26.6.2. Shared CK and WS leave SD independent.
+#[test]
+fn secondary_sd_pads() {
+    for (id, secondary, pin, af) in if SPI_COUNT == 5 {
+        vec![
+            (SpiId::Two, 0x40003400, 14, 6),
+            (SpiId::Three, 0x40004000, 4, 7),
+        ]
+    } else {
+        vec![(SpiId::One, SpiId::Two.base(), 15, 5)]
+    } {
+        for receive in [true, false] {
+            let mut b = Bus::new(None);
+            let main = id.base();
+            if SPI_COUNT != 5 {
+                b.wire_i2s(id, SpiId::Two).unwrap();
+            }
+            w(&mut b, RCC + 48, 2);
+            w(&mut b, RCC + 64, 3 << 14);
+            w(&mut b, RCC + 68, 1 << 12);
+            w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+            w(&mut b, RCC, 0x04000083);
+            w(&mut b, PA + 1024, 2 << (2 * pin));
+            w(
+                &mut b,
+                PA + 1056 + 4 * (pin / 8) as u32,
+                af << (4 * (pin % 8)),
+            );
+            w(&mut b, secondary + 28, if receive { 0xd00 } else { 0xc00 });
+            w(&mut b, main + 32, 32);
+            w(&mut b, main + 28, if receive { 0xe00 } else { 0xf00 });
+            w(&mut b, if receive { main } else { secondary } + 12, 0xa561);
+            for bit in (0..16).rev() {
+                let level = 0xa561 & (1 << bit) != 0;
+                if receive {
+                    b.gpio_mut(PortId::B).set_external(pin, Some(level));
+                }
+                for _ in 0..2 {
+                    let due = b.next_event().unwrap();
+                    b.set_now(due);
+                    if !receive {
+                        assert_eq!(b.gpio(PortId::B).af_output(pin), Some(level), "bit {bit}");
+                    }
+                }
+            }
+            if receive {
+                assert_eq!(r(&mut b, secondary + 12), 0xa561);
+            }
+            w(&mut b, secondary + 28, 0x800);
+            assert_eq!(b.gpio(PortId::B).af_output(pin), None);
+        }
+    }
+}

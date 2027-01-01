@@ -176,11 +176,13 @@ impl SerialPorts {
                     {
                         let [main, secondary] = self.spi.get_disjoint_mut([i, s.index()]).unwrap();
                         main.sync_extension(now, secondary);
+                        secondary.drive_i2s(gpio);
                         self.update(s.index(), gates & (1 << s.peripheral_id() as usize) != 0);
                     } else if self.spi[i].i2s_selected()
                         && let Some(Some(ext)) = self.extensions.get_mut(i.wrapping_sub(1))
                     {
                         self.spi[i].sync_extension(now, ext);
+                        ext.drive_i2s(gpio);
                     } else if let Some((master, slave, j)) =
                         self.wire.as_ref().and_then(|w| w.pair(&mut self.spi, i))
                     {
@@ -449,7 +451,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     pub fn i2s_input(&mut self, id: SpiId, ck: bool, ws: bool, sd: bool) -> Option<bool> {
         if let Some(Some(ext)) = self.ports.extensions.get_mut(id.index().wrapping_sub(1)) {
-            ext.i2s_input(ck, ws, false, self.now);
+            ext.i2s_shared_clock(ck, ws, self.now);
+            ext.drive_i2s(&mut self.gpio);
         }
         let output = self.ports.spi[id.index()].i2s_input(ck, ws, sd, self.now);
         self.ports.update(id.index(), true);
@@ -502,16 +505,21 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         self.ports.spi.get_disjoint_mut([i, slave.index()]).unwrap();
                     let advanced = main.i2s_ckin(t, Some(secondary));
                     if advanced {
+                        secondary.drive_i2s(&mut self.gpio);
                         self.ports.update(slave.index(), true);
                     }
                     advanced
                 } else {
-                    let ext = self
+                    let mut ext = self
                         .ports
                         .extensions
                         .get_mut(i.wrapping_sub(1))
                         .and_then(Option::as_deref_mut);
-                    self.ports.spi[i].i2s_ckin(t, ext)
+                    let advanced = self.ports.spi[i].i2s_ckin(t, ext.as_deref_mut());
+                    if advanced && let Some(ext) = ext {
+                        ext.drive_i2s(&mut self.gpio);
+                    }
+                    advanced
                 };
                 if advanced {
                     self.ports.spi[i].drive_i2s(&mut self.gpio);
@@ -524,6 +532,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             return;
+        }
+        for (i, spi) in self.ports.spi.iter_mut().enumerate() {
+            if spi.i2s_selected() {
+                spi.refresh_sd(i, &self.gpio, C::PIN_SIGNALS, key, false);
+            }
+        }
+        for (n, ext) in self.ports.extensions.iter_mut().enumerate() {
+            if let Some(ext) = ext {
+                ext.refresh_sd(n + 1, &self.gpio, C::PIN_SIGNALS, key, true);
+            }
         }
         if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
             &mut self.ports.spi,
@@ -872,8 +890,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             spi.set_clock_enabled(enabled, self.now);
             if let Some(Some(ext)) = self.ports.extensions.get_mut(id.index().wrapping_sub(1)) {
                 ext.set_clock_enabled(enabled, self.now);
+                ext.drive_i2s(&mut self.gpio);
             }
             if spi.i2s_selected() {
+                spi.drive_i2s(&mut self.gpio);
                 spi.i2s_kernel(self.rcc.i2s_ratio(id.apb2()), self.now);
             }
         }
@@ -984,7 +1004,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                             .set_unsupported("unsupported: I2S extension master".into());
                         return 0;
                     }
-                    if matches!(o, 4 | 8 | 12 | 28) {
+                    if o == crate::spi::reg::I2SCFGR {
+                        ext.release_i2s(&mut self.gpio);
+                        ext.write(o, v, lanes, now);
+                        ext.route_extension(i, &mut self.gpio, C::PIN_SIGNALS);
+                    } else if matches!(o, 4 | 8 | 12) {
                         ext.write(o, v, lanes, now);
                     }
                     0

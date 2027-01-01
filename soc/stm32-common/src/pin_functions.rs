@@ -50,7 +50,7 @@ pub fn selected<P: GpioPortInstance>(table: &Signals, port: &GpioPort<P>, pin: u
     }
 }
 
-fn rows(table: &Signals, pin: u8) -> &Signals {
+pub(crate) fn rows(table: &Signals, pin: u8) -> &Signals {
     let start = table.partition_point(|row| row.0 < pin);
     let end = table.partition_point(|row| row.0 <= pin);
     &table[start..end]

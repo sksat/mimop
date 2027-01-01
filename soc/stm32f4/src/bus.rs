@@ -2182,9 +2182,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         self.rebuild_timer_routes();
                     }
                     PeripheralBlock::Spi(id) => {
+                        self.ports.spi[id.index()].release_i2s(&mut self.gpio);
                         self.ports.spi[id.index()].reset();
                         if let Some(ext) = self.ports.extensions.get_mut(id.index().wrapping_sub(1))
                         {
+                            if let Some(e) = ext {
+                                e.release_i2s(&mut self.gpio);
+                            }
                             *ext = None;
                         }
                     }
@@ -2520,6 +2524,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let old_output = self.pad_snapshot(index);
                 self.gpio[index].write(offset & !3, value, lanes);
                 if matches!(offset & !3, 0 | 32 | 36) {
+                    for (n, ext) in self.ports.extensions.iter_mut().enumerate() {
+                        if let Some(ext) = ext {
+                            ext.route_extension(n + 1, &mut self.gpio, C::PIN_SIGNALS);
+                        }
+                    }
                     for (i, spi) in self.ports.spi.iter_mut().enumerate() {
                         if spi.i2s_selected() {
                             spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);

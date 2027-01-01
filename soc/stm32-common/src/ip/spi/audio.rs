@@ -209,7 +209,7 @@ impl Audio {
                     self.sample(cfg, t, errors);
                 }
                 if let Some(ext) = extension {
-                    ext.i2s_input(self.pins.ck, self.pins.ws, false, t);
+                    ext.i2s_shared_clock(self.pins.ck, self.pins.ws, t);
                 }
             }
         }
@@ -451,6 +451,13 @@ impl<I: Generation> Controller<I> {
 }
 
 impl Spi {
+    pub fn i2s_shared_clock(&mut self, ck: bool, ws: bool, now: Tick) {
+        if let Shift::Audio(a) = &self.active {
+            let sd = a.sd_input;
+            self.i2s_input(ck, ws, sd, now);
+        }
+    }
+
     pub fn sync_extension(&mut self, now: Tick, extension: &mut Spi) {
         if let Shift::Audio(a) = &mut self.active {
             a.sync(
@@ -493,6 +500,54 @@ impl<I: Generation> Controller<I> {
         gpio: &mut [crate::ip::gpio::GpioPort<P>],
         table: &crate::pin_functions::Signals,
     ) {
+        self.route_audio(i, gpio, table, false);
+    }
+
+    pub fn refresh_sd<P: crate::ip::gpio::GpioPortInstance>(
+        &mut self,
+        i: usize,
+        gpio: &[crate::ip::gpio::GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+        key: usize,
+        extension: bool,
+    ) {
+        use crate::ip::gpio::reg::{AFRH, AFRL, MODER};
+        let Shift::Audio(a) = &mut self.active else {
+            return;
+        };
+        if self.i2scfgr & (RX | ENABLE) != RX | ENABLE {
+            return;
+        }
+        let port = &gpio[key / 16];
+        let n = key % 16;
+        if port.config(MODER) >> (2 * n) & 3 != 2 {
+            return;
+        }
+        let af = port.config(if n < 8 { AFRL } else { AFRH }) >> (4 * (n % 8)) & 15;
+        let signal: &[u8] = if extension { b"ext_SD" } else { b"SD" };
+        if crate::pin_functions::rows(table,key as u8).iter().any(|(_, f, names)| {
+            u32::from(*f) == af && names.iter().any(|name|matches!(name.as_bytes(),[b'I',b'2',b'S',id,b'_',suffix @ ..] if *id == b'1' + i as u8 && suffix == signal))
+        }) {
+            a.sd_input = port.pad_levels() & (1 << n) != 0;
+        }
+    }
+
+    pub fn route_extension<P: crate::ip::gpio::GpioPortInstance>(
+        &mut self,
+        i: usize,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+    ) {
+        self.route_audio(i, gpio, table, true);
+    }
+
+    fn route_audio<P: crate::ip::gpio::GpioPortInstance>(
+        &mut self,
+        i: usize,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+        extension: bool,
+    ) {
         use crate::ip::gpio::reg::{AFRH, AFRL, MODER};
         self.release_i2s(gpio);
         let Shift::Audio(a) = &mut self.active else {
@@ -509,7 +564,7 @@ impl<I: Generation> Controller<I> {
                     && crate::pin_functions::i2s_af(table, key, signal, i as u8 + 1) == Some(af)
             });
         }
-        if self.i2scfgr & (ENABLE | MASTER) != ENABLE | MASTER {
+        if self.i2scfgr & ENABLE == 0 {
             return;
         }
         a.sd_input = false;
@@ -532,6 +587,14 @@ impl<I: Generation> Controller<I> {
                 if usize::from(*id) != usize::from(b'1') + i {
                     continue;
                 }
+                // Only SD is independent on a slave sharing its parent's clocks.
+                let suffix = match suffix {
+                    b"ext_SD" if extension => b"SD".as_slice(),
+                    _ if extension => continue,
+                    b"SD" => suffix,
+                    _ if self.i2scfgr & MASTER == 0 => continue,
+                    _ => suffix,
+                };
                 let signal = match suffix {
                     b"CK" => AudioSignal::Clock,
                     b"WS" => AudioSignal::Word,
