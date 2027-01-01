@@ -626,7 +626,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | Timers, PWM, ADC, watchdog | ✅ | ✅ |
 | RTC | ✅ | · |
 | [USB device](#usb-device) | 🟡 | 🟡 |
-| USB host | 🟡 | 🟡 |
+| USB host | ✅ | ✅ |
 | SHA-256 | · | ✅ |
 | TRNG (deterministic numbers) | · | ✅ |
 | OTP | · | 🟡 |

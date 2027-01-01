@@ -114,7 +114,7 @@ powman = "partial"
 [rp-other]
 timers-adc-watchdog = "full"
 rtc = "absent"
-usb-host = { status = "partial", note = "FS and LS, EPx and 15 interrupt slots. No bit-level timing, analogue qualification or hub delay model" }
+usb-host = "full"
 sha256 = "full"
 trng = "full"
 otp = "partial"
