@@ -71,6 +71,7 @@ struct Unit {
     repetition: u32,
     running: bool,
     dead_until: u64,
+    start_until: [u64; 2],
 }
 impl Default for Unit {
     fn default() -> Self {
@@ -82,6 +83,7 @@ impl Default for Unit {
             repetition: 0,
             running: false,
             dead_until: 0,
+            start_until: [0; 2],
         }
     }
 }
@@ -151,6 +153,14 @@ impl Unit {
             let count = dt >> (if active { 0 } else { 16 }) & 511;
             self.dead_until = at.saturating_add(period * u64::from(count));
         }
+        if self.regs[25] & (64 << (16 * ch)) != 0 {
+            let width = 16 * (1 + u64::from(self.regs[22] >> 7 & 15));
+            self.start_until[ch] = if active {
+                at.saturating_add(width * clock)
+            } else {
+                0
+            };
+        }
         let bit = 1 << (20 + ch);
         if active {
             self.regs[1] |= bit;
@@ -202,7 +212,7 @@ impl Hrtim {
             .chain(
                 self.units
                     .iter()
-                    .map(|u| u.dead_until)
+                    .flat_map(|u| [u.dead_until, u.start_until[0], u.start_until[1]])
                     .filter(|&at| at > self.anchor && self.clock != 0),
             )
             .min()
@@ -223,6 +233,8 @@ impl Hrtim {
         } else {
             (u.regs[1] & (1 << 20) != 0) ^ (ch == 1)
         };
+        let active =
+            active && (control & (64 << (16 * ch)) == 0 || self.anchor < u.start_until[ch]);
         active ^ (control & (2 << (16 * ch)) != 0)
     }
     pub(crate) fn irq(&self, i: usize) -> bool {
@@ -482,8 +494,26 @@ impl Hrtim {
                 }
                 u.regs[14] = dt;
             }
+            22 if i != 0 => {
+                if u.regs[25] & 0x0040_0040 != 0 && u.regs[22] != v {
+                    return Err("HRTIM live chopper change");
+                }
+                u.regs[22] = v & 0x7ff;
+            }
             25 if i != 0 => {
-                if v & !0x000a010a != 0 {
+                let chopper = 0x0040_0040;
+                if v & chopper != 0 && (u.regs[22] & 0x70 != 0 || v & 256 != 0) {
+                    return Err("HRTIM chopper carrier or complementary dead time");
+                }
+                for ch in 0..2 {
+                    if (u.regs[25] ^ v) & (64 << (16 * ch)) != 0 {
+                        if self.outputs & (1 << (2 * (i - 1) + ch)) != 0 {
+                            return Err("HRTIM live chopper enable");
+                        }
+                        u.start_until[ch] = 0;
+                    }
+                }
+                if v & !0x004a014a != 0 {
                     return Err("HRTIM output control");
                 }
                 if (u.regs[25] ^ v) & 256 != 0 && enabled & (1 << i) != 0 {

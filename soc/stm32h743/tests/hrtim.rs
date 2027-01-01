@@ -228,3 +228,51 @@ fn master_dma_writes_two_burst_destinations() {
     assert_eq!(s.cpu_read32(A + 28), Ok(7));
     assert_eq!(s.cpu_read32(A + 36), Ok(11));
 }
+
+// RM0433 §§37.3.14, 37.5.34, 37.5.37. CARDTY=0 leaves only the
+// starting pulse. The chopper uses fHRTIM even with CKPSC=7.
+#[test]
+fn chopper_start_pulse_before_polarity_survives_restore() {
+    let mut s = program(&[0xe7fe]);
+    for (a, v) in [
+        (R + 0xf0, 1 << 29),
+        (A, 15),
+        (A + 20, 24),
+        (A + 28, 3),
+        (A + 36, 16),
+        (A + 0x58, 0x8f),
+        (A + 0x64, 0x420040),
+        (A + 0x3c, 8),
+        (A + 0x40, 16),
+        (A + 0x44, 8),
+        (A + 0x48, 16),
+        (H + 0x394, 3),
+        (H, 0x20005),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(19));
+    assert_eq!(s.cpu_read32(A + 4).unwrap() >> 18 & 3, 1);
+    let mut fast = program(&[0xe7fe]);
+    fast.restore_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 35u32;
+    for tick in 20..=239 {
+        assert!(s.step_one());
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if seed % 5 == 0 || matches!(tick % 96, 11 | 12 | 43 | 44 | 64) {
+            fast.run_until(Tick(tick));
+            for sys in [&mut s, &mut fast] {
+                let level = sys.cpu_read32(A + 4).unwrap() >> 18 & 3;
+                assert_eq!(
+                    level,
+                    if (12..44).contains(&(tick % 96)) {
+                        1
+                    } else {
+                        2
+                    },
+                    "tick {tick}"
+                );
+            }
+        }
+    }
+}
