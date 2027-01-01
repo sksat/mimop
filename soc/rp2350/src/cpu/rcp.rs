@@ -82,14 +82,9 @@
 //!
 //! * No Non-secure behaviour (masking,
 //!   no-op writes, UNDEFINSTR on invalid encodings).
-//! * The RCP NMI is modelled as a single pend on each core (ICSR.PENDNMISET)
-//!   rather than a line held asserted until reset: clearing it with
-//!   PENDNMICLR before it is taken drops it.
 //! * A salt write executed on core 1 is treated as an RCP fault
 //!   ([`RcpFaultKind::SaltWriteFromCore1`]) — the datasheet only says core
 //!   0's port writes the salts; HIL-unverified.
-//! * The "core 0 RISC-V → core 1 salt forced valid" rule is not modelled
-//!   (a RISC-V core 0 halts the emulator anyway).
 //! * `LDC`/`STC p7` are still decoded as the ungated `CoprocStub`.
 
 use super::coproc::{CoprocRequest, CoprocResponse};

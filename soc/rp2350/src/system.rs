@@ -1242,6 +1242,15 @@ pub struct ArchSel {
     pub core1: Arch,
 }
 
+impl ArchSel {
+    fn secondary_rcp(self) -> crate::cpu::rcp::RcpCoreState {
+        crate::cpu::rcp::RcpCoreState {
+            salt_valid: self.core0 == Arch::RiscV && self.core1 == Arch::Arm,
+            ..Default::default()
+        }
+    }
+}
+
 impl Default for ArchSel {
     fn default() -> Self {
         Self {
@@ -3114,7 +3123,10 @@ impl Rp2350System {
             boot_mode: bootrom::BootMode::DirectElf,
             image_loaded: false,
             boot_target: None,
-            rcp: Rcp::default(),
+            rcp: Rcp {
+                cores: [Default::default(), arch.secondary_rcp()],
+                ..Default::default()
+            },
             global_monitor: GlobalMonitor::new(),
             decode_cache: DecodeCache::new(),
             block_cache: BlockCache::default(),

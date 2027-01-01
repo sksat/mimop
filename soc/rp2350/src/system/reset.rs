@@ -380,7 +380,7 @@ impl Rp2350System {
                 self.global_monitor.clear_core(0);
             }
             if proc1 {
-                self.rcp.cores[1] = Default::default();
+                self.rcp.cores[1] = self.arch_sel().secondary_rcp();
                 self.rcp.until[1] = 0;
                 self.periph.sysctrl.clocks.restart[1] = 0;
                 self.global_monitor.clear_core(1);
@@ -898,6 +898,19 @@ mod tests {
                 assert!(!sys.periph.sio.fifo.has_rx(1));
             }
         }
+    }
+
+    // RP2350 §3.6.3.1 lets core 1 enter Arm ROM without a salt write.
+    #[test]
+    fn hazard3_primary_forces_arm_secondary_salt_valid() {
+        let mut sys = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        assert!(sys.rcp.cores[1].salt_valid);
+        sys.apply_reset_domains(1 << 24, 0);
+        assert!(sys.rcp.cores[1].salt_valid);
+        assert!(!sys.rcp.cores[0].salt_valid);
     }
 
     #[test]
