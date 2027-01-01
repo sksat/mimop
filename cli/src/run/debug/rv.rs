@@ -31,6 +31,12 @@ pub(crate) trait Reset: DebugMachine {
     fn instruction(&mut self, _: u32, _: u32) -> bool {
         false
     }
+    fn reset_harts(&mut self, _: u32) {
+        self.restart()
+    }
+    fn machine_mode(&self, _: usize) -> bool {
+        true
+    }
     fn restart(&mut self);
 }
 impl Reset for mimop_ch32x035::System {
@@ -42,6 +48,12 @@ impl Reset for mimop_ch32x035::System {
 }
 impl Reset for mimop_rp2350::system::Rp2350System {
     const HAZARD: bool = true;
+    fn reset_harts(&mut self, mask: u32) {
+        self.probe_reset_harts(mask)
+    }
+    fn machine_mode(&self, i: usize) -> bool {
+        self.probe_machine_mode(i)
+    }
     fn instruction(&mut self, id: u32, raw: u32) -> bool {
         self.debug_instruction(id, raw)
     }
@@ -55,6 +67,9 @@ struct Hart {
     ack: bool,
     reset: bool,
     dcsr: u32,
+    reset_halt: bool,
+    select: usize,
+    triggers: [(u32, u32); 4],
 }
 #[derive(Default)]
 struct Tap {
@@ -74,6 +89,8 @@ pub(crate) struct RvProbe<M> {
     sb: u32,
     address: u32,
     value: u32,
+    window: u32,
+    held: u32,
     program: [u32; 2],
     auto: u32,
     last_command: u32,
@@ -91,6 +108,8 @@ impl<M: Reset> RvProbe<M> {
             sb: 0,
             address: 0,
             value: 0,
+            window: 0,
+            held: 0,
             program: [0; 2],
             auto: 0,
             last_command: 0,
@@ -108,12 +127,25 @@ impl<M: Reset> RvProbe<M> {
         let mut active = false;
         for c in 0..self.machine.cores() {
             let i = c as usize;
-            if step.map_or(self.h[i].halt || !self.machine.active(c), |s| s != i) {
+            if self.held & (1 << i) != 0
+                || step.map_or(self.h[i].halt || !self.machine.active(c), |s| s != i)
+            {
                 continue;
             }
             let mut bytes = [0; 4];
             self.machine
                 .read(self.machine.reg(c, 32).unwrap_or_default(), &mut bytes);
+            if M::HAZARD {
+                let mode = if self.machine.machine_mode(i) { 64 } else { 8 };
+                if self.h[i].triggers.iter().any(|&(f, a)| {
+                    f & 4 != 0 && f & mode != 0 && Some(a) == self.machine.reg(c, 32)
+                }) {
+                    self.machine
+                        .hardware_breakpoint(c, u32::from_le_bytes(bytes));
+                    self.stop(i, 2);
+                    continue;
+                }
+            }
             if u32::from_le_bytes(bytes) == 0x00100073
                 || u16::from_le_bytes([bytes[0], bytes[1]]) == 0x9002
             {
@@ -145,7 +177,18 @@ impl<M: Reset> RvProbe<M> {
         };
         let h = &mut self.h[c as usize];
         let old = match r {
-            0x7b0 => 0x40000603 | h.dcsr,
+            0x7a0 => h.select as u32,
+            0x7a1 => 0x20000000 | h.triggers[h.select].0,
+            0x7a2 => h.triggers[h.select].1,
+            0x7b0 => {
+                0x40000600
+                    | h.dcsr
+                    | if self.machine.machine_mode(c as usize) {
+                        3
+                    } else {
+                        0
+                    }
+            }
             0x7b1 => self.machine.reg(c, 32)?,
             0xbff => self.data,
             0..=32 => return None,
@@ -159,6 +202,16 @@ impl<M: Reset> RvProbe<M> {
                 _ => return None,
             };
             match r {
+                0x7a0 => h.select = v as usize & 3,
+                0x7a1 => {
+                    let mut f = v & 0x0800104c;
+                    if f & 4 != 0 && f & 0x08001000 != 0x08001000 {
+                        eprintln!("warning: Hazard3 M-mode breakpoint traps unsupported");
+                        f &= !4;
+                    }
+                    h.triggers[h.select].0 = f;
+                }
+                0x7a2 => h.triggers[h.select].1 = v,
                 0x7b0 => h.dcsr = h.dcsr & 0x1c0 | v & 0x9004,
                 0x7b1 => {
                     self.machine.put(c, 32, v).then_some(())?;
@@ -281,6 +334,97 @@ impl<M: Reset> RvProbe<M> {
             self.address = self.address.wrapping_add(n as u32)
         }
     }
+    fn selected(&self) -> u32 {
+        (1 << self.hart())
+            | if self.control & 0x4000000 != 0 {
+                self.window
+            } else {
+                0
+            }
+    }
+    fn control_harts(&mut self, v: u32) {
+        if v & 1 == 0 {
+            self.control = 0;
+            self.auto = 0;
+            self.error = 0;
+            self.window = 0;
+            self.held = 0;
+            for h in &mut self.h {
+                h.reset_halt = false
+            }
+            return;
+        }
+        self.control = v & 0x24010003;
+        let selected = self.selected();
+        let held = if v & 2 != 0 {
+            3
+        } else if v & 0x20000000 != 0 {
+            selected
+        } else {
+            0
+        };
+        let release = self.held & !held;
+        if release != 0 {
+            self.machine.reset_harts(release)
+        }
+        self.held = held;
+        for i in 0..2 {
+            let bit = 1 << i;
+            let h = &mut self.h[i];
+            if selected & bit != 0 {
+                if v & 4 != 0 {
+                    h.reset_halt = false
+                }
+                if v & 8 != 0 {
+                    h.reset_halt = true
+                }
+                if v & 0x10000000 != 0 {
+                    h.reset = false
+                }
+            }
+            if release & bit != 0 {
+                h.reset = true;
+                h.halt = false;
+                h.ack = false;
+            }
+            if held & bit != 0 {
+                continue;
+            }
+            if (release & bit != 0 && h.reset_halt) || (selected & bit != 0 && v >> 31 != 0) {
+                self.stop(i, 3);
+            } else if selected & bit != 0 && v & 0x40000000 != 0 {
+                h.ack = true;
+                h.halt = false;
+                if h.dcsr & 4 != 0 {
+                    self.run(Some(i));
+                    self.stop(i, 4)
+                }
+            }
+        }
+    }
+    fn hart_status(&self) -> u32 {
+        let mask = self.selected();
+        let mut status = 0x4000a2;
+        for (shift, flags) in [
+            (8, self.h[0].halt as u32 | (self.h[1].halt as u32) << 1),
+            (
+                10,
+                !((self.h[0].halt as u32) | (self.h[1].halt as u32) << 1),
+            ),
+            (12, self.held),
+            (16, self.h[0].ack as u32 | (self.h[1].ack as u32) << 1),
+            (18, self.h[0].reset as u32 | (self.h[1].reset as u32) << 1),
+        ] {
+            let set = flags & mask & if shift < 12 { !self.held } else { u32::MAX };
+            if set != 0 {
+                status |= 1 << shift
+            }
+            if set == mask {
+                status |= 2 << shift
+            }
+        }
+        status
+    }
     fn dmi(&mut self, r: u32, w: Option<u32>) -> u32 {
         let i = self.hart();
         match (r, w) {
@@ -303,6 +447,11 @@ impl<M: Reset> RvProbe<M> {
             (0x18, Some(v)) if M::HAZARD => self.auto = v & 0x30001,
             (4, Some(v)) => self.data = v,
             (4, None) => return self.data,
+            (0x14, _) if M::HAZARD => return 0,
+            (0x15, Some(v)) if M::HAZARD => self.window = v & 3,
+            (0x15, None) if M::HAZARD => return self.window,
+            (0x10, Some(v)) if M::HAZARD => self.control_harts(v),
+            (0x11, None) if M::HAZARD => return self.hart_status(),
             (0x10, None) => return self.control,
             (0x10, Some(v)) => {
                 let old = self.control;
@@ -342,7 +491,7 @@ impl<M: Reset> RvProbe<M> {
                         | if h.ack { 3 << 16 } else { 0 }
                         | if h.reset { 3 << 18 } else { 0 }
                 };
-                return 0x82 | status | if M::HAZARD { 1 << 22 } else { 0 };
+                return 0x82 | status;
             }
             (0x16, None) => return 1 | (self.error << 8) | if M::HAZARD { 2 << 24 } else { 0 },
             (0x16, Some(v)) => self.error &= !(v >> 8),
@@ -571,4 +720,38 @@ fn hazard_program_buffer() {
     p.dmi(0x20, Some(0x17));
     p.dmi(0x17, Some(0x240000));
     assert_eq!(p.dmi(0x16, None) & 0x700, 0x300);
+}
+
+// RP2350 §3.8.5.2–4 and table 416. DMCONTROL changes apply to the union
+// of hartsel and the hart array, whereas abstract commands use hartsel alone.
+#[test]
+fn hazard_group_and_trigger() {
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let mut p = RvProbe::new(
+        Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        }),
+        u64::MAX,
+    );
+    p.dmi(0x15, Some(2));
+    p.dmi(0x10, Some(0x84000001));
+    assert!(p.h.iter().all(|h| h.halt));
+    p.machine.put(0, 32, 0x20000000);
+    p.machine.put(1, 1, 45);
+    p.dmi(0x10, Some(0xa0010001));
+    p.dmi(0x10, Some(0x80010001));
+    assert_eq!(p.machine.reg(1, 1), Some(0));
+    assert_eq!(p.machine.reg(0, 32), Some(0x20000000));
+    p.dmi(0x10, Some(0x80000001));
+    for (r, v) in [(0x7a0, 3), (0x7a1, 0x28001047), (0x7a2, 0x20000000)] {
+        p.machine.put(0, 8, v);
+        p.csr(0, r << 20 | 0x41073).unwrap();
+    }
+    p.csr(0, 0x7a102473).unwrap();
+    assert_eq!(p.machine.reg(0, 8), Some(0x28001044));
+    p.dmi(0x10, Some(0x40000001));
+    p.run(None);
+    assert_eq!(p.h[0].dcsr >> 6 & 7, 2);
+    assert_eq!(p.machine.reg(0, 32), Some(0x20000000));
 }

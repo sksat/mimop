@@ -591,6 +591,13 @@ impl Rp2350System {
         result.is_ok()
     }
 
+    pub fn probe_reset_harts(&mut self, mask: u32) {
+        self.apply_reset_domains((mask & 3) << 23, 0);
+    }
+    pub fn probe_machine_mode(&self, i: usize) -> bool {
+        matches!(if i==0{&self.core0}else{&self.core1},CpuCore::RiscV(h) if h.privilege()==mimop_riscv::hazard3::Priv::Machine)
+    }
+
     pub fn probe_reset(&mut self) {
         self.apply_reset_domains(0x1ffffff, 0)
     }
