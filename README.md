@@ -129,7 +129,6 @@ For pinouts, LEDs, buttons and serial ports, see
 
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
 
-STM32 boards model byte and halfword peripheral transfers from firmware, DMA and debuggers.
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
 External GPIO transitions on a configured STM32 RX pin can also supply asynchronous data and LIN breaks.
 

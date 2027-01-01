@@ -119,7 +119,6 @@ Hello from mimop!
 
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
 
-STM32 では CPU、DMA、デバッガによる周辺レジスタへの 8 ビット・16 ビットアクセスを再現します。
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 STM32 の RX に設定したピンを外部から駆動すると、非同期データと LIN ブレークも入力できます。
 
