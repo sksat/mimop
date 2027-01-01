@@ -64,6 +64,10 @@ impl Synchronizer {
             self.changed = self.before ^ old;
             self.tick = now;
         }
+        // The initial sample may be high. Keep the first level across same-tick edges.
+        let first = (old ^ new) & !self.changed;
+        self.before = (self.before & !first) | (old & first);
+        self.last = (self.last & !first) | (old & first);
         self.changed |= old ^ new;
     }
     pub fn sample(&self, now: u64, live: u64, bypass: u64) -> u64 {

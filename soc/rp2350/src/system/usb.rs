@@ -53,6 +53,7 @@ impl Rp2350System {
         if !self.periph.sysctrl.usb.as_gpio() {
             return Err("USB pins are owned by the PHY");
         }
+        let previous = self.bank1_input();
         self.periph
             .sysctrl
             .io_qspi
@@ -61,6 +62,7 @@ impl Rp2350System {
             .pads
             .external(3, u64::from(dp) | u64::from(dm) << 1);
         self.periph.settle_qspi();
+        self.sample_bank1(previous);
         self.periph.refresh_irq_poll();
         Ok(())
     }

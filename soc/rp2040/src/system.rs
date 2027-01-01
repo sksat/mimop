@@ -3530,8 +3530,15 @@ impl Rp2040System {
 
     /// BOOTSEL pulls QSPI SS low while the pad is not driven.
     pub fn set_bootsel(&mut self, pressed: bool) {
+        let lo = u64::from(self.gpio_pin_level());
+        let old = lo | u64::from(self.periph.sio.gpio_hi_in) << 32;
         self.periph.bootsel = pressed;
         self.periph.sync_qspi();
+        let new = lo | u64::from(self.periph.sio.gpio_hi_in) << 32;
+        self.periph
+            .syscfg
+            .inputs
+            .edge(self.current_tick.0, old, new);
     }
 
     /// Current external BOOTSEL input.
@@ -6595,10 +6602,12 @@ impl Rp2040System {
             self.sample_gpio_irq();
         }
         let pin_levels = self.gpio_pin_level();
-        self.periph
-            .syscfg
-            .inputs
-            .edge(self.current_tick.0, previous.into(), pin_levels.into());
+        let hi = u64::from(self.periph.sio.gpio_hi_in) << 32;
+        self.periph.syscfg.inputs.edge(
+            self.current_tick.0,
+            hi | u64::from(previous),
+            hi | u64::from(pin_levels),
+        );
         self.periph.sio.gpio.set_input(pin_levels);
         let p = &mut self.periph;
         p.io_bank0

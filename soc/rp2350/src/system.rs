@@ -2959,11 +2959,12 @@ impl Rp2350System {
             .pads
             .external(mask & ((1 << 48) - 1), levels);
         let levels = self.periph.io_bank0.pads.floating(previous);
+        let hi = self.bank1_input();
         self.periph
             .sysctrl
             .syscfg
             .inputs
-            .edge(self.current_tick.0, previous, levels);
+            .edge(self.current_tick.0, hi | previous, hi | levels);
         self.periph.sio.set_host_input(levels);
         self.periph
             .record_pio_inputs(self.current_tick.0.saturating_add(1));
@@ -3538,10 +3539,35 @@ impl Rp2350System {
         &self.boot_mode
     }
 
+    fn bank1_input(&self) -> u64 {
+        u64::from(
+            self.periph
+                .sysctrl
+                .io_qspi
+                .pins
+                .inputs(self.periph.qspi_source()),
+        ) << 56
+    }
+
+    fn sample_bank1(&mut self, previous: u64) {
+        let lo = banks(
+            gpio_pin_level_lo_of(&self.resolved_gpio),
+            gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+        ) & ((1 << 48) - 1);
+        let now = self.bank1_input();
+        self.periph
+            .sysctrl
+            .syscfg
+            .inputs
+            .edge(self.current_tick.0, lo | previous, lo | now);
+    }
+
     /// Set the external BOOTSEL button before stepping the ROM.
     pub fn set_bootsel(&mut self, pressed: bool) {
+        let old = self.bank1_input();
         self.periph.sysctrl.rom.bootsel = pressed;
         self.periph.settle_qspi();
+        self.sample_bank1(old);
     }
 
     pub fn set_boot_mode(&mut self, mode: bootrom::BootMode) -> Result<(), String> {

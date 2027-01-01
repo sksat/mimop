@@ -24,6 +24,7 @@ pub enum Leniency {
     ClockGate,
     UsbPhy,
     FirmwareTrace,
+    AuxCtrl,
 }
 
 impl Leniency {
@@ -45,7 +46,9 @@ impl Leniency {
             Self::TickRateFixed => {
                 "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
             }
-            Self::PsmNotModelled => "PSM forced power-off does not gate subsystems",
+            Self::PsmNotModelled => {
+                "PSM holds processors but the power rail sequence is instantaneous"
+            }
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
@@ -64,13 +67,16 @@ impl Leniency {
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
+            Self::AuxCtrl => {
+                "SYSCFG AUXCTRL clock switching, entropy mixing and OTP supply sensing are unmodelled"
+            }
             Self::DebugPins => "DBGFORCE needs a host SW-DP for bit-level SWD transfers",
             Self::BusTiming => {
-                "BUSCTRL samples bus transactions. Fetch cache hits, downstream waits and grant timing are not modelled"
+                "BUSCTRL samples bus transactions. Cached fetches, non-QMI wait states and exact grant timing are unmodelled"
             }
-            Self::ClockGate => "Infrastructure clock gates are not modelled",
+            Self::ClockGate => "This clock gate has no timing model",
             Self::DeepSleepAsSleep => {
-                "SLEEPDEEP uses normal sleep. SysTick keeps running with no wake-up latency, and SEVONPEND can still wake WFE"
+                "SLEEPDEEP keeps SysTick running and SEVONPEND can still wake WFE"
             }
         }
     }
@@ -109,6 +115,7 @@ impl LeniencyBits {
             Leniency::ClockGate,
             Leniency::UsbPhy,
             Leniency::FirmwareTrace,
+            Leniency::AuxCtrl,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

@@ -611,8 +611,10 @@ edge phase is unspecified. The result rounds down to 1/32 kHz.
 RESUS can latch on timeout or FORCE and route the clocks interrupt. CPU time
 still uses the nominal system rate, including during clock loss.
 
-External GPIO edges reach SIO two cycles later unless bypassed. Internal
-loopback and dedicated QSPI and USB pads lack this delay. DBGFORCE selects the external or software drive through
+External GPIO, BOOTSEL and RP2350 USB GPIO edges reach SIO two cycles
+later unless bypassed. Internal output loopback still has immediate readback.
+RP2350 AUXCTRL stores the overrides and warns. The model lacks the POWMAN
+clock switchover pulse, entropy mixing and OTP analogue supply detection. DBGFORCE selects the external or software drive through
 `swd_inputs`. A host can supply SWDO via `set_swdo`. RP2040 `targetsel` includes
 each programmed DAP instance ID. The datasheets refer SWD transactions to
 Arm ADI. No built-in wire protocol engine drives SWDO. Powered-down memory retains its contents. Access

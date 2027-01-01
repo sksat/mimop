@@ -503,6 +503,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 let old = cfg.read(16);
                 cfg.write(off, value, kind);
                 cfg.memory.write(old, cfg.read(16), now);
+                if off == 0x14 && cfg.read(0x14) != 0 {
+                    s.leniency.record(Leniency::AuxCtrl);
+                }
                 if cfg.read(12) & 8 != 0 {
                     s.leniency.record(Leniency::DebugPins);
                 }

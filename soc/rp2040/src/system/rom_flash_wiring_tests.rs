@@ -195,6 +195,8 @@ fn bootsel_and_cs_override_change_ss_input() {
     let mut sys = rom_system();
     assert_eq!(sysctrl::read(&sys.periph, 0x4001_800c, 0), Some(0x1f));
     assert!(sys.periph.qspi.ss_level(false));
+    // RP2040 Table 366. Bypass CSn synchronization for first-cycle sampling.
+    write(&mut sys, 0x4000_4010, 2);
     sys.set_bootsel(true);
     assert!(!sys.periph.qspi.ss_level(sys.periph.bootsel));
     assert_eq!(sys.periph.qspi.hi_in(sys.periph.bootsel) & 2, 0);
