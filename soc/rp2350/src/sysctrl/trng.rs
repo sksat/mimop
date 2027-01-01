@@ -155,7 +155,7 @@ impl Trng {
             return 0;
         }
         match &self.run {
-            Some(run) if (run.error | EHR_VALID * u32::from(run.error == 0)) & !self.imr != 0 => {
+            Some(run) if (run.error | (EHR_VALID * u32::from(run.error == 0))) & !self.imr != 0 => {
                 self.finish().unwrap_or(u64::MAX)
             }
             _ => u64::MAX,

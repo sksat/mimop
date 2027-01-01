@@ -928,7 +928,7 @@ fn instructions_raise_their_exceptions() {
         s.bus.flash[0x42..0x44].copy_from_slice(&0xf1f1u16.to_le_bytes());
         for n in 1..16 {
             s.bus.flash[n * 4..n * 4 + 4]
-                .copy_from_slice(&(0x100 + 4 * n as u32 | 1).to_le_bytes());
+                .copy_from_slice(&((0x100 + 4 * n as u32) | 1).to_le_bytes());
         }
         for n in 0..16 {
             s.bus.flash[0x100 + 4 * n..][..2].copy_from_slice(&0xe7feu16.to_le_bytes());

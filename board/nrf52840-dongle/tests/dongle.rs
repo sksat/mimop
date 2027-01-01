@@ -210,7 +210,7 @@ fn the_board_wiring_uses_the_nrf52840_model() {
 // The MBR at address zero forwards exceptions to the application behind it.
 #[test]
 fn exceptions_reach_an_application_behind_the_mbr() {
-    let mut code = vec![0x46c0u16; 32]; // nop
+    let mut code = [0x46c0u16; 32]; // nop
     code[0] = 0xdf00; // svc 0
     code[1] = 0xe7fe; // b .
     code[8] = 0x2701; // handler: movs r7, #1

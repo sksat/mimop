@@ -325,8 +325,10 @@ impl Bus {
         self.reset();
     }
     pub fn reset(&mut self) {
-        let mut fresh = Self::default();
-        fresh.boot_vectors = self.boot_vectors;
+        let mut fresh = Self {
+            boot_vectors: self.boot_vectors,
+            ..Self::default()
+        };
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
