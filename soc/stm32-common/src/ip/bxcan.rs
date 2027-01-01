@@ -16,9 +16,9 @@ struct Filters {
     ram: [[u32; 2]; 28],
 }
 impl Filters {
-    fn reset(dual: bool) -> Self {
+    fn reset() -> Self {
         Self {
-            master: if dual { 0x2a1c0e01 } else { 1 },
+            master: 0x2a1c0e01,
             ..Self::default()
         }
     }
@@ -554,21 +554,14 @@ impl BxCan {
     pub fn new(count: usize) -> Self {
         Self {
             cells: vec![Cell::default(); count],
-            filters: Filters::reset(count == 2),
+            filters: Filters::reset(),
             now: 0,
             cache: Default::default(),
         }
     }
-    /// RM0351 §46 retains the reserved high bits of FMR on single-CAN parts.
-    pub fn l476() -> Self {
-        Self {
-            filters: Filters::reset(true),
-            ..Self::new(1)
-        }
-    }
     fn reset(&mut self, n: usize) {
         if n == 0 {
-            self.filters = Filters::reset(self.cells.len() == 2 || self.filters.master >> 16 != 0)
+            self.filters = Filters::reset();
         }
         let c = &mut self.cells[n];
         *c = Cell {

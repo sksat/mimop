@@ -24,6 +24,8 @@ fn reset_and_loopback() {
         [0, 4, 8, 28].map(|o| rd(&mut c, o)),
         [0x10002, 0xc02, 0x1c000000, 0x1230000]
     );
+    // RM0008 §24.2. The HAL reads CAN2SB to discover the single cell’s bank count.
+    assert_eq!(rd(&mut c, 0x200) >> 8 & 63, 14);
     wr(&mut c, 28, 0);
     assert_eq!(rd(&mut c, 28), 0x1230000);
     wr(&mut c, 0, 1);
