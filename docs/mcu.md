@@ -1088,7 +1088,7 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 | MDMA | · | · | · | · | 🟡 |
 | DMA2D (Chrom-ART) | · | · | · | · | 🟡 |
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
-| External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
+| External memory (FMC) | · | · | · / ✅ | ✅ | 🟡 |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
 | RTC: calendar, alarms, wakeup timer, timestamps | ✅ | · | ✅ | ✅ | ✅ |
 | RTC: counter with second, alarm and overflow interrupts | · | ✅ | · | · | · |
@@ -1142,9 +1142,20 @@ dead time. Bus contention and exact AXI timing are missing.
 
 **Memory on the H743 and H753.** QUADSPI supports indirect transfers and mapped
 SDR reads through the wired NOR device. Mapped reads issue one transaction per
-access. Prefetch, access latency and continuous read mode are missing. The caches
-hold no data of their own, so a missing cache flush before a DMA transfer goes
-unnoticed.
+access. Prefetch, access latency and continuous read mode are missing.
+
+The FMC reaches [attached SRAM, NOR, NAND and SDRAM](connecting.md#components) from the CPU
+and from DMA, runs code from them and takes the programmed bank timings. NAND covers ECC and
+the ready interrupt, SDRAM the commands and the refresh errors. Contention between transfers
+and extensions by `NWAIT` are missing.
+
+The caches hold no data of their own by default, so a missing cache flush before a DMA
+transfer goes unnoticed. `bus.enable_exact_cache()` in the Rust API makes them hold data, and
+the firmware then reads stale memory as on the chip. Speculative fills and cache latency are
+missing.
+
+**FMC on the F446 and L476.** The registers, clock gate and reset are present. The LQFP64
+package has no pins for an external memory, so none can be attached.
 
 **RTC.** The clock follows virtual time and runs from the LSE, the LSI or the HSE. In Stop
 and Standby, use the LSE or LSI. After a system reset, wait for `RSF` or set `BYPSHAD`
@@ -1165,7 +1176,9 @@ Changes of supply, voltage and temperature do not count as tampers.
 
 **RAMECC on the H743 and H753.** The monitors of the three domains share IRQ 145. RAM
 never fails on its own. Reported errors latch the flags and can capture the address and
-data. ECC codes and bit correction are missing.
+data. `inject_ram_fault(address, data, check)` in the Rust API flips stored data and check
+bits: a read corrects one wrong bit and reports two. ST does not publish the check matrix, so
+the syndrome in `FECR` can differ from the chip. The trace RAM is missing.
 
 The LSE of the F103 is ready at once.
 

@@ -70,9 +70,10 @@ mimop run fw.elf --board nucleo-f411re \
 | `st7789` | Colour display, 240×240 | `sck`, `mosi`, `dc`, `cs`, `rst`, `bl` |
 | `w25q16` | SPI flash, 2 MiB | `sck`, `mosi`, `miso`, `cs` |
 | `24c01`, `24c02`, `24c32`, `24c64`, `24c128`, `24c256` | I2C EEPROM, 128 bytes to 32 KiB | `scl`, `sda` |
+| `sram`, `nor`, `nand`, `sdram` | Parallel memory on the FMC of the Nucleo-H743ZI2 and H753ZI, with `bank` and `size` or `image` | fixed |
 | `spi-loopback`, `spi-echo`, `spi-regs` | Test devices for an SPI driver: MOSI connected to MISO, an echo that lags one byte, a register file | `sck`, `mosi`, `miso` and optionally `cs` |
 
-Up to eight SPI and I2C components and up to eight buttons, joysticks and LEDs can be
+Up to eight SPI, I2C and memory components and up to eight buttons, joysticks and LEDs can be
 connected. In a [project](projects.md), the same components are listed in `mimop.toml`. The
 [browser client](browser.md#components) shows them with their wires.
 
@@ -103,6 +104,11 @@ There are three ways to press a button:
 | Arduino UNO, Arduino Nano | ❌ | ❌ | ✅ |
 | nRF52840 DK, XIAO nRF52840 | ✅ | ✅ | ✅ |
 | XIAO CH32X035 | ❌ | ❌ | ❌ |
+
+`--component sram,bank=1,size=1048576` connects a blank memory of 1 MiB, and `image=data.bin`
+one with the contents of a file. mimop never writes to that file. SRAM and NOR use the FMC
+banks 1 to 4, SDRAM the banks 1 and 2, and NAND has one bank. The firmware has to configure
+the FMC and its pins first, as on the real board.
 
 On the UNO, use `--component 24c02@0x50,sda=A4,scl=A5` or
 `--component i2c-regs@0x08,sda=PC4,scl=PC5`. These are fixed connections.

@@ -114,7 +114,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | PIO | · | ✅ | ✅ | · | · | · | · | · | ✅ | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡][support-serial-interfaces] | · | · |
 | CAN | · | · | · | · | ✅ | · / ✅ | ✅ | ✅ | · | · |
-| External memory (QUADSPI, FMC) | · | · | · | · | · | [· / ❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
+| External memory (QUADSPI, FMC) | · | · | · | · | · | [· / 🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | SDIO / SDMMC | · | · | · | · | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
 | Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | [· / ❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][support-nrf52840] |
