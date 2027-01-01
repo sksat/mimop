@@ -211,3 +211,17 @@ fn usb_suspend_firmware() {
         led(&mut b, 400_000, true);
     }
 }
+
+// PS v1.1 §§6.4, 6.6, 6.14, 6.15, 6.19, 6.20, 6.28.
+#[test]
+fn peripheral_firmware() {
+    let Some(mut b) = boot("firmware-hal", "peripherals") else {
+        return;
+    };
+    b.set_temperature(-2.25).unwrap();
+    b.soc_mut().bus.push_pdm_frame(12, -34);
+    b.soc_mut().bus.set_nfc_field(true);
+    led(&mut b, 500000, true);
+    let air = b.soc_mut().bus.take_transmissions();
+    assert_eq!(&air.packets[0].bytes[4..10], &[0xa7, 6, 0x21, 0, 9, 1]);
+}

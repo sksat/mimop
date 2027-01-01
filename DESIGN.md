@@ -2460,6 +2460,7 @@ NVMC の処理中は flash からの命令取得を待たせる。書き込み�
 | 検証に使ったファームウェア | 確認点 |
 |---|---|
 | nrf-hal の pwm-blinky-demo、wdt-demo | 原文のままビルドし、P0.13 の両レベルと B1 解放後の再装填要求の状態を LED で検査する。 |
+| peripherals テスト | nrf-hal の IEEE 802.15.4 送信、CCM、負の温度と、レジスタ操作による QSPI の ID、PDM の左右入力、NFCT の磁界検出、CryptoCell の LCS を検査する。 |
 | nrf-hal の measurements テスト | SAADC と TEMP は独立したデモがないため、ドライバの使用例に沿って AIN0 の 1.65 V が 8192、温度が 25 ℃ になることと RNG の連続読み出しを検査する。 |
 | embassy-nrf 0.11.0 の analog テスト | UICR の書き込み、RNG、TEMP の割り込み、SAADC の校正と変換、PWM、WDT を順に使う。入力 1.8 V で周期 16384 tick のうち 8192 tick が High になり、再起動後に DOG を検出する。 |
 | 別途実行した nrf-hal の nvmc-demo、ccm-demo | nvmc-demo は最終ページ先頭の 0x03020100 と消去後の 0xFFFFFFFF を確認した。ccm-demo は復号時に MAXPACKETSIZE に仕様上限の 251 を超える 255 を書いて停止した。HAL の設定値を 251 以下に制限すると Done まで進む。 |
