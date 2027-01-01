@@ -197,6 +197,10 @@ fn works_as_input(bus: &Stm32f103Bus, signal: &str) -> bool {
         let smcr = bus.timer(TimId::ALL[n - 1]).peek(tim::reg::SMCR);
         return smcr & 1 << 14 != 0 || smcr >> 4 & 7 == 7 && smcr & 7 != 0;
     }
+    if let (Some(n), "BKIN") = (number("TIM"), role) {
+        // BDTR.BKE.
+        return bus.timer(TimId::ALL[n - 1]).peek(tim::reg::BDTR) & 1 << 12 != 0;
+    }
     let channel = role.strip_prefix("CH").and_then(|c| c.parse::<u32>().ok());
     if let (Some(n), Some(channel)) = (number("TIM"), channel) {
         let timer = bus.timer(TimId::ALL[n - 1]);
@@ -205,7 +209,16 @@ fn works_as_input(bus: &Stm32f103Bus, signal: &str) -> bool {
         } else {
             (tim::reg::CCMR2, (channel - 3) * 8)
         };
-        return timer.peek(register) >> shift & 3 != 0;
+        // The encoder modes (SMS = 1..=3) and the triggers TI1F_ED, TI1FP1 and
+        // TI2FP2 (TS = 4..=6) take the input whatever CCxS is.
+        let smcr = timer.peek(tim::reg::SMCR);
+        let trigger = match (smcr & 7, smcr >> 4 & 7) {
+            (1..=3, _) => channel < 3,
+            (4.., 4 | 5) => channel == 1,
+            (4.., 6) => channel == 2,
+            _ => false,
+        };
+        return trigger || timer.peek(register) >> shift & 3 != 0;
     }
     false
 }
@@ -295,8 +308,23 @@ mod tests {
         timer.write(tim::reg::SMCR, 1 << 14, u32::MAX, mimop::time::Tick(0));
         assert_eq!(names(&bus, 0), ["GPIO", "TIM2_CH1/TIM2_ETR"]);
 
+        // Encoder mode 1 counts on TI1 and TI2 without CCxS.
+        let timer = &mut bus.tim[TimId::Two.index()];
+        timer.write(tim::reg::SMCR, 1, u32::MAX, mimop::time::Tick(0));
+        assert_eq!(names(&bus, 0), ["GPIO", "TIM2_CH1/TIM2_ETR"]);
+        assert_eq!(names(&bus, 1), ["GPIO", "TIM2_CH2"]);
+        assert_eq!(names(&bus, 2), ["GPIO"]);
+
         bus.rcc_mut().write(APB1ENR, 1 << 23, u32::MAX);
         assert_eq!(names(&bus, 11), ["USB_DM"]);
+
+        // The break input of TIM1 on PB12 is in use once BDTR.BKE is set.
+        bus.rcc_mut().write(APB2ENR, 1 << 11, u32::MAX);
+        let break_input = |bus: &Stm32f103Bus| selected(bus, PortId::B, 28) & !1 != 0;
+        assert!(!break_input(&bus));
+        let timer = &mut bus.tim[TimId::One.index()];
+        timer.write(tim::reg::BDTR, 1 << 12, u32::MAX, mimop::time::Tick(0));
+        assert!(break_input(&bus));
     }
 
     #[test]
