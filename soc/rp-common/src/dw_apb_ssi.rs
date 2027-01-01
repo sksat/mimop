@@ -41,6 +41,7 @@ enum Action {
     Standard(u32),
     EnhancedHeader(u32, u32),
     EnhancedData,
+    Transmit(u32),
     ReceiveOnly,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -314,7 +315,7 @@ impl DwApbSsi {
             return;
         }
         let action = if lanes > 1 {
-            if !matches!(tmod, 2 | 3) {
+            if tmod == 0 {
                 self.unsupported_config_count += 1;
                 return;
             }
@@ -322,7 +323,7 @@ impl DwApbSsi {
                 let spi = self.regs[(SPI_CTRLR0 / 4) as usize];
                 let inst = (spi >> 8) & 3;
                 let addr_bits = ((spi >> 2) & 15) * 4;
-                if inst == 3 || addr_bits > 32 || spi & 3 == 3 || (spi >> 16) & 7 != 0 {
+                if addr_bits > 32 || spi & 3 == 3 || (spi >> 16) & 7 != 0 {
                     self.unsupported_config_count += 1;
                     return;
                 }
@@ -343,6 +344,11 @@ impl DwApbSsi {
                 self.enhanced_started = true;
                 self.receive_left = (self.regs[1] & 0xffff) + 1;
                 Action::EnhancedHeader(instruction, address)
+            } else if tmod == 1 {
+                let Some(word) = self.tx.pop_front() else {
+                    return;
+                };
+                Action::Transmit(word)
             } else if self.receive_left > 0 {
                 Action::EnhancedData
             } else {
@@ -376,10 +382,10 @@ impl DwApbSsi {
                 u64::from(
                     u32::from(instruction_bits / instr_lanes)
                         + (((spi >> 2) & 15) * 4) / u32::from(addr_lanes)
-                        + ((spi >> 11) & 31),
+                        + if tmod == 1 { 0 } else { (spi >> 11) & 31 },
                 )
             }
-            Action::EnhancedData => u64::from(bits / lanes),
+            Action::EnhancedData | Action::Transmit(_) => u64::from(bits / lanes),
         };
         self.drive_cs(true, flash, storage);
         self.pending = Some(Pending {
@@ -428,9 +434,12 @@ impl DwApbSsi {
                         flash.shift(address, addr_bits, addr_lanes, lines, storage);
                     }
                     let wait = (((spi >> 11) & 31) as u8) * self.lanes();
-                    if wait != 0 {
+                    if wait != 0 && self.tmod() != 1 {
                         flash.shift(0, wait, self.lanes(), lines, storage);
                     }
+                }
+                Action::Transmit(word) => {
+                    flash.shift(word, bits, self.lanes(), lines, storage);
                 }
                 Action::EnhancedData => {
                     let result = flash.shift(0, bits, self.lanes(), lines, storage);
