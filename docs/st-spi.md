@@ -137,7 +137,7 @@ can use the public GPIO output levels and enables to supply their own wires.
 - All 26 targeted CLI, MB1364 and H743 firmware cases passed, including
   the four requested SPI examples, the I2S PAC fixture and H753 to nRF
   replay. Formatting, strict all-target Clippy and 80 Python tests passed.
-- Nextest passed all 4,086 selected tests across 401 binaries, with 434
+- Nextest passed all 4,093 selected tests across 401 binaries, with 434
   skipped. The PlatformIO registry returned HTTP 403. The Uno replay case
   passed with `PLATFORMIO_CORE_DIR=$HOME/avr-pio`, using platform-atmelavr
   5.1.0, ArduinoCore-avr 1.8.6, Debian AVR GCC 5.4.0 and SCons 4.8.1.
