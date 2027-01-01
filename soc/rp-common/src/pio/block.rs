@@ -782,7 +782,10 @@ impl<V: PioVersion> PioCore<V> {
         let i = (self.ctrl & 0xf).trailing_zeros() as usize;
         let mut due = Tick(self.sm_next_due[i]);
         let sm = &mut self.sm[i];
-        if due > end || sm.delay_remaining != 0 {
+        if due > end
+            || sm.delay_remaining != 0
+            || (V::Port::V1 && self.sm_config[i].autopull && !self.fifo[i].tx_empty())
+        {
             return 0;
         }
 
@@ -894,6 +897,9 @@ impl<V: PioVersion> PioCore<V> {
 
     #[inline(always)]
     fn try_fast_op(&mut self, i: usize) -> bool {
+        if V::Port::V1 && self.sm_config[i].autopull && !self.fifo[i].tx_empty() {
+            return false;
+        }
         let sm = &mut self.sm[i];
         if sm.delay_remaining != 0 {
             sm.delay_remaining -= 1;
@@ -1064,12 +1070,26 @@ impl<V: PioVersion> PioCore<V> {
         if let Some(ext) = V::extension(&self.ext) {
             V::port(&mut self.irq_flags, &mut self.cycle).configure(ext.sm[sm_idx]);
         }
+        if V::Port::V1
+            && (self.sm[sm_idx].delay_remaining > 0
+                || matches!(
+                    self.sm[sm_idx].stall,
+                    Some(StallReason::IrqWait(_) | StallReason::ExecIrqWait { .. })
+                ))
+        {
+            super::execute::refill(
+                &mut self.sm[sm_idx],
+                &self.sm_config[sm_idx],
+                &mut self.fifo[sm_idx],
+            );
+        }
         if self.sm[sm_idx].delay_remaining > 0 {
             self.sm[sm_idx].delay_remaining -= 1;
             self.schedule_next(sm_idx);
             return;
         }
 
+        let retry_push = V::Port::V1 && self.sm[sm_idx].stall == Some(StallReason::PushFull);
         if let Some(stall) = &self.sm[sm_idx].stall {
             match stall {
                 StallReason::ExecStall(raw) => {
@@ -1172,7 +1192,10 @@ impl<V: PioVersion> PioCore<V> {
         }
 
         let pc = self.sm[sm_idx].pc as usize;
-        let raw_instr = self.instr_mem[pc & 0x1F];
+        let mut raw_instr = self.instr_mem[pc & 0x1F];
+        if retry_push && raw_instr >> 13 == 2 {
+            raw_instr = 0x8020 | (raw_instr & 0x1f00);
+        }
         let decoded = match self.decode_at(pc & 0x1f, raw_instr, self.sm_config[sm_idx].side_set) {
             Some(d) => d,
             None => {

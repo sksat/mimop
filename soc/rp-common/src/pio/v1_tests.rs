@@ -271,3 +271,50 @@ fn repeated_out_exec() {
         assert_eq!(p.sm[0].x, t as u32);
     }
 }
+
+// §§11.5.4.2, 11.7 FDEBUG. An initial refill costs a cycle, a trailing one does not.
+#[test]
+fn refill_and_pull_fence() {
+    let mut p = Block::new();
+    write(&mut p, 0xd0, 0xa0000);
+    p.instr_mem[..4].copy_from_slice(&[0x6020, 0x80a0, 0x6020, 0xa042]);
+    for word in [7, 9, 11] {
+        write(&mut p, 16, word);
+    }
+    p.set_ctrl(1, Tick(0));
+    for (tick, pc, x, osr, level) in [
+        (1, 0, 0, 7, 2),
+        (2, 1, 7, 9, 1),
+        (3, 2, 7, 9, 1),
+        (4, 3, 9, 11, 0),
+    ] {
+        p.step(Tick(tick), 0);
+        assert_eq!(
+            (p.sm[0].pc, p.sm[0].x, p.sm[0].osr, p.read_reg(12)),
+            (pc, x, osr, level)
+        );
+        assert_eq!(p.read_reg(8), 0);
+    }
+}
+
+// §§11.4.6, 11.5.4.1. Preserve the sample across backpressure and drop only on PUSH NOBLOCK.
+#[test]
+fn stalled_input_and_dropped_push() {
+    let mut p = Block::new();
+    for i in 0..4 {
+        p.fifo[0].rx_push(i);
+    }
+    write(&mut p, 0xd0, 1 << 16);
+    p.instr_mem[0] = 0x4000;
+    p.set_ctrl(1, Tick(0));
+    p.step(Tick(1), 42);
+    assert_eq!(p.read_reg(8), 1);
+    assert_eq!(p.read_reg_mut(0x20), 0);
+    p.step(Tick(2), 13);
+    p.sm[0].isr = 77;
+    write(&mut p, 0xd8, 0x8000);
+    assert_eq!(p.sm[0].isr, 0);
+    for word in [1, 2, 3, 42] {
+        assert_eq!(p.read_reg_mut(0x20), word);
+    }
+}

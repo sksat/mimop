@@ -607,7 +607,7 @@ pub fn execute_instruction<P: super::irq::IrqPort>(
     gpio_in: u32,
     sm_index: u8,
 ) -> ExecResult {
-    match &instr.opcode {
+    let result = match &instr.opcode {
         Opcode::RxMove { get, index } => {
             let i = usize::from(index.unwrap_or(sm.y as u8) & 3);
             let mode = irq_flags.config();
@@ -629,7 +629,7 @@ pub fn execute_instruction<P: super::irq::IrqPort>(
         } => exec_wait(
             sm, config, *polarity, *source, *index, *relative, irq_flags, gpio_in, sm_index,
         ),
-        Opcode::In { source, bit_count } => exec_in(
+        Opcode::In { source, bit_count } => exec_in::<P>(
             sm,
             config,
             fifo,
@@ -640,9 +640,15 @@ pub fn execute_instruction<P: super::irq::IrqPort>(
         Opcode::Out {
             destination,
             bit_count,
-        } => exec_out(sm, config, fifo, gpio_pending, *destination, *bit_count),
-        Opcode::Push { if_full, block } => exec_push(sm, config, fifo, *if_full, *block),
-        Opcode::Pull { if_empty, block } => exec_pull(sm, config, fifo, *if_empty, *block),
+        } => exec_out::<P>(sm, config, fifo, gpio_pending, *destination, *bit_count),
+        Opcode::Push { if_full, block } => exec_push::<P>(sm, config, fifo, *if_full, *block),
+        Opcode::Pull { if_empty, block } => exec_pull(
+            sm,
+            config,
+            fifo,
+            *if_empty || (P::V1 && config.autopull),
+            *block,
+        ),
         Opcode::Mov {
             destination,
             op,
@@ -672,6 +678,21 @@ pub fn execute_instruction<P: super::irq::IrqPort>(
         Opcode::Set { destination, data } => {
             exec_set(sm, gpio_pending, config, *destination, *data)
         }
+    };
+    if P::V1 {
+        refill(sm, config, fifo);
+    }
+    result
+}
+
+pub(super) fn refill(sm: &mut SmState, cfg: &SmConfig, fifo: &mut PioFifo) {
+    if cfg.autopull
+        && sm.osr_shift_count >= cfg.effective_pull_threshold()
+        && let Some(word) = fifo.tx_pop()
+    {
+        sm.osr = word;
+        sm.osr_shift_count = 0;
+        sm.osr_loaded = true;
     }
 }
 
@@ -815,7 +836,7 @@ fn exec_wait<P: super::irq::IrqPort>(
     }
 }
 
-fn exec_in(
+fn exec_in<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
     fifo: &mut PioFifo,
@@ -825,10 +846,8 @@ fn exec_in(
 ) -> ExecResult {
     let bits = bit_count.min(32);
 
-    // Autopush pre-check: if the shift would trigger an autopush AND the FIFO
-    // is full, stall BEFORE shifting. This prevents data corruption on retry —
-    // without this, the same bits would be shifted into ISR twice.
-    if config.autopush {
+    // V0 retries the shift. V1 retains the shifted word and retries only PUSH.
+    if !P::V1 && config.autopush {
         let new_count = (sm.isr_shift_count + bits).min(32);
         if new_count >= config.effective_push_threshold() && fifo.rx_full() {
             return ExecResult::Stall(StallReason::PushFull);
@@ -867,9 +886,10 @@ fn exec_in(
     sm.isr_shift_count = (sm.isr_shift_count + bits).min(32);
 
     // Autopush: threshold reached, push ISR to RX FIFO and reset
-    // (FIFO space was already verified in the pre-check above)
     if config.autopush && sm.isr_shift_count >= config.effective_push_threshold() {
-        fifo.rx_push(sm.isr);
+        if !fifo.rx_push(sm.isr) {
+            return ExecResult::Stall(StallReason::PushFull);
+        }
         sm.isr = 0;
         sm.isr_shift_count = 0;
     }
@@ -878,7 +898,7 @@ fn exec_in(
     ExecResult::Ok
 }
 
-fn exec_out(
+fn exec_out<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
     fifo: &mut PioFifo,
@@ -893,6 +913,9 @@ fn exec_out(
                 sm.osr = val;
                 sm.osr_shift_count = 0;
                 sm.osr_loaded = true;
+                if P::V1 {
+                    return ExecResult::Stall(StallReason::Wait);
+                }
             }
             None => {
                 return ExecResult::Stall(StallReason::PullEmpty);
@@ -965,7 +988,7 @@ pub(super) fn shift_out(
     ExecResult::Ok
 }
 
-fn exec_push(
+fn exec_push<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
     fifo: &mut PioFifo,
@@ -988,7 +1011,10 @@ fn exec_push(
         if block {
             return ExecResult::Stall(StallReason::PushFull);
         }
-        // Non-blocking: discard and continue. Caller sets FDEBUG.RXSTALL.
+        if P::V1 {
+            sm.isr = 0;
+            sm.isr_shift_count = 0;
+        }
         advance_pc(sm, config);
         return ExecResult::OkRxDrop;
     }

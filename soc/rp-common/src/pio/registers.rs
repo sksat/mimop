@@ -559,6 +559,14 @@ impl<V: PioVersion> PioCore<V> {
                     irq_num: *irq_num,
                 });
             } else {
+                let raw = if V::Port::V1
+                    && raw >> 13 == 2
+                    && matches!(reason, super::execute::StallReason::PushFull)
+                {
+                    0x8020 | (raw & 0x1f00)
+                } else {
+                    raw
+                };
                 self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecStall(raw));
             }
         }
