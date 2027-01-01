@@ -1005,6 +1005,9 @@ impl Stm32g071Bus {
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
         self.serial.spi[0].drive_i2s(&mut self.gpio);
+        for spi in &self.serial.spi {
+            spi.drive_spi(&mut self.gpio);
+        }
         if self.timer_pads_configured {
             self.route_timer_outputs();
         }

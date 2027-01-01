@@ -1143,11 +1143,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 timer_serviced = true;
             }
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
-            let ports_due = self.ports.sync(due, self.enabled_mask);
+            let ports_due = self.ports.sync(due, self.enabled_mask, &mut self.gpio);
             if ports_due {
-                for spi in &self.ports.spi {
-                    spi.drive_i2s(&mut self.gpio);
-                }
                 self.invalidate_ports();
             }
             if due_mask & self.timer_routed_mask != 0 {
@@ -2167,7 +2164,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_irq_dirty = u16::MAX;
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
-        self.ports.sync(self.now, self.enabled_mask);
+        self.ports.sync(self.now, self.enabled_mask, &mut self.gpio);
         for id in PeripheralId::ALL.into_iter().chain(
             PeripheralId::ADDITIONAL_TIMERS
                 .into_iter()

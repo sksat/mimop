@@ -448,3 +448,30 @@ fn i2s_sysclk_stereo() {
     assert_eq!(p.take().unwrap().value, 32767);
     assert!(b.audio_port(SpiId::Spi2).is_none());
 }
+
+// RM0444 §35.5. A connected MISO makes SCK and MOSI observable at each half period.
+#[test]
+fn master_spi_gpio() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = Stm32g071Bus::new(None);
+    b.gpio_mut(PortId::A).set_external(6, Some(true));
+    for (a, v) in [
+        (RCC + 52, 1),
+        (RCC + 64, 4096),
+        (PA, 0xaa00),
+        (SPI + 4, 0x1700),
+        (SPI, 0x344),
+        (SPI + 12, 0xa5),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    for t in 1..=16 {
+        b.set_tick(Tick(t));
+        let pads = b.read32(&(), PA + 16).unwrap();
+        assert_eq!(pads & 32 != 0, t % 2 == 1);
+        if t % 2 == 1 {
+            assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+        }
+    }
+    assert_eq!(b.read32(&(), SPI + 12).unwrap() & 255, 255);
+}

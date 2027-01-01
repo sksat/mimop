@@ -140,7 +140,7 @@ impl SerialPorts {
             self.changed |= self.levels ^ old;
         }
     }
-    pub(super) fn sync(&mut self, now: Tick, gates: u64) -> bool {
+    pub(super) fn sync(&mut self, now: Tick, gates: u64, gpio: &mut [GpioPort]) -> bool {
         if self.deadlines.next().is_none_or(|d| d > now) {
             return false;
         }
@@ -172,6 +172,8 @@ impl SerialPorts {
                     } else {
                         self.spi[i].sync(now, &mut self.spi_ports[i]);
                     }
+                    self.spi[i].drive_spi(gpio);
+                    self.spi[i].drive_i2s(gpio);
                 } else {
                     let j = i - self.spi.len();
                     if let Some(k) = i2c_line::sync(
@@ -548,6 +550,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .map(RouteError::explain)
     }
     pub(super) fn refresh_links(&mut self) {
+        for (i, spi) in self.ports.spi.iter_mut().enumerate() {
+            if spi.master_enabled() {
+                spi.route_spi(
+                    i,
+                    &mut self.gpio,
+                    C::PIN_SIGNALS,
+                    self.ports.wire.as_ref().is_some_and(|w| w.observes(i)),
+                );
+            }
+        }
         if !self.ports.has_routes {
             return;
         }
@@ -808,7 +820,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let now = self.now;
         let (index, result, unsupported) = match target {
             Target::I2sExt(i, o) => {
-                self.ports.sync(now, self.enabled_mask);
+                self.ports.sync(now, self.enabled_mask, &mut self.gpio);
                 let ext = self.ports.extensions[i - 1].get_or_insert_with(|| Box::new(Spi::new()));
                 let o = o & !3;
                 let value = if let Some(v) = write {
@@ -828,7 +840,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::Spi(i, o) => {
                 if self.ports.deadlines.at(i).is_some_and(|end| end <= now) {
-                    self.ports.sync(now, self.enabled_mask);
+                    self.ports.sync(now, self.enabled_mask, &mut self.gpio);
                 }
                 let spi = &mut self.ports.spi[i];
                 let offset = o & !3;
@@ -837,6 +849,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         spi.release_i2s(&mut self.gpio);
                     }
                     spi.write(offset, v, lanes, now);
+                    if matches!(offset, 0 | 4 | 28) {
+                        spi.route_spi(
+                            i,
+                            &mut self.gpio,
+                            C::PIN_SIGNALS,
+                            self.ports.wire.as_ref().is_some_and(|w| w.observes(i)),
+                        );
+                    }
+                    spi.drive_spi(&mut self.gpio);
                     if matches!(offset, 28 | 32) && spi.i2s_selected() {
                         spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);
                     }
@@ -868,7 +889,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     return self.ports.i2c[i].read_status();
                 }
                 if self.ports.i2c_wire.is_some() {
-                    self.ports.sync(now, self.enabled_mask);
+                    self.ports.sync(now, self.enabled_mask, &mut self.gpio);
                 } else {
                     self.ports.i2c[i].sync(now, &mut self.ports.i2c_ports[i]);
                 }

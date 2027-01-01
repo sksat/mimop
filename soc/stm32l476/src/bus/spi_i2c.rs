@@ -300,6 +300,16 @@ impl Stm32l476Bus {
             .map(RouteError::explain)
     }
     pub(super) fn refresh_links(&mut self) {
+        for (i, spi) in self.links.spi.iter_mut().enumerate() {
+            if spi.master_enabled() {
+                spi.route_spi(
+                    i,
+                    &mut self.gpio,
+                    crate::pin_functions::SIGNALS,
+                    self.links.wire.as_ref().is_some_and(|w| w.observes(i)),
+                );
+            }
+        }
         if !self.links.has_routes {
             return;
         }
@@ -347,6 +357,7 @@ impl Stm32l476Bus {
         } else {
             self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
         }
+        self.links.spi[i].drive_spi(&mut self.gpio);
     }
     fn sync_i2c(&mut self, i: usize) {
         let now = self.link_time();
@@ -521,6 +532,18 @@ impl Stm32l476Bus {
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
+            if matches!(off, 0 | 4 | 28) {
+                spi.route_spi(
+                    id.index(),
+                    &mut self.gpio,
+                    crate::pin_functions::SIGNALS,
+                    self.links
+                        .wire
+                        .as_ref()
+                        .is_some_and(|w| w.observes(id.index())),
+                );
+            }
+            spi.drive_spi(&mut self.gpio);
             if self
                 .links
                 .wire

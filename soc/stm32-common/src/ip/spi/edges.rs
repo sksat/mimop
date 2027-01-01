@@ -135,7 +135,9 @@ impl<I: Generation> Controller<I> {
             let input = peer
                 .as_mut()
                 .and_then(|s| s.slave_pads(nss, idle ^ leading, data));
-            if leading != phase && input.unwrap_or(true) {
+            if leading != phase
+                && input.unwrap_or_else(|| self.pads.as_ref().is_none_or(|p| p.input))
+            {
                 m.received |= 1 << bit;
             }
             m.edge += 1;
@@ -201,11 +203,21 @@ pub fn sample_external<I: Generation, P: crate::ip::gpio::GpioPortInstance>(
         .iter()
         .find(|n| {
             n.starts_with("SPI")
-                && (n.ends_with("_SCK") || n.ends_with("_NSS") || n.ends_with("_MOSI"))
+                && (n.ends_with("_SCK")
+                    || n.ends_with("_NSS")
+                    || n.ends_with("_MOSI")
+                    || n.ends_with("_MISO"))
         })?;
     let i = usize::from(signal.as_bytes()[3].checked_sub(b'1')?);
     let ctl = spi.get_mut(i)?;
     if !ctl.clock_enabled {
+        return None;
+    }
+    ctl.master_input(
+        changed as u8,
+        gpio[changed / 16].pad_levels() & (1 << (changed % 16)) != 0,
+    );
+    if signal.ends_with("_MISO") {
         return None;
     }
     if signal.ends_with("_MOSI") {
@@ -258,4 +270,149 @@ pub fn sample_external<I: Generation, P: crate::ip::gpio::GpioPortInstance>(
         gpio[p].set_af_output(n, v);
     }
     Some(i)
+}
+
+/// Derived from the GPIO mux and external drives. Shift phase belongs to Master.
+#[derive(Clone, Debug)]
+pub(super) struct Pads {
+    clock: u8,
+    data: Option<u8>,
+    select: Option<u8>,
+    sample: Option<u8>,
+    input: bool,
+}
+
+impl<I: Generation> Controller<I> {
+    pub fn master_input(&mut self, key: u8, high: bool) {
+        if let Some(p) = &mut self.pads
+            && p.sample == Some(key)
+        {
+            p.input = high;
+        }
+    }
+    pub fn master_enabled(&self) -> bool {
+        !self.i2s_selected() && self.cr1 & (CR1_MSTR | CR1_SPE) == CR1_MSTR | CR1_SPE
+    }
+    pub fn bind_master(
+        &mut self,
+        [nss, clock, mosi, miso]: [Option<u8>; 4],
+        wired: bool,
+        external: impl Fn(u8) -> Option<bool>,
+    ) {
+        self.pads = None;
+        let Some(clock) = clock else { return };
+        if !self.master_enabled() {
+            return;
+        }
+        if self.cr1 & CR1_SSM == 0
+            && self.cr2 & (CR2_FRF | CR2_SSOE) == 0
+            && nss.and_then(&external) == Some(false)
+        {
+            self.slave_pads(false, false, false);
+            return;
+        }
+        let sample = if self.cr1 & CR1_BIDIMODE != 0 {
+            mosi
+        } else {
+            miso
+        };
+        let input = sample.and_then(&external);
+        if !wired
+            && input.is_none()
+            && external(clock).is_none()
+            && mosi.and_then(&external).is_none()
+        {
+            return;
+        }
+        let select = nss.filter(|_| self.cr2 & CR2_SSOE != 0 && self.cr1 & CR1_SSM == 0);
+        self.pads = Some(Pads {
+            clock,
+            data: mosi,
+            select,
+            sample,
+            input: input.unwrap_or(true),
+        });
+        self.observe_frame();
+    }
+    pub fn publish_master(&self, mut set: impl FnMut(u8, Option<bool>)) {
+        let Some(p) = &self.pads else { return };
+        let enabled = self.clock_enabled && self.master_enabled();
+        let idle = self.cr1 & CR1_CPOL != 0;
+        let (clock, data) = if let Shift::Master(m) = &self.active {
+            let i = m.edge.saturating_sub(u8::from(self.cr1 & CR1_CPHA != 0)) / 2;
+            let bit = if m.frame.lsb { i } else { m.frame.bits - 1 - i };
+            (idle ^ (m.edge % 2 != 0), m.frame.word & (1 << bit) != 0)
+        } else {
+            (idle, false)
+        };
+        set(p.clock, enabled.then_some(clock));
+        if let Some(k) = p.select {
+            set(k, enabled.then_some(false));
+        }
+        // CPHA=1 samples the final bit on the edge that ends the frame.
+        if let Some(k) = p.data {
+            if !enabled || self.receiving_only() {
+                set(k, None);
+            } else if matches!(self.active, Shift::Master(_)) {
+                set(k, Some(data));
+            }
+        }
+    }
+    pub fn drive_spi<P: crate::ip::gpio::GpioPortInstance>(
+        &self,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+    ) {
+        self.publish_master(|k, v| gpio[usize::from(k / 16)].set_af_output(usize::from(k % 16), v));
+    }
+    pub fn route_spi<P: crate::ip::gpio::GpioPortInstance>(
+        &mut self,
+        i: usize,
+        gpio: &mut [crate::ip::gpio::GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+        wired: bool,
+    ) {
+        use crate::ip::gpio::reg::{AFRH, AFRL, MODER};
+        if let Some(p) = self.pads.take() {
+            for k in [Some(p.clock), p.data, p.select].into_iter().flatten() {
+                gpio[usize::from(k / 16)].set_af_output(usize::from(k % 16), None);
+            }
+        }
+        if !self.master_enabled() {
+            self.pads = None;
+            return;
+        }
+        let mut keys = [None; 4];
+        for &(key, af, names) in table {
+            for name in names {
+                let Some([id, b'_', suffix @ ..]) = name.strip_prefix("SPI").map(str::as_bytes)
+                else {
+                    continue;
+                };
+                if usize::from(*id) != usize::from(b'1') + i {
+                    continue;
+                }
+                let j = match suffix {
+                    b"NSS" => 0,
+                    b"SCK" => 1,
+                    b"MOSI" => 2,
+                    b"MISO" => 3,
+                    _ => continue,
+                };
+                let Some(p) = gpio.get(usize::from(key / 16)) else {
+                    continue;
+                };
+                let n = usize::from(key % 16);
+                if p.config(MODER) >> (2 * n) & 3 == 2
+                    && p.config(if n < 8 { AFRL } else { AFRH }) >> (4 * (n % 8)) & 15
+                        == u32::from(af)
+                {
+                    keys[j] = Some(key);
+                }
+            }
+        }
+        self.bind_master(keys, wired, |k| {
+            gpio[usize::from(k / 16)].external_inputs()[usize::from(k % 16)]
+        });
+        self.drive_spi(gpio);
+    }
 }

@@ -244,6 +244,8 @@ pub struct Controller<I> {
     apb: u32,
     clock_enabled: bool,
     active: Shift,
+    #[serde(skip)]
+    pads: Option<edges::Pads>,
     // Byte queues preserve packing across access widths. V1 reserves both
     // bytes for a single DR value even in 8-bit mode.
     tx: engine::ByteFifo,
@@ -277,6 +279,7 @@ impl<I: Generation> Controller<I> {
             apb: 1,
             clock_enabled: true,
             active: Shift::Idle,
+            pads: None,
             tx: engine::ByteFifo::default(),
             rx: engine::ByteFifo::default(),
         }
@@ -565,6 +568,9 @@ impl<I: Generation> Controller<I> {
             word: self.outgoing(bits),
             lsb: self.cr1 & CR1_LSBFIRST != 0,
         });
+        if self.pads.is_some() {
+            self.observe_frame();
+        }
     }
 
     pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {

@@ -804,3 +804,31 @@ fn master_audio_gpio() {
     }
     assert_eq!((edges, data), (16, 0x8000));
 }
+
+// RM0383 §20.3 and RM0390 §26.5. Sample at the selected edge and launch on the opposite edge.
+#[test]
+fn master_spi_gpio() {
+    for mode in 0..4 {
+        let mut b = Bus::new(None);
+        w(&mut b, RCC + 48, 1);
+        w(&mut b, RCC + 68, 4096);
+        w(&mut b, PA, 0xaa00);
+        w(&mut b, PA + 32, 0x55550000);
+        b.gpio_mut(PortId::A).set_external(6, Some(false));
+        w(&mut b, SPI + 4, 4);
+        w(&mut b, SPI, 68 | mode);
+        w(&mut b, SPI + 12, 0xb5);
+        for i in 0..16 {
+            let bit = 128 >> (i / 2);
+            b.gpio_mut(PortId::A).set_external(6, Some(0x56 & bit != 0));
+            b.set_now(Tick(i + 1));
+            let pads = b.gpio(PortId::A).pad_levels();
+            assert_eq!(pads & 16, 0);
+            assert_eq!(pads & 32 != 0, (mode & 2 != 0) ^ (i % 2 == 0));
+            if i % 2 == u64::from(mode & 1) {
+                assert_eq!(pads & 128 != 0, 0xb5 & bit != 0);
+            }
+        }
+        assert_eq!(r(&mut b, SPI + 12), 0x56);
+    }
+}

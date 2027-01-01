@@ -444,6 +444,16 @@ impl Stm32g071Bus {
             .map(RouteError::explain)
     }
     pub(super) fn refresh_links(&mut self) {
+        for (i, spi) in self.serial.spi.iter_mut().enumerate() {
+            if spi.master_enabled() {
+                spi.route_spi(
+                    i,
+                    &mut self.gpio,
+                    crate::pin_functions::SIGNALS,
+                    self.serial.wire.as_ref().is_some_and(|w| w.observes(i)),
+                );
+            }
+        }
         if !self.serial.has_routes {
             return;
         }
@@ -561,6 +571,15 @@ impl Stm32g071Bus {
                     s.release_i2s(&mut self.gpio);
                 }
                 s.write(o, v, lanes, now);
+                if matches!(o, 0 | 4 | 28) {
+                    s.route_spi(
+                        i,
+                        &mut self.gpio,
+                        crate::pin_functions::SIGNALS,
+                        self.serial.wire.as_ref().is_some_and(|w| w.observes(i)),
+                    );
+                }
+                s.drive_spi(&mut self.gpio);
                 if matches!(o, 28 | 32) && s.i2s_selected() {
                     s.route_i2s(i, &mut self.gpio, crate::pin_functions::SIGNALS);
                 }
