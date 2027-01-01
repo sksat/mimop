@@ -1183,3 +1183,47 @@ fn pdm_gpio() {
         assert_eq!(r(&mut b, a + 32), 0xff00);
     }
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(6))]
+    // RM0433 §§50.9 and 51.4. One PC9 source drives two independent dividers.
+    #[test]
+    fn ckin_replay(split in 11u64..47, payload in 0u32..32768) {
+        use mimop_stm32h743::{gpio::PortId::C,spi::bit::*};
+        let mut fast=program(&[0xe7fe]);
+        let b=fast.bus_mut();
+        let a=0x40015800;
+        b.audio_port(SpiId::Spi1).unwrap();
+        w(b,R+0xe0,4);
+        w(b,GPIOA_BASE+2048+36,5<<4);
+        w(b,GPIOA_BASE+2048,2<<18);
+        w(b,R+0x50,3<<12|3);
+        w(b,R+0xf0,1<<12|1<<22);
+        w(b,a+12,15);
+        w(b,a+16,65536);
+        w(b,a+32,payload);
+        w(b,a+4,0x390080);
+        b.sai_port(0,0).unwrap();
+        w(b,SPI1_BASE+0x50,5|(2<<16)|(1<<24));
+        w(b,SPI1_BASE,CR1_SPE);
+        w(b,SPI1_BASE+32,payload);
+        w(b,SPI1_BASE,CR1_SPE|CR1_CSTART);
+        let cycle=|b:&mut Bus|{
+            b.gpio_mut(C).set_external(9,Some(false));
+            b.gpio_mut(C).set_external(9,Some(true));
+        };
+        for _ in 0..split {cycle(b);}
+        let mut slow=program(&[0xe7fe]);
+        slow.restore_state(&fast.save_state().unwrap()).unwrap();
+        for t in split+1..=103 {
+            fast.run_until(Tick(4*t));
+            while slow.current_tick()<fast.current_tick(){assert!(slow.step_one());}
+            cycle(fast.bus_mut());
+            cycle(slow.bus_mut());
+        }
+        assert!(fast.save_state().unwrap()==slow.save_state().unwrap());
+        let b=fast.bus_mut();
+        assert_eq!(b.sai_port(0,0).unwrap().take().unwrap().value,payload as i32);
+        assert_eq!(b.audio_port(SpiId::Spi1).unwrap().take().unwrap().value,payload as i32);
+    }
+}
