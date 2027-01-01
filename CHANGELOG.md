@@ -43,7 +43,7 @@ All crates in the workspace share one version and are released together.
   Added RAM power checks for EasyDMA, timed CTRL-AP erase, DWT watchpoints,
   NRZ SWO, timed TX DMA, QSPI pins and XIP waits, NFC frame timing, PDM filtering
   and CryptoCell AES modes, SHA, ChaCha20 and PKA arithmetic.
-  Saved states now use schema 6.
+  Saved states now use schema 7.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
   BREAK halts the CPU when debugWIRE is enabled and lock bits are unprogrammed.

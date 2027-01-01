@@ -100,6 +100,7 @@ impl System {
             self.boot();
         }
         self.bus.set_now(self.tick);
+        self.bus.update_trace_sync(&mut self.scs);
         if !self.bus.running() && (self.bus.powered_down() || self.bus.reset_held()) {
             return;
         }
@@ -846,4 +847,44 @@ fn swo_exception_packets() {
     exception::return_from(&mut s.cpu, &mut s.bus, &mut s.scs, 0x100).unwrap();
     s.bus.set_now(Tick(180));
     assert_eq!(s.bus.take_swo(), [14, 11, 16, 14, 11, 32, 14, 0, 48]);
+}
+
+// PS §4.8.5, Arm DDI0553B.n B13.1 and F1.2.8–9, 11–12, 16.
+// probe-rs 0.32 component/{itm,dwt}.rs selects SYNCTAP=1 and GTSFREQ=2.
+#[test]
+fn swo_protocol_packets() {
+    let mut s = System::default();
+    for (a, v) in [
+        (0x4000055c, 0x10000u32),
+        (0xe000edfc, 1 << 24),
+        (0xe00400f0, 2),
+        (0xe0001000, 0x401),
+        (0xe0000e80, 0xd080f),
+        (0xe0000e00, 2),
+    ] {
+        s.cpu_write_sized(a, &v.to_le_bytes()).unwrap();
+    }
+    s.tick = Tick(3);
+    s.sync();
+    s.cpu_write_sized(0xe0000004, &[42]).unwrap();
+    s.tick = Tick(260);
+    s.sync();
+    s.cpu_write_sized(0xe0000004, &[43]).unwrap();
+    s.tick = Tick(600);
+    s.sync();
+    assert_eq!(
+        s.bus.take_swo(),
+        [
+            0, 0, 0, 0, 0, 128, 9, 42, 0x94, 0x83, 0x80, 0x80, 0x40, 0xb4, 0x80, 0x80, 0x80, 0x80,
+            0x80, 0, 0x30, 9, 43, 0xc0, 0x81, 2,
+        ]
+    );
+    s.cpu_write_sized(0xe0001004, &0x00ffffffu32.to_le_bytes())
+        .unwrap();
+    s.sync();
+    s.tick = Tick(601);
+    s.sync();
+    s.tick = Tick(721);
+    s.sync();
+    assert_eq!(s.bus.take_swo(), [0, 0, 0, 0, 0, 128]);
 }

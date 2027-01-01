@@ -536,7 +536,7 @@ impl<C: V7mChip> Scs<C> {
         self.systick.pause(now);
     }
     fn write_dwt_ctrl(&mut self, value: u32) -> Result<(), BusError> {
-        let mask = if C::DWT_COMPARATORS { 0x10001 } else { 1 };
+        let mask = if C::DWT_COMPARATORS { 0x10c01 } else { 1 };
         if C::DWT_COMPARATORS && value & 0x007f_ffff & !mask != 0 {
             return Err(BusError::Unmapped {
                 address: 0xe0001000,

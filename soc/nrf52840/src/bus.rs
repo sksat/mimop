@@ -253,6 +253,7 @@ impl Bus {
     fn earliest_device(&self) -> Option<u64> {
         [
             self.trace.due,
+            self.trace.sync_due,
             self.mwu.due(),
             self.nvmc.due,
             self.ppi_due,

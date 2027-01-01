@@ -250,6 +250,11 @@ impl Bus {
         }
         if self.next_due == Some(now) {
             if self.device_due == Some(now) {
+                if self.trace.sync_due == Some(now) {
+                    self.trace.sync_due = None;
+                    self.trace_sync();
+                    self.schedule();
+                }
                 if self.trace.due == Some(now) {
                     self.swo_advance();
                 }
