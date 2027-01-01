@@ -1002,7 +1002,7 @@ mod target_replay {
                 bus.write32(&(),4096,42).unwrap();
                 bus.write32(&(),4100,43).unwrap();
             }
-            let end=Tick(if erase {85*64000}else{5248});
+            let end=Tick(if erase {85*67200}else{5248});
             a.run_until(Tick(end.0-cut-if erase {0}else{2624}));
             let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
             let mut b=Board::<TestBoard>::new();

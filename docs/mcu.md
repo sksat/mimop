@@ -1101,7 +1101,7 @@ because the bootloader and UF2 files are not supported.
 | TWIS0/1 with two addresses and clock stretching | ✅ | |
 | SAADC | ✅ | Scans share the accumulator. BURST repeats each input. The sample timer requires one channel |
 | PWM0–3 | 🟡 | Stop before changing MODE while counting down or PRESCALER between counter ticks. Table 72 does not define how the phase transfers. |
-| Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution with READYNEXT low (§4.3.9.2) |
+| Flash writing (NVMC) | 🟡 | Partial erase uses the 1.05 maximum time factor. Incomplete page bits, cache line size and replacement, and the outcome of a write with READYNEXT low are unspecified. Profiling and busy erase writes halt |
 | Watchdog | ✅ | |
 | RNG | ✅ | |
 | TEMP | ✅ | Defaults to 25 °C. Set −40 to 85 °C with `--temperature`, `BoardInput::set_temperature`, a `temperature` input event, or scenario `set_temperature` (Rust) or `setTemperature` (TypeScript). Values are rounded to 0.25 °C. |

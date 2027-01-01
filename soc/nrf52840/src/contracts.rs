@@ -300,6 +300,7 @@ fn ram_programmer_replaces_cached_code() {
 }
 
 #[test]
+// PS §§4.3.7, 4.3.10.1. The timing margin does not increase erase credit.
 fn partial_erase_and_uicr_are_independent() {
     let mut b = Bus::default();
     let customer = 0x10001080;
@@ -309,6 +310,7 @@ fn partial_erase_and_uicr_are_independent() {
         next(&mut b)
     }
     writes(&mut b, NVMC, &[(0x504, 2), (0x51c, 43), (0x518, 8192)]);
+    assert_eq!(b.next_event(), Some(Tick(2 * 41 * 64 + 43 * 1050 * 64)));
     next(&mut b);
     assert_eq!(b.read32(&(), NVMC + 0x400).unwrap(), 1);
     writes(&mut b, NVMC, &[(0x518, 8192)]);

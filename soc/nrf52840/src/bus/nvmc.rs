@@ -165,7 +165,7 @@ impl Bus {
                 if ms == 0 {
                     return None;
                 }
-                us = ms * 1000;
+                us = ms * if partial { 1050 } else { 1000 };
                 n.erase = Some(Erase::Page(addr / PAGE, ms));
             }
             0x4001e514 if self.protected && w == Some(1) => return Some(0),
