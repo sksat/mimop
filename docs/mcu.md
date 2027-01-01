@@ -1001,7 +1001,7 @@ CPU cycle when the divider changes.
 | Feature | Mark | Missing |
 |---|:-:|---|
 | GDB | ✅ | CPU data watchpoints include XW, LR, SC and read-modify-write atomics |
-| probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection or flash algorithm support |
+| probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection. The 0.32.0 user flash algorithm passes a direct CPU test. End-to-end flashing unverified |
 | QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and divided ETR gating |

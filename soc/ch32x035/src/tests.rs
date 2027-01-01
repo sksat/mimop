@@ -2356,3 +2356,44 @@ fn pioc_program_and_pins() {
         assert_eq!(s.bus.access(base + 28, 1, None).unwrap() & 128, 0);
     }
 }
+
+// RM §§20.4.3–6. Use the decoded ch32-x0-usr image from probe-rs 0.32.0.
+#[test]
+#[ignore = "requires probe-rs 0.32.0 ch32-x0-usr binary"]
+fn probe_rs_user_flash() {
+    use mimop::debug::DebugMachine;
+    let path =
+        std::env::var_os("MIMOP_CH32X035_FLASH_ALGO").expect("set MIMOP_CH32X035_FLASH_ALGO");
+    let mut s = System::default();
+    let code = std::fs::read(path).unwrap();
+    let base = elf::SRAM + 0x20;
+    assert_eq!(s.patch(base, &code), code.len());
+    let addr = 0x08001000;
+    let data = elf::SRAM + 0x400;
+    assert_eq!(s.patch(data, &[0xa5; 256]), 256);
+    let call = |s: &mut System, off, args: [u32; 3]| {
+        s.hart.x[1] = elf::SRAM;
+        s.hart.x[2] = elf::SRAM + 0x4000;
+        s.hart.x[10..13].copy_from_slice(&args);
+        s.hart.pc = base + off;
+        for _ in 0..200000 {
+            s.step_one().unwrap();
+            if s.hart.pc == elf::SRAM {
+                assert_eq!(s.hart.x[10], 0);
+                return;
+            }
+        }
+        panic!("flash algorithm timed out at {:#x}", s.hart.pc);
+    };
+    s.bus.flash[4096..4352].fill(0);
+    for (op, offset, args, expected) in [
+        (1, 0x42, [addr, 0, 0], 255),
+        (2, 0xdc, [addr, 256, data], 0xa5),
+        (1, 0, [0; 3], 255),
+    ] {
+        call(&mut s, 0x8c, [addr, 0, op]);
+        call(&mut s, offset, args);
+        assert_eq!(&s.bus.flash[4096..4352], &[expected; 256]);
+        call(&mut s, 0x166, [op, 0, 0]);
+    }
+}
