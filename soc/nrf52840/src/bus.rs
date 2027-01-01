@@ -733,6 +733,17 @@ impl BusAccessor<()> for Bus {
         if self.watching() {
             self.watch_access(address, 4, true)
         }
+        // Polling a UART event cannot start a transfer or change the pin state.
+        if let Some(i) = UART.iter().position(|&base| address & !4095 == base) {
+            let o = address & 4095;
+            let uart = &mut self.uart[i];
+            if crate::ip::uart::endpoint(o, false, uart.mode) {
+                return uart
+                    .events
+                    .access(o, Some((o - 256) / 4), None)
+                    .ok_or(BusError::Unmapped { address });
+            }
+        }
         self.peek(address, 4)
             .or_else(|| self.access(address, None))
             .ok_or(BusError::Unmapped { address })

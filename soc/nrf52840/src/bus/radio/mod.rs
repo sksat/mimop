@@ -454,13 +454,15 @@ impl Radio {
             let (_, event) = self.pending.remove(i);
             self.schedule();
             if event == 31 && self.state == 11 {
-                let mut tx = self.tx.take()?;
+                let tx = self.tx.as_mut()?;
                 tx.bytes.push(ram.byte(tx.next)?);
                 tx.next += 1;
                 if tx.next < tx.end {
-                    self.tx = Some(tx);
                     self.queue(now + 8 * self.bit(), 31);
-                } else if !tx.exported {
+                    continue;
+                }
+                let tx = self.tx.take()?;
+                if !tx.exported {
                     self.output
                         .packets
                         .push(self.transmit(tx.start, &tx.bytes)?);

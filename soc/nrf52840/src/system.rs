@@ -246,6 +246,7 @@ impl System {
                 return exception::fault(&mut self.cpu, view.bus, view.scs, n, flags, None);
             }
         }
+        let start = self.tick.0;
         let mut fused = FusedState::new();
         let pc = loop {
             let pc = self.cpu.pc();
@@ -260,11 +261,11 @@ impl System {
                 &mut fused,
             );
             self.tick.0 += 1;
-            self.executed += 1;
             if DEBUG && watching && view.scs.dwt.hit().is_some() {
                 self.debug.trap();
             }
             if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
+                self.executed += self.tick.0 - start;
                 let result = fused.finish(outcome);
                 if DEBUG
                     && matches!(
@@ -314,6 +315,7 @@ impl System {
                 break pc;
             }
             if view.needs_boundary || self.tick >= until {
+                self.executed += self.tick.0 - start;
                 return Ok(());
             }
         };
