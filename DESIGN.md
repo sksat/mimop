@@ -110,6 +110,8 @@ Stage 1 (メインスレッド) ではリングバッファへの直接参照で
 
 ### 6.1 CPU / メモリ / 割り込み
 
+BUSCTRL はバス取引を数え、競合時は低優先度側を次の tick で待たせる。メモリの復電から 20 ns はアクセスを拒否する。RP2350 の DCP は CP4 と CP5 の状態を別々に保存し、RCP の待ち時間はコア別の期限で管理する。
+
 RP2040 の SEVONPEND は pending への遷移をラッチし、例外復帰時のスリープでは復帰先 PC を保持する。RP2350 の CYCCNT はコアごとに経過 tick を読み出し時と設定変更時に加算する。
 
 CPU コアは、最初はインタプリタ方式を前提とする。通常メモリアクセスと命令実行ループは WebAssembly 側に閉じ込め、MMIO や外部イベントだけをスケジューラ経由で扱う。
@@ -124,7 +126,7 @@ RP2040 のブートは多段階であり、内蔵 ROM ブートローダ → フ
 
 RomFlash の起動コストは、公式 B2 image と改変なしの pico-sdk 2.3.1 `hello_serial` で、boot2 の入口 (0x20041f00) に 34,175 tick、最初の UART 出力に 801,046 tick (DirectElf との差は ROM と boot2 の実行分)、flash が空の場合の USB boot 停止に 3,101,470 tick (`_flash_boot` の CPOL/CPHA 4 通りの再試行を含む) かかる。release build の CLI ではどちらも wall time 0.02 s 以下である。
 
-RP2040 の DirectElf では §2.8.3.1 に従い、0x14、0x16、0x18 の halfword に関数表、データ表、Thumb の検索関数へのポインタを置く。未知のコードは 0 を返す。memcpy・memset とその 4 バイト版、popcount・reverse・clz・ctz は Thumb 命令で実行する。flash の消去・書き込みは配列に直接反映し、cache flush で変更後のデータを公開する。USB BOOTSEL への移行と SF・SD の浮動小数点演算は未実装で、呼ぶと関数名または表名と番号を示して停止する。実 ROM を指定した場合はこの表を使わない。
+RP2040 の DirectElf では §2.8.3.1 に従い、0x14、0x16、0x18 の halfword に関数表、データ表、Thumb の検索関数へのポインタを置く。未知のコードは 0 を返す。memcpy・memset とその 4 バイト版、popcount・reverse・clz・ctz は Thumb 命令で実行する。flash の消去・書き込みは配列に直接反映し、cache flush で変更後のデータを公開する。SF・SD は ROM の版に応じてホストの浮動小数点演算を呼ぶ。USB BOOTSEL への移行は停止する。実 ROM を指定した場合はこの表を使わない。
 
 DirectElf の RP2040 ELF / UF2 / Intel HEX ロードでは、XIP 先頭 256 バイトのうち最初の 252 バイトに対する CRC-32/MPEG-2 が末尾 4 バイト（リトルエンディアン）と一致すると boot2 と判定し、標準的な boot2 イメージの規約に従って 0x10000100 のアプリケーションベクタテーブルから起動する。この経路では boot2 自体は実行しない。
 
@@ -403,7 +405,7 @@ RP2040 (§2.11) では両コアが SCR.SLEEPDEEP を設定して WFI または W
 
 両 SoC の DORMANT ではコアの待機状態を保存したまま仮想時刻を進める。GPIO と QSPI の入力変化、RP2040 では外部クロックで動く RTC の割り込みが発振再開の条件になる。XOSC は STARTUP の設定、ROSC は公称 6 MHz の 1 周期で復帰する。ウォッチドッグも停止する。RP2350 では POWMAN のアラームでも復帰する。USB の停止時間は TIMER0 と独立に記録し、復帰時に停止中の転送をまとめて実行しない。
 
-RP2350 の POWMAN (§6.4) は時刻、端数、最後に反映した仮想 tick を保持する。LPOSC と XOSC は公称周波数と設定した固定小数点の分周比から経過ミリ秒を求める。GPIO の 1 kHz は立ち上がりを数え、1 Hz は秒境界を合わせる。割り込みマスクと電源復帰の許可は独立している。電源 IRQ 44 とタイマ IRQ 45 を両コアに配線し、次のアラーム期限を切り上げて USB と共通の期限に含める。復元時に期限を再計算する。
+RP2350 の POWMAN (§6.4) は時刻、端数、最後に反映した仮想 tick を保持する。LPOSC と XOSC は公称周波数と設定した固定小数点の分周比から経過ミリ秒を求める。外部 LPCK は GPIO の立ち上がりごとに分周器を進める。GPIO の 1 kHz は立ち上がりを数え、1 Hz は秒境界を合わせる。割り込みマスクと電源復帰の許可は独立している。電源 IRQ 44 とタイマ IRQ 45 を両コアに配線し、次のアラーム期限を切り上げて USB と共通の期限に含める。復元時に期限を再計算する。
 
 P0 では通電中の SRAM だけをバスに割り当てる。下位 256 KiB と残りの領域 (scratch X/Y を含む) を独立に扱い、再通電時は失われた部分をゼロにする。P1 は起動済みの全コアが WFI に入るか発振器が DORMANT に入るまで待つ。WFE では遷移しない。デバッグ接続を電源要求とし、DBG_PWRCFG で無視できる。切り替えは tick 境界で完了し、電圧変化やアナログ遅延は再現しない。
 
@@ -443,7 +445,7 @@ CPU と TIMER は固定の仮想クロック (clk_sys 125 MHz、TIMER 1 MHz) で
 
 - XOSC (§2.16): CTRL.ENABLE=0xfab の書き込みから STARTUP.DELAY×256 (X4 なら ×4) 個の 12 MHz 周期が仮想時間で経過すると STATUS.STABLE が立つ (§2.16.3)。DORMANT は発振を止め、WAKE で起動待ちをやり直す。
 - PLL_SYS / PLL_USB (§2.18): CS.LOCK は PWR.PD と PWR.VCOPD が 0、REFDIV ≥ 1、FBDIV_INT が 16〜320、かつ XOSC が安定している間だけ 1 を読む。lock までの遅延は扱わない。出力周波数は 12 MHz / REFDIV × FBDIV / (POSTDIV1 × POSTDIV2) とする。
-- CLOCKS (§2.15): glitchless mux を持つ clk_ref (SRC 1:0) と clk_sys (SRC bit 0) の SELECTED は選択元の one-hot を返し、それ以外の clock の SELECTED は 1 を返す。CLK_PERI_CTRL の ENABLE と AUXSRC (clk_sys、PLL_SYS、PLL_USB、XOSC) から clk_peri を求め、PL011 の baud 基準に使う。clk_sys は固定値 125 MHz とみなし、ROSC と GPIN は未対応である。clk_peri が止まっているか未対応の元を選んでいる間 (CLOCKS に触れない既存の bare-metal fixture はこれに当たる) は 48 MHz (`UART_REF_CLK_HZ`) を使い、leniency として記録する。XOSC の安定前に XOSC や PLL を clk_peri に選んだ場合は、firmware が STATUS.STABLE を読むだけでシステム制御レジスタに書かなくても安定した時点の clk_peri に切り替わるよう、安定する tick を覚えておき、その tick 以降の最初の UART レジスタアクセス (host からの RX 投入を含む) で clk_peri を求め直す。安定した tick にすでに送受信中の frame は次の UART アクセスまで 48 MHz の時間で進む。実機では clk_peri が止まっている間は送受信自体が進まないので、どちらも実機と一致しない leniency の範囲であり、tick ごとに判定する版は icount gate で RP2040 の `step_one` が +2 Ir / tick (arith_loop 279.79 → 281.79) 増えたので、アクセス時だけで求め直す。
+- CLOCKS (§2.15): glitchless mux を持つ clk_ref (SRC 1:0) と clk_sys (SRC bit 0) の SELECTED は選択元の one-hot を返し、それ以外の clock の SELECTED は 1 を返す。CLK_PERI_CTRL の ENABLE と AUXSRC (clk_sys、PLL_SYS、PLL_USB、XOSC) から clk_peri を求め、PL011 の baud 基準に使う。clk_sys は固定値 125 MHz とみなし、GPIN はボードごとに指定した周波数を使う。clk_peri が止まっているか未対応の元を選んでいる間 (CLOCKS に触れない既存の bare-metal fixture はこれに当たる) は 48 MHz (`UART_REF_CLK_HZ`) を使い、leniency として記録する。XOSC の安定前に XOSC や PLL を clk_peri に選んだ場合は、firmware が STATUS.STABLE を読むだけでシステム制御レジスタに書かなくても安定した時点の clk_peri に切り替わるよう、安定する tick を覚えておき、その tick 以降の最初の UART レジスタアクセス (host からの RX 投入を含む) で clk_peri を求め直す。安定した tick にすでに送受信中の frame は次の UART アクセスまで 48 MHz の時間で進む。実機では clk_peri が止まっている間は送受信自体が進まないので、どちらも実機と一致しない leniency の範囲であり、tick ごとに判定する版は icount gate で RP2040 の `step_one` が +2 Ir / tick (arith_loop 279.79 → 281.79) 増えたので、アクセス時だけで求め直す。
 - WATCHDOG (§4.7): CTRL、LOAD、REASON、SCRATCH0〜7、TICK を持つ。TICK のリセット値は 0x200 で、RUNNING は ENABLE に従う。1 µs のグローバル grid で countdown し、RP2040-E1 により 1 grid ごとに 2 減算する。残り C、減算幅 dec の期限は n=max(1,ceil(C/dec)) 個目の grid とする。期限の tick の実行後にリセットし、TRIGGER は書き込み tick の末尾で発火する。発火時は ENABLE を消す。PAUSE_DBG0/1 が有効な core が debugger で停止すると、残りの count を固定し、再開時に期限を更新する。CTRL の PAUSE bit の変更も即時反映する。PAUSE_JTAG は JTAG/DAP access モデルがないため効果を持たない。TICK.CYCLES は使わない。TIMER は TICK の設定に関わらず 1 MHz で進み、未設定でも動く leniency とする。
 - 上記のレジスタ読み書きは MMIO の cold path だけで行う。tick ごとの処理は、WATCHDOG の期限 (`Watchdog::deadline`、書き込みとリセットの時だけ求め直す) と両 core の SysTick の期限の最小値 (`next_system_deadline`) と現在の tick の比較 1 回だけである (§6「システム例外と FreeRTOS」)。
 

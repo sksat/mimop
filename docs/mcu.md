@@ -22,7 +22,7 @@ do not run. Where a feature has no effect instead, the notes say so. With
 
 ## Instruction timing
 
-Every Arm and RISC-V instruction takes one clock cycle, whatever it takes on the chip.
+Arm and RISC-V instructions have a base cost of one clock cycle. RP2350 RCP instructions can add up to 127 cycles.
 Flash wait states, caches and exception entry add no time. A delay loop tuned on a real
 board therefore has a different length. AVR instructions take the cycles given in the
 datasheet.
@@ -39,8 +39,8 @@ sleep modes also stop clocks or power:
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
 | ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | · |
-| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | RTC wake requires an external GPIN clock |
-| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | Clock restart latency and infrastructure gates |
+| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | Infrastructure gates and ROSC startup timing |
+| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | Power sequencing and infrastructure gates |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
 | STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
 | STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART, I2C1 address. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by UART address, `SLEEPONEXIT` |
@@ -209,7 +209,11 @@ Neither path exposes the ROM mass-storage or PICOBOOT interface.
 |---|:-:|:-:|
 | Both Arm cores | ✅ | ✅ |
 | Hazard3 (RISC-V) cores | · | 🟡 |
-| Double-precision coprocessor | · | 🟡 |
+| GPIO coprocessor (CP0) | · | ✅ |
+| Double-precision coprocessor (CP4 and CP5) | · | 🟡 |
+| Redundancy coprocessor (CP7) | · | 🟡 |
+| RUN reset and brownout injection | ✅ | ✅ |
+| Glitch detector and CHIP_RESET | · | 🟡 |
 | Real boot ROM | ✅ | 🟡 |
 | USB boot (BOOTSEL) | ❌ | ❌ |
 | `SLEEPONEXIT`, `SEVONPEND` | ✅ | ✅ |
@@ -231,6 +235,24 @@ core. The other processor, debug and PMU retain state. Unmapped CPU accesses
 raise HardFault under the default delivery policy. RP2350 firmware and the
 Arm probe share each core's DWT cycle counter (§3.7.5, Table 150).
 
+The RP2350 DCP executes all instructions in §3.6.2.5. Each core has separate
+Secure and Non-secure registers. SDK interrupt handlers can test the engaged
+flag and save only an active instance. The datasheet omits the reciprocal
+and inverse square root table entries, the raw status layout and the
+version value. The model computes Q31 seeds, uses the SDK save protocol
+and returns version zero. Raw reads and fast math can differ from hardware.
+
+RCP uses the §3.6.3.6 generators and output bits 6–0. The text leaves open
+whether to sample before or after advancing the generators and whether a
+failed check advances them. The model samples first and advances on success.
+Faults raise NMI on both cores. A subsequent stalled RCP instruction halts.
+
+Use `run_pin_reset()` or `inject_brownout()` at a step boundary. RP2350 also
+accepts `inject_glitch(0..=3)`. A forced detector event latches its status
+and resets the chip when armed. POWMAN tracks reset sources, including RUN,
+BOR, watchdog and P1 wake. These inputs represent discrete events. The model
+does not simulate voltage ramps, detector sensitivity or simultaneous causes.
+
 ### SIO on the RP2040 and RP2350
 
 | | RP2040 | RP2350 |
@@ -239,7 +261,12 @@ Arm probe share each core's DWT cycle counter (§3.7.5, Table 150).
 | Integer divider | ✅ | · |
 | Interpolators, with blend and clamp mode | ✅ | ✅ |
 | Doorbells, RISC-V software interrupts and timer | · | ✅ |
+| Secure access to the Non-secure SIO mirror | · | ✅ |
 | TMDS encoder | · | ❌ |
+
+At `0xd0020000` Secure code sees the Non-secure FIFO, spinlocks and
+doorbells. GPIO access follows the pin masks and interpolators follow
+`PERI_NONSEC`. TMDS remains unavailable in both views.
 
 ### RP2350 RISC-V
 
@@ -486,7 +513,8 @@ Secure-only selection to the null function (0x1f).
 |---|:-:|:-:|
 | SLEEP: `SLEEP_EN` stops peripheral clocks while both cores sleep | ✅ | ✅ |
 | DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
-| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | ✅ | 🟡 |
+| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | ✅ | ✅ |
+| Infrastructure gates, PSM and wake timing | 🟡 | 🟡 |
 | POWMAN P0 and P1: cores and SRAM lose power | · | 🟡 |
 
 - **SLEEP** selects `SLEEP_EN0/1` while both cores sleep and DMA is idle. An unstarted
@@ -510,18 +538,26 @@ Secure-only selection to the null function (0x1f).
   missed while gated, including unpaced input. Gating USB looks like a disconnect
   to the host and restarts connection detection when the clock returns.
   PIO, PWM and ADC sample current input levels when they resume.
-- The emulator reports unsupported gates in the leniency list. It omits wake latency
-  and WIC handshaking. Access to a stopped RP2350 peripheral faults immediately,
+- The emulator gates register access, ROM, XIP and individual SRAM banks.
+  It warns about unsupported gates, including JTAG and watchdog clock gating.
+  PSM holds processors until release. Power rail transitions and accelerator
+  startup times are missing. RP2350 Arm sleep adds five restart cycles unless
+  LIGHT_SLEEP keeps clocks requested. Hazard3 deep sleep adds one cycle.
+  WIC acknowledgement is immediate. Access to a stopped RP2350 peripheral faults immediately,
   without waiting for the APB timeout. The RP2040 rejects stopped SPI, I2C and USB
   accesses. The older RP2040 execution gates still allow register access.
 - **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
-  still meanwhile, and a debugger cannot wake the chip.
+  still meanwhile, and a debugger cannot wake the chip. XOSC uses STARTUP.
+  Neither datasheet gives a deterministic ROSC restart time for all operating
+  conditions. The model allows one nominal 6 MHz period.
 - **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Use `--gpin0-hz`
   or `--gpin1-hz`, `gpin0_hz` or `gpin1_hz` in `[[boards]]`, or
   `Rp2040System::set_gpin_hz`. The CLI overrides the corresponding project value.
 - **AON timer**: it runs from the LPOSC or the XOSC at the nominal frequency, or from pulses
-  on a GPIO. An external clock that replaces the LPOSC is missing.
-- **POWMAN**: from P1, a pin or the timer restarts the firmware from the boot ROM, the flash
+  on a GPIO. With DRIVE_LPCK, rising edges on GPIO12, 20, 14 or 22
+  replace the LPOSC input to the timer. The power sequencer does not count
+  individual LPCK edges.
+- **POWMAN**: from P1, a pin, a CoreSight power request or the timer restarts the firmware from the boot ROM, the flash
   or SRAM that kept its power. SRAM without power loses its contents. Hazard3 firmware
   cannot restart through the boot ROM, and external power supplies are not controlled.
 
@@ -541,11 +577,13 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | TRNG (deterministic numbers) | · | ✅ |
 | OTP | · | 🟡 |
 | HSTX | · | 🟡 |
-| Bus priority and performance counters (BUSCTRL) | ❌ | ❌ |
+| Bus priority and performance counters (BUSCTRL) | 🟡 | 🟡 |
 | NMI mask | ✅ | ✅ |
-| Input synchronizer bypass, memory power-down (SYSCFG) | ❌ | ❌ |
-| Clock frequency counter | ❌ | ✅ |
-| Clock resuscitation (RESUS) | ❌ | ❌ |
+| External GPIO synchronizer bypass (SYSCFG) | 🟡 | 🟡 |
+| Memory power-down and retention (SYSCFG) | ✅ | ✅ |
+| DBGFORCE and debug pins | 🟡 | 🟡 |
+| Clock frequency counter | 🟡 | ✅ |
+| Clock resuscitation (RESUS) | 🟡 | 🟡 |
 | TBMAN.PLATFORM | ✅ | ✅ |
 | XIP_AUX.QMI_DIRECT_TX read | · | 🟡 |
 | DWT cycle counter | · | ✅ |
@@ -561,8 +599,21 @@ channels, ETM connections, firmware programming of the probe units and
 internal TPIU output are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
 RP2350 §4.4.6 describes the TX FIFO write only. A read returns zero like
 the QMI register, with no FIFO side effect. The chip read value is unspecified.
-BUSCTRL remains unsupported. The SYSCFG registers that lack
-support keep the written value.
+
+BUSCTRL counts routed transactions and same-tick conflicts. A lower
+priority master waits on the next tick. ACK is immediate. Cached fetches,
+equal-priority grant rotation and downstream stall cycles are missing.
+RP2040 FC0 measures the selected nominal rate. It tracks GPIN start and
+loss but does not integrate rate changes over the measurement interval.
+RESUS can latch on timeout or FORCE and route the clocks interrupt. CPU time
+still uses the nominal system rate, including during clock loss.
+
+External GPIO edges reach SIO two cycles later unless bypassed. Internal
+loopback and dedicated QSPI and USB pads lack this delay. DBGFORCE stores
+the drive bits and warns on attach. SWD transfers, SWDO and DAP instance
+selection are missing. Powered-down memory retains its contents. Access
+is blocked through the 20 ns restoration interval. The datasheets warn
+of possible corruption without specifying the resulting data.
 
 OTP can be read but not programmed. HSTX lacks TMDS encoding.
 

@@ -81,7 +81,7 @@ Hello from mimop!
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
-| Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
+| Cycle counter (DWT) | · | · | ✅ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

@@ -91,7 +91,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
-| Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
+| Cycle counter (DWT) | · | · | ✅ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

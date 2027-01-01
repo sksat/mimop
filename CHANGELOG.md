@@ -72,7 +72,12 @@ All crates in the workspace share one version and are released together.
   peripheral reads, execute triggers and a program buffer subset.
   RP2040 adds sleep on exit, pending events, NMI routing, bus HardFaults,
   ROM float and double calls, GPIN clock options and state schema 26.
-  RP2350 firmware can use the DWT cycle counter. Both chips report TBMAN.PLATFORM.
+  RP2350 adds firmware access to CYCCNT, DCP division and square root,
+  RCP delays, the Non-secure SIO mirror, external LPCK and glitch injection.
+  Both chips model RUN and brownout events, PSM processor holds, memory
+  retention, GPIO input bypass, clock resuscitation, bus counters and
+  TBMAN.PLATFORM. RP2040 also measures clocks with FC0 and permits USBCTRL
+  reset in RomFlash.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.
