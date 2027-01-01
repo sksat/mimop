@@ -444,7 +444,9 @@ impl Stm32l476Bus {
                     }
                 }
                 self.route_tx();
-                self.serial_flow(false);
+                if self.usart.iter().any(Usart::modem_enabled) {
+                    self.serial_flow(false);
+                }
             }
             if dma_due || self.timer_requests.pending() {
                 self.service_dma();
@@ -470,7 +472,9 @@ impl Stm32l476Bus {
             u.sync(self.now);
         }
         self.route_tx();
-        self.serial_flow(false);
+        if self.usart.iter().any(Usart::modem_enabled) {
+            self.serial_flow(false);
+        }
         self.deadline.set(None);
     }
     fn sample_exti(&mut self, rebase: bool) {

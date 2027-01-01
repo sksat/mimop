@@ -54,6 +54,9 @@ impl Stm32l476Bus {
     }
     pub(super) fn route_tx(&mut self) {
         for id in UsartId::ALL {
+            if !self.usart[id.index()].has_tx() {
+                continue;
+            }
             for frame in self.usart[id.index()].take_tx() {
                 for (instance, tx, rx, af) in SERIAL {
                     let (p, tx) = if self.usart(id).swapped() { rx } else { tx };

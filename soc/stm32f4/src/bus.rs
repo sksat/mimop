@@ -1219,6 +1219,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     fn route_completed_tx(&mut self) {
         for &id in &UsartId::ALL[..C::USART_IRQS.len()] {
+            if !self.usart[id.index()].has_tx() {
+                continue;
+            }
             for frame in self.usart[id.index()].take_tx() {
                 // A frame without a routed output pad never left the chip.
                 for port in PortId::ALL {
@@ -1575,7 +1578,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn refresh_af_outputs(&mut self) {
         self.exti_sample_dirty = true;
         for port in PortId::ALL {
-            for pin in 0..16 {
+            let mode = self.gpio[port.index()].config(crate::gpio::reg::MODER);
+            let mut alternate = (mode >> 1) & !mode & 0x55555555;
+            while alternate != 0 {
+                let pin = alternate.trailing_zeros() as usize / 2;
+                alternate &= alternate - 1;
                 let enabled = self
                     .routed(port, pin, crate::af::Signal::Tx)
                     .is_some_and(|id| self.usart[id.index()].tx_enabled());
@@ -2108,7 +2115,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.reset.remove(&id);
             }
         }
-        for (index, usart) in self.usart.iter_mut().enumerate() {
+        for (index, usart) in self.usart[..C::USART_IRQS.len()].iter_mut().enumerate() {
             let id = UsartId::ALL[index].peripheral_id();
             if !self.rcc.clock_enabled(id) || self.rcc.in_reset(id) {
                 usart.set_clock_enabled(false, self.now);
@@ -2157,7 +2164,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         for u in &mut self.usart[3..C::USART_IRQS.len()] {
             u.set_apb_divider(clocks.apb1_div, self.now);
         }
-        for (index, usart) in self.usart.iter_mut().enumerate() {
+        for (index, usart) in self.usart[..C::USART_IRQS.len()].iter_mut().enumerate() {
             let id = UsartId::ALL[index].peripheral_id();
             usart.set_clock_enabled(
                 self.rcc.clock_enabled(id) && !self.rcc.in_reset(id),

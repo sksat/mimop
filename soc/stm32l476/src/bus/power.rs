@@ -100,6 +100,9 @@ impl Stm32l476Bus {
     }
     pub(super) fn serial_clock(&self, id: UsartId) -> (u32, bool) {
         let (en, b) = id.gate();
+        if !self.rcc.gate(en, b) {
+            return (0, false);
+        }
         let kernel = if self.power.stopped() {
             if self.listening(id) {
                 self.rcc.stop_kernel(id)
@@ -109,16 +112,17 @@ impl Stm32l476Bus {
         } else {
             self.rcc.kernel_hz(id)
         };
-        (kernel, self.rcc.gate(en, b) && kernel != 0)
+        (kernel, kernel != 0)
     }
     pub(super) fn bind_serial_clocks(&mut self, refresh: bool) {
         self.usart_rtc_events.invalidate_all();
+        let hclk = self.rcc.hclk_hz();
         for id in UsartId::ALL {
-            let listening = self.listening(id);
             let (kernel, enabled) = self.serial_clock(id);
+            let listening = self.power.stopped() && enabled;
             let u = &mut self.usart[id.index()];
             u.set_stop_mode(listening);
-            u.set_kernel_ratio(self.rcc.hclk_hz(), kernel);
+            u.set_kernel_ratio(hclk, kernel);
             if refresh {
                 u.set_clock_enabled(enabled, self.now);
             }
@@ -127,7 +131,7 @@ impl Stm32l476Bus {
     pub(super) fn stop_deadline(&self) -> Option<Tick> {
         self.usart
             .iter()
-            .filter(|u| self.listening(u.id()))
+            .filter(|u| u.stop_mode())
             .filter_map(Usart::next_event)
             .chain(self.links.i2c.iter().filter_map(|ip| {
                 ip.host_deadline()
@@ -175,7 +179,7 @@ impl Stm32l476Bus {
             self.tim[id.index()].resume_clock(now);
         }
         for id in UsartId::ALL {
-            if self.listening(id) {
+            if self.usart[id.index()].stop_mode() {
                 self.usart[id.index()].sync(now);
             } else {
                 self.usart[id.index()].skip_gated_interval(now);

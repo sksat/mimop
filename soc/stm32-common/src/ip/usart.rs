@@ -550,6 +550,9 @@ impl Usart {
     /// Update HCLK cycles per PCLK after synchronizing existing frames.
     pub fn set_apb_divider(&mut self, div: u32, now: Tick) {
         self.sync(now);
+        if self.apb == div {
+            return;
+        }
         self.apb = div.max(1);
         self.start(now);
         self.start_rx(now)
@@ -566,6 +569,9 @@ impl Usart {
         }
     }
 
+    pub fn has_tx(&self) -> bool {
+        !self.tx.is_empty()
+    }
     /// Drain completed transmitted data frames.
     pub fn take_tx(&mut self) -> Vec<TxFrame> {
         std::mem::take(&mut self.tx)

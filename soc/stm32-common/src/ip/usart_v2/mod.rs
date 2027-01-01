@@ -814,6 +814,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
         self.sync(now);
+        if !enabled && !self.clock_enabled {
+            return;
+        }
         self.clock_enabled = enabled;
         self.update_card_clock();
         if enabled {
@@ -922,6 +925,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.r(reg::CR3) & bit::CR3_CTSIE != 0 && self.r(reg::ISR) & bit::ISR_CTSIF != 0
     }
     pub fn irq_line(&self) -> bool {
+        if self.regs[0] | self.regs[1] | self.regs[2] == 0 {
+            return false;
+        }
         let a = self.r(reg::CR1);
         let c = self.r(reg::CR3);
         let s = self.r(reg::ISR);
