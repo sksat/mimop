@@ -50,6 +50,31 @@ impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
             .bus()
             .attached_audio(SpiId::ALL[usize::from(id - 1)])
     }
+    fn audio_pair(&self) -> Option<(u8, u8)> {
+        self.soc()
+            .bus()
+            .audio_pair()
+            .map(|(m, s)| (m.index() as u8 + 1, s.index() as u8 + 1))
+    }
+    fn attach_audio_peer(
+        &mut self,
+        source: u8,
+        id: u8,
+        route: Vec<(BusSignal, u16)>,
+    ) -> Result<(), String> {
+        if B::Chip::SPI.len() != 4 || self.audio_pair().is_some() {
+            return Err("no available paired I2S link".into());
+        }
+        let (main, secondary) = (
+            SpiId::ALL[usize::from(source - 1)],
+            SpiId::ALL[usize::from(id - 1)],
+        );
+        self.attach_audio_routed(id, route)?;
+        self.soc_mut()
+            .bus_mut()
+            .wire_i2s(main, secondary)
+            .map_err(|_| "invalid I2S pair".into())
+    }
     fn attach_audio_routed(&mut self, id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
         self.soc_mut()
             .bus_mut()

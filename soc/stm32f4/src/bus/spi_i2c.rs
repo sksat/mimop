@@ -374,6 +374,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
         i2c_line::result(&mut self.ports.i2c)
     }
+    pub(crate) fn audio_pair(&self) -> Option<(SpiId, SpiId)> {
+        self.ports.audio.as_ref()?.pair
+    }
     /// Join CK and WS without coupling the two independent SD streams.
     pub fn wire_i2s(
         &mut self,

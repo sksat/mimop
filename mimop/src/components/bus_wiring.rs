@@ -65,6 +65,17 @@ pub trait PinWiring {
     fn wired_audio(&self, _id: u8) -> Option<&crate::components::audio::AudioPort> {
         None
     }
+    fn audio_pair(&self) -> Option<(u8, u8)> {
+        None
+    }
+    fn attach_audio_peer(
+        &mut self,
+        _source: u8,
+        _id: u8,
+        _route: Vec<(BusSignal, u16)>,
+    ) -> Result<(), String> {
+        Err("board does not support paired I2S clocks".into())
+    }
     fn attach_audio_routed(
         &mut self,
         _id: u8,
@@ -129,7 +140,9 @@ pub trait PinWiring {
         let resolved = resolve(self, spec, self.wired())?;
         let id = resolved.instance;
         let pin = |s| resolved.pad(s);
-        if spec.is_audio() {
+        if let AudioPeer { source } = spec.model {
+            self.attach_audio_peer(source, id, audio_route::<Self>(&resolved))?;
+        } else if spec.is_audio() {
             self.attach_audio_routed(id, audio_route::<Self>(&resolved))?;
         } else if spec.is_spi() {
             let model = match spec.model {
@@ -248,6 +261,11 @@ pub trait PinWiring {
             let n = ordinal(wired, index);
             let invalid = || format!("inconsistent bus component {index}");
             let pin = |s| resolved.pad(s).map(Self::pad_key);
+            if let AudioPeer { source } = spec.model
+                && self.audio_pair() != Some((source, *id))
+            {
+                return Err(invalid());
+            }
             let matches = if spec.is_audio() {
                 self.wired_audio(resolved.instance)
                     .is_some_and(|a| a.route() == audio_route::<Self>(&resolved))

@@ -54,6 +54,7 @@ pub enum BusComponentModel {
     CustomSpi,
     CustomI2c,
     Audio,
+    AudioPeer { source: u8 },
 }
 impl BusComponentModel {
     const NAMES: &'static [(&'static str, Self)] = &[
@@ -131,7 +132,10 @@ pub struct BusComponentSpec {
 
 impl BusComponentSpec {
     pub fn is_audio(&self) -> bool {
-        self.model == BusComponentModel::Audio
+        matches!(
+            self.model,
+            BusComponentModel::Audio | BusComponentModel::AudioPeer { .. }
+        )
     }
     /// Audio occupies the same controller as SPI.
     pub fn is_spi(&self) -> bool {
@@ -270,6 +274,15 @@ impl FromStr for BusComponentSpec {
                     .ok_or_else(|| format!("invalid ST7789 {key}"))?;
                 continue;
             }
+            if key == "source" && spec.model == BusComponentModel::Audio {
+                let source = value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| !value.starts_with('+') && (1..=8).contains(n))
+                    .ok_or("audio source must be 1..=8")?;
+                spec.model = BusComponentModel::AudioPeer { source };
+                continue;
+            }
             if key == spec.bus() {
                 if spec.instance.is_some() {
                     return Err(format!("duplicate key '{key}'"));
@@ -306,6 +319,8 @@ impl fmt::Display for BusComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if matches!(self.model, BusComponentModel::St7789 { .. }) {
             f.write_str("st7789")?;
+        } else if let BusComponentModel::AudioPeer { source } = self.model {
+            write!(f, "audio,source={source}")?;
         } else if self.model == BusComponentModel::CustomSpi {
             f.write_str("custom-spi")?;
         } else if self.model == BusComponentModel::CustomI2c {
@@ -494,6 +509,24 @@ pub fn resolve_component<P: Copy + Eq>(
             return Err(format!("ambiguous: {choices}; add {}=N", spec.bus()));
         }
     };
+    if let BusComponentModel::AudioPeer { source } = spec.model {
+        use BusSignal::*;
+        let Some((master, _)) = prior
+            .iter()
+            .find(|(s, n)| *n == source && s.model == BusComponentModel::Audio)
+        else {
+            return Err("attach the I2S clock source first".into());
+        };
+        if spec.pin(Mck).is_some()
+            || [Sdin, Sdout]
+                .iter()
+                .any(|&s| spec.pin(s).is_some() == master.pin(s).is_some())
+        {
+            return Err(
+                "paired I2S requires opposite SD directions and MCK on the source only".into(),
+            );
+        }
+    }
     check_conflicts(prior, &spec, id)?;
     Ok(ResolvedComponent {
         spec,
