@@ -1054,13 +1054,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return;
         }
         let width = self.width();
-        if !self.crc_phase
-            && self.receive()
-            && self.cr1 & CR1_MASRX != 0
-            && self.rx.len() + width > self.capacity()
-        {
-            self.stop(SR_SUSP);
-            return;
+        if self.cr1 & CR1_MASRX != 0 && !self.crc_phase && self.receive() {
+            // RM0433 §50.11.1. Keep CSTART, NSS and the inter-frame clock phase
+            // until firmware makes space and acknowledges SUSP through IFCR.
+            if self.rx.len() + width > self.capacity() {
+                self.flags |= SR_SUSP;
+            }
+            if self.flags & SR_SUSP != 0 {
+                return;
+            }
         }
         if !self.crc_phase && self.transmit() && self.tx.len() < width {
             return;

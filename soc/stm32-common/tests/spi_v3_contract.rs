@@ -278,6 +278,7 @@ fn abort_and_reset_discard_gated_frame() {
     }
 }
 
+// RM0433 §§50.5.2 and 50.11.1. MASRX retains CSTART until SUSPC resumes clocking.
 #[test]
 fn overrun_or_auto_suspend() {
     for auto in [false, true] {
@@ -296,8 +297,9 @@ fn overrun_or_auto_suspend() {
         );
         assert_eq!(s.read(RXDR, Tick(160)), 0x04030201);
         if auto {
-            assert_eq!(s.peek(CR1).unwrap() & CR1_CSTART, 0);
-            s.write(CR1, GO | CR1_MASRX, !0, Tick(160));
+            assert_ne!(s.peek(CR1).unwrap() & CR1_CSTART, 0);
+            assert_eq!(s.next_event(), None);
+            s.write(IFCR, IFCR_SUSPC, !0, Tick(160));
             s.sync(Tick(176), &mut p);
             assert_eq!(p.0.last(), Some(&(10, 8)));
         } else {
@@ -1182,4 +1184,43 @@ fn short_last_packet_unblocks_dma() {
     let mut bus = Trace::default();
     s.sync(Tick(145), &mut bus);
     assert_eq!(bus.0, (0..9).map(|i| (i, 8)).collect::<Vec<_>>());
+}
+
+// RM0433 §§50.4.11, 50.11.1 and 50.11.6. Preserve the transaction across automatic SUSP.
+#[test]
+fn masrx_waits_for_ack_with_nss_active() {
+    for comm in [2, 3] {
+        let mut s = setup(
+            Caps::BASIC,
+            7 | CFG1_RXDMAEN,
+            CFG2_SSOE | (comm << 17) | 3,
+            9,
+        );
+        let mut p = Trace::default();
+        s.write(IER, IER_EOTIE, !0, Tick(0));
+        s.write(CR1, GO | CR1_MASRX, !0, Tick(0));
+        s.sync(Tick(133), &mut p);
+        assert!(!s.irq_line());
+        s.sync(Tick(134), &mut p);
+        assert_eq!(p.0.len(), 8);
+        assert_eq!(sr(&s) & (SR_SUSP | SR_OVR), SR_SUSP);
+        assert!(s.irq_line() && s.rx_dma_request() && s.nss_active());
+        assert_eq!(s.next_event(), None);
+        s.write(IFCR, IFCR_SUSPC, !0, Tick(135));
+        assert!(s.irq_line());
+        let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        s.validate_restored().unwrap();
+        s.read(RXDR, Tick(136));
+        s.read(RXDR, Tick(136));
+        assert!(!s.rx_dma_request());
+        s.write(IER, IER_EOTIE, !0, Tick(137));
+        assert_eq!(s.next_event(), None);
+        s.write(IFCR, IFCR_SUSPC, !0, Tick(140));
+        assert!(!s.irq_line());
+        assert_eq!(s.next_event(), Some(Tick(156)));
+        s.sync(Tick(156), &mut p);
+        assert_eq!(p.0.len(), 9);
+        assert_eq!(sr(&s) & (SR_SUSP | SR_EOT | SR_OVR), SR_EOT);
+        assert!(s.irq_line() && !s.nss_active());
+    }
 }
