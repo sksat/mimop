@@ -247,7 +247,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let t = at.max(self.now);
         self.timing().schedule(t, Action::Break(low));
     }
-    /// Sender period in host ticks, independent of BRR.
     /// Supply a transition on the selected physical receive pad.
     pub fn rx_pad(&mut self, high: bool, at: Tick) {
         self.sync(at);
@@ -255,7 +254,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return;
         }
         let (a, b, c) = (self.regs[0], self.regs[1], self.regs[2]);
-        if c & bit::CR3_IREN != 0 {
+        if b & bit::CR2_CLKEN != 0 && c & bit::CR3_SCEN == 0 {
+            self.timing().clock_rx = Some(high);
+            return;
+        }
+        if b & bit::CR2_SLVEN != 0 || c & bit::CR3_IREN != 0 {
             return;
         }
         let lin = if b & bit::CR2_LINEN != 0 {
@@ -276,6 +279,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             lin,
         );
     }
+    /// Sender period in host ticks, independent of BRR.
     pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {
         let t = at.max(self.now);
         self.timing().schedule(t, Action::Start(data, period));

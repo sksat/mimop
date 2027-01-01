@@ -837,3 +837,27 @@ fn legacy_pad_rx() {
     }
     assert_eq!(u.read(reg::DR, Tick(320)), 0xa5);
 }
+
+// RM0444 §33.5.14. CPHA selects the leading or trailing edge of each pulse.
+#[test]
+fn master_samples_pad_on_selected_edges() {
+    for mode in 0..4 {
+        let mut u = uart(Id::Full, 32, 13);
+        u.write(
+            reg::CR2,
+            bit::CR2_CLKEN | bit::CR2_LBCL | mode << 9,
+            !0,
+            Tick(0),
+        );
+        u.write(reg::TDR, 0, !0, Tick(0));
+        for i in 0..8 {
+            let at = Tick(360 + i * 32);
+            u.rx_pad(0xa5 & (1 << i) != 0, at);
+            u.rx_pad(0x5a & (1 << i) != 0, Tick(at.0 + 16));
+        }
+        assert_eq!(
+            u.read(reg::RDR, Tick(640)),
+            if mode & 1 == 0 { 0xa5 } else { 0x5a }
+        );
+    }
+}

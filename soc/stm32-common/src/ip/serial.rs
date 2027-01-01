@@ -59,6 +59,7 @@ pub(crate) struct Timing {
     pub block: u8,
     pub tx: Option<bool>,
     pub ck: Option<bool>,
+    pub clock_rx: Option<bool>,
     pub reply: Option<u16>,
     pub received: Option<u16>,
     #[serde(skip)]
@@ -190,12 +191,12 @@ impl Timing {
     }
     pub fn clock_edge(&mut self, t: Tick, level: bool, sample: bool, i: u32, tx: bool) {
         self.ck = Some(level);
-        if sample
-            && i < 9
-            && let Some(peer) = self.peer
-            && peer(t, tx)
-        {
-            *self.received.get_or_insert(0) |= 1 << i;
+        if sample && i < 9 {
+            if let Some(high) = self.clock_rx {
+                *self.received.get_or_insert(0) |= u16::from(high) << i;
+            } else if self.peer.is_some_and(|peer| peer(t, tx)) {
+                *self.received.get_or_insert(0) |= 1 << i;
+            }
         }
         self.emit(WireEvent::Ck(t, level, sample));
     }

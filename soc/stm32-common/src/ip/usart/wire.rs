@@ -60,6 +60,10 @@ impl Usart {
             return;
         }
         let (a, b, c) = (self.cr1, self.cr2, self.cr3);
+        if b & bit::CR2_CLKEN != 0 && c & bit::CR3_SCEN == 0 {
+            self.wire().clock_rx = Some(high);
+            return;
+        }
         if c & bit::CR3_IREN != 0 {
             return;
         }
