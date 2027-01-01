@@ -458,16 +458,6 @@ impl Stm32f103Bus {
 
     /// Inspect side-effect-free memory.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
-        if (0x1ffff800..0x1ffff810).contains(&address)
-            && width <= 4
-            && (address & 15) as usize + width <= 16
-        {
-            return Some(read_bytes(
-                self.flash_if.option_bytes(),
-                (address & 15) as usize,
-                width,
-            ));
-        }
         let (bytes, offset) = if address < m::FLASH_SIZE {
             (&self.flash, address as usize)
         } else if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
@@ -1428,6 +1418,13 @@ impl Stm32f103Bus {
     }
 
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        if (0x1ffff800..0x1ffff810).contains(&address) {
+            return Ok(read_bytes(
+                self.flash_if.option_bytes(),
+                (address & 15) as usize,
+                access_lanes(address, width).0,
+            ));
+        }
         let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
         let (_, mask) = access_lanes(address, width);
         let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {

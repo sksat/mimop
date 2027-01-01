@@ -1983,11 +1983,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn decode_memory(address: u32) -> Option<Target> {
-        if address < C::FLASH_SIZE {
-            return Some(Target::Flash(address as usize));
-        }
-        if (m::FLASH_BASE..m::FLASH_BASE + C::FLASH_SIZE).contains(&address) {
-            return Some(Target::Flash((address - m::FLASH_BASE) as usize));
+        let i = address & !m::FLASH_BASE;
+        if i < C::FLASH_SIZE {
+            return Some(Target::Flash(i as usize));
         }
         if (m::SRAM_BASE..m::SRAM_BASE + C::SRAM_SIZE).contains(&address) {
             return Some(Target::Sram((address - m::SRAM_BASE) as usize));
@@ -2290,12 +2288,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return Err(BusError::Alignment { address, width });
         }
         let i = address & !m::FLASH_BASE;
-        if i < C::FLASH_SIZE && self.flash_if.pcrop(i as usize) {
-            self.refresh_auxiliary(IRQ_FLASH);
-            return Ok(0);
+        if i < C::FLASH_SIZE {
+            if self.flash_if.pcrop(i as usize) {
+                self.refresh_auxiliary(IRQ_FLASH);
+                return Ok(0);
+            }
+            return Ok(read_bytes(&self.flash, i as usize, len));
         }
-        if let Some(value) = self.peek(address, len) {
-            return Ok(value);
+        let i = address.wrapping_sub(m::SRAM_BASE);
+        if i < C::SRAM_SIZE {
+            return Ok(read_bytes(&self.sram, i as usize, len));
         }
         match width {
             AccessWidth::Word => self.read_peripheral::<true>(address, width),

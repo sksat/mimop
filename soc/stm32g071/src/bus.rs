@@ -310,9 +310,9 @@ impl Stm32g071Bus {
             .then_some(offset as usize)
     }
 
+    #[inline]
     pub(crate) fn read_memory_fast(&self, address: u32, size: usize) -> Option<u32> {
-        let flash = Self::memory_offset(address, 0, m::FLASH_SIZE, size)
-            .or_else(|| Self::memory_offset(address, m::FLASH_BASE, m::FLASH_SIZE, size));
+        let flash = Self::memory_offset(address & !m::FLASH_BASE, 0, m::FLASH_SIZE, size);
         let (bytes, offset) = if let Some(offset) = flash {
             (&self.flash[..], offset)
         } else {

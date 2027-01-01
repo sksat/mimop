@@ -61,11 +61,7 @@ impl Target {
 
 impl Stm32l476Bus {
     fn flash_offset(a: u32) -> Option<usize> {
-        let offset = if a < m::FLASH_SIZE {
-            a
-        } else {
-            a.wrapping_sub(m::FLASH_BASE)
-        };
+        let offset = a & !m::FLASH_BASE;
         (offset < m::FLASH_SIZE).then_some(offset as usize)
     }
 
