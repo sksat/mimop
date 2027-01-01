@@ -709,6 +709,9 @@ impl Emulator {
         match &mut input {
             UsbInput::Cable(v) => host.set_cable(*v),
             UsbInput::Dtr(v) => host.set_dtr(*v),
+            UsbInput::Transfer(_) | UsbInput::Expect(_) => {
+                return Err("raw USB requires scenario replay".into());
+            }
             UsbInput::Serial(bytes) => {
                 accepted = host.send(bytes);
                 if accepted == 0 {

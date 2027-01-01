@@ -478,3 +478,60 @@ fn vendor_control_and_alternate_setting() {
     run(&mut h, &mut d, 14);
     assert_eq!(h.result(), Some(Ok(vec![4, 3, 65, 0])));
 }
+
+#[test]
+fn bulk_only_read_and_write() {
+    for write in [false, true] {
+        let mut h = Host {
+            status: Status::NoCdc,
+            ..Default::default()
+        };
+        h.submit(Transfer::Sector {
+            input: 0x83,
+            output: 3,
+            lba: 0x12345678,
+            write: write.then(|| vec![42; 512]),
+        })
+        .unwrap();
+        let mut packets = vec![];
+        for n in 0..10 {
+            let token = h.raw.token(1).unwrap();
+            let answer = match token.kind {
+                Kind::Out(_, p) => {
+                    packets.push(p.bytes().to_vec());
+                    Answer::Ack
+                }
+                Kind::In => {
+                    let pid = if (n - 1) % 2 == 0 {
+                        Pid::Data0
+                    } else {
+                        Pid::Data1
+                    };
+                    let data = if n == 9 {
+                        vec![85, 83, 66, 83, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+                    } else {
+                        vec![42; 64]
+                    };
+                    Answer::Data(pid, Packet::new(&data).unwrap())
+                }
+                _ => unreachable!(),
+            };
+            h.raw.complete(Flight {
+                at: 0,
+                token,
+                answer,
+            });
+        }
+        assert_eq!(packets[0].len(), 31);
+        assert_eq!(&packets[0][17..21], &[0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(packets[0][15], if write { 0x2a } else { 0x28 });
+        assert_eq!(
+            packets[1..].concat(),
+            if write { vec![42; 512] } else { vec![] }
+        );
+        assert_eq!(
+            h.result(),
+            Some(Ok(if write { vec![] } else { vec![42; 512] }))
+        );
+    }
+}

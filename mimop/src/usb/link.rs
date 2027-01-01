@@ -108,6 +108,17 @@ pub trait Controller {
     fn schedule_usb(&mut self);
 }
 impl<T: Controller> UsbHost for T {
+    fn submit(&mut self, transfer: crate::usb::Transfer) -> Result<(), &'static str> {
+        self.link_mut().host.submit(transfer)?;
+        self.schedule_usb();
+        Ok(())
+    }
+    fn result(&mut self) -> Option<Result<Vec<u8>, crate::usb::Status>> {
+        self.link_mut().host.result()
+    }
+    fn configurations(&self) -> &[Vec<u8>] {
+        self.link().host.configurations()
+    }
     fn cable_plugged(&self) -> bool {
         self.link().cable
     }

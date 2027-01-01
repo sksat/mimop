@@ -1,5 +1,6 @@
 //! Full-speed device bus. Absolute virtual times count 12 MHz bit periods.
 pub mod link;
+pub use crate::components::usb_host::Transfer;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +112,16 @@ pub const USB_PENDING: usize = 4096;
 
 /// Serial side of a single full-speed host. Queues survive disconnects.
 pub trait UsbHost {
+    fn submit(&mut self, _transfer: Transfer) -> Result<(), &'static str> {
+        Err("raw USB unsupported by board")
+    }
+    fn result(&mut self) -> Option<Result<Vec<u8>, Status>> {
+        None
+    }
+    fn configurations(&self) -> &[Vec<u8>] {
+        &[]
+    }
+
     fn cable_plugged(&self) -> bool;
     fn set_cable(&mut self, plugged: bool);
     /// Room for bytes that will be included in the next board snapshot.

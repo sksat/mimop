@@ -241,6 +241,17 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
                 .usb()
                 .ok_or_else(|| InputError::Unsupported("USB connector".into()))?;
             match input {
+                UsbInput::Transfer(t) => host
+                    .submit(t.clone())
+                    .map_err(|e| InputError::InvalidArgument(e.into()))?,
+                UsbInput::Expect(bytes) => {
+                    let got = host.result();
+                    if got.as_ref() != Some(&Ok(bytes.clone())) {
+                        return Err(InputError::InvalidArgument(format!(
+                            "USB expected {bytes:?}, got {got:?}"
+                        )));
+                    }
+                }
                 UsbInput::Cable(v) => host.set_cable(*v),
                 UsbInput::Dtr(v) => host.set_dtr(*v),
                 UsbInput::Serial(bytes) => {

@@ -71,6 +71,17 @@ impl Rp2040System {
     }
 }
 impl UsbHost for Rp2040System {
+    fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
+        self.periph.usb.host.submit(transfer)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
+    fn result(&mut self) -> Option<Result<Vec<u8>, mimop::usb::Status>> {
+        self.periph.usb.host.result()
+    }
+    fn configurations(&self) -> &[Vec<u8>] {
+        self.periph.usb.host.configurations()
+    }
     fn cable_plugged(&self) -> bool {
         self.periph.usb.cable
     }

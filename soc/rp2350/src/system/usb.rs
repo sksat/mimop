@@ -52,6 +52,17 @@ impl Rp2350System {
     }
 }
 impl UsbHost for Rp2350System {
+    fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
+        self.periph.sysctrl.usb.host.submit(transfer)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
+    fn result(&mut self) -> Option<Result<Vec<u8>, mimop::usb::Status>> {
+        self.periph.sysctrl.usb.host.result()
+    }
+    fn configurations(&self) -> &[Vec<u8>] {
+        self.periph.sysctrl.usb.host.configurations()
+    }
     fn cable_plugged(&self) -> bool {
         self.periph.sysctrl.usb.cable
     }

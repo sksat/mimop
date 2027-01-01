@@ -450,6 +450,16 @@ impl<W: Wiring> mimop::board::Board for Board<W> {
 }
 
 impl<W: Wiring> UsbHost for Board<W> {
+    fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
+        self.system.submit(transfer)?;
+        Ok(())
+    }
+    fn result(&mut self) -> Option<Result<Vec<u8>, mimop::usb::Status>> {
+        self.system.result()
+    }
+    fn configurations(&self) -> &[Vec<u8>] {
+        self.system.configurations()
+    }
     fn cable_plugged(&self) -> bool {
         self.usb_attached()
     }

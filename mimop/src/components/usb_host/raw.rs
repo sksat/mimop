@@ -4,6 +4,13 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Transfer {
+    /// Bulk-only transport, LUN 0, 64-byte endpoints and 512-byte logical blocks.
+    Sector {
+        input: u8,
+        output: u8,
+        lba: u32,
+        write: Option<Vec<u8>>,
+    },
     Control {
         setup: [u8; 8],
         data: Vec<u8>,
@@ -56,6 +63,18 @@ impl Transfer {
     pub fn valid(&self) -> bool {
         let valid = |ep: u8| (1..=15).contains(&(ep & 127));
         match self {
+            Self::Sector {
+                input,
+                output,
+                write,
+                ..
+            } => {
+                valid(*input)
+                    && input & 128 != 0
+                    && valid(*output)
+                    && output & 128 == 0
+                    && write.as_ref().is_none_or(|v| v.len() == 512)
+            }
             Self::Control { setup: s, data } => {
                 data.len()
                     == if s[0] & 128 != 0 {
@@ -89,8 +108,49 @@ pub(super) struct Raw {
     pub bytes: Vec<u8>,
     pub result: Option<Result<Vec<u8>, Status>>,
     pub toggle: u32,
+    bot: Option<Bot>,
+    tag: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Bot {
+    Command { input: u8, data: Transfer },
+    Data { input: u8, read: bool },
+    Status(Vec<u8>),
 }
 impl Raw {
+    fn start_sector(&mut self, input: u8, output: u8, lba: u32, write: Option<Vec<u8>>) {
+        self.tag = self.tag.wrapping_add(1);
+        let mut cbw = vec![0; 31];
+        cbw[..4].copy_from_slice(b"USBC");
+        cbw[4..8].copy_from_slice(&self.tag.to_le_bytes());
+        cbw[8..12].copy_from_slice(&512u32.to_le_bytes());
+        cbw[14] = 10;
+        cbw[17..21].copy_from_slice(&lba.to_be_bytes());
+        cbw[23] = 1;
+        let data = if let Some(data) = write {
+            cbw[15] = 0x2a;
+            Transfer::Out {
+                endpoint: output,
+                size: 64,
+                data,
+            }
+        } else {
+            cbw[12] = 128;
+            cbw[15] = 0x28;
+            Transfer::In {
+                endpoint: input,
+                size: 64,
+                length: 512,
+            }
+        };
+        self.bot = Some(Bot::Command { input, data });
+        self.active = Some(Transfer::Out {
+            endpoint: output,
+            size: 64,
+            data: cbw,
+        });
+    }
+
     pub fn token(&self, address: u8) -> Option<Token> {
         let (ep, kind) = match self.active.as_ref()? {
             Transfer::In { endpoint, .. } => (*endpoint & 15, Kind::In),
@@ -120,7 +180,35 @@ impl Raw {
     pub fn finish(&mut self, result: Result<Vec<u8>, Status>) {
         self.active = None;
         self.bytes.clear();
-        self.result = Some(result);
+        self.result = Some(match (self.bot.take(), result) {
+            (Some(Bot::Command { input, data }), Ok(_)) => {
+                self.bot = Some(Bot::Data {
+                    input,
+                    read: matches!(data, Transfer::In { .. }),
+                });
+                self.active = Some(data);
+                return;
+            }
+            (Some(Bot::Data { input, read }), Ok(data)) if !read || data.len() == 512 => {
+                self.bot = Some(Bot::Status(data));
+                self.active = Some(Transfer::In {
+                    endpoint: input,
+                    size: 64,
+                    length: 13,
+                });
+                return;
+            }
+            (Some(Bot::Status(data)), Ok(csw))
+                if csw.len() == 13
+                    && &csw[..4] == b"USBS"
+                    && csw[4..8] == self.tag.to_le_bytes()
+                    && csw[8..] == [0; 5] =>
+            {
+                Ok(data)
+            }
+            (Some(_), Ok(_)) => Err(Status::Malformed),
+            (_, r) => r,
+        });
     }
     pub fn complete(&mut self, f: Flight) {
         match (&self.active, f.token.kind, f.answer) {
@@ -179,6 +267,16 @@ impl Host {
             || self.control.request != Request::Idle
         {
             return Err("USB host busy or unconfigured");
+        }
+        if let Transfer::Sector {
+            input,
+            output,
+            lba,
+            write,
+        } = t
+        {
+            self.raw.start_sector(input, output, lba, write);
+            return Ok(());
         }
         let control = matches!(t, Transfer::Control { .. });
         self.raw.active = Some(t);
