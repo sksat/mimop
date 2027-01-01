@@ -1,9 +1,12 @@
 //! Full-speed host timing. Only the next scheduled exchange enters the SoC event minimum.
+mod peer;
 use crate::components::usb_host::Host;
+pub use crate::components::usb_host::duration;
 use crate::{
     time::Tick,
     usb::{Status, UsbDevicePort, UsbHost},
 };
+pub use peer::Peer;
 const BIT_HZ: u128 = 12_000_000;
 
 /// CPU ticks to USB bit times. The host counts bits, so a clock change restarts the

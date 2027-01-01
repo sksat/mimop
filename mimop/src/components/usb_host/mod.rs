@@ -43,7 +43,8 @@ fn offset(slot: u8) -> u64 {
     FIRST + SLOT * u64::from(slot)
 }
 
-fn duration(t: Token, a: Answer) -> u64 {
+/// Nominal length of a virtual transaction in bus bit periods.
+pub fn duration(t: Token, a: Answer) -> u64 {
     // Nominal bits without stuffing: token 35, handshake 19, two
     // 2-bit turnarounds, DATA framing 35 plus payload.
     let len = match (t.kind, a) {
