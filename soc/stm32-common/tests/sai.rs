@@ -198,3 +198,25 @@ fn release_inactive_slot() {
         assert_eq!(s.clock(0, false, Tick(t)).released, t >= 8);
     }
 }
+
+// RM0433 §51.4.10. Two frames separate PDMDLY programming and the new sample.
+#[test]
+fn pdm_live_delay() {
+    let mut s = Sai::default();
+    for (o, v) in [(12, 0x2000f), (16, 65536), (68, 257), (4, 0x90081)] {
+        s.write(o, v, !0).unwrap();
+    }
+    for frame in 0..6 {
+        if frame == 3 {
+            s.write(72, 1, !0).unwrap();
+        }
+        for n in 0..16 {
+            s.pdm_input(u8::from(n == 0));
+            s.clock(0, false, Tick(frame * 16 + n));
+        }
+        let word = s.read(32);
+        if frame >= 2 {
+            assert_eq!(word, if frame < 5 { 0x8000 } else { 0x4000 });
+        }
+    }
+}

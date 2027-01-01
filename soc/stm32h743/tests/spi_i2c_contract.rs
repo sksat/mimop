@@ -1146,3 +1146,40 @@ fn external_sai_kernel() {
     }
     assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
 }
+
+// RM0433 §51.3 Table 430 and §51.4.10 Fig. 655. Discard two startup frames.
+#[test]
+fn pdm_gpio() {
+    use mimop_stm32h743::gpio::PortId::E;
+    for (a, af, en, gate, mux, sel) in [
+        (0x40015800, 2, 0xf0, 22, 80, 0),
+        (0x58005400, 10, 0xf4, 21, 88, 21),
+    ] {
+        let mut b = bus();
+        let pe = GPIOA_BASE + 4096;
+        w(&mut b, R + 0xe0, 16);
+        w(
+            &mut b,
+            pe + 32,
+            af << 8 | af << 20 | (if af == 10 { 9 } else { 2 }) << 24,
+        );
+        w(&mut b, pe, 2 << 4 | 2 << 10 | 2 << 12);
+        w(&mut b, R + en, 1 << gate);
+        w(&mut b, R + mux, 4 << sel);
+        w(&mut b, a + 12, 0x2000f);
+        w(&mut b, a + 16, 65536);
+        w(&mut b, a + 68, 0x331);
+        assert!(b.take_unsupported().is_some());
+        w(&mut b, a + 68, 0x301);
+        w(&mut b, a + 4, 0x90081);
+        assert_eq!(b.take_unsupported(), None);
+        for t in 1..=48 {
+            b.gpio_mut(E).set_external(6, Some(t % 2 == 1));
+            b.sync(Tick(t));
+            assert_eq!(b.gpio(E).pad_levels() & 36, if t % 2 == 1 { 36 } else { 0 });
+        }
+        r(&mut b, a + 32);
+        r(&mut b, a + 32);
+        assert_eq!(r(&mut b, a + 32), 0xff00);
+    }
+}

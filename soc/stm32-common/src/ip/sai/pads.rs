@@ -63,10 +63,22 @@ impl Fabric {
         table: &crate::pin_functions::Signals,
         t: Tick,
     ) {
-        let Some(s) = &self.devices[i] else { return };
+        let Some(s) = &mut self.devices[i] else {
+            return;
+        };
         let b = &s.blocks[j];
         let c = &mut self.clocks[i][j];
         let mut pins = [None; 4];
+        let pdm = j == 0 && s.pdm.cr & 1 != 0;
+        if j == 0 {
+            for k in s.pdm.clocks.iter().flatten().copied() {
+                if let Some(p) = gpio.get_mut(usize::from(k / 16)) {
+                    p.set_af_output(usize::from(k % 16), None);
+                }
+            }
+            s.pdm.clocks = [None; 2];
+            s.pdm.data = [None; 3];
+        }
         if b.cfg[0] & EN != 0 {
             for &(key, af, names) in table {
                 let k = usize::from(key);
@@ -79,6 +91,25 @@ impl Fabric {
                     continue;
                 }
                 for name in names {
+                    if pdm
+                        && let [b'S', b'A', b'I', id, b'_', sig @ ..] = name.as_bytes()
+                        && *id == b'1' + i as u8
+                    {
+                        match sig {
+                            [b'C', b'K', n @ b'1'..=b'2']
+                                if s.pdm.cr & (1 << (8 + n - b'1')) != 0 =>
+                            {
+                                s.pdm.clocks[usize::from(n - b'1')] = Some(key)
+                            }
+                            [b'D', n @ b'1'..=b'3'] => {
+                                let index = usize::from(n - b'1');
+                                s.pdm.data[index] = Some(key);
+                                s.pdm.levels = (s.pdm.levels & !(1 << index))
+                                    | (u8::from(p.pad_levels() & (1 << pin) != 0) << index);
+                            }
+                            _ => {}
+                        }
+                    }
                     let [b'S', b'A', b'I', id, b'_', sig @ .., b'_', side] = name.as_bytes() else {
                         continue;
                     };
@@ -98,6 +129,9 @@ impl Fabric {
             }
         }
         if c.route.pins == pins {
+            if pdm {
+                self.drive(gpio);
+            }
             return;
         }
         c.route.publish(gpio, None);
@@ -118,6 +152,14 @@ impl Fabric {
     fn drive<P: GpioPortInstance>(&self, gpio: &mut [GpioPort<P>]) {
         for (i, dev) in self.devices.iter().enumerate() {
             let Some(s) = dev else { continue };
+            for &key in s.pdm.clocks.iter().flatten() {
+                if let Some(port) = gpio.get_mut(usize::from(key / 16)) {
+                    port.set_af_output(
+                        usize::from(key % 16),
+                        (self.enabled[i] && s.blocks[0].cfg[0] & EN != 0).then_some(s.pdm.high),
+                    );
+                }
+            }
             for (j, b) in s.blocks.iter().enumerate() {
                 let mut r = self.clocks[i][j].route.clone();
                 if !r.observed() {
@@ -186,6 +228,16 @@ impl Fabric {
         for i in 0..4 {
             if !self.enabled[i] {
                 continue;
+            }
+            if let Some(s) = &mut self.devices[i]
+                && let Some(index) = s
+                    .pdm
+                    .data
+                    .iter()
+                    .position(|k| k.map(usize::from) == Some(key))
+            {
+                let level = gpio[key / 16].pad_levels() & (1 << (key % 16)) != 0;
+                s.pdm.levels = (s.pdm.levels & !(1 << index)) | (u8::from(level) << index);
             }
             for j in 0..2 {
                 let Some(dev) = &self.devices[i] else {

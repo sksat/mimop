@@ -311,6 +311,10 @@ impl Block {
 struct Pdm {
     cr: u32,
     delay: u32,
+    latched_delay: u32,
+    clocks: [Option<u8>; 2],
+    data: [Option<u8>; 3],
+    high: bool,
     levels: u8,
     history: [u16; 8],
     frame: u64,
@@ -322,11 +326,12 @@ impl Pdm {
         let pairs = ((self.cr >> 4) & 3) + 1;
         if pos.is_multiple_of(pairs as u16) {
             let side = usize::from(pos / pairs as u16 % 2);
+            self.high = side == 0;
             for pair in 0..pairs as usize {
                 let mic = 2 * pair + side;
                 let h = &mut self.history[mic];
                 *h = (*h << 1) | u16::from(self.levels >> pair & 1);
-                let delay = self.delay >> (4 * mic) & 7;
+                let delay = self.latched_delay >> (4 * mic) & 7;
                 let byte = ((*h >> delay) & 255) as u64;
                 let shift = 8 * (2 * pairs as usize - 1 - mic);
                 self.next = (self.next & !(255 << shift)) | (byte << shift);
@@ -335,6 +340,7 @@ impl Pdm {
         let result = self.frame & (1 << (length - 1 - pos)) != 0;
         if pos + 1 == length {
             self.frame = self.next;
+            self.latched_delay = self.delay;
         }
         result
     }
@@ -375,14 +381,22 @@ impl Sai {
                 v,
                 lanes,
             ),
-            68 | 72 => {
+            68 => {
+                let mask = lanes & 0xf31;
+                let cr = self.pdm.cr & !mask | v & mask;
+                if cr & 0xc00 != 0 || cr & 0x30 == 0x30 {
+                    return Err("SAI PDM requires D1–D3 and CK1–CK2");
+                }
                 if self.blocks[0].cfg[0] & EN == 0 {
-                    let (r, m) = if off == 68 {
-                        (&mut self.pdm.cr, 0xf31)
-                    } else {
-                        (&mut self.pdm.delay, 0x77777777)
-                    };
-                    *r = (*r & !(m & lanes)) | (v & lanes & m);
+                    self.pdm.cr = cr;
+                }
+                Ok(())
+            }
+            72 => {
+                let mask = lanes & 0x777777;
+                self.pdm.delay = self.pdm.delay & !mask | v & mask;
+                if self.blocks[0].cfg[0] & EN == 0 {
+                    self.pdm.latched_delay = self.pdm.delay;
                 }
                 Ok(())
             }

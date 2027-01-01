@@ -26,24 +26,23 @@ CHIPS = [
 ANALOG = 16
 
 
-def pin_number(name):
+def pin_number(name, limit=64):
     match = re.match(r"P([A-K])(\d+)", name)
     if not match:
         return None
     number = (ord(match[1]) - ord("A")) * 16 + int(match[2])
-    # Board pin numbers cover ports A to D.
-    return number if number < 64 else None
+    return number if number < limit else None
 
 
 def children(node, tag):
     return [child for child in node if child.tag.rpartition("}")[2] == tag]
 
 
-def table(mcu, modes):
+def table(mcu, modes, limit=64):
     bonded = {}
     rows = {}
     for pin in children(ET.parse(DATA / f"{mcu}.xml").getroot(), "Pin"):
-        number = pin_number(pin.get("Name"))
+        number = pin_number(pin.get("Name"), limit)
         if number is None:
             continue
         names = [signal.get("Name") for signal in children(pin, "Signal")]
@@ -54,7 +53,7 @@ def table(mcu, modes):
     for pin in children(
         ET.parse(DATA / f"IP/GPIO-{modes}_gpio_v1_0_Modes.xml").getroot(), "GPIO_Pin"
     ):
-        number = pin_number(pin.get("Name"))
+        number = pin_number(pin.get("Name"), limit)
         if number is None:
             continue
         for signal in children(pin, "PinSignal"):
@@ -83,6 +82,14 @@ def render(mcu, modes):
         quoted = ", ".join(f'"{name}"' for name in names)
         lines.append(f"    ({pin}, {function}, &[{quoted}]),")
     lines.append("];\n")
+    # The board API stops at PD15. H7 SAI also uses GPIOs on ports E to G.
+    if mcu == "STM32H743ZITx":
+        lines.append("pub static SAI: &mimop_stm32_common::pin_functions::Signals = &[")
+        for (pin, function), names in table(mcu, modes, 7 * 16):
+            quoted = ", ".join(f'"{name}"' for name in names if name.startswith("SAI"))
+            if quoted:
+                lines.append(f"    ({pin}, {function}, &[{quoted}]),")
+        lines.append("];\n")
     return subprocess.run(
         ["rustfmt", "--edition", "2024"],
         input="\n".join(lines), capture_output=True, text=True, check=True,

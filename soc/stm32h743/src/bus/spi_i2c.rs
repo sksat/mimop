@@ -758,7 +758,7 @@ impl Stm32h743Bus {
                         i,
                         usize::from(off == 36),
                         &mut self.gpio,
-                        crate::pin_functions::SIGNALS,
+                        crate::pin_functions::SAI,
                         self.now,
                     );
                 }
