@@ -478,14 +478,20 @@ mod debug {
             if (0xe000e010..=0xe000e018).contains(&a) {
                 return Some(self.scs.systick_at(self.tick.0).peek(a - 0xe000e000));
             }
+            self.bus.debug_access = true;
             let mut b = CpuBus::new(&mut self.bus, &mut self.scs, true);
             b.tick = self.tick;
-            b.read32(&(), a).ok()
+            let result = b.read32(&(), a).ok();
+            self.bus.debug_access = false;
+            result
         }
         pub(super) fn cpu_write_sized(&mut self, a: u32, d: &[u8]) -> Result<(), BusError> {
+            self.bus.debug_access = true;
             let mut b = CpuBus::new(&mut self.bus, &mut self.scs, true);
             b.tick = self.tick;
-            Self::write_bus(&mut b, a, d)
+            let result = Self::write_bus(&mut b, a, d);
+            self.bus.debug_access = false;
+            result
         }
         fn debug_patch(&mut self, a: u32, b: u8) -> bool {
             if self.bus.denied(a, 1, 1) {
@@ -749,4 +755,20 @@ fn swo_packets() {
     assert!(s.bus.take_swo().is_empty());
     s.run(Tick(280), |_| {});
     assert_eq!(s.bus.take_swo(), [9, 42, 0x8f, 0x78, 0x56, 0x34, 0x12]);
+}
+
+// PS §6.13. Only the CPU triggers MWU, even when MEM-AP uses the same MMIO register.
+#[test]
+fn debugger_does_not_trip_mwu() {
+    use mimop::bus::BusAccessor;
+    let mut s = System::default();
+    let m = 0x40020000;
+    for (o, v) in [(0x6c8, 1 << 8), (0x514, 3 << 24)] {
+        s.bus.write32(&(), m + o, v).unwrap();
+    }
+    assert!(s.debug_read_word(0x40008510).is_some());
+    s.cpu_write_sized(0x40008510, &0u32.to_le_bytes()).unwrap();
+    assert_eq!(s.bus.next_event(), None);
+    s.bus.read32(&(), 0x40008510).unwrap();
+    assert_eq!(s.bus.next_event(), Some(Tick(2)));
 }

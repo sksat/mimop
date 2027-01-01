@@ -127,6 +127,8 @@ pub struct Bus {
     acl: [acl::Region; 8],
     pub(crate) acl_enabled: bool,
     trace: trace::Trace,
+    #[serde(skip)]
+    pub(crate) debug_access: bool,
     mwu: mwu::Watch,
     power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
@@ -208,6 +210,7 @@ impl Default for Bus {
             acl: Default::default(),
             acl_enabled: false,
             trace: Default::default(),
+            debug_access: false,
             mwu: Default::default(),
             power: Default::default(),
             pwm: Default::default(),

@@ -61,7 +61,7 @@ impl Bus {
     }
     #[cold]
     pub(super) fn watch_access(&mut self, a: u32, len: u32, read: bool) {
-        if !matches!(a,0x20000000..=0x2003ffff|0x40000000..=0x5fffffff) {
+        if self.debug_access || !matches!(a,0x20000000..=0x2003ffff|0x40000000..=0x5fffffff) {
             return;
         }
         let m = &mut self.mwu;
