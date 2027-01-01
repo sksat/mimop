@@ -972,3 +972,25 @@ fn level_two_keeps_only_bank_swap_writable() {
     b.sync(Tick(12800000));
     assert_eq!(r(&mut b, F + 28), 0x8006ccd0);
 }
+
+// RM0433 §§4.4 and 4.5.4. Removing an active region needs erase authorization.
+#[test]
+fn pcrop_allows_fetch_and_rejects_unprotected_shrink() {
+    let mut s = program(&[0x2007, 0xe7fe]);
+    let b = s.bus_mut();
+    options(b);
+    w(b, F + 44, 0x20001);
+    w(b, OPT, 2);
+    s.run_until(Tick(6400010));
+    assert_eq!(s.cpu().r[0], 7);
+    let b = s.bus_mut();
+    assert!(b.read32(&(), 0x08000100).is_err());
+    w(b, F + 44, 0xfff);
+    w(b, OPT, 2 | (1 << 30));
+    assert!(b.irq_line(4));
+    assert_ne!(r(b, F + 28) & (1 << 30), 0);
+    assert_eq!(r(b, F + 40), 0x20001);
+    w(b, F + 36, 1 << 30);
+    assert!(!b.irq_line(4));
+    assert_eq!(r(b, F + 28) & (1 << 30), 0);
+}

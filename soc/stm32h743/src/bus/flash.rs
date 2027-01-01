@@ -15,7 +15,7 @@ impl Stm32h743Bus {
         self.flash_if.options() & 0xff00 != 0xcc00
     }
     pub(crate) fn flash_fetch_ready(&self, a: u32) -> bool {
-        m::window(a, 4).is_some_and(|(i, index)| i == 0 && self.flash_if.readable(index, 4))
+        m::window(a, 4).is_some_and(|(i, index)| i == 0 && self.flash_if.executable(index, 4))
     }
     pub(super) fn flash_write<const CPU: bool>(
         &mut self,

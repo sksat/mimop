@@ -1561,7 +1561,11 @@ impl BusAccessor<()> for Stm32h743Bus {
         if address & 1 != 0 {
             return None;
         }
-        self.peek(address, 2).map(|x| x as u16)
+        let (i, pos) = m::window(address, 2)?;
+        if i == 0 && !self.flash_if.executable(pos, 2) {
+            return None;
+        }
+        Some(read_bytes(&self.memory[i], pos, 2) as u16)
     }
 
     fn probe(

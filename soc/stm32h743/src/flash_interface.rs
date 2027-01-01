@@ -69,6 +69,7 @@ const BSY: u32 = 1;
 const WBNE: u32 = 1 << 1;
 const QW: u32 = 1 << 2;
 const OPT_BUSY: u32 = 1;
+const OPT_CHANGE_ERROR: u32 = 1 << 30;
 const LATENCY: u32 = 0xf;
 const WRHIGHFREQ: u32 = 3 << 4;
 
@@ -125,6 +126,7 @@ struct Controller {
     acr: u32,
     banks: [Bank; 2],
     opt: Key,
+    opt_irq: bool,
     pending: Option<(Tick, [u32; 2])>,
     watchdog_options: u32,
     opts: [u32; 2],
@@ -141,6 +143,7 @@ impl Default for Controller {
             acr: 0x37,
             banks: Default::default(),
             opt: Key::Locked,
+            opt_irq: false,
             pending: None,
             watchdog_options: IWDG_FZ,
             opts: [0x6aad0, 0x1ff00800],
@@ -167,7 +170,11 @@ impl Controller {
                     | (u32::from(self.crc.busy(i)) << 3)
                     | if self.pending.is_some() { QW } else { 0 }
             }
-            OPTCR => ((self.swap as u32) << 31) | u32::from(self.opt != Key::Unlocked),
+            OPTCR => {
+                ((self.opt_irq as u32) << 30)
+                    | ((self.swap as u32) << 31)
+                    | u32::from(self.opt != Key::Unlocked)
+            }
             OPTSR_CUR => self.current[0] | if self.pending.is_some() { OPT_BUSY } else { 0 },
             OPTSR_PRG => self.opts[0],
             PRAR_CUR | SCAR_CUR => b.areas[usize::from(offset % BANK_STRIDE == SCAR_CUR)],
@@ -192,7 +199,8 @@ impl Controller {
     fn summary(&self) -> Summary {
         Summary {
             attention: self.pending.is_some() || self.banks.iter().any(Bank::attention),
-            irq: self.banks.iter().any(|b| b.flags & b.cr & IRQ_FLAGS != 0),
+            irq: self.opt_irq && self.current[0] & OPT_CHANGE_ERROR != 0
+                || self.banks.iter().any(|b| b.flags & b.cr & IRQ_FLAGS != 0),
             next: self
                 .banks
                 .iter()
@@ -250,6 +258,7 @@ impl Controller {
                 .is_none_or(|(end, w)| end > t && w.iter().all(|v| *v <= 255))
     }
     fn reset(&mut self) {
+        self.current[0] &= !OPT_CHANGE_ERROR;
         for b in &mut self.banks {
             b.reset();
         }
@@ -273,14 +282,17 @@ impl Controller {
             }
         }
     }
-    fn readable(&self, mut pos: usize, mut n: usize) -> bool {
+    fn readable(&self, mut pos: usize, mut n: usize, fetch: bool) -> bool {
         while n > 0 {
-            let b = &self.banks[pos / SIZE ^ self.swap];
+            let b = &self.banks[(pos / SIZE) ^ self.swap];
             let offset = pos % SIZE;
             let len = n.min(SIZE - offset);
             if self.pending.is_some()
                 || b.busy()
-                || b.areas.iter().any(|&a| area(a, offset, len))
+                || b.areas
+                    .iter()
+                    .skip(usize::from(fetch))
+                    .any(|&a| area(a, offset, len))
                 || !b.clean(offset, len)
             {
                 return false;
@@ -322,6 +334,7 @@ impl Controller {
                 }
             }
             CCR => b.clear(v & lanes),
+            OPTCCR => self.current[0] &= !(v & lanes & OPT_CHANGE_ERROR),
             CRCCR..=CRCDATAR => self.crc.write(ctx, i, b, off, v, lanes)?,
             _ if self.opt != Key::Unlocked => {}
             OPTCR => {
@@ -388,6 +401,29 @@ impl Controller {
             && self.opt == Key::Unlocked
             && self.current[0] & 0xff00 != 0xaa00
             && self.opts[0] & 0xff00 == 0xaa00;
+        if let Write::Register(off, v, lanes) = write
+            && off % BANK_STRIDE == OPTCR
+            && self.opt == Key::Unlocked
+        {
+            if lanes & OPT_CHANGE_ERROR != 0 {
+                self.opt_irq = v & OPT_CHANGE_ERROR != 0;
+            }
+            if v & lanes & OPTSTART != 0 {
+                for (b, next) in self.banks.iter().zip(self.protection) {
+                    for (old, new) in b.areas.into_iter().zip(next) {
+                        let (a, z) = (old & 4095, (old >> 16) & 4095);
+                        let (x, y) = (new & 4095, (new >> 16) & 4095);
+                        let shrink = a <= z && x != y && (a == z || x > a || y < z);
+                        if (shrink || old >> 31 > new >> 31)
+                            && !(regression && (old | new) >> 31 != 0)
+                        {
+                            self.current[0] |= OPT_CHANGE_ERROR;
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
         let mut warning = None;
         for (i, bytes) in flash.as_chunks_mut::<SIZE>().0.iter_mut().enumerate() {
             let i = i ^ self.swap;
@@ -404,7 +440,7 @@ impl Controller {
                 {
                     self.register(&mut ctx, i, off % BANK_STRIDE, v, lanes)?
                 }
-                Write::Memory(pos, data) if pos / SIZE ^ self.swap == i => {
+                Write::Memory(pos, data) if (pos / SIZE) ^ self.swap == i => {
                     self.banks[i].store(&mut ctx, pos % SIZE, data)
                 }
                 _ => {}
@@ -488,7 +524,7 @@ impl FlashInterface {
         self.state.check(vos, hclk)
     }
     pub(crate) fn code_only(&self, i: usize) -> bool {
-        self.state.banks[i / SIZE ^ self.state.swap]
+        self.state.banks[(i / SIZE) ^ self.state.swap]
             .areas
             .iter()
             .any(|&a| area(a, i % SIZE, 1))
@@ -509,13 +545,16 @@ impl FlashInterface {
         self.state.read(offset)
     }
     pub(crate) fn readable(&self, pos: usize, n: usize) -> bool {
-        !self.attention() || self.state.readable(pos, n)
+        !self.attention() || self.state.readable(pos, n, false)
+    }
+    pub(crate) fn executable(&self, pos: usize, n: usize) -> bool {
+        !self.attention() || self.state.readable(pos, n, true)
     }
     pub(crate) fn access(&mut self, pos: usize) -> bool {
         if !self.attention() {
             return true;
         }
-        let bank = pos / SIZE ^ self.state.swap;
+        let bank = (pos / SIZE) ^ self.state.swap;
         let b = &self.state.banks[bank];
         if let Some(k) = b.areas.iter().position(|&a| area(a, pos % SIZE, 1)) {
             self.mutate(|s| s.banks[bank].flags |= 1 << (23 + k));

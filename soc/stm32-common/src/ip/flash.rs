@@ -162,6 +162,7 @@ impl DoubleWord {
     pub fn code_only(&self, i: usize) -> bool {
         self.active.code(self.dual, self.physical(i), 1)
     }
+    #[inline]
     pub fn data_blocked(&mut self, i: usize) -> bool {
         if self.code_only(i) {
             self.sr |= 1 << 14;
@@ -192,6 +193,16 @@ impl DoubleWord {
                 .as_ref()
                 .is_some_and(|op| op.overlaps(bank, bank + 0x80000))
     }
+    fn retain_pcrop(&mut self) {
+        for (old, new) in self.saved.pcrop.iter().zip(&mut self.staged.pcrop) {
+            let (a, b) = (old[0], old[1] & 65535);
+            let (x, y) = (new[0], new[1] & 65535);
+            new[1] |= old[1] & 0x80000000;
+            if a <= b && x != y && (a == b || x > a || y < b) {
+                *new = [a, b | (new[1] & 0x80000000)];
+            }
+        }
+    }
     pub fn complete(&mut self, now: Tick, flash: &mut [u8]) {
         if self.deadline().is_some_and(|t| t <= now) {
             let op = self.pending.take().unwrap();
@@ -203,11 +214,12 @@ impl DoubleWord {
                 for (word, bytes) in self
                     .row
                     .drain(..)
-                    .zip(flash[op.start..op.start + 256].chunks_exact_mut(4))
+                    .zip(flash[op.start..op.start + 256].as_chunks_mut::<4>().0)
                 {
                     bytes.copy_from_slice(&word.to_le_bytes());
                 }
             } else if self.cr & 0x20000 != 0 {
+                self.retain_pcrop();
                 if self.saved.optr & 255 != 0xaa && self.staged.optr & 255 == 0xaa {
                     let erase = self.staged.pcrop[0][1] >> 31 != 0;
                     for (i, page) in flash.chunks_mut(2048).enumerate() {
@@ -234,7 +246,11 @@ impl DoubleWord {
             self.sr = (self.sr & !65536) | 1;
         }
     }
+    #[inline]
     pub fn irq(&self) -> bool {
+        if self.sr == 0 && self.ecc == 0 {
+            return false;
+        }
         self.ecc & 0x41000000 == 0x41000000
             || self.sr & (1 << 14) != 0 && self.cr & (1 << 26) != 0
             || self.sr & 1 != 0 && self.cr & (1 << 24) != 0
@@ -452,6 +468,20 @@ impl DoubleWord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // RM0444 §3.5.2 and RM0351 §3.5. PCROP can grow between regressions.
+    #[test]
+    fn code_protection_cannot_shrink() {
+        for dual in [false, true] {
+            let mut f = DoubleWord::new(dual);
+            f.saved.pcrop[0] = [10, 20];
+            f.staged.pcrop[0] = [10, 19];
+            f.retain_pcrop();
+            assert_eq!(f.staged.pcrop[0], [10, 20]);
+            f.staged.pcrop[0] = [9, 20];
+            f.retain_pcrop();
+            assert_eq!(f.staged.pcrop[0], [9, 20]);
+        }
+    }
     // RM0351 §3.5.1 and RM0444 §3.5.1. Launch remains possible after programming RDP.
     #[test]
     fn level_two_can_be_loaded_but_never_reprogrammed() {
