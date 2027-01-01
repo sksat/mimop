@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BOARDS } from "../boards";
 import { headerPins } from "@sksat/mimop-component-view";
-import { componentExamples } from "./specs";
+import { componentExamples } from "./examples";
 import { componentKinds, draftComponent, draftError, draftSpec, type ComponentId } from "./components";
 import type { Board } from "../wasm";
 

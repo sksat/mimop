@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { EmulatorBridge } from "../../bindings/pkg-node/mimop_wasm";
 import { parseBusComponents } from "./busComponents";
-import { addComponent, removeComponent, componentExamples, componentFlags } from "./specs";
+import { componentExamples } from "./examples";
+import { addComponent, removeComponent, componentFlags } from "./specs";
 
 const component = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
 

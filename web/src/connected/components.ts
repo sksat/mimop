@@ -2,7 +2,8 @@ import { nativeBoard } from "../nativeBoard";
 import { BOARD_ART_BUTTONS, isKnownBoard } from "../boards";
 import type { Board } from "../wasm";
 import { headerPins, type HeaderPin } from "@sksat/mimop-component-view/data";
-import { componentExamples, isControl } from "./specs";
+import { componentExamples } from "./examples";
+import { isControl } from "./specs";
 
 const isRp = (board: Board) => board.startsWith("pico") || board.startsWith("xiao-rp");
 
