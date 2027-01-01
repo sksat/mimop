@@ -64,6 +64,8 @@ pub struct SpiNor {
     read_index: usize,
     write_count: usize,
     modification_generation: u64,
+    /// Opt-in preimages for controllers with a non-coherent XIP cache.
+    pub changed_lines: Option<std::collections::BTreeMap<u32, [u8; 8]>>,
 }
 impl Default for SpiNor {
     fn default() -> Self {
@@ -91,6 +93,7 @@ impl Default for SpiNor {
             read_index: 0,
             write_count: 0,
             modification_generation: 0,
+            changed_lines: None,
         }
     }
 }
@@ -130,6 +133,17 @@ impl SpiNor {
         }
     }
 
+    fn remember_erased(&mut self, base: usize, data: &[u8]) {
+        if let Some(lines) = &mut self.changed_lines {
+            for (i, line) in data.chunks_exact(8).enumerate() {
+                if line != [0xff; 8] {
+                    lines
+                        .entry((base + i * 8) as u32)
+                        .or_insert_with(|| line.try_into().unwrap());
+                }
+            }
+        }
+    }
     /// Changes only when a program or erase alters an array byte.
     #[inline]
     pub fn modification_generation(&self) -> u64 {
@@ -191,11 +205,13 @@ impl SpiNor {
                     let base = ((self.address as usize % self.capacity) / size) * size;
                     let end = base.saturating_add(size).min(storage.len());
                     if base < end && storage[base..end].iter().any(|&byte| byte != 0xff) {
+                        self.remember_erased(base, &storage[base..end]);
                         storage[base..end].fill(0xff);
                         self.modification_generation = self.modification_generation.wrapping_add(1);
                     }
                 }
                 0xc7 | 0x60 if storage.iter().any(|&byte| byte != 0xff) => {
+                    self.remember_erased(0, storage);
                     storage.fill(0xff);
                     self.modification_generation = self.modification_generation.wrapping_add(1);
                 }
@@ -476,10 +492,18 @@ impl SpiNor {
                 0x02 => {
                     let page = (self.address as usize % self.capacity) & !255;
                     let offset = (self.address as usize + self.write_count) & 255;
-                    if let Some(cell) = storage.get_mut(page + offset) {
-                        let programmed = *cell & byte;
-                        if programmed != *cell {
-                            *cell = programmed;
+                    if let Some(&cell) = storage.get(page + offset) {
+                        let programmed = cell & byte;
+                        if programmed != cell {
+                            let base = (page + offset) & !7;
+                            if let Some(lines) = &mut self.changed_lines
+                                && let Some(line) = storage.get(base..base + 8)
+                            {
+                                lines
+                                    .entry(base as u32)
+                                    .or_insert_with(|| line.try_into().unwrap());
+                            }
+                            storage[page + offset] = programmed;
                             self.modification_generation =
                                 self.modification_generation.wrapping_add(1);
                         }
