@@ -806,7 +806,7 @@ impl Stm32h743System {
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }
-            self.scs.nvic.set_line(48, self.bus.irq_line(48));
+            self.scs.nvic.set_line(48, self.bus.fmc_irq());
             self.scs.nvic.set_line(145, self.bus.ramecc_irq);
             self.scs
                 .nvic

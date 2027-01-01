@@ -735,10 +735,14 @@ impl Stm32h743Bus {
             self.rcc.timer_divider(true)
         }
     }
+    pub(crate) fn fmc_irq(&self) -> bool {
+        self.rcc.fmc_enabled() && self.sd.irq(&self.fmc)
+    }
+
     pub fn irq_line(&self, irq: usize) -> bool {
         self.adc_irq(irq)
             || ((103..=109).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
-            || (irq == 48 && self.rcc.fmc_enabled() && self.sd.irq(&self.fmc))
+            || (irq == 48 && self.fmc_irq())
             || (irq == 145 && self.ramecc_irq)
             || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
