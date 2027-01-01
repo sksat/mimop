@@ -104,6 +104,17 @@ impl Fabric {
         let peer_clock = self.peer_clock();
         self.timer_drives(&mut af)?;
         self.pioc_drives(&mut af[2])?;
+        if self.ahb & usbfs::GATE != 0
+            && self.afio_ctl & 128 != 0
+            && !self.usb_reset
+            && let Some(level) = self.usb.device.forced_lines()
+        {
+            for (pin, mask) in [(16, 16), (17, 32)] {
+                if af[2][pin].replace(level & mask != 0).is_some() {
+                    return Err("USBFS output conflict".into());
+                }
+            }
+        }
         for (i, pin) in [1, 26, 27].into_iter().enumerate() {
             if let Some(high) = self.cmp(i, true)
                 && af[pin / 24][pin % 24].replace(high).is_some()

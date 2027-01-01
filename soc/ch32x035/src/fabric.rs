@@ -150,8 +150,10 @@ impl Fabric {
         self.reset()
     }
     pub fn reset(&mut self) -> Result<(), String> {
-        let mut fresh = Self::default();
-        fresh.pioc = self.pioc.clone();
+        let mut fresh = Self {
+            pioc: self.pioc.clone(),
+            ..Self::default()
+        };
         fresh.pioc.system_reset();
         fresh.program.reload(&self.program);
         if !matches!(fresh.program.obr & 0x60, 0 | 0x60) {
@@ -598,7 +600,7 @@ impl Bus for Fabric {
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
             if w.is_some()
-                && matches!(a, 0x40013000|0x40013004|0x4001300c|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c18 | 0x40013800..=0x40013818)
+                && matches!(a, 0x40023400|0x40023401|0x40013000|0x40013004|0x4001300c|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c18 | 0x40013800..=0x40013818)
             {
                 self.resolve()?;
             }

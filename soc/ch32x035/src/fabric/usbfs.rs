@@ -118,9 +118,6 @@ impl Device {
         let r = match o {
             0 => {
                 if w.is_some() && v & 128 != 0 && !(self.suspended && v & 0xf6 == 0xb0) {
-                    if v & 48 != 0 {
-                        return Err(format!("USBFS unsupported forced line state {v:#x}"));
-                    }
                     self.suspended = false;
                 } else if v & 0xd0 != 0 && !(self.suspended && v & 0xf6 == 0xb0) {
                     return Err(format!(
@@ -421,7 +418,7 @@ impl crate::System {
     /// Whether firmware is driving K to request resume from the host.
     pub fn usb_wakeup_asserted(&self) -> bool {
         let d = &self.bus.usb.device;
-        self.bus.ahb & GATE != 0 && !self.bus.usb_reset && d.base & 0xf4 == 0xb0
+        self.bus.ahb & GATE != 0 && !self.bus.usb_reset && !d.hosting() && d.base & 0xf4 == 0xb0
     }
     /// Deliver a full-speed isochronous transaction at the current boundary.
     /// The caller supplies the transfer type since there is no type bit in UEPn_CTRL.

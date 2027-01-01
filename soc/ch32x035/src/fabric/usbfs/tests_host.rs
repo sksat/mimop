@@ -169,8 +169,8 @@ fn busy_and_fifo_error() {
     write(&mut s, 1, 1);
     assert_eq!(transaction(&mut s, 0x92), 0);
     assert!(s.bus.access(BASE + 24, 2, Some(3)).is_err());
-    assert!(s.bus.access(BASE + 0x26, 1, Some(128)).is_err());
-    assert!(s.bus.access(BASE + 0x2a, 1, Some(4)).is_err());
+    assert!(s.bus.access(BASE + 0x26, 1, Some(32)).is_err());
+    assert!(s.bus.access(BASE + 0x2a, 1, Some(2)).is_err());
 }
 
 // RM §§18.2.1.5–7, 18.2.3.6–9. EP0 switches direction after the data stage.
@@ -196,4 +196,119 @@ fn class_requests_and_irq45() {
     assert_eq!(transaction(&mut s, 0x90), 0x43);
     assert_eq!(read(&mut s, 8), 8);
     assert_eq!(transaction(&mut s, 0x11), 14);
+}
+
+// RM §§18.2.3.7–9 and tables 18-5/6. ISO has no handshake or retry.
+#[test]
+fn iso_stream() {
+    let mut s = connected(Peer::isochronous());
+    configure(&mut s);
+    write(&mut s, 0x26, 0);
+    write(&mut s, 0x2a, 4);
+    write(&mut s, 0x2e, 1);
+    write(&mut s, 0x2c, 3);
+    for payload in [b"abc", b"def"] {
+        s.bus.ram[512..515].copy_from_slice(payload);
+        assert_eq!(transaction(&mut s, 0x12), 0);
+    }
+    assert_eq!(s.usb_peer_mut().unwrap().take_output(), b"abcdef");
+    for payload in [b"one", b"two"] {
+        s.usb_peer_mut().unwrap().enqueue(payload).unwrap();
+    }
+    write(&mut s, 6, 2);
+    write(&mut s, 0x28, 0x92);
+    s.run_until(s.now + 100).unwrap();
+    let mut fast = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 17u32;
+    for _ in 0..30 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 29 {
+            s.step_one().unwrap();
+        }
+        fast.run_until(s.now).unwrap();
+        assert_eq!(fast, s);
+    }
+    assert_eq!(read(&mut s, 7), 0x43);
+    assert_eq!(&s.bus.ram[256..259], b"one");
+    assert_eq!(transaction(&mut s, 0x92), 0x43);
+    assert_eq!(&s.bus.ram[256..259], b"two");
+    assert_eq!(transaction(&mut s, 0x92), 0);
+    assert_eq!(read(&mut s, 8), 0);
+    write(&mut s, 6, 2);
+    assert!(s.bus.access(BASE + 0x28, 1, Some(0x90)).is_err());
+}
+
+// RM §§18.2.1.1, 18.2.3.1, 18.2.3.5. Root DP stays high for a hub.
+#[test]
+fn pre_keyboard() {
+    let mut s = connected(Peer::cdc());
+    s.set_usb_peer_behind_hub(Peer::keyboard()).unwrap();
+    assert_eq!(read(&mut s, 1) & 48, 32);
+    assert_eq!(read(&mut s, 5) & 3, 1);
+    write(&mut s, 0, 0xc9);
+    write(&mut s, 1, 5);
+    assert_eq!(transaction(&mut s, 0x91), 0);
+    write(&mut s, 0x26, 192);
+    configure(&mut s);
+    s.usb_peer_mut().unwrap().enqueue(&[17; 8]).unwrap();
+    assert_eq!(transaction(&mut s, 0x91), 0x43);
+    assert_eq!(&s.bus.ram[256..264], &[17; 8]);
+    assert_eq!(read(&mut s, 1) & 48, 32);
+}
+
+// RM §§18.2.1.1, 18.2.1.4, 18.2.3.1. Forced states override idle and inhibit SOF.
+#[test]
+fn line_states() {
+    for peer in [Peer::cdc(), Peer::keyboard()] {
+        let low = peer.low_speed();
+        let mut s = connected(peer);
+        let base = if low { 0xc9 } else { 0x89 };
+        let j = if low { 16 } else { 32 };
+        for (mode, level) in [(16, 0), (32, j), (48, 48 - j), (0, j)] {
+            write(&mut s, 0, base | mode);
+            assert_eq!(read(&mut s, 1) & 48, level);
+            assert_eq!(read(&mut s, 5) & 2, level >> 3 & 2);
+            if mode != 0 {
+                for pin in [16, 17] {
+                    assert_eq!(
+                        s.pad(crate::PortId::C, pin).unwrap().high,
+                        level & (16 << (pin - 16)) != 0
+                    );
+                }
+                s.run_until(s.now + 49000).unwrap();
+                assert_eq!(read(&mut s, 6) & 8, 0);
+            }
+        }
+    }
+}
+
+// RM §§18.2.3.7–9. No ACK slot, and a dropped isochronous packet is never retried.
+#[test]
+fn iso_no_retry() {
+    let mut s = connected(Peer::isochronous());
+    configure(&mut s);
+    write(&mut s, 0x26, 0);
+    write(&mut s, 0x2a, 4);
+    s.usb_peer_mut().unwrap().enqueue(b"drop").unwrap();
+    s.usb_peer_mut().unwrap().enqueue(b"keep").unwrap();
+    write(&mut s, 6, 2);
+    write(&mut s, 0x28, 0x92);
+    assert_eq!(
+        s.bus.usb.device.host.due() - s.bus.cycles,
+        (35 + 2 + 35 + 32) * 4
+    );
+    s.usb_host_fifo_overflow().unwrap();
+    s.run_until(s.now + 500).unwrap();
+    assert_eq!(read(&mut s, 6) & 18, 18);
+    assert_eq!(transaction(&mut s, 0x92), 0x43);
+    assert_eq!(&s.bus.ram[256..260], b"keep");
+    write(&mut s, 6, 2);
+    write(&mut s, 0x2e, 17);
+    write(&mut s, 0x2c, 4);
+    s.bus.ram[512..516].copy_from_slice(b"out!");
+    write(&mut s, 0x28, 0x12);
+    assert!(s.usb_peer_mut().unwrap().take_output().is_empty());
+    s.run_until(s.now + 500).unwrap();
+    assert_eq!(s.usb_peer_mut().unwrap().take_output(), b"out!");
+    assert_eq!(read(&mut s, 0x2e), 0x51);
 }

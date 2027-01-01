@@ -10,6 +10,8 @@ struct Flight {
     end: u64,
     answer: Answer,
     input: bool,
+    iso: bool,
+    iso_out: Option<Token>,
     overflow: bool,
     buffer: usize,
 }
@@ -18,6 +20,7 @@ struct Flight {
 pub(super) struct Host {
     peer: Option<Peer>,
     attached: bool,
+    hub: bool,
     mode: u8,
     setup: u8,
     pid: u8,
@@ -35,6 +38,7 @@ impl Host {
         if reset {
             *self = Self {
                 peer: self.peer.take(),
+                hub: self.hub,
                 ..Self::default()
             };
         } else {
@@ -44,6 +48,9 @@ impl Host {
     }
     fn low(&self) -> bool {
         self.peer.as_ref().is_some_and(Peer::low_speed)
+    }
+    fn root_low(&self) -> bool {
+        !self.hub && self.low()
     }
     fn idle(&self) -> bool {
         self.flight.is_none() && self.sof_end.is_none()
@@ -70,9 +77,25 @@ impl Host {
 impl Device {
     pub(crate) fn inherit_peer(&mut self, old: &mut Self) {
         self.host.peer = old.host.peer.take();
+        self.host.hub = old.host.hub;
     }
     pub(super) fn hosting(&self) -> bool {
         self.base & 128 != 0 && !(self.suspended && self.base & 0xf6 == 0xb0)
+    }
+    pub(in crate::fabric) fn forced_lines(&self) -> Option<u8> {
+        if !self.hosting() {
+            return None;
+        }
+        if self.port & 2 != 0 {
+            return Some(0);
+        }
+        let j = if self.port & 4 == 0 { 32 } else { 16 };
+        match self.base & 48 {
+            16 => Some(0),
+            32 => Some(j),
+            48 => Some(j ^ 48),
+            _ => None,
+        }
     }
     pub(super) fn host_access(
         &mut self,
@@ -100,18 +123,19 @@ impl Device {
             return Err(format!("USBFS host width {n} at +{o:#x}"));
         }
         let v = v as u8;
+        let forced = self.forced_lines();
         let h = &mut self.host;
+        let level = forced.unwrap_or(if !h.attached {
+            0
+        } else if h.root_low() {
+            16
+        } else {
+            32
+        });
         let free = u8::from(h.idle()) << 5;
         let reset = self.port & 2 != 0;
         let r = match o {
             1 if w.is_none() => {
-                let level = if reset || !h.attached {
-                    0
-                } else if h.low() {
-                    16
-                } else {
-                    32
-                };
                 return Ok((self.port | level).into());
             }
             1 if v & !0xb7 == 0 => {
@@ -132,12 +156,9 @@ impl Device {
                 return Ok((free
                     | (u8::from(h.sof_end.is_some()) << 6)
                     | (u8::from(h.next.is_some_and(|at| at <= now)) << 7)
-                    | (u8::from(reset) << 3)
-                    | if h.attached {
-                        1 | u8::from(h.low()) << 1
-                    } else {
-                        0
-                    })
+                    | (u8::from(forced == Some(0)) << 3)
+                    | (level >> 3 & 2)
+                    | u8::from(h.attached))
                 .into());
             }
             6 => {
@@ -146,7 +167,7 @@ impl Device {
             }
             7 if w.is_none() => return Ok(self.status.into()),
             13 if v & !0x59 == 0 => &mut h.mode,
-            0x26 if v & !64 == 0 => &mut h.setup,
+            0x26 if v & !192 == 0 => &mut h.setup,
             0x28 if w.is_none() => return Ok(h.pid.into()),
             0x28 if v == 0 => {
                 h.queued = false;
@@ -165,9 +186,9 @@ impl Device {
                 }
                 return Ok(v.into());
             }
-            0x2a if v & !0x90 == 0 => &mut h.rx,
+            0x2a if v & !0x94 == 0 => &mut h.rx,
             0x2c if v <= 64 => &mut h.len,
-            0x2e if v & !0x50 == 0 => &mut h.tx,
+            0x2e if v & !0x51 == 0 => &mut h.tx,
             _ => {
                 return Err(format!(
                     "USBFS unsupported host register or mode +{o:#x} {w:x?}"
@@ -182,7 +203,11 @@ impl Device {
 
     fn start_token(&mut self, now: u64, ram: &[u8]) -> Result<(), String> {
         let h = &mut self.host;
-        if !h.queued || !h.idle() || self.base & 8 != 0 && self.flags & TRANSFER != 0 {
+        if self.base & 48 != 0
+            || !h.queued
+            || !h.idle()
+            || self.base & 8 != 0 && self.flags & TRANSFER != 0
+        {
             return Ok(());
         }
         let input = h.pid >> 4 == 9;
@@ -204,6 +229,14 @@ impl Device {
             return Err("USBFS host DMA bank outside SRAM".into());
         }
         let low = self.base & 64 != 0;
+        let iso = if input { h.rx & 4 != 0 } else { h.tx & 1 != 0 };
+        let pre = h.setup & 128 != 0;
+        if iso && (low || h.pid & 15 == 0 || h.pid >> 4 == 13) {
+            return Err("USBFS isochronous transfer requires full-speed nonzero IN/OUT".into());
+        }
+        if pre && !low {
+            return Err("USBFS PRE requires a low-speed token".into());
+        }
         let kind = if input {
             Kind::In
         } else {
@@ -234,18 +267,40 @@ impl Device {
             ep: h.pid & 15,
             kind,
         };
-        let answer = if h.attached && h.low() == low && (self.port & 4 != 0) == low {
-            h.peer
-                .as_mut()
-                .ok_or("USBFS missing peer")?
-                .token(now / 4, t)
-        } else {
+        let routed = h.attached && h.low() == low && (self.port & 4 != 0) == low && pre == h.hub;
+        let mut iso_out = None;
+        let answer = if !routed {
             Answer::Silent
+        } else {
+            let peer = h.peer.as_mut().ok_or("USBFS missing peer")?;
+            if !iso {
+                peer.token(now / 4, t)
+            } else if input {
+                let mut data = [0; 64];
+                match peer.iso(now / 4, t.address, t.ep | 128, &mut data) {
+                    Some(n) => Answer::Data(Pid::Data0, Packet::new(&data[..n]).unwrap()),
+                    None => Answer::Silent,
+                }
+            } else {
+                iso_out = Some(t);
+                Answer::Silent
+            }
         };
+        // Omit the handshake and its turnaround for unacknowledged transfers.
+        let bits = duration(t, answer) - if iso { 21 } else { 0 };
+        // PRE precedes each host packet, including an IN data ACK.
+        let packets = if input && !matches!(answer, Answer::Data(..)) {
+            1
+        } else {
+            2
+        };
+        let prefix = if pre { packets * (8 + 8 + 4) * 4 } else { 0 };
         h.flight = Some(Flight {
-            end: now + duration(t, answer) * if low { 32 } else { 4 },
+            end: now + prefix + bits * if low { 32 } else { 4 },
             answer,
             input,
+            iso,
+            iso_out,
             overflow: false,
             buffer,
         });
@@ -272,7 +327,10 @@ impl Device {
                 h.queued = false;
             }
         }
-        if h.setup & 64 != 0 && self.port & 3 == 1 && self.base & 6 == 0 {
+        if self.base & 48 != 0 && h.flight.is_some() {
+            return Err("USBFS forced line state during active token".into());
+        }
+        if h.setup & 64 != 0 && self.port & 3 == 1 && self.base & 0x36 == 0 {
             h.next.get_or_insert(now + FRAME);
         } else {
             h.next = None;
@@ -292,6 +350,24 @@ impl Device {
                 self.flags |= 16;
             }
             self.status = match f.answer {
+                Answer::Silent if f.iso && !f.input => {
+                    if let Some(Token {
+                        address,
+                        ep,
+                        kind: Kind::Out(_, packet),
+                    }) = f.iso_out
+                        && let Some(peer) = &mut h.peer
+                    {
+                        let mut data = [0; 64];
+                        let bytes = &mut data[..packet.bytes().len()];
+                        bytes.copy_from_slice(packet.bytes());
+                        peer.iso(now / 4, address, ep, bytes);
+                    }
+                    if h.tx & 16 != 0 {
+                        h.tx ^= TX;
+                    }
+                    0
+                }
                 Answer::Silent => 0,
                 Answer::Nak => 10,
                 Answer::Stall => 14,
@@ -318,7 +394,9 @@ impl Device {
                     (if one { 11 } else { 3 }) | if matched { 64 } else { 0 }
                 }
             };
-            if let Some(peer) = &mut h.peer {
+            if !f.iso
+                && let Some(peer) = &mut h.peer
+            {
                 peer.handshake(now / 4, !f.overflow);
             }
         }
@@ -338,7 +416,13 @@ impl Device {
                 h.next = Some(f.end);
             } else {
                 h.next = Some(now + FRAME);
-                h.sof_end = Some(now + if self.port & 4 != 0 { 3 * 32 } else { 35 * 4 });
+                h.sof_end = Some(
+                    now + if !h.hub && self.port & 4 != 0 {
+                        3 * 32
+                    } else {
+                        35 * 4
+                    },
+                );
             }
         }
         self.start_token(now, ram)
@@ -347,6 +431,16 @@ impl Device {
 impl crate::System {
     /// Connect a device to the firmware-driven USBFS port, or unplug it.
     pub fn set_usb_peer(&mut self, peer: Option<Peer>) -> Result<(), String> {
+        self.connect_usb_peer(peer, false)
+    }
+    /// Route low-speed tokens through a full-speed hub with an enabled downstream port.
+    pub fn set_usb_peer_behind_hub(&mut self, peer: Peer) -> Result<(), String> {
+        if !peer.low_speed() {
+            return Err("USBFS PRE requires a low-speed peer".into());
+        }
+        self.connect_usb_peer(Some(peer), true)
+    }
+    fn connect_usb_peer(&mut self, peer: Option<Peer>, hub: bool) -> Result<(), String> {
         self.bus.now = self.now;
         self.bus.sync();
         let d = &mut self.bus.usb.device;
@@ -355,6 +449,7 @@ impl crate::System {
             d.host_update(self.bus.cycles, false, &self.bus.ram)?;
         }
         d.host.peer = peer;
+        d.host.hub = hub;
         self.bus.usb_config()?;
         self.bus.schedule(&mut self.hart.pfic)
     }
