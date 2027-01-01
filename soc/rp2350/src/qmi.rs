@@ -188,18 +188,21 @@ impl Qmi {
         bytes.get(start..start + N)?.try_into().ok()
     }
 
+    pub(crate) fn write_is_read(&self, address: u32) -> bool {
+        matches!(address >> 24, 0x10 | 0x11 | 0x14 | 0x15 | 0x1c | 0x1d)
+            && self.xip_ctrl & (1024 << ((address >> 24) & 1)) == 0
+    }
+
     pub(crate) fn write_alias<const N: usize>(
         &mut self,
         bus: &mut SimpleBus,
         address: u32,
         bytes: [u8; N],
     ) -> bool {
-        if address >> 28 != 1 || !self.allowed(address) {
+        if address >> 28 != 1 || !address.is_multiple_of(N as u32) || !self.allowed(address) {
             return false;
         }
-        if matches!(address >> 24, 0x10 | 0x11 | 0x14 | 0x15 | 0x1c | 0x1d)
-            && self.xip_ctrl & (1024 << ((address >> 24) & 1)) == 0
-        {
+        if self.write_is_read(address) {
             return self.read_alias::<N>(bus, address).is_some();
         }
         let hit = self.cache.exact && self.read_cache_ram::<N>(address).is_some();

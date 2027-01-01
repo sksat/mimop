@@ -8864,9 +8864,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         }
         if kind == BusAccessKind::Write
             && let Some(qmi) = self.periph.qmi.as_ref()
-            && (qmi.psram_mapped(address)
-                || qmi.read_cache_ram::<1>(address).is_some()
-                || (0x1800_0000..0x1c00_0000).contains(&address))
+            && ((0x1800_0000..0x1c00_0000).contains(&address)
+                || (address.is_multiple_of(mimop::bus::width_bytes(width))
+                    && (qmi.psram_mapped(address)
+                        || qmi.read_cache_ram::<1>(address).is_some()
+                        || (qmi.write_is_read(address)
+                            && qmi.alias_readable(
+                                self.bus,
+                                address,
+                                mimop::bus::width_bytes(width),
+                            )))))
         {
             return Ok(());
         }
