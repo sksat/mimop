@@ -1,3 +1,4 @@
+import { uartText } from "./app";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { test, expect } from "@playwright/test";
@@ -27,17 +28,24 @@ for (const [env, name] of [
       "45s",
     ]);
     try {
-      page.on("pageerror", (error) => console.error(error));
+      const errors: Error[] = [];
+      page.on("pageerror", (error) => errors.push(error));
       for await (const line of createInterface({ input: child.stderr })) {
         if (!line.startsWith("Open ")) continue;
         await page.goto(line.slice(5));
+        await expect(uartText(page)).toHaveValue(/Hello, Nucleo!/);
         const drawing = page.locator('.workbench-sidebar svg[aria-label="' + name + '"]');
         await expect(drawing.getByRole("button", { name: /B1/ })).toBeVisible();
         await expect(
           page.getByText(name === "panel" ? "UART0" : "Console", { exact: true }).first(),
         ).toBeVisible();
         await drawing.getByRole("button", { name: /PA1:/ }).press("Enter");
-        await expect(page.getByRole("switch", { name: "Drive high" })).toBeVisible();
+        const drive = page.getByRole("switch", { name: "Drive high" });
+        await drive.click();
+        await expect(drive).toBeChecked();
+        await page.reload();
+        await expect(drawing.getByRole("button", { name: /PA1: driven high/ })).toBeVisible();
+        expect(errors).toEqual([]);
         return;
       }
       throw Error("No native URL");
