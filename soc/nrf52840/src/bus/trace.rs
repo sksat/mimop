@@ -39,7 +39,7 @@ impl Bus {
     }
     pub(super) fn packet(&mut self, header: u8, width: AccessWidth, v: u32) {
         let t = &mut self.trace;
-        if t.tcr & 1 == 0 || self.clock.trace >> 16 == 0 {
+        if self.debugctrl as u8 == 0 || t.tcr & 1 == 0 || self.clock.trace >> 16 == 0 {
             return;
         }
         if self.clock.trace >> 16 != 1 || t.protocol != 2 {

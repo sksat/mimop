@@ -95,6 +95,7 @@ pub struct Bus {
     pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,
     pall: u8,
+    pub(crate) debugctrl: u16,
     forced: bool,
     sw_disabled: bool,
     pub(crate) erase_due: Option<u64>,
@@ -171,6 +172,7 @@ impl Default for Bus {
             ram: vec![0; SIZE as usize],
             analog: Default::default(),
             pall: 255,
+            debugctrl: 0xffff,
             forced: false,
             sw_disabled: false,
             erase_due: None,
@@ -324,6 +326,7 @@ impl Bus {
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
         fresh.pall = fresh.uicr[0x208 / 4] as u8;
+        fresh.debugctrl = fresh.uicr[0x210 / 4] as u16;
         fresh.ctrl_reset = self.ctrl_reset;
         fresh.erase_due = self.erase_due;
         let pin = fresh.uicr[0x200 / 4];

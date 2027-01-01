@@ -555,6 +555,9 @@ fn probe_contract() {
 
 use mimop_cortex_m::{bmp, debug::Ap};
 impl bmp::Machine for System {
+    fn fpb_enabled(&self) -> bool {
+        self.bus.debugctrl >> 8 != 0
+    }
     fn probe_busy(&self) -> bool {
         self.bus.erase_due.is_some()
     }
@@ -792,4 +795,33 @@ fn halted_probe_recovery() {
     assert_eq!(t.ap_register(1, 8, None), Some(Ok(0)));
     assert_eq!(t.system().tick, Tick(169 * 64000));
     assert_eq!(t.system().executed, 0);
+}
+
+// PS §4.5.1.7. DEBUGCTRL suppresses trace and ignores FPB writes after reset.
+#[test]
+fn debugctrl_gates_itm_and_fpb() {
+    use mimop::bus::BusAccessor;
+    use mimop_cortex_m::bmp::{DapTarget, Target};
+    let mut s = System::default();
+    s.bus.write32(&(), 0x4001e504, 1).unwrap();
+    s.bus.write32(&(), 0x10001210, 0xffff0000).unwrap();
+    s.bus.reset();
+    for (a, v) in [
+        (0x4000055c, 0x10000u32),
+        (0xe000edfc, 1 << 24),
+        (0xe00400f0, 2),
+        (0xe0000e80, 1),
+        (0xe0000e00, 2),
+    ] {
+        s.cpu_write_sized(a, &v.to_le_bytes()).unwrap();
+    }
+    s.cpu_write_sized(0xe0000004, &[42]).unwrap();
+    assert_eq!(s.bus.next_event(), None);
+    let mut t = Target::new(s);
+    for (a, v) in [(0xe0002000, 3u32), (0xe0002008, 0x40000001)] {
+        assert!(t.write(0, a, &v.to_le_bytes()));
+        let mut bytes = [0; 4];
+        assert!(t.read(0, a, &mut bytes));
+        assert_eq!(bytes[0] & 1, 0);
+    }
 }

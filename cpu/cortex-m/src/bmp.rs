@@ -8,6 +8,9 @@ use mimop::{
 };
 
 pub trait Machine: DebugTarget {
+    fn fpb_enabled(&self) -> bool {
+        true
+    }
     fn probe_busy(&self) -> bool {
         false
     }
@@ -243,6 +246,7 @@ impl<S: Machine> Target<S> {
                     &(v & !(AIRCR_VECTRESET | AIRCR_VECTCLRACTIVE)).to_le_bytes(),
                 );
             }
+            FP_CTRL_ADDR..=FP_COMP_LAST if !self.system.fpb_enabled() => {}
             FP_CTRL_ADDR => {
                 if v & FP_CTRL_KEY != 0 {
                     self.enabled = v & FP_CTRL_ENABLE != 0;
