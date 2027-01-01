@@ -100,3 +100,16 @@ fn morpho_positions_are_keys() {
         assert!(parse(&bad).is_err());
     }
 }
+
+#[test]
+fn solder_bridge_selects_one_route() {
+    // UM2407 rev 6 tables 14 and 18, SB33/SB35.
+    let src = include_str!("../../board/nucleo-h743zi2/board.toml");
+    let parse = |s: &str| BoardConfig::parse("h743.toml", s);
+    let default = parse(src).unwrap();
+    assert_eq!(default.pin("D11"), default.pin("D22"));
+    let alternate = parse(&src.replace("default = \"SB35\"", "default = \"SB33\"")).unwrap();
+    assert_eq!(alternate.pin("D11"), Some(7));
+    assert_eq!(alternate.pin("D22"), Some(21));
+    assert!(parse(&src.replace("CN7:14", "CN7:99")).is_err());
+}

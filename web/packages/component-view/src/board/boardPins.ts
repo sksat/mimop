@@ -1,5 +1,5 @@
 import { BLUE_PILL } from "./bluePill.ts";
-import { connectors } from "./nucleo144.ts";
+import { headersFor } from "./nucleo144.ts";
 import { padName } from "./nucleoHeaders.ts";
 import { nucleo64Headers, nucleo64Profile } from "./nucleo64.ts";
 import { headers, nrfPad, xiaoPins } from "./nrfPins.ts";
@@ -46,7 +46,7 @@ export function headerPins(board: Board): HeaderPin[] {
     pins.set(name, pin);
   };
   if (board === "nucleo-h743zi2" || board === "nucleo-h753zi") {
-    for (const { label, pad, gpio } of Object.values(connectors).flat()) {
+    for (const { label, pad, gpio } of Object.values(headersFor(board)).flat()) {
       if (pad && /^P[A-K]\d+$/.test(pad)) add(pad, label, gpio);
     }
   } else {

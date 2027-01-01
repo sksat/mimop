@@ -5,7 +5,7 @@ import { LedStatus } from "./BoardParts";
 import { Nucleo144Art, type JackProps } from "./Nucleo144Art";
 import { Header, Silk } from "./nucleoArt";
 import { NucleoFrame, NucleoPinNames } from "./NucleoPinout";
-import { connectors, MB1364 } from "./nucleo144";
+import { headersFor, MB1364 } from "./nucleo144";
 import type { BoardInput } from "./pinInput";
 
 interface Props {
@@ -35,6 +35,7 @@ const GAP = 11;
 
 export function Nucleo144Board({ jack, id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
   const board = MB1364[id];
+  const connectors = headersFor(id);
   const on = (i: number) => Boolean(ledMask & (1 << i));
   return (
     <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} input={input}

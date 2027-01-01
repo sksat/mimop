@@ -13,11 +13,13 @@ macro_rules! record {
 record!(BoardConfig {
     version: u8,
     layout: Option<String>,
+    configurations: Option<Configurations>,
     identity: Identity,
     electrical: Option<Electrical>,
     #[serde(default)] connectors: Vec<Header>,
     look: Option<Look>,
 });
+record!(Configurations { default:String, routes:std::collections::BTreeMap<String,std::collections::BTreeMap<String,String>> });
 record!(Identity { name: String, id: Option<String>, mcu: Option<String>, package: Option<String>, state_id: Option<String> });
 record!(Electrical {
     signals: Vec<Signal>,
@@ -73,6 +75,7 @@ impl BoardConfig {
         let mut board: Self = toml::from_str(source).map_err(|e| format!("{file}: {e}"))?;
         board
             .resolve_layout()
+            .and_then(|_| board.route())
             .and_then(|_| board.validate())
             .map_err(|e| format!("{file}: {e}"))?;
         Ok(board)
@@ -88,6 +91,50 @@ impl BoardConfig {
                     .any(|n| n.eq_ignore_ascii_case(name.trim()))
             })
             .map(|s| s.gpio)
+    }
+    fn route(&mut self) -> Result<(), String> {
+        let Some(c) = &self.configurations else {
+            return Ok(());
+        };
+        let signals = &mut self
+            .electrical
+            .as_mut()
+            .ok_or("configurations require electrical")?
+            .signals;
+        let chosen = c
+            .routes
+            .get(&c.default)
+            .ok_or_else(|| format!("configurations.default: unknown {}", c.default))?;
+        for (name, route) in &c.routes {
+            if !route.keys().eq(chosen.keys()) {
+                return Err(format!("configurations.{name}: inconsistent positions"));
+            }
+            for (key, label) in route {
+                let pad = self
+                    .connectors
+                    .iter_mut()
+                    .find_map(|h| {
+                        h.pads
+                            .iter_mut()
+                            .find(|p| format!("{}:{}", h.id, p.position) == *key)
+                    })
+                    .ok_or_else(|| format!("{key}: unknown position"))?;
+                let s = signals
+                    .iter_mut()
+                    .find(|s| s.label == *label)
+                    .ok_or_else(|| format!("{key}: unknown signal {label}"))?;
+                if name == &c.default {
+                    if pad.signal.is_some() || pad.rail.is_some() {
+                        return Err(format!("{key}: duplicate assignment"));
+                    }
+                    pad.signal = Some(label.clone());
+                    if let Some(alias) = &pad.label {
+                        s.aliases.push(alias.clone());
+                    }
+                }
+            }
+        }
+        Ok(())
     }
     fn resolve_layout(&mut self) -> Result<(), String> {
         let Some(layout) = &self.layout else {

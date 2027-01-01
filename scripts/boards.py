@@ -55,6 +55,15 @@ def rust(board, name):
         if len(leds) == 3:
             out += f'pub const DIGITAL: [u8; 11] = {[gpio[f"D{i}"] for i in range(11)]};\n'
     out += f"impl Wiring for {name}Wiring {{\n"
+    if info["mcu"].startswith("stm32h"):
+        return out + f"""
+    fn connect(board: &mut Board<Self>) {{
+        board.connect_mb1364();
+    }}
+    const PART: Part = Part::{info['mcu'][5:9].upper()};
+    const BOARD_ID: &'static str = "{info['id']}";
+}}
+"""
     out += f'    const ID: &\'static str = "{info["id"]}";\n'
     if info["mcu"].startswith("rp"):
         out += f'    const STATE_ID: &\'static str = "{info.get("state_id", info["id"])}";\n'
@@ -178,6 +187,10 @@ def main():
     outputs = {}
     for path in sorted(ROOT.glob("board/*/board.toml")):
         board = tomllib.loads(path.read_text())
+        if config := board.get("configurations"):
+            pads = {f"{h['id']}:{p['position']}": p for h in board["connectors"] for p in h["pads"]}
+            for k, label in config["routes"][config["default"]].items():
+                pads[k]["signal"] = label
         if "layout" in board:
             headers = {h["id"]: h for h in board["connectors"]}
             board["connectors"] = [headers[k] for k in LAYOUT]
