@@ -322,3 +322,42 @@ fn accessctrl_filters_each_window() {
         assert_eq!(s.periph.pio0.sm[0].pc, 0);
     }
 }
+
+// RP2350 §10.6.1 and tables 677, 679. Null selection persists after revocation.
+#[test]
+fn secure_functions_are_disconnected_at_selection_and_grant() {
+    for (pin, func, offset) in [
+        (47, 8, 0x54),
+        (12, 0, 0x80),
+        (8, 1, 0x94),
+        (4, 2, 0xa4),
+        (2, 3, 0x88),
+        (0, 4, 0x8c),
+        (1, 9, 0x58),
+        (24, 9, 0xc0),
+        (0, 9, 0xe4),
+        (15, 10, 0x48),
+        (14, 11, 0xa0),
+        (58, 0, 0xe4),
+        (56, 2, 0xa4),
+        (63, 11, 0xa0),
+    ] {
+        let mut s = parked();
+        let ctrl = if pin >= 56 {
+            0x40030004 + 8 * (pin - 56)
+        } else {
+            IO_BANK0_BASE + 4 + 8 * pin
+        };
+        let mask = 0x4006000c + 4 * (pin / 32);
+        sysbus_write32(&mut s, ctrl, func | 0x1000);
+        assert_eq!(sysbus_read32(&mut s, ctrl) & 31, func);
+        sysbus_write32(&mut s, mask, 1 << (pin % 32));
+        assert_eq!(sysbus_read32(&mut s, ctrl) & 0x101f, 0x101f, "{pin}");
+        sysbus_write32(&mut s, ctrl, func);
+        assert_eq!(sysbus_read32(&mut s, ctrl) & 31, 31);
+        sysbus_write32(&mut s, 0x40060000 + offset, 0xacce00ff);
+        assert_eq!(sysbus_read32(&mut s, ctrl) & 31, 31);
+        sysbus_write32(&mut s, ctrl, func);
+        assert_eq!(sysbus_read32(&mut s, ctrl) & 31, func);
+    }
+}

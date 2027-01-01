@@ -378,6 +378,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             periph.sysctrl.rom.write(addr, value, kind);
             if addr & !0xfff == 0x40060000 {
                 periph.refresh_isolation();
+                periph.revoke_secure_functions();
             }
             if addr & !0xfff == 0x40100000 {
                 let s = &mut periph.sysctrl;
@@ -450,6 +451,15 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             io_qspi::BASE => {
                 let source = periph.qspi_source();
+                let (value, kind) = if off < 64 && off & 7 == 4 {
+                    let word = kind.apply(periph.sysctrl.io_qspi.pins.bank.read(off), value);
+                    (
+                        periph.filter_function(56 + off / 8, word),
+                        WriteKind::Normal,
+                    )
+                } else {
+                    (value, kind)
+                };
                 periph.sysctrl.io_qspi.pins.write(off, value, kind, source);
                 periph.refresh_irq_poll();
                 return true;

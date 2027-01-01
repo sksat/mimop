@@ -6,6 +6,7 @@
 mod block_bus;
 mod dual_quantum;
 pub(crate) mod gate;
+mod gpio_access;
 mod observe;
 mod pio_v1;
 mod riscv;
@@ -1860,6 +1861,11 @@ impl Peripherals {
             value
         } else {
             kind.apply(self.io_bank0.read(addr), value)
+        };
+        let effective = if addr < IO_BANK0_BASE + 48 * 8 && addr & 7 == 4 {
+            self.filter_function((addr - IO_BANK0_BASE) / 8, effective)
+        } else {
+            effective
         };
         self.io_bank0.write(addr, effective);
         self.sample_modem();
