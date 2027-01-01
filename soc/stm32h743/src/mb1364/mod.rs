@@ -587,6 +587,12 @@ impl<M: Model> BoardInput for Mb1364<M> {
         }
     }
     fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if (250..=252).contains(&channel) && volts.is_finite() {
+            self.system
+                .bus_mut()
+                .set_analog_internal(channel, Some((volts.clamp(0., 3.3) * 1000.).round() as u32));
+            return Ok(());
+        }
         let i = adc::index(channel)
             .filter(|_| volts.is_finite())
             .ok_or_else(|| InputError::InvalidArgument(format!("ADC {channel} voltage {volts}")))?;

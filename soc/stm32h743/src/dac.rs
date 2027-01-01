@@ -25,6 +25,7 @@ pub(crate) struct Dac {
     mcr: u32,
     dhr: [u32; 2],
     dor: [u32; 2],
+    waves: [mimop_stm32_common::ip::dac::Wave; 2],
     pending: [Option<(Tick, u32)>; 2],
 }
 
@@ -51,9 +52,6 @@ fn check_cr(v: u32) -> Result<(), &'static str> {
         }
         if c & 0x3000 != 0 {
             return Err("DAC DMA");
-        }
-        if c & 0xc0 != 0 {
-            return Err("DAC wave generation");
         }
         // §26.4.2 Table 229. TSEL=0 is software.
         if c & TEN != 0 {
@@ -100,7 +98,8 @@ impl Dac {
                 if self.pending[i].is_some() {
                     return Err("DAC overlapping hardware triggers");
                 }
-                self.pending[i] = Some((due, self.dhr[i]));
+                self.pending[i] =
+                    Some((due, self.waves[i].trigger(self.cr >> (16 * i), self.dhr[i])));
             }
         }
         Ok(())
@@ -123,6 +122,7 @@ impl Dac {
         self.cr & 0x80008000 == 0
             && self.pending.iter().flatten().all(|(_, v)| *v <= 4095)
             && check_cr(self.cr).is_ok()
+            && self.waves.iter().all(|w| w.valid())
             && self.mcr & !0x30003 == 0
             && self.dhr.iter().chain(&self.dor).all(|v| *v <= 4095)
     }
@@ -140,7 +140,7 @@ impl Dac {
             _ => return Err("DAC sample-and-hold"),
         })
     }
-    pub(crate) fn write(&mut self, offset: u32, mut v: u32) -> Result<(), &'static str> {
+    pub(crate) fn write(&mut self, offset: u32, mut v: u32, due: Tick) -> Result<(), &'static str> {
         match offset {
             0 => {
                 // §26.4.7 TSEL is locked while the channel is enabled.
@@ -151,12 +151,24 @@ impl Dac {
                     }
                 }
                 check_cr(v)?;
+                for (i,wave) in self.waves.iter_mut().enumerate() {
+                    if v >> (16 * i) & 0xc0 == 0 {
+                        *wave = Default::default();
+                    }
+                }
                 self.cr = v & 0x7fff7fff;
             }
             4 => {
                 for i in 0..2 {
                     if v & (1 << i) != 0 && self.cr >> (16 * i) & (TEN | TSEL) == TEN {
-                        self.dor[i] = self.dhr[i]
+                        let cr = self.cr >> (16 * i);
+                        if cr & 0xc0 == 0 {
+                            self.dor[i] = self.dhr[i];
+                        } else if self.pending[i].is_some() {
+                            return Err("DAC overlapping waveform triggers");
+                        } else {
+                            self.pending[i] = Some((due, self.waves[i].trigger(cr, self.dhr[i])));
+                        }
                     }
                 }
             }
@@ -186,10 +198,10 @@ impl Dac {
         }
         Ok(())
     }
-    /// §§26.4.3, 26.4.6, 26.4.11. Voltage in 1/4096 mV at VREF+ = 3.3 V.
-    pub(crate) fn output(&self, i: usize, internal: bool) -> Option<u32> {
+    /// §§26.4.3, 26.4.6, 26.4.11. Voltage in 1/4096 mV relative to VREF+.
+    pub(crate) fn output(&self, i: usize, internal: bool, reference: u32) -> Option<u32> {
         let mode = self.mcr >> (16 * i) & MODE;
         let connected = if internal { mode & 1 != 0 } else { mode != 3 };
-        (connected && self.cr >> (16 * i) & EN != 0).then(|| self.dor[i] * 3300)
+        (connected && self.cr >> (16 * i) & EN != 0).then(|| self.dor[i] * reference)
     }
 }

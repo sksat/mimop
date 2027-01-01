@@ -503,6 +503,12 @@ impl Rcc {
     pub(crate) fn csi_ready(&self) -> bool {
         self.reg(CR) & (1 << 8) != 0
     }
+    pub(crate) fn vref_enabled(&self) -> bool {
+        self.reg(APB4ENR) & (1 << 15) != 0 && !self.vref_reset()
+    }
+    pub(crate) fn vref_reset(&self) -> bool {
+        self.reg(APB4RSTR) & (1 << 15) != 0
+    }
     pub(crate) fn syscfg_enabled(&self) -> bool {
         self.reg(APB4ENR) & 2 != 0 && !self.syscfg_reset()
     }

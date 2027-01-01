@@ -34,6 +34,9 @@ impl Stm32h743Bus {
         self.adc.model.set_pad(pad, mv, self.now);
         Ok(())
     }
+    pub fn set_analog_internal(&mut self, ch: u8, mv: Option<u32>) {
+        self.adc.model.set_internal(ch, mv, self.now);
+    }
     pub fn adc_pad(&self, pad: Pad) -> Option<u32> {
         self.adc.model.pad(pad)
     }
@@ -100,6 +103,7 @@ impl Stm32h743Bus {
         self.adc_changed();
     }
     pub(super) fn reset_adc(&mut self) {
+        self.adc.model.reset_vref(self.now);
         *self.adc.model.dac_mut(self.now) = Default::default();
         for b in BANKS {
             self.adc.model.reset(b, self.now)
@@ -179,9 +183,12 @@ impl Stm32h743Bus {
             self.update_adc_deadlines(Tick(at.0.saturating_sub(1)));
         }
     }
-    pub(super) fn dac_edge(&mut self, source: crate::dac::Trigger, at: Tick) {
+    pub(super) fn dac_due(&self, at: Tick) -> Tick {
         let c = self.rcc.clocks();
-        let due = Tick(at.0.saturating_add(3 * u64::from(c.cpu_hz / c.pclk1_hz.max(1))));
+        Tick(at.0.saturating_add(3 * u64::from(c.cpu_hz / c.pclk1_hz.max(1))))
+    }
+    pub(super) fn dac_edge(&mut self, source: crate::dac::Trigger, at: Tick) {
+        let due = self.dac_due(at);
         let dac = self.adc.model.dac_mut(at);
         dac.complete(at);
         if let Err(reason) = dac.trigger(source, due) {

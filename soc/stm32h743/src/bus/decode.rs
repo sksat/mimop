@@ -26,6 +26,7 @@ pub(super) enum Block {
     Fmc,
     QuadSpi,
     Rng,
+    Vref,
     Dac,
     Hrtim,
     Rtc,
@@ -104,6 +105,7 @@ const fn page(start: u32) -> [Block; 256] {
             0x5800_2800 => Lptim(2),
             0x5800_2c00 => Lptim(3),
             0x5800_3000 => Lptim(4),
+            0x5800_3c00 => Vref,
             0x5800_4800 => Iwdg,
             SPI1_BASE => Spi(SpiId::Spi1),
             SPI2_BASE => Spi(SpiId::Spi2),
@@ -228,6 +230,7 @@ impl Stm32h743Bus {
             Block::Hrtim if offset < 0x300 && offset % 128 <= 0x68 || offset >= 0x380 => {
                 Target::Hrtim
             }
+            Block::Vref if offset <= 4 => Target::Vref,
             Block::Dac if offset <= 0x4c => Target::Dac,
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,

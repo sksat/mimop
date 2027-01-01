@@ -68,7 +68,6 @@ fn unsupported_features_are_named() {
     for (offset, v, reason) in [
         (0, 54, "EXTI"),
         (0, 1 << 28, "DMA"),
-        (0, 64, "wave"),
         (0, 1 << 14, "calibration"),
         (60, 4, "sample-and-hold"),
         (56, 1, "calibration"),
@@ -127,5 +126,28 @@ fn hrtim_repetition_triggers_selected_dac_only() {
     b.sync(Tick(23));
     assert_eq!(r(&mut b, D + 44), 0);
     assert_eq!(r(&mut b, D + 48), 456);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 §§26.4.9–10, figures 211–213. Both generators use the same SW edge.
+#[test]
+fn dual_wave_generators_advance_on_triggers() {
+    use mimop::time::Tick;
+    let mut b = bus();
+    w(&mut b, R + 0xe8, GATE);
+    w(&mut b, D, 0x0b43_0183);
+    w(&mut b, D + 32, 100);
+    for (i, level) in [1, 2, 3, 2, 1, 0, 1].into_iter().enumerate() {
+        w(&mut b, D + 4, 3);
+        b.sync(Tick(3 * i as u64 + 2));
+        if i == 0 {
+            assert_eq!(r(&mut b, D + 44), 0);
+        }
+        b.sync(Tick(3 * i as u64 + 3));
+        assert_eq!(r(&mut b, D + 44), 100 + level);
+        if i == 0 {
+            assert_eq!(r(&mut b, D + 48), 0xaaa);
+        }
+    }
     assert_eq!(b.take_unsupported(), None);
 }

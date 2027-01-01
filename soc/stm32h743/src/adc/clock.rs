@@ -117,10 +117,19 @@ impl Adc {
             .min()
             .and_then(|t| self.now.checked_add(t))
             .map(Tick)
+            .into_iter()
+            .chain(self.inputs.vref.deadline())
+            .min()
     }
     pub fn sync(&mut self, now: Tick) {
         if now.0 <= self.now {
             return;
+        }
+        if let Some(due) = self.inputs.vref.deadline().filter(|due| *due <= now) {
+            if due.0 > self.now + 1 {
+                self.sync(Tick(due.0 - 1));
+            }
+            self.inputs.vref.sync(now, inputs::scale);
         }
         for (i, u) in self.units.iter_mut().enumerate() {
             u.advance(

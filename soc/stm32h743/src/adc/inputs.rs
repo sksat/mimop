@@ -53,6 +53,8 @@ pub(super) struct Inputs {
     #[serde(with = "mimop::state::array")]
     pads: [Option<u32>; 36],
     closed: [bool; 4],
+    pub(super) vref: mimop_stm32_common::ip::vrefbuf::Vrefbuf,
+    internal: mimop_stm32_common::ip::adc::Internal,
     dac: Dac,
 }
 impl Default for Inputs {
@@ -60,17 +62,47 @@ impl Default for Inputs {
         Self {
             pads: [None; 36],
             closed: [true; 4],
+            vref: Default::default(),
+            internal: Default::default(),
             dac: Default::default(),
         }
     }
 }
+pub(super) fn scale(csr: u32) -> u32 {
+    [2500, 2048, 1800, 1500, 0, 0, 0, 0][((csr >> 4) & 7) as usize]
+}
 impl Adc {
+    pub(crate) fn reset_vref(&mut self, now: Tick) {
+        self.sync(now);
+        self.inputs.vref = Default::default();
+    }
+    pub(crate) fn read_vref(&mut self, off: u32, now: Tick) -> u32 {
+        self.sync(now);
+        self.inputs.vref.read(off)
+    }
+    pub(crate) fn write_vref(
+        &mut self,
+        off: u32,
+        value: u32,
+        lanes: u32,
+        now: Tick,
+    ) -> Result<(), &'static str> {
+        self.sync(now);
+        self.inputs
+            .vref
+            .write(off, value, lanes, now, self.hz, 0x70, scale)
+    }
+
     pub(crate) fn dac(&self) -> &Dac {
         &self.inputs.dac
     }
     pub(crate) fn dac_mut(&mut self, now: Tick) -> &mut Dac {
         self.sync(now);
         &mut self.inputs.dac
+    }
+    pub(crate) fn set_internal(&mut self, ch: u8, mv: Option<u32>, now: Tick) {
+        self.sync(now);
+        self.inputs.internal.set(ch, mv);
     }
     pub fn set_pad(&mut self, pad: Pad, mv: Option<u32>, now: Tick) {
         self.sync(now);
@@ -111,18 +143,26 @@ impl Unit {
     }
     pub(super) fn sample(&self, i: usize, ch: usize, inputs: &Inputs) -> u32 {
         // Use 1/4096 mV to avoid rounding a DAC code before conversion.
+        let reference = inputs.vref.millivolts().max(1);
         let voltage = |k: usize| {
             let p = match (i, k) {
-                (2, 17..=19) => return [825, TEMP_MV, VREF_MV][k - 17] * 4096,
+                (2, 17..=19) => {
+                    return [
+                        inputs.internal.battery.unwrap_or(3300) / 4,
+                        inputs.internal.temperature.unwrap_or(TEMP_MV),
+                        inputs.internal.reference.unwrap_or(VREF_MV),
+                    ][k - 17]
+                        * 4096;
+                }
                 _ if self.r[PCSEL] & (1 << k) == 0 => return 0,
-                (1, 16 | 17) => return inputs.dac.output(k - 16, true).unwrap_or(0),
+                (1, 16 | 17) => return inputs.dac.output(k - 16, true, reference).unwrap_or(0),
                 (2, _) => ADC3[k],
                 (1, 2) => Pf13,
                 (1, 6) => Pf14,
                 _ => ADC1[k],
             };
             if matches!(p, Pa4 | Pa5)
-                && let Some(v) = inputs.dac.output(usize::from(p == Pa5), false)
+                && let Some(v) = inputs.dac.output(usize::from(p == Pa5), false, reference)
             {
                 return v;
             }
@@ -131,14 +171,14 @@ impl Unit {
             inputs.pads[p]
                 .or_else(|| if joined { inputs.pads[p ^ 4] } else { None })
                 .unwrap_or(0)
-                .min(3300)
+                .min(reference)
                 * 4096
         };
         let pos = voltage(ch);
         let raw = if self.r[DIFSEL] & (1 << ch) != 0 {
-            (3300 * 4096 + pos - negative(i, ch).map_or(0, voltage)) * 8 / 3300
+            (reference * 4096 + pos - negative(i, ch).map_or(0, voltage)) * 8 / reference
         } else {
-            pos * 16 / 3300
+            pos * 16 / reference
         };
         raw.min(65535) >> (16 - self.scan.bits)
     }
@@ -157,10 +197,13 @@ impl Adc {
         self.inputs.pads[p as usize]
     }
     pub(crate) fn inherit_pads(&mut self, old: &Self) {
+        self.inputs.internal = old.inputs.internal;
         self.inputs.pads = old.inputs.pads
     }
     pub(crate) fn valid_inputs(&self, pmcr: u32, hz: u32) -> bool {
-        self.inputs.dac.valid()
+        self.inputs.internal.valid()
+            && self.inputs.dac.valid()
+            && self.inputs.vref.valid(Tick(self.now), 0x70)
             && self.hz == hz
             && self.inputs.closed == switches(pmcr)
             && self.inputs.pads.iter().flatten().all(|&v| v <= 3300)

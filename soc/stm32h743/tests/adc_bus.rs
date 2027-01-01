@@ -920,3 +920,38 @@ fn watchdog_laps_stop_before_systick_and_observe_dma_ram() {
         assert_eq!(s.poll_ff_ticks() > 0, !observe);
     }
 }
+
+// RM0433 §27.3 and DS12110 table 81. HSI is 64 MHz and CL is 1 µF.
+#[test]
+fn reference_scale_controls_adc_after_startup() {
+    const V: u32 = 0x58003c00;
+    let mut b = bus();
+    ready(&mut b, A, 0);
+    w(&mut b, R + 0xf4, 1 << 15);
+    assert_eq!(r(&mut b, V), 2);
+    w(&mut b, V, 17);
+    b.sync(Tick(32659));
+    assert_eq!(r(&mut b, V), 17);
+    b.sync(Tick(32660));
+    assert_eq!(r(&mut b, V), 25);
+    b.set_adc_pad(Pad::Pa0C, Some(1024)).unwrap();
+    w(&mut b, A + 8, ON | 5);
+    b.sync(Tick(32684));
+    assert_eq!(r(&mut b, A + 64), 32768);
+    w(&mut b, R + 0x9c, 1 << 15);
+    w(&mut b, R + 0x9c, 0);
+    assert_eq!(r(&mut b, V), 2);
+}
+
+// RM0433 §25.4.4, ADC3_IN18.
+#[test]
+fn configurable_sensor_voltage() {
+    let mut b = bus();
+    ready(&mut b, C, 0);
+    b.set_analog_internal(250, Some(1650));
+    w(&mut b, C + 0x308, 1 << 16 | 1 << 23);
+    w(&mut b, C + 48, 18 << 6);
+    w(&mut b, C + 8, ON | 5);
+    b.sync(Tick(684));
+    assert_eq!(r(&mut b, C + 64), 32768);
+}

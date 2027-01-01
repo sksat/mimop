@@ -75,6 +75,7 @@ enum Target {
     Mux2,
     Fmc,
     Rng,
+    Vref,
     Dac,
     Hrtim,
     Rtc,
@@ -113,7 +114,7 @@ impl Target {
             Spi(_) if matches!(off, 0x20 | 0x30) => Native,
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Hrtim | Syscfg | Lptim(_) => Apb,
+            I2c(_) | Usart(_) | Spi(_) | Rtc | Vref | Dac | Hrtim | Syscfg | Lptim(_) => Apb,
             _ => Native,
         }
     }
@@ -1051,6 +1052,7 @@ impl Stm32h743Bus {
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
+            Target::Vref if self.rcc.vref_enabled() => self.adc.model.read_vref(offset, self.now),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
                 self.adc.model.dac().read(offset).unwrap_or_else(|reason| {
                     self.attention.set_unsupported_if_absent(|| {
@@ -1267,9 +1269,15 @@ impl Stm32h743Bus {
                 self.drive_hrtim();
                 result
             }
+            Target::Vref if self.rcc.vref_enabled() => {
+                let result = self.adc.model.write_vref(offset, shifted, lanes, self.now);
+                self.adc_changed();
+                result
+            }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
-                let result = self.adc.model.dac_mut(self.now).write(offset, shifted);
+                let due = self.dac_due(self.now);
+                let result = self.adc.model.dac_mut(self.now).write(offset, shifted, due);
                 self.adc_changed();
                 result
             }
@@ -1477,6 +1485,10 @@ impl Stm32h743Bus {
         }
         if self.rcc.rng_reset() {
             self.rng = Default::default();
+        }
+        if self.rcc.vref_reset() {
+            self.adc.model.reset_vref(self.now);
+            self.adc_changed();
         }
         if self.rcc.syscfg_reset() {
             self.pwr.oden = false;
