@@ -78,6 +78,7 @@ fn config(n: u8) -> Vec<u8> {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(crate) struct Script {
     config: Vec<u8>,
+    second: Option<Vec<u8>>,
     plugged: bool,
     stall: bool,
     data: VecDeque<u8>,
@@ -94,6 +95,7 @@ impl Script {
     pub(crate) fn new(n: u8) -> Self {
         Self {
             config: config(n),
+            second: None,
             plugged: true,
             stall: false,
             data: VecDeque::new(),
@@ -134,7 +136,27 @@ impl UsbDevicePort for Script {
                 self.requests.push(s);
                 self.pid = Pid::Data1;
                 let mut bytes = match s[3] {
-                    1 if s[1] == 6 => vec![18, 1, 0, 2, 0, 0, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1],
+                    1 if s[1] == 6 => vec![
+                        18,
+                        1,
+                        0,
+                        2,
+                        0,
+                        0,
+                        0,
+                        8,
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        1 + u8::from(self.second.is_some()),
+                    ],
+                    2 if s[1] == 6 && s[2] == 1 => self.second.clone().unwrap(),
                     2 if s[1] == 6 => self.config.clone(),
                     3 if s[1] == 6 => vec![4, 3, 65, 0],
                     _ => vec![],
@@ -534,4 +556,26 @@ fn bulk_only_read_and_write() {
             Some(Ok(if write { vec![] } else { vec![42; 512] }))
         );
     }
+}
+
+#[test]
+fn enumerate_all_configurations_and_switch() {
+    let mut d = Script::new(0);
+    d.second = Some(config(1));
+    d.second.as_mut().unwrap()[5] = 7;
+    let mut h = Host::default();
+    for _ in 0..180 {
+        run(&mut h, &mut d, 1);
+        h.validate_restored().unwrap();
+        if h.status() == Status::NoCdc {
+            break;
+        }
+    }
+    assert_eq!(h.configurations().len(), 2);
+    assert_eq!(h.configuration, 3);
+    h.submit(Transfer::configuration(7)).unwrap();
+    run(&mut h, &mut d, 15);
+    assert_eq!(h.result(), Some(Ok(vec![])));
+    assert_eq!(h.configuration, 7);
+    assert_eq!(h.status(), Status::Ready);
 }
