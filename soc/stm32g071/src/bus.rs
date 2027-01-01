@@ -2282,9 +2282,12 @@ impl Stm32g071Bus {
                             .adc
                             .trigger()
                             .filter(|s| s.timer().is_some_and(|(t, _)| t == i));
-                        let before = watch.map(|s| {
+                        let dac = self
+                            .dac
+                            .watches(mimop_stm32_common::ip::dac::Trigger::Timer(i));
+                        let before = (watch.is_some() || dac).then(|| {
                             self.timer_requests.sync(i, &mut self.tim[i], self.tick);
-                            (s, self.tim[i].trigger_levels())
+                            self.tim[i].trigger_levels()
                         });
                         if let Some(reason) = self.timer_requests.write(
                             i,
@@ -2312,10 +2315,14 @@ impl Stm32g071Bus {
                         if matches!(off, 68 | 96 | 100) {
                             self.analog_breaks();
                         }
-                        if let Some((s, levels)) = before {
-                            self.adc_edge(
-                                s.edges(i, self.tim[i].write_edges(levels, off, shifted & lanes)),
-                            );
+                        if let Some(levels) = before {
+                            let e = self.tim[i].write_edges(levels, off, shifted & lanes);
+                            if let Some(s) = watch {
+                                self.adc_edge(s.edges(i, e));
+                            }
+                            if dac && e.trgo() & 1 != 0 {
+                                self.dac_edge(i, self.tick);
+                            }
                         }
                     }
                 }

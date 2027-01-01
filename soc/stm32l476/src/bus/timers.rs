@@ -235,10 +235,14 @@ impl Stm32l476Bus {
         let t = &mut self.tim[i];
         self.timer_cache.events.invalidate(1 << id.index());
         self.dirty.tim.insert(id);
-        let before = (self.adc.watches(i) || self.timer_cache.filters.contains(id)).then(|| {
-            t.sync(self.now);
-            t.trigger_levels()
-        });
+        let dac = self
+            .dac
+            .watches(mimop_stm32_common::ip::dac::Trigger::Timer(i));
+        let before =
+            (self.adc.watches(i) || self.timer_cache.filters.contains(id) || dac).then(|| {
+                t.sync(self.now);
+                t.trigger_levels()
+            });
         if let Some(reason) = self.timer_requests.write(i, t, off, v, lanes, self.now) {
             self.attention
                 .set_unsupported(format!("STM32L476 TIM{} {reason}", id.number()));
@@ -250,6 +254,17 @@ impl Stm32l476Bus {
                 self.dfsdm.edges(|f, sel| filter_source(f, sel).edges(i, e));
             }
             self.adc.timer_edges(i, e, self.now);
+            if dac && e.trgo() & 1 != 0 {
+                self.dirty.tim.insert(TimId::Six);
+                self.deadline.set(None);
+                if let Err(reason) = self.dac.signal(
+                    mimop_stm32_common::ip::dac::Trigger::Timer(i),
+                    self.now,
+                    self.rcc.hclk_hz() / self.rcc.pclk1_hz().max(1),
+                ) {
+                    self.attention.set_unsupported(reason.into());
+                }
+            }
         }
         if self.timer_requests.propagate(&mut self.tim, self.now) || matches!(off, 8 | 24 | 28 | 32)
         {
