@@ -355,25 +355,15 @@ fn digital_audio_between_boards() {
         }
         b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
     }
-    let advance = |tx: &mut Board, rx: &mut Board, edges: std::ops::RangeInclusive<u64>| {
-        for edge in edges {
-            let t = Tick(edge * 2);
-            tx.run_until(t);
-            rx.run_until(t);
-            let pins = tx.gpio_output_state();
-            assert_eq!(pins.output_enable & 0xb0, 0xb0);
-            for (input, output) in [(4, 4), (6, 7), (5, 5)] {
-                rx.drive_gpio(input, Some(pins.output & (1 << output) != 0))
-                    .unwrap();
-            }
-        }
-    };
-    advance(&mut tx, &mut rx, 1..=19);
+    tx.run_linked_spi_until(Spi1, &mut rx, Spi1, Tick(38))
+        .unwrap();
+    assert_eq!(tx.gpio_output_state().output_enable & 0xb0, 0xb0);
     let (mut a, mut b) = (idle(), idle());
     a.restore_state(&tx.save_state().unwrap()).unwrap();
     b.restore_state(&rx.save_state().unwrap()).unwrap();
     for (src, dst) in [(&mut tx, &mut rx), (&mut a, &mut b)] {
-        advance(src, dst, 20..=74);
+        src.run_linked_spi_until(Spi1, dst, Spi1, Tick(148))
+            .unwrap();
         let bus = dst.soc_mut().bus_mut();
         assert_eq!(bus.read32(&(), 0x40013030).unwrap(), 0x7fff8000);
     }
@@ -387,7 +377,6 @@ fn digital_spi_between_boards() {
     for mode in [0, CFG2_CPOL, CFG2_CPHA, CFG2_CPOL | CFG2_CPHA] {
         let (mut m, mut s) = (idle(), idle());
         s.drive_gpio(4, Some(true)).unwrap();
-        m.drive_gpio(6, Some(false)).unwrap();
         for (board, master) in [(&mut s, false), (&mut m, true)] {
             let b = board.soc_mut().bus_mut();
             for (addr, value) in [
@@ -412,21 +401,22 @@ fn digital_spi_between_boards() {
                 b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
             }
         }
-        for t in 0..=16 {
-            m.run_until(Tick(t));
-            s.run_until(Tick(t));
-            let pins = m.gpio_output_state();
-            assert_eq!(pins.output_enable & 0x70, 0x30);
-            for n in [7, 5, 4] {
-                s.drive_gpio(n, Some(pins.output & (1 << n) != 0)).unwrap();
-            }
-            let reply = s.gpio_output_state();
-            m.drive_gpio(
-                6,
-                (reply.output_enable & 64 != 0).then_some(reply.output & 64 != 0),
-            )
+        assert!(m.run_linked_spi_until(Spi1, &mut s, Spi2, Tick(7)).is_err());
+        assert_eq!(m.current_tick(), Tick(0));
+        m.run_linked_spi_until(Spi1, &mut s, Spi1, Tick(7)).unwrap();
+        assert_eq!(m.gpio_output_state().output_enable & 0x70, 0x30);
+        assert_ne!(s.gpio_output_state().output_enable & 64, 0);
+        let (mut a, mut b) = (idle(), idle());
+        a.restore_state(&m.save_state().unwrap()).unwrap();
+        b.restore_state(&s.save_state().unwrap()).unwrap();
+        m.run_linked_spi_until(Spi1, &mut s, Spi1, Tick(16))
             .unwrap();
+        for t in 8..=16 {
+            a.run_linked_spi_until(Spi1, &mut b, Spi1, Tick(t)).unwrap();
         }
+        assert_eq!(s.gpio_output_state().output_enable & 64, 0);
+        assert!(m.save_state().unwrap() == a.save_state().unwrap());
+        assert!(s.save_state().unwrap() == b.save_state().unwrap());
         assert_eq!(
             s.soc_mut().bus_mut().read8(&(), 0x40013030).unwrap(),
             0xa5,

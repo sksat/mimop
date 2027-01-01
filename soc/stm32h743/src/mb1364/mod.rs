@@ -2,6 +2,7 @@
 mod adc;
 pub use adc::ADC_PADS;
 mod components;
+mod serial_link;
 use crate::{Package, Part, PinWiring};
 use crate::{
     i2c::{I2cComponent, I2cId, I2cPort},

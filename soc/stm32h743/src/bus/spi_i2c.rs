@@ -518,7 +518,73 @@ impl Stm32h743Bus {
         }
         true
     }
-    fn observe_spi(&mut self, i: usize) {
+    pub(crate) fn board_spi_pads(
+        &self,
+        id: SpiId,
+        master: bool,
+    ) -> Result<([u8; 4], bool), &'static str> {
+        use crate::spi::{bit::*, reg};
+        let i = id.index();
+        let spi = &self.links.spi[i];
+        let cfg = spi.peek(reg::CFG2).unwrap();
+        let audio = spi.is_audio();
+        let output = if audio {
+            spi.audio_master()
+        } else {
+            cfg & CFG2_MASTER != 0
+        };
+        if master != output
+            || spi.peek(reg::CR1).unwrap() & CR1_SPE == 0
+            || !audio
+                && (cfg & (CFG2_COMM_MASK | CFG2_SSM | CFG2_SP_MASK) != 0
+                    || master && cfg & CFG2_SSOE == 0)
+        {
+            return Err("expected enabled SPI full duplex with hardware NSS or I2S master/slave");
+        }
+        if self
+            .links
+            .wire
+            .as_ref()
+            .is_some_and(|w| w.observes(i) || w.connected_slave() == Some(i))
+            || !self.links.spi_ports[i].components().is_empty()
+            || spi.external.is_some()
+        {
+            return Err("SPI already connected");
+        }
+        let r = &self.routes.spi[i];
+        let key = |pad: Option<(usize, usize)>| match pad {
+            Some((port, pin)) if port < 4 => Ok((16 * port + pin) as u8),
+            _ => Err("missing SPI alternate function on PA through PD"),
+        };
+        let [select] = self.routes.nss[i].as_slice() else {
+            return Err("expected a single NSS or WS pin");
+        };
+        let mut pads = [
+            key(Some(*select))?,
+            key(r.clock)?,
+            key(r.mosi)?,
+            key(r.miso)?,
+        ];
+        if audio && !master {
+            pads.swap(2, 3);
+        }
+        Ok((pads, audio))
+    }
+
+    /// Observe the current transfer without applying an external voltage to MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        let i = id.index();
+        self.sync_due_links();
+        if !self.links.spi[i].is_audio() && !self.links.spi[i].observing_edges() {
+            self.observe_spi(i, true);
+            self.links.events.invalidate(1 << i);
+            self.refresh_link_deadline();
+            self.deadline.set(None);
+        }
+        self.links.spi[i].next_event()
+    }
+
+    fn observe_spi(&mut self, i: usize, probe: bool) {
         let route = &self.routes.spi[i];
         let Some((port, pin)) = route.clock else {
             return;
@@ -534,7 +600,7 @@ impl Stm32h743Bus {
         let half = cfg & CFG2_COMM_MASK == CFG2_COMM_MASK;
         let input = (if half { route.mosi } else { route.miso })
             .is_some_and(|(p, n)| self.gpio[p].external_inputs()[n].is_some());
-        if !(wired || input) || !self.links.spi[i].observe_edges() {
+        if !(probe || wired || input) || !self.links.spi[i].observe_edges() {
             return;
         }
         let idle = cfg & (CFG2_CPOL | CFG2_SP_MASK) == CFG2_CPOL;
@@ -897,7 +963,7 @@ impl Stm32h743Bus {
         let now = Tick(*count);
         spi.set_kernel_ratio(1, 1, previous);
         spi.set_clock_enabled(true, previous);
-        self.observe_spi(i);
+        self.observe_spi(i, false);
         self.transfer_spi(i, now, true);
         self.links.spi[i].set_clock_enabled(false, now);
         self.links.events.invalidate(1 << i);
@@ -1122,7 +1188,7 @@ impl Stm32h743Bus {
                     self.dirty_ports |= 1 << p;
                 }
             }
-            self.observe_spi(i);
+            self.observe_spi(i, false);
         }
         self.refresh_link_deadline();
         if value.is_some()
