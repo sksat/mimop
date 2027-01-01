@@ -971,7 +971,7 @@ impl Stm32g071System {
                 self.scs.nvic.set_pending(irq);
             }
         }
-        if self.bus.adc.irq() && !self.scs.nvic.is_active(12) {
+        if (self.bus.adc.irq() || self.bus.comp_irq()) && !self.scs.nvic.is_active(12) {
             self.scs.nvic.set_pending(12);
         }
         for (i, line) in self.bus.exti_irq_lines().into_iter().enumerate() {

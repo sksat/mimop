@@ -75,6 +75,16 @@ impl Exti {
             _ => {}
         }
     }
+    pub(crate) fn comparator(&mut self, old: u32, new: u32) {
+        let rise = !old & new & self.rtsr;
+        let fall = old & !new & self.ftsr;
+        self.rpr |= rise;
+        self.fpr |= fall;
+        self.event |= (rise | fall) & self.emr != 0;
+    }
+    pub(crate) fn comp_irq(&self) -> bool {
+        (self.rpr | self.fpr) & self.imr & 0x60000 != 0
+    }
     pub fn sample(&mut self, levels: [u16; 5]) -> u32 {
         let mut edge = 0;
         for pin in 0..16 {
@@ -90,8 +100,11 @@ impl Exti {
             let bit = 1u16 << pin;
             let was = self.prev[index] & bit != 0;
             let now = levels[index] & bit != 0;
+            if pin == 9 && now && !was {
+                edge |= 4;
+            }
             if pin == 11 {
-                edge = mimop_stm32_common::ip::tim::trgo::pad_edge(was, now);
+                edge |= mimop_stm32_common::ip::tim::trgo::pad_edge(was, now);
             }
             if now && !was && self.rtsr & u32::from(bit) != 0 {
                 self.rpr |= u32::from(bit);

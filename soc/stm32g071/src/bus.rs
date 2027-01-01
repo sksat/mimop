@@ -111,6 +111,8 @@ enum Target {
     Lptim(usize, u32),
     Wwdg(u32),
     Dbg(u32),
+    Comp(u32),
+    Dac(u32),
     Adc(u32),
     Factory(u32),
     Exti(u32),
@@ -132,7 +134,7 @@ impl Target {
                 ApbHalf
             }
             Serial(..) | Usart(..) if matches!(off, 36 | 40) => Native,
-            Serial(..) | Usart(..) | Rtc | Syscfg(_) | Adc(_) | Lptim(..) => Apb,
+            Serial(..) | Usart(..) | Rtc | Syscfg(_) | Comp(_) | Dac(_) | Adc(_) | Lptim(..) => Apb,
             _ => Native,
         }
     }
@@ -162,6 +164,8 @@ pub struct Stm32g071Bus {
     timer_pads_configured: bool,
     pub dma: ChannelDma<7>,
     pub dmamux: Dmamux<7, 4>,
+    comp: mimop_stm32_common::ip::comp::Pair,
+    dac: mimop_stm32_common::ip::dac::Dac,
     pub adc: Adc,
     pub exti: Exti,
     pin_tx: [[Vec<TxFrame>; 16]; 5],
@@ -172,6 +176,7 @@ pub struct Stm32g071Bus {
     pub(crate) stopped: bool,
     pwr: [u32; 20],
     syscfg: u32,
+    vref: mimop_stm32_common::ip::vrefbuf::Vrefbuf,
     syscfg2: u32,
     dbgmcu: [u32; 4],
     #[serde(rename = "halt")]
@@ -280,6 +285,10 @@ impl Stm32g071Bus {
                 .all(|(tim, id)| tim.valid_saved_state(id))
             && self.dma.valid_saved_state()
             && self.dmamux.valid_saved_state()
+            && self.comp.valid()
+            && self.dac.valid(self.tick, dac_trigger)
+            && self.vref.valid(self.tick, 4)
+            && self.adc.reference == self.vref.millivolts()
             && self.timer_requests.valid_for(TimId::ALL)
             && self.timer_requests.is_valid()
             && self.rtc.domain.clock.valid(self.tick)
@@ -436,6 +445,8 @@ impl Stm32g071Bus {
             timer_pads_configured: false,
             dma: ChannelDma::new(),
             dmamux: Dmamux::new(),
+            comp: Default::default(),
+            dac: Default::default(),
             adc: Adc::new(),
             exti: Exti::new(),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
@@ -445,6 +456,7 @@ impl Stm32g071Bus {
             stopped: false,
             pwr,
             syscfg: 0,
+            vref: Default::default(),
             syscfg2: 0,
             dbgmcu: [0x460, 0, 0, 0],
             attention: BusAttention::default(),
@@ -509,6 +521,7 @@ impl Stm32g071Bus {
             fresh.pwr[4] = self.pwr[4] | 256;
         }
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
+        fresh.comp.pads = self.comp.pads;
         fresh.adc.inherit_voltages(&self.adc);
         for port in PortId::ALL {
             for (pin, level) in self.gpio[port.index()]
@@ -583,8 +596,21 @@ impl Stm32g071Bus {
             port,
         }
     }
+    pub fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
+        match pin {
+            4 | 5 => self
+                .dac
+                .voltage(usize::from(pin - 4), false, self.adc.reference),
+            _ => None,
+        }
+    }
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
-        self.adc.set_voltage(channel, millivolts);
+        if (200..205).contains(&channel) {
+            self.comp.pads[(channel - 200) as usize] = millivolts.map(|v| v.min(3300));
+        } else {
+            self.adc.set_voltage(channel, millivolts);
+        }
+        self.update_comp();
     }
     pub fn sample_exti_edges(&mut self) {
         if !self.pad_dirty {
@@ -597,6 +623,10 @@ impl Stm32g071Bus {
         let edge = self
             .exti
             .sample(self.gpio.each_ref().map(GpioPort::pad_levels));
+        if edge & 4 != 0 {
+            self.dac_input(mimop_stm32_common::ip::dac::Trigger::Exti9, self.tick);
+        }
+        let edge = edge & 3;
         if edge != 0
             && self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
         {
@@ -651,6 +681,15 @@ impl Stm32g071Bus {
     pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
         let gpio = &self.gpio[port.index()];
         let af = gpio.config(32 + 4 * (pin / 8) as u32) >> (4 * (pin % 8)) & 15;
+        if af == 7
+            && let Some(i) = match (port.index(), pin) {
+                (0, 0 | 6 | 11) | (1, 0 | 10) => Some(0),
+                (0, 2 | 7 | 12) | (1, 5 | 11) => Some(1),
+                _ => None,
+            }
+        {
+            return (self.comp.csr[i] & 1 != 0).then_some(self.comp.value & (1 << i) != 0);
+        }
         for &(i, p, n, f) in RTS_ROUTES {
             if (p, n, f) == (port.index(), pin, af) {
                 let u = &self.usart[i];
@@ -819,8 +858,15 @@ impl Stm32g071Bus {
                 }
             }
         }
+        self.lptim.comparators(self.comp.value, at);
         for (i, pins) in levels.into_iter().enumerate().take(2) {
-            self.lptim.route(i, outputs[i]);
+            self.lptim.route(
+                i,
+                outputs[i]
+                    || self
+                        .dac
+                        .watches(mimop_stm32_common::ip::dac::Trigger::Lptim(i)),
+            );
             for (pin, high) in pins.into_iter().enumerate() {
                 self.lptim.input(i, pin, high, at);
             }
@@ -843,6 +889,7 @@ impl Stm32g071Bus {
                 3 if self.rcc.read(BDCR) & 2 != 0 => 32768,
                 _ => 0,
             };
+            let old = self.lptim.output(i);
             self.lptim.clock(
                 i,
                 at,
@@ -851,6 +898,9 @@ impl Stm32g071Bus {
                 gate,
                 reset,
             );
+            if old == Some(false) && self.lptim.output(i) == Some(true) {
+                self.dac_input(mimop_stm32_common::ip::dac::Trigger::Lptim(i), at);
+            }
         }
         self.irq_dirty |= 0x30;
         self.next_due.set(None);
@@ -959,7 +1009,13 @@ impl Stm32g071Bus {
         if due.is_none_or(|due| due > now) {
             return;
         }
-        if self.timer_requests.linked() || self.adc.trigger().is_some() || self.adc.watching() {
+        if self.timer_requests.linked()
+            || self.adc.trigger().is_some()
+            || self.dac.deadline().is_some()
+            || self.dac.timers().next().is_some()
+            || self.adc.watching()
+            || self.vref.deadline().is_some()
+        {
             let mut next = due;
             while let Some(t) = next.filter(|t| *t <= now) {
                 self.tick = t;
@@ -971,7 +1027,29 @@ impl Stm32g071Bus {
             self.service_due(now);
         }
     }
+    fn reference_scale(csr: u32) -> u32 {
+        if csr & 4 == 0 { 2048 } else { 2500 }
+    }
+    fn dac_edge(&mut self, i: usize, now: Tick) {
+        self.dac_input(mimop_stm32_common::ip::dac::Trigger::Timer(i), now);
+    }
+    fn dac_input(&mut self, source: mimop_stm32_common::ip::dac::Trigger, now: Tick) {
+        self.irq_dirty |= 16;
+        self.next_due.set(None);
+        if let Err(reason) =
+            self.dac
+                .signal(source, now, self.rcc.hclk_hz() / self.rcc.pclk_hz().max(1))
+        {
+            self.attention.set_unsupported(reason.into());
+        }
+    }
     fn service_due(&mut self, now: Tick) {
+        if self.vref.deadline().is_some_and(|t| t <= now) {
+            self.vref.sync(now, Self::reference_scale);
+            self.adc.reference = self.vref.millivolts();
+            self.adc.connect_dac(&self.dac);
+            self.update_comp();
+        }
         if self.rtc.domain.clock.next.is_some_and(|t| t <= now) {
             self.sync_rtc();
         }
@@ -979,27 +1057,45 @@ impl Stm32g071Bus {
             self.programmer.complete(now, &mut self.flash);
         }
         self.sync_watchdogs(now);
+        if self.dac.deadline() == Some(now) {
+            self.dac.sync(now);
+            self.adc.connect_dac(&self.dac);
+            self.update_comp();
+        }
         if let Some(src) = self.adc.trigger()
             && let Some((i, _)) = src.timer()
         {
             self.invalidate_timer(i);
             let (_, edges) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
             self.adc_edge(src.edges(i, edges));
+            if edges.trgo() & 1 != 0 {
+                self.dac_edge(i, now);
+            }
         }
         // A disabled timer is rebased when its RCC gate opens.
         if self.rcc.read(rcc::reg::APBENR1) & 0x33 != 0
             || self.rcc.read(rcc::reg::APBENR2) & 0x78800 != 0
         {
             for i in 0..self.tim.len() {
-                if self.timer_requests.sync(i, &mut self.tim[i], now)
-                    || self.tim_events.at(i).is_some_and(|t| t <= now)
-                {
+                let changed = if self.dac.timers().any(|t| t == i) {
+                    let (changed, e) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
+                    if e.trgo() & 1 != 0 {
+                        self.dac_edge(i, now);
+                    }
+                    changed
+                } else {
+                    self.timer_requests.sync(i, &mut self.tim[i], now)
+                };
+                if changed || self.tim_events.at(i).is_some_and(|t| t <= now) {
                     self.invalidate_timer(i);
                 }
             }
             if self.timer_requests.propagate(&mut self.tim, now) {
                 self.invalidate_event_cache();
             }
+        }
+        if (self.comp.csr[0] | self.comp.csr[1]) & 0x1f00000 != 0 {
+            self.update_comp();
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
@@ -1337,6 +1433,14 @@ impl Stm32g071Bus {
             .next()
             .into_iter()
             .chain(self.tim_events.next())
+            .chain(self.blanking().1)
+            .chain(self.dac.deadline())
+            .chain(
+                self.dac
+                    .timers()
+                    .filter_map(|i| self.tim[i].trigger_deadline(None)),
+            )
+            .chain(self.vref.deadline())
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.lptim.deadline())
@@ -1419,7 +1523,11 @@ impl Stm32g071Bus {
                     || self.tim[0].trigger_commutation_irq()
             }
             1 => self.tim[0].compare_irq(),
-            4 | 5 => self.tim[i - 1].irq() || self.lptim.irq(i - 4),
+            4 | 5 => {
+                self.tim[i - 1].irq()
+                    || self.lptim.irq(i - 4)
+                    || i == 4 && self.rcc.gate(rcc::reg::APBENR1, 29) && self.dac.irq()
+            }
             _ => self.tim[i - 1].irq(),
         }
     }
@@ -1525,6 +1633,9 @@ impl Stm32g071Bus {
         if let Some(o) = range(m::DMAMUX_BASE, 0x400) {
             return Some(Target::Dmamux(o));
         }
+        if let Some(o) = range(0x40007400, 0x50) {
+            return Some(Target::Dac(o));
+        }
         if let Some(o) = range(m::ADC_BASE, 0x30c) {
             return Some(Target::Adc(o));
         }
@@ -1577,10 +1688,10 @@ impl Stm32g071Bus {
         if let Some(o) = range(m::PWR_BASE, 0x50) {
             return Some(Target::Pwr(o));
         }
+        if let Some(o) = range(0x40010200, 8) {
+            return Some(Target::Comp(o));
+        }
         if let Some(o) = range(m::SYSCFG_BASE, 0x100) {
-            if (0x30..0x34).contains(&o) {
-                return Some(Target::Unimplemented("VREFBUF"));
-            }
             return Some(Target::Syscfg(o));
         }
         if let Some(o) = range(m::DBGMCU_BASE, 0x10) {
@@ -1650,6 +1761,22 @@ impl Stm32g071Bus {
             Target::Factory(o) => return Ok(read_bytes(&FACTORY_CAL_BYTES, o as usize, size)),
             Target::Rcc(o) => (self.rcc.read(o & !3), (o & 3) * 8),
             Target::Exti(o) => (self.exti.read(o & !3), (o & 3) * 8),
+            Target::Comp(o) => (
+                if self.rcc.gate(rcc::reg::APBENR2, 0) {
+                    self.comp.read((o / 4) as usize)
+                } else {
+                    0
+                },
+                (o & 3) * 8,
+            ),
+            Target::Dac(o) => (
+                if self.rcc.gate(rcc::reg::APBENR1, 29) {
+                    self.dac.read(o & !3)
+                } else {
+                    0
+                },
+                (o & 3) * 8,
+            ),
             Target::Adc(o) => (
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
                     self.adc.read(
@@ -1747,6 +1874,8 @@ impl Stm32g071Bus {
                 if self.rcc.gate(rcc::reg::APBENR2, 0) {
                     if o & !3 == 0 {
                         self.syscfg
+                    } else if matches!(o & !3, 0x30 | 0x34) {
+                        self.vref.read((o & !3) - 0x30)
                     } else if o & !3 == 0x18 {
                         self.syscfg2
                     } else {
@@ -1847,6 +1976,45 @@ impl Stm32g071Bus {
                     self.update_rtc();
                 }
             }
+            Target::Comp(o) => {
+                if self.rcc.gate(rcc::reg::APBENR2, 0) {
+                    {
+                        if shifted & 0x1f00000 != 0 {
+                            for t in &mut self.tim {
+                                t.sync(self.tick);
+                            }
+                        }
+                        self.next_due.set(None);
+                        self.comp
+                            .write((o / 4) as usize, shifted, lanes, 0x81ffcbf1);
+                        self.update_comp();
+                    }
+                }
+            }
+            Target::Dac(o) => {
+                if self.rcc.gate(rcc::reg::APBENR1, 29) {
+                    let div = self.rcc.hclk_hz() / self.rcc.pclk_hz().max(1);
+                    if let Err(reason) = self.dac.write(
+                        o & !3,
+                        shifted,
+                        self.tick,
+                        div,
+                        0x7fff7fff,
+                        self.rcc.hclk_hz(),
+                        dac_trigger,
+                    ) {
+                        self.attention.set_unsupported(reason.into());
+                    }
+                    self.irq_dirty |= 16;
+                    self.route_lptim(self.tick);
+                    for i in self.dac.timers() {
+                        self.tim[i].sync(self.tick);
+                    }
+                    self.adc.connect_dac(&self.dac);
+                    self.update_comp();
+                    self.invalidate_event_cache();
+                }
+            }
             Target::Adc(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
                     let old = self.adc_timer();
@@ -1888,6 +2056,13 @@ impl Stm32g071Bus {
                 }
                 self.sync_rtc();
                 self.rcc.write(o & !3, shifted, lanes);
+                if o & !3 == rcc::reg::APBRSTR1 && self.rcc.read(o & !3) & (1 << 29) != 0 {
+                    self.dac = Default::default();
+                    self.adc.connect_dac(&self.dac);
+                    self.update_comp();
+                }
+                self.dac
+                    .enabled(self.rcc.gate(rcc::reg::APBENR1, 29), self.tick);
                 if o & !3 == rcc::reg::BDCR && self.rcc.read(rcc::reg::BDCR) & 65536 != 0 {
                     *self.rtc = Default::default();
                     self.rtc.domain.advance(self.tick, true);
@@ -1942,6 +2117,11 @@ impl Stm32g071Bus {
                         let mut reset = Adc::new();
                         reset.inherit_voltages(&self.adc);
                         self.adc = reset;
+                        self.adc.connect_dac(&self.dac);
+                        self.update_comp();
+                        self.adc.reference = self.vref.millivolts();
+                        self.adc.connect_dac(&self.dac);
+                        self.update_comp();
                         self.route_watchdog();
                     }
                     if o & !3 == rcc::reg::APBRSTR2 {
@@ -1975,6 +2155,10 @@ impl Stm32g071Bus {
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & 1 != 0 {
                         self.syscfg = 0;
+                        self.comp.csr = [0; 2];
+                        self.update_comp();
+                        self.vref = Default::default();
+                        self.adc.reference = 3300;
                         self.syscfg2 = 0;
                     }
                 }
@@ -2107,6 +2291,9 @@ impl Stm32g071Bus {
                                 self.route_watchdog();
                             }
                         }
+                        if matches!(off, 68 | 96 | 100) {
+                            self.analog_breaks();
+                        }
                         if let Some((s, levels)) = before {
                             self.adc_edge(
                                 s.edges(i, self.tim[i].write_edges(levels, off, shifted & lanes)),
@@ -2114,6 +2301,7 @@ impl Stm32g071Bus {
                         }
                     }
                 }
+                self.update_comp();
                 self.route_timer_outputs();
                 self.serial.select(&self.gpio);
             }
@@ -2223,6 +2411,22 @@ impl Stm32g071Bus {
                                 "unsupported STM32G071 SYSCFG memory remap".into(),
                             );
                         }
+                    } else if matches!(o & !3, 0x30 | 0x34) {
+                        if let Err(reason) = self.vref.write(
+                            (o & !3) - 0x30,
+                            shifted,
+                            lanes,
+                            self.tick,
+                            self.rcc.hclk_hz(),
+                            4,
+                            Self::reference_scale,
+                        ) {
+                            self.attention.set_unsupported(reason.into());
+                        }
+                        self.adc.reference = self.vref.millivolts();
+                        self.adc.connect_dac(&self.dac);
+                        self.update_comp();
+                        self.next_due.set(None);
                     } else if o & !3 == 0x18 {
                         self.syscfg2 = mimop_stm32_common::ip::merge(
                             self.syscfg2,
@@ -2293,6 +2497,20 @@ impl Stm32g071Bus {
             Target::Factory(o) => return Some(read_bytes(&FACTORY_CAL_BYTES, o as usize, size)),
             Target::Rcc(o) => self.rcc.read(o & !3),
             Target::Exti(o) => self.exti.read(o & !3),
+            Target::Comp(o) => {
+                if self.rcc.gate(rcc::reg::APBENR2, 0) {
+                    self.comp.read((o / 4) as usize)
+                } else {
+                    0
+                }
+            }
+            Target::Dac(o) => {
+                if self.rcc.gate(rcc::reg::APBENR1, 29) {
+                    self.dac.read(o & !3)
+                } else {
+                    0
+                }
+            }
             Target::Adc(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
                     self.adc.peek(o & !3)
@@ -2363,6 +2581,8 @@ impl Stm32g071Bus {
                 if self.rcc.gate(rcc::reg::APBENR2, 0) {
                     if o & !3 == 0 {
                         self.syscfg
+                    } else if matches!(o & !3, 0x30 | 0x34) {
+                        self.vref.read((o & !3) - 0x30)
                     } else if o & !3 == 0x18 {
                         self.syscfg2
                     } else {
@@ -2476,6 +2696,10 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         if let Some((spi_i2c, tx)) = crate::dma_map::serial_request(id) {
             return self.serial_dma(spi_i2c, tx);
         }
+        if (8..=9).contains(&id) {
+            return self.rcc.gate(rcc::reg::APBENR1, 29)
+                && self.dac.dma.request(usize::from(id - 8));
+        }
         if id == 5 {
             return self.adc.dma_request();
         }
@@ -2533,5 +2757,127 @@ mod memory_fast_path_contract {
             bus.take_sram_writes(),
             Some((m::SRAM_BASE + 0x20, m::SRAM_BASE + 0x21))
         );
+    }
+}
+
+fn dac_trigger(cr: u32) -> Option<mimop_stm32_common::ip::dac::Trigger> {
+    use crate::tim::TimId::*;
+    use mimop_stm32_common::ip::dac::Trigger::*;
+    if cr & 2 == 0 {
+        return Some(Direct);
+    }
+    Some(match cr >> 2 & 15 {
+        0 => Software,
+        1 => Timer(One as usize),
+        2 => Timer(Two as usize),
+        3 => Timer(Three as usize),
+        5 => Timer(Six as usize),
+        6 => Timer(Seven as usize),
+        8 => Timer(Fifteen as usize),
+        11 | 12 => Lptim(((cr >> 2 & 15) - 11) as usize),
+        13 => Exti9,
+        _ => return None,
+    })
+}
+
+impl Stm32g071Bus {
+    fn blanking(&self) -> (u32, Option<Tick>, u16) {
+        use crate::tim::TimId::*;
+        let cfg = self.comp.csr;
+        let mut blocked = 0;
+        let mut due = None;
+        let mut watched = 0;
+        if (cfg[0] | cfg[1]) & 0x1f00000 != 0 {
+            for (i, c) in cfg.into_iter().enumerate() {
+                if c & 1 == 0 {
+                    continue;
+                }
+                let sel = (c & 0x1f00000) >> 20;
+                for (n, (id, ch)) in [(One, 3), (One, 4), (Two, 2), (Three, 2), (Fifteen, 1)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if sel & (1 << n) != 0 {
+                        let (high, next) = self.tim[id.index()].blanking(ch);
+                        watched |= 1 << id.index();
+                        blocked |= u32::from(high) << i;
+                        due = due.into_iter().chain(next).min();
+                    }
+                }
+            }
+        }
+        (blocked, due, watched)
+    }
+    pub(super) fn analog_breaks(&mut self) {
+        use crate::tim::TimId::*;
+        let df = 0u32;
+        for (id, shift) in [(One, 0), (Fifteen, 0), (Sixteen, 0), (Seventeen, 0)] {
+            let i = id.index();
+            if self.tim[i].analog_break(
+                self.comp.value,
+                (df >> shift) & if matches!(shift, 0 | 2) { 3 } else { 1 },
+                self.tick,
+            ) {
+                self.invalidate_timer(i);
+                self.next_due.set(None);
+            }
+        }
+    }
+    fn update_comp(&mut self) {
+        let old = self.comp.value;
+        let cfg = self.comp.csr;
+        if old == 0 && (cfg[0] | cfg[1]) & 1 == 0 {
+            return;
+        }
+        let [_, pb3, pb4, pb6, pb7] = self.comp.pads.map(|x| x.unwrap_or(0));
+        let vref = self.adc.internal.reference.unwrap_or(1212);
+        let input = |ch| self.adc.external_voltage(ch).unwrap_or(0);
+        let plus = [
+            [
+                input(18),
+                self.comp.pads[0].unwrap_or_else(|| input(10)),
+                input(1),
+                0,
+            ],
+            [pb4, pb6, input(3), 0],
+        ];
+        let minus = [[input(9), input(17), input(0)], [pb3, pb7, input(2)]];
+        let pos = [0, 1].map(|i| plus[i][(cfg[i] >> 8 & 3) as usize]);
+
+        let mut raw = 0;
+        for (i, c) in cfg.into_iter().enumerate() {
+            let sel = (c >> 4) & 15;
+            let neg = match sel {
+                0..=3 => vref * (sel + 1) / 4,
+                4 | 5 => self
+                    .dac
+                    .voltage((sel - 4) as usize, true, self.adc.reference)
+                    .unwrap_or(0),
+                _ => minus[i]
+                    .get((sel - 6) as usize)
+                    .copied()
+                    .unwrap_or(vref / 4),
+            };
+            let source = if c & (1 << 11) != 0 { 1 - i } else { i };
+            let h = [0, 10, 20, 30][(c >> 16 & 3) as usize];
+            raw |= u32::from(self.comp.sample(i, pos[source], neg, h, c & (1 << 15) != 0)) << i;
+        }
+        raw &= !self.blanking().0;
+        self.comp.value = raw;
+        for (i, c) in cfg.into_iter().enumerate() {
+            if c & 0x4001 == 0x4001 {
+                self.comp.value ^= ((raw >> (1 - i)) & 1) << i;
+            }
+        }
+        if old != self.comp.value {
+            self.lptim.comparators(self.comp.value, self.tick);
+            self.next_due.set(None);
+            self.irq_dirty |= 0x30;
+            self.analog_breaks();
+        }
+        self.exti.comparator(old << 17, self.comp.value << 17);
+    }
+    pub(crate) fn comp_irq(&self) -> bool {
+        self.exti.comp_irq()
     }
 }

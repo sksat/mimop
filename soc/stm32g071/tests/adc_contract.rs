@@ -571,3 +571,139 @@ fn watchdog_timer_edges_are_independent_of_sticky_flags() {
         }
     }
 }
+
+// RM0444 §17 table 91 and DS12232 table 63, typical startup with 1.1 µF.
+#[test]
+fn reference_buffer_readiness_hold_and_reset() {
+    const V: u32 = 0x40010030;
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), RCC_BASE + 0x40, ADCEN | 1).unwrap();
+    assert_eq!(b.read32(&(), V), Ok(2));
+    b.write32(&(), V + 4, 0xff).unwrap();
+    assert_eq!(b.read32(&(), V + 4), Ok(63));
+    b.write32(&(), V, 5).unwrap();
+    b.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    b.set_tick(Tick(7999));
+    assert_eq!(b.read32(&(), V), Ok(5));
+    b.set_tick(Tick(8000));
+    assert_eq!(b.read32(&(), V), Ok(13));
+    b.write32(&(), V, 7).unwrap();
+    assert_eq!(b.read32(&(), V), Ok(15));
+    b.set_analog_input(0, Some(1250));
+    b.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    b.write32(&(), ADC_BASE + 8, 1 << 28 | 1).unwrap();
+    b.set_tick(Tick(8001));
+    b.write32(&(), ADC_BASE + 8, 1 << 28 | 5).unwrap();
+    b.set_tick(Tick(8015));
+    assert_eq!(b.read32(&(), ADC_BASE + 64), Ok(2048));
+    b.write32(&(), RCC_BASE + 0x30, 1).unwrap();
+    b.write32(&(), RCC_BASE + 0x30, 0).unwrap();
+    assert_eq!(b.read32(&(), V), Ok(2));
+}
+
+// RM0444 §15, ADC_CCR.VREFEN.
+#[test]
+fn configurable_reference_input() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    b.set_analog_input(251, Some(1320));
+    for (o, v) in [(8, 1 << 28), (0x308, 1 << 22), (0x28, 1 << 13)] {
+        b.write32(&(), ADC_BASE + o, v).unwrap();
+    }
+    b.set_tick(Tick(320));
+    b.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    b.set_tick(Tick(321));
+    b.write32(&(), ADC_BASE + 8, (1 << 28) | 5).unwrap();
+    b.set_tick(Tick(350));
+    assert_eq!(b.read32(&(), ADC_BASE + 0x40), Ok(1638));
+}
+
+// RM0444 §16.4. Dual holding registers share storage. SWTRIG transfers in one PCLK.
+#[test]
+fn dual_dac_software_and_direct_timing() {
+    let mut b = Stm32g071Bus::new(None);
+    const D: u32 = 0x40007400;
+    b.write32(&(), RCC_BASE + 0x3c, 1 << 29).unwrap();
+    b.write32(&(), D, 3 | 1 << 16).unwrap();
+    b.write32(&(), D + 32, 0x4560123).unwrap();
+    assert_eq!(b.read32(&(), D + 8).unwrap(), 0x123);
+    assert_eq!(b.read32(&(), D + 48).unwrap(), 0);
+    b.set_tick(Tick(1));
+    assert_eq!(b.read32(&(), D + 48).unwrap(), 0x456);
+    b.write32(&(), D + 4, 1).unwrap();
+    assert_eq!(b.read32(&(), D + 44).unwrap(), 0);
+    b.set_tick(Tick(2));
+    assert_eq!(b.read32(&(), D + 44).unwrap(), 0x123);
+}
+
+// RM0444 §18.6.1, DS12232 comparator characteristics. Hysteresis lowers only the falling threshold.
+#[test]
+fn comparator_thresholds_and_exti() {
+    const C: u32 = 0x40010200;
+    const E: u32 = 0x40021800;
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), RCC_BASE + 0x40, 1).unwrap();
+    b.write32(&(), E, 1 << 17).unwrap();
+    b.write32(&(), E + 4, 1 << 17).unwrap();
+    b.set_analog_input(251, Some(1200));
+    b.write32(&(), C, 1 | 2 << 8 | 1 << 4 | 1 << 16).unwrap();
+    for (mv, on) in [(599, false), (601, true), (591, true), (589, false)] {
+        b.set_analog_input(1, Some(mv));
+        assert_eq!(b.read32(&(), C).unwrap() & 1 << 30 != 0, on);
+    }
+    for off in [12, 16] {
+        assert_ne!(b.read32(&(), E + off).unwrap() & (1 << 17), 0);
+    }
+}
+
+// RM0444 §16.4. A rising EXTI9 pad edge samples the holding register.
+#[test]
+fn exti9_dac() {
+    use mimop_stm32g071::gpio::PortId;
+    let mut b = Stm32g071Bus::new(None);
+    let d = 0x40007400;
+    b.gpio[PortId::A.index()].write(0, 0, u32::MAX);
+    b.write32(&(), RCC_BASE + 0x3c, 1 << 29).unwrap();
+    b.write32(&(), d, 55).unwrap();
+    b.write32(&(), d + 8, 777).unwrap();
+    for level in [false, true] {
+        b.set_external(PortId::A, 9, Some(level));
+        b.sample_exti_edges();
+    }
+    b.set_tick(Tick(3));
+    assert_eq!(b.read32(&(), d + 44), Ok(777));
+}
+
+// RM0444 COMP_C1CSR.BLANKSEL. OC3REF blanks even without a timer pad.
+#[test]
+fn comparator_blank() {
+    let mut b = Stm32g071Bus::new(None);
+    let c = 0x40010200;
+    b.write32(&(), RCC_BASE + 0x40, 1).unwrap();
+    b.write32(&(), RCC_BASE + 0x3c, 1).unwrap();
+    b.set_analog_input(1, Some(3100));
+    b.write32(&(), c, 513 | 1 << 22).unwrap();
+    for (mode, level) in [(4, 1), (5, 0), (4, 1)] {
+        b.write32(&(), 0x4000001c, mode << 4).unwrap();
+        assert_eq!(b.read32(&(), c).unwrap() >> 30 & 1, level);
+    }
+}
+
+// RM0444 TIM1_AF1.BKCMP1E and TIM1_BDTR.BKP. Internal break needs no BKIN pad.
+#[test]
+fn comp_break_clears_moe() {
+    let mut b = Stm32g071Bus::new(None);
+    let t = 0x40012c00;
+    for (a, v) in [
+        (RCC_BASE + 0x40, 2049),
+        (0x40010200, 513),
+        (t + 0x60, 2),
+        (t + 0x44, 0xb000),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    assert_eq!(b.read32(&(), t + 0x44).unwrap() & 0x8000, 0x8000);
+    b.set_analog_input(1, Some(3100));
+    assert_eq!(b.read32(&(), t + 0x44).unwrap() & 0x8000, 0);
+    assert_ne!(b.read32(&(), t + 0x10).unwrap() & 128, 0);
+}

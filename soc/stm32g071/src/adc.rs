@@ -42,7 +42,10 @@ const EOC: u32 = 1 << 2;
 pub struct Adc {
     #[serde(with = "mimop::state::array")]
     regs: [u32; CCR + 1],
+    pub(crate) internal: mimop_stm32_common::ip::adc::Internal,
+    dac: [Option<u32>; 2],
     voltages: [Option<u32>; 19],
+    pub(crate) reference: u32,
     regulator_ready: u64,
     ready_due: Option<u64>,
     due: Option<u64>,
@@ -93,6 +96,7 @@ impl Adc {
             && self.sequence[..self.sequence_len]
                 .iter()
                 .all(|&channel| channel < 19)
+            && self.internal.valid()
             && self.voltages.iter().flatten().all(|&mv| mv <= 3300)
     }
     pub const fn writable_mask(off: u32, sequence_mode: bool) -> u32 {
@@ -123,7 +127,10 @@ impl Adc {
         regs[0x2c / 4] = 0x0fff_0000;
         Self {
             regs,
+            internal: Default::default(),
+            dac: [None; 2],
             voltages: [None; 19],
+            reference: 3300,
             regulator_ready: 0,
             ready_due: None,
             due: None,
@@ -144,7 +151,14 @@ impl Adc {
             halted: None,
         }
     }
+    pub(crate) fn connect_dac(&mut self, d: &mimop_stm32_common::ip::dac::Dac) {
+        self.dac = std::array::from_fn(|i| d.voltage(i, false, self.reference));
+    }
     pub fn set_voltage(&mut self, channel: u8, mv: Option<u32>) {
+        if channel >= 250 {
+            self.internal.set(channel, mv);
+            return;
+        }
         if let Some(slot) = self.voltages.get_mut(channel as usize) {
             *slot = mv;
         }
@@ -153,6 +167,7 @@ impl Adc {
         self.voltages.get(channel as usize).copied().flatten()
     }
     pub fn inherit_voltages(&mut self, old: &Self) {
+        self.internal = old.internal;
         self.voltages = old.voltages;
     }
     pub fn read(
@@ -276,6 +291,10 @@ impl Adc {
                     self.ready_due = self
                         .cycles_to_ticks(2, hclk, pclk, sysclk, adcsel)
                         .map(|n| now + n);
+                }
+                if command & ADSTART != 0 && self.reference == 0 {
+                    self.halted = Some("ADC VREF+ pulled down");
+                    return;
                 }
                 if command & ADSTART != 0
                     && self.regs[CR] & ADEN != 0
@@ -523,14 +542,22 @@ impl Adc {
             }
             let ch = self.sequence[self.position] as usize;
             let mv = match ch {
-                12 if self.regs[CCR] & (1 << 23) != 0 => 760,
-                13 if self.regs[CCR] & (1 << 22) != 0 => 1212,
-                14 if self.regs[CCR] & (1 << 24) != 0 => 1100,
+                12 if self.regs[CCR] & (1 << 23) != 0 => self.internal.temperature.unwrap_or(760),
+                13 if self.regs[CCR] & (1 << 22) != 0 => self.internal.reference.unwrap_or(1212),
+                14 if self.regs[CCR] & (1 << 24) != 0 => self.internal.battery.unwrap_or(3300) / 3,
                 12..=14 => 0,
+                4 | 5 => self.dac[ch - 4].or(self.voltages[ch]).unwrap_or(0),
                 _ => self.voltages[ch].unwrap_or(0),
             };
             let bits = 12 - 2 * ((self.regs[CFGR1] >> 3) & 3);
-            let raw = ((mv.min(3300) * (1 << bits) + 1650) / 3300).min((1 << bits) - 1);
+            let reference = self.reference;
+            if reference == 0 {
+                self.halted = Some("ADC VREF+ pulled down");
+                self.regs[CR] &= !ADSTART;
+                return;
+            }
+            let raw = ((mv.min(reference) * (1 << bits) + reference / 2) / reference)
+                .min((1 << bits) - 1);
             if self.triggered_oversampling() {
                 self.tovs_sum += raw;
                 self.tovs_remaining -= 1;
