@@ -12,6 +12,7 @@ pub(super) fn minimum(p: &Peripherals, n: u8) -> u8 {
         49 => 0xe8,
         50 | 51 => 0xe4,
         52 => 0x80,
+        53 => 0x58,
         54 => 0xb8,
         _ => return 3,
     };
@@ -499,14 +500,53 @@ mod requests {
     use super::*;
     // RP2350 §12.6.4.1, UARTDMACR and §10.7.3.
     #[test]
-    fn uart_gate_and_trace_diagnostic() {
+    fn uart_gate() {
         let mut s = Rp2350System::new();
         assert!(!dreq_asserted(&s.periph, 28));
         s.periph.uart0.write(0x48, 2);
         assert!(dreq_asserted(&s.periph, 28));
-        s.dma.write_reg(8, 1, WriteKind::Normal);
-        s.dma.write_reg(12, 1 | (53 << 17), WriteKind::Normal);
-        assert!(s.leniencies().contains(&Leniency::CoreSightDreq));
+    }
+    // RP2350 §§3.5.7.2–3, tables 97–98 and §10.6.2.
+    #[test]
+    fn trace_fifo_dma_resume() {
+        let mut s = Rp2350System::new();
+        let base = 0x50700000;
+        let ram = 0x20000100;
+        assert_eq!(s.probe_read(base, &mut [0; 4]), 4);
+        s.sample_trace(false, 42);
+        assert!(!dreq_asserted(&s.periph, 53));
+        s.probe_write(base, &0u32.to_le_bytes());
+        s.sample_trace(true, 1);
+        for v in 0..9 {
+            s.sample_trace(false, v)
+        }
+        let mut word = [0; 4];
+        s.probe_read(base, &mut word);
+        assert_eq!(u32::from_le_bytes(word), 2);
+        s.probe_write(base, &2u32.to_le_bytes());
+        s.probe_read(base, &mut word);
+        assert_eq!(u32::from_le_bytes(word), 0);
+        s.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0x58, 0xacce00fc, WriteKind::Normal);
+        for (off, v) in [(0, base + 4), (4, ram), (8, 8), (12, 9 | 64 | (53 << 17))] {
+            s.dma.write_reg(off, v, WriteKind::Normal);
+        }
+        s.step_dma();
+        let mut s = Rp2350System::from_state(s.to_state().unwrap()).unwrap();
+        for _ in 1..8 {
+            s.step_dma();
+        }
+        for i in 0..8 {
+            assert_eq!(s.bus.read32(&(), ram + i * 4).unwrap(), i);
+        }
+        assert!(!dreq_asserted(&s.periph, 53));
+        s.sample_trace(true, 4);
+        assert!(dreq_asserted(&s.periph, 53));
+        s.probe_write(base, &1u32.to_le_bytes());
+        assert!(!dreq_asserted(&s.periph, 53));
     }
     // RP2350 §12.6.4.1, XIP_AUX.STREAM and XIP.STREAM_CTR.
     #[test]

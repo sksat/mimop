@@ -749,6 +749,7 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
             .qmi
             .as_ref()
             .is_some_and(crate::qmi::Qmi::stream_ready),
+        53 => periph.sysctrl.rom.trace.dreq(),
         54 => periph.sysctrl.rom.sha.dreq(),
         DREQ_XIP_QMITX => periph
             .qmi
@@ -3756,7 +3757,7 @@ impl Rp2350System {
         }
         if (0..16).any(|channel| {
             let state = self.dma.channel_snapshot(channel);
-            state.busy && (state.ctrl >> 17) & 0x3f == 53
+            state.busy && (state.ctrl >> 17) & 0x3f == 53 && !self.periph.sysctrl.rom.trace.dreq()
         }) {
             bits.record(Leniency::CoreSightDreq);
         }
@@ -5255,6 +5256,11 @@ impl Rp2350System {
         )
     }
 
+    /// Sample one TPIU output edge (§3.5.7.3, table 98).
+    pub fn sample_trace(&mut self, ctl: bool, data: u32) {
+        self.periph.sysctrl.rom.trace.sample(ctl, data);
+    }
+
     /// Assemble the DREQ bitmask from the peripheral FIFO states.
     ///
     /// The UART model covers the UART DREQ lines; PIO extends
@@ -5317,7 +5323,7 @@ impl Rp2350System {
                 }
             }
         }
-        for treq in [49, 54, DREQ_XIP_QMITX, DREQ_XIP_QMIRX] {
+        for treq in [49, 53, 54, DREQ_XIP_QMITX, DREQ_XIP_QMIRX] {
             if dreq_asserted(&self.periph, treq) {
                 dreq |= 1u64 << treq;
             }

@@ -14,12 +14,38 @@ pub struct PendingRomAction {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TraceCapture {
+    enabled: bool,
+    overflow: bool,
+    words: std::collections::VecDeque<u32>,
+}
+impl TraceCapture {
+    fn status(&self) -> u32 {
+        u32::from(!self.enabled) | u32::from(self.overflow) << 1
+    }
+    pub fn dreq(&self) -> bool {
+        !self.words.is_empty()
+    }
+    pub fn sample(&mut self, ctl: bool, data: u32) {
+        if !self.enabled || ctl && data & 3 != 0 {
+            return;
+        }
+        if self.words.len() >= 8 {
+            self.overflow = true
+        } else {
+            self.words.push_back(data)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RomMmio {
     pub rom_boot: bool,
     pub bootsel: bool,
     #[serde(skip)]
     pending_action: PendingRomAction,
     pub accessctrl: Accessctrl,
+    pub trace: TraceCapture,
     pub powman: Powman,
     pub trng: Trng,
     pub sha: Sha256,
@@ -87,6 +113,7 @@ impl RomMmio {
         // Only SDK-defined register words are routed. Reserved words use the
         // normal unmapped-bus fault in strict mode or the lenient MMIO policy.
         match addr & !0xfff {
+            0x5070_0000 => off <= 4,
             0x4006_0000 => off <= 0xe8,
             0x4010_0000 => off <= 0xec,
             0x400f_0000 => {
@@ -106,6 +133,8 @@ impl RomMmio {
         }
         let off = addr & 0xfff;
         match addr & !0xfff {
+            0x5070_0000 if off == 0 => self.trace.status(),
+            0x5070_0000 => self.trace.words.pop_front().unwrap_or_default(),
             0x4006_0000 => self.accessctrl.read(off),
             0x4010_0000 => self.powman.read(off),
             0x400f_0000 => self.trng.read(off),
@@ -123,6 +152,17 @@ impl RomMmio {
         }
         let off = addr & 0xfff;
         match addr & !0xfff {
+            0x5070_0000 if off == 0 => {
+                let v = kind.apply(self.trace.status(), value);
+                self.trace.enabled = v & 1 == 0;
+                if !self.trace.enabled {
+                    self.trace.words.clear()
+                }
+                if v & 2 != 0 {
+                    self.trace.overflow = false
+                }
+            }
+            0x5070_0000 => eprintln!("warning: write to read-only TRACE_CAPTURE_FIFO"),
             0x4006_0000 => self.accessctrl.write(off, value, kind),
             0x4010_0000 => self.powman.write(off, value, kind),
             0x400f_0000 => self.trng.write(off, value, kind),

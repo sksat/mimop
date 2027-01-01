@@ -46,7 +46,9 @@ impl Leniency {
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
-            Self::CoreSightDreq => "DMA channel waits on unsupported CoreSight trace DREQ 53",
+            Self::CoreSightDreq => {
+                "DREQ 53 waits for externally supplied TPIU samples. Internal trace generation is unsupported"
+            }
             Self::AccessctrlEnforcement => {
                 "ACCESSCTRL enforcement is incomplete on Arm and DMA, PIO links and PIO GPIO inputs"
             }
