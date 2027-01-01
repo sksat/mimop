@@ -1028,3 +1028,40 @@ fn host_double_out() {
     }
     assert_eq!(l.read(REGS.start + 88, 0), 0);
 }
+
+// RP2040 §4.1.4 and RP2350 §12.7.5, MAIN_CTRL and USBPHY_DIRECT_OVERRIDE.
+#[test]
+fn host_live_power_and_simulation() {
+    let mut l = host::<150>("cdc");
+    l.write(REGS.start + 0x80, 1 << 9, Normal).unwrap();
+    l.write(REGS.start + 0x7c, 1 << 12, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.read(REGS.start + 80, 0) & 768, 0);
+    l.write(REGS.start + 0x80, 0, Normal).unwrap();
+    l.write(REGS.start + 64, 0x80000003, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert!(l.due < 150000);
+    assert!(!l.needs_warning());
+}
+
+// RP2040 §4.1.2.9.4 and RP2350 §12.7.3.9.4. Background polls can use a retry gap.
+#[test]
+fn host_retry_across_frame() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x4440);
+    l.write_word(DPRAM.start + 8, 0xac010180);
+    l.write_word(DPRAM.start + 136, 0x4408);
+    l.write(REGS.start + 4, 1 << 16, Normal).unwrap();
+    l.write(REGS.start + 84, 2, Normal).unwrap();
+    l.write(REGS.start + 108, 1023 << 16, Normal).unwrap();
+    l.write(REGS.start + 76, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    let retry = l.due + 1023 * 150;
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    assert_eq!(l.read(REGS.start + 112, 0), 4);
+    assert_eq!(l.due, retry);
+}

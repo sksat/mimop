@@ -27,6 +27,7 @@ struct Run {
     setup: bool,
     sync: bool,
     second: bool,
+    retry_at: u64,
     retries: u32,
     polls: u32,
     wait: [u8; 16],
@@ -53,6 +54,13 @@ impl Controller {
     }
     fn read_ram(&self, i: usize) -> u32 {
         u32::from_le_bytes(self.ram[i..i + 4].try_into().unwrap())
+    }
+    fn frame_bits(&self) -> u64 {
+        if self.registers[MAIN_CTRL] & MAIN_CTRL_SIM_TIMING != 0 {
+            3000
+        } else {
+            12000
+        }
     }
     fn power(&self) -> bool {
         let p = self.registers[USB_PWR];
@@ -157,6 +165,8 @@ impl Port {
                     && r.idle.is_none()
                     && r.start.is_none()
                     && r.flight.is_none()))
+            && r.retries <= 1023
+            && r.command & !(SIE_CTRL_SEND_DATA | SIE_CTRL_RECEIVE_DATA | SIE_CTRL_PREAMBLE_EN) == 0
             && r.polls & !0xfffe == 0
             && (d.registers[SIE_STATUS] & SPEED != SPEED)
             && (d.hosting() && (self.peer.is_some() || self.paired) || *r == Run::default())
@@ -244,6 +254,7 @@ impl Port {
             && self.run.reset.is_none()
             && self.run.flight.as_ref().is_none_or(|f| f.slot != 0)
         {
+            self.run.retry_at = 0;
             self.run.retries = 0;
             self.run.active = true;
             self.run.command =
@@ -283,7 +294,17 @@ impl Port {
             && d.registers[USB_MUXING]
                 & (USB_MUXING_TO_PHY | USB_MUXING_USBPHY_AS_GPIO | USB_MUXING_SWAP_DPDM)
                 == 1
-            && sie & SIE_CTRL_TRANSCEIVER_PD == 0
+            && sie & SIE_CTRL_DIRECT_EN == 0
+            && !d.signal(
+                USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,
+                USBPHY_DIRECT_RX_PD,
+                sie & SIE_CTRL_TRANSCEIVER_PD != 0,
+            )
+            && !d.signal(
+                USBPHY_DIRECT_OVERRIDE_TX_PD_OVERRIDE_EN,
+                USBPHY_DIRECT_TX_PD,
+                sie & SIE_CTRL_TRANSCEIVER_PD != 0,
+            )
             && (d.power()
                 || (!self.switched && d.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN == 0)
                 || d.vbus)
@@ -320,7 +341,7 @@ impl Port {
         let r = &mut self.run;
         if r.reset == Some(0) {
             p.bus_reset(at);
-            r.reset = Some(at + 120000);
+            r.reset = Some(at + 10 * d.frame_bits());
         }
         if r.reset.is_some() {
             return;
@@ -332,7 +353,7 @@ impl Port {
                 SIE_CTRL_SOF_EN
             } != 0;
         if enabled {
-            r.frame.get_or_insert(at + 12000);
+            r.frame.get_or_insert(at + d.frame_bits());
             r.idle = None;
             if d.registers[SIE_STATUS] & SIE_STATUS_SUSPENDED != 0 {
                 p.resume(at);
@@ -341,7 +362,7 @@ impl Port {
         } else {
             r.frame = None;
             if d.registers[SIE_STATUS] & SIE_STATUS_SUSPENDED == 0 {
-                r.idle.get_or_insert(at + 36000);
+                r.idle.get_or_insert(at + 3 * d.frame_bits());
             } else if p.remote_wake() {
                 d.registers[SIE_STATUS] |= SIE_STATUS_RESUME;
             }
@@ -350,8 +371,13 @@ impl Port {
             return;
         }
         r.polls &= d.registers[INT_EP_CTRL];
-        if r.active && !r.sync && (r.setup || r.ready(d, 0)) || r.polls != 0 {
-            r.start.get_or_insert((at + 1).max(r.free));
+        let ready = r.active && !r.sync && (r.setup || r.ready(d, 0));
+        if ready || r.polls != 0 {
+            let earliest = if r.polls == 0 { r.retry_at } else { 0 };
+            let next = (at + 1).max(r.free).max(earliest);
+            r.start = Some(r.start.map_or(next, |t| t.min(next)));
+        } else {
+            r.start = None;
         }
     }
     pub(super) fn step(&mut self, d: &mut Controller, at: u64) {
@@ -383,7 +409,7 @@ impl Port {
             if let Some(start) = &mut r.start {
                 *start = (*start).max(r.free);
             }
-            r.frame = Some(at + 12000);
+            r.frame = Some(at + d.frame_bits());
             r.sync = false;
             for i in 1..16 {
                 if d.registers[INT_EP_CTRL] & (1 << i) == 0 {
@@ -406,7 +432,8 @@ impl Port {
             let before = d.registers[SIE_STATUS];
             self.finish(d, at);
             if lost {
-                d.registers[SIE_STATUS] = before;
+                d.registers[SIE_STATUS] =
+                    before | (d.registers[SIE_STATUS] & SIE_STATUS_ENDPOINT_ERROR);
             }
         } else if r.start == Some(at) {
             r.start = None;
@@ -492,10 +519,8 @@ impl Port {
                         r.active = false;
                     } else if r.active {
                         r.retries = (r.retries + 1).min(1023);
-                        r.start = Some(
-                            (at + 12 * u64::from((poll >> if f.low { 0 } else { 16 }) & 1023))
-                                .max(r.free),
-                        );
+                        let delay = (poll >> if f.low { 0 } else { 16 }) & 1023;
+                        r.retry_at = at + 12 * u64::from(delay);
                     }
                     return;
                 }
@@ -578,20 +603,22 @@ impl Run {
         ctrl & EP_ENABLE != 0 && h & AVAILABLE != 0 && (h & FULL == 0) == input
     }
     fn begin(&mut self, d: &mut Controller, p: &mut dyn Target, at: u64) {
-        let i = if self.active && !self.sync && (self.setup || self.ready(d, 0)) {
-            0
-        } else {
-            loop {
-                if self.polls == 0 {
-                    return;
+        let i =
+            if self.active && !self.sync && at >= self.retry_at && (self.setup || self.ready(d, 0))
+            {
+                0
+            } else {
+                loop {
+                    if self.polls == 0 {
+                        return;
+                    }
+                    let n = self.polls.trailing_zeros() as usize;
+                    self.polls &= !(1 << n);
+                    if self.ready(d, n) {
+                        break n;
+                    }
                 }
-                let n = self.polls.trailing_zeros() as usize;
-                self.polls &= !(1 << n);
-                if self.ready(d, n) {
-                    break n;
-                }
-            }
-        };
+            };
         let setup = i == 0 && self.setup;
         let (control, half, second, input) = if setup {
             (0, 8, false, false)
@@ -689,7 +716,7 @@ impl Run {
             error: 0,
         });
         if self.idle.is_some() {
-            self.idle = Some(end + 36000);
+            self.idle = Some(end + 3 * d.frame_bits());
         }
     }
 }
