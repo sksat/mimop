@@ -188,3 +188,14 @@ impl Wiring for PicoWiring {
 mod state;
 #[cfg(test)]
 include!("lib_tests.rs");
+
+// RP2040 §4.1.2.9. A board snapshot must own both ends of a paired bus.
+#[test]
+fn missing_usb_companion() {
+    use mimop::state::SaveState;
+    use rp2040::system::Rp2040System;
+    let mut host = Rp2040System::new();
+    let _peer = mimop_rp_common::usb::Companion::new(&mut host, Rp2040System::new()).unwrap();
+    let bytes = Pico::from_soc(host).save_state().unwrap();
+    assert!(Pico::new().restore_state(&bytes).is_err());
+}

@@ -509,3 +509,13 @@ mod incremental_mmio_warning_tests {
         assert!(board.lenient_mmio_warnings_from(2).is_empty());
     }
 }
+
+// RP2350 §12.7.3.9. A board snapshot must own both ends of a paired bus.
+#[test]
+fn missing_usb_companion() {
+    use mimop::state::SaveState;
+    let mut host = Pico2::new();
+    let _peer = mimop_rp_common::usb::Companion::new(&mut host.system, rp2350::system::Rp2350System::new()).unwrap();
+    let bytes = host.save_state().unwrap();
+    assert!(Pico2::new().restore_state(&bytes).is_err());
+}

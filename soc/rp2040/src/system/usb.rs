@@ -236,6 +236,7 @@ fn register_firmware_partitions() {
         (DPRAM.start + 128, 0x6408),
         (DPRAM.start + 256, 0xa0000180),
         (REGS.start + 0x4c, 0x8e0b),
+        (REGS.start + 0x4c, 0x8e00),
     ] {
         for ins in [0x4901u16, 0x4802, 0x6008, 0xe003] {
             code.extend(ins.to_le_bytes());
@@ -249,6 +250,7 @@ fn register_firmware_partitions() {
     let mut copy = Rp2040System::new();
     copy.restore_state(&sys.save_state().unwrap()).unwrap();
     let mut seed = 97u32;
+    let mut restored = false;
     while sys.current_tick.0 < 5000 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let limit = Tick(sys.current_tick.0 + u64::from(seed % 509 + 1));
@@ -256,6 +258,10 @@ fn register_firmware_partitions() {
             sys.step_one().unwrap();
         }
         copy.run_until(limit);
+        if !restored && limit.0 > 700 {
+            copy.restore_state(&sys.save_state().unwrap()).unwrap();
+            restored = true;
+        }
         assert_eq!(sys.periph.usb, copy.periph.usb);
     }
     assert_eq!(sys.periph.usb.word(DPRAM.start + 128), Some(0xe008));
