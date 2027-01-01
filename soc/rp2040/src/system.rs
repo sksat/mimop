@@ -4624,9 +4624,7 @@ impl Rp2040System {
         {
             return done;
         }
-        let awake0 = !self.core0.is_sleeping();
-        let awake1 = !self.core1.is_sleeping();
-        debug_assert!(awake0 && awake1);
+        debug_assert!(!self.core0.is_sleeping() && !self.core1.is_sleeping());
         let (tick, slow, dma_escaped) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
             let (cpu1, nvic1, cache1) = self.core1.as_parts_mut();
@@ -4686,7 +4684,6 @@ impl Rp2040System {
                     debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph).min(batch_dma_next));
                 }
                 sys_bus.profile.inc_total_steps();
-                self.fused_dual_ticks += 1;
                 sys_bus.current_tick = tick;
                 // Expand two monomorphic execute sites without per-core indexing
                 // or tuples of references. Only CPU1 expands the snapshot code.
@@ -4773,13 +4770,9 @@ impl Rp2040System {
                     };
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                if awake0 {
-                    step_core!(0, MasterId::Cpu0, cpu0, cache0);
-                }
+                step_core!(0, MasterId::Cpu0, cpu0, cache0);
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                if awake1 {
-                    step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
-                }
+                step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
                 if inline_dma && batch_dma_next == u64::MAX {
                     debug_assert!(
                         sys_bus
@@ -4853,6 +4846,9 @@ impl Rp2040System {
             debug_assert_eq!(cpu1.ipsr, sys_bus.ipsr[1]);
             (tick, slow, dma_escaped)
         };
+        // A slow exit or DMA escape leaves the last tick to the shared tail.
+        self.fused_dual_ticks +=
+            tick.0 - self.current_tick.0 + u64::from(slow.is_some() || dma_escaped);
         self.current_tick = tick;
         if INLINE_DMA && dma_escaped {
             self.batch_dma_escaped = true;
