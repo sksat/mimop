@@ -66,6 +66,8 @@ pub struct Controller {
     select: u32,
     queued: u32,
     pending: Option<Pending>,
+    idle: Option<u64>,
+    remote_wake: bool,
     deadline: Option<u64>,
 }
 impl Controller {
@@ -95,6 +97,8 @@ impl Controller {
             select: 0,
             queued: 0,
             pending: None,
+            idle: None,
+            remote_wake: false,
             deadline: None,
         }
     }
@@ -160,6 +164,8 @@ impl Controller {
         );
         if !link && self.registers[SIE_STATUS] & SIE_STATUS_CONNECTED != 0 {
             self.cancel();
+            self.idle = None;
+            self.remote_wake = false;
             self.update_status(SIE_STATUS_SUSPENDED, true, INTR_DEV_SUSPEND);
         }
         self.update_status(SIE_STATUS_CONNECTED, link, INTR_DEV_CONN_DIS);
@@ -172,9 +178,12 @@ impl Controller {
     /// the watchdog on entry, rounding 48 MHz cycles up to a bus bit (minimum one).
     /// Expiry precedes a simultaneous handshake.
     pub fn next_due(&self) -> Option<u64> {
-        self.deadline
+        self.deadline.into_iter().chain(self.idle).min()
     }
     pub fn advance(&mut self, at: u64) {
+        if self.idle.is_some_and(|t| at >= t) {
+            self.suspend(at)
+        }
         if self.deadline.is_some_and(|limit| at >= limit) {
             self.deadline = None;
             self.registers[DEV_SM_WATCHDOG] |= DEV_SM_WATCHDOG_FIRED;
@@ -488,7 +497,13 @@ impl Controller {
             }
             _ if self.mask(offset) != 0 => {
                 self.registers[i] = x;
-                if i == SIE_CTRL && value & SIE_CTRL_RESUME != 0 && kind != WriteKind::Clr {
+                if i == SIE_CTRL
+                    && value & SIE_CTRL_RESUME != 0
+                    && kind != WriteKind::Clr
+                    && self.registers[SIE_STATUS] & SIE_STATUS_SUSPENDED != 0
+                    && self.pull_up()
+                {
+                    self.remote_wake = true;
                     self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
                 }
                 self.refresh();

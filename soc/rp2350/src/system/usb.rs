@@ -43,7 +43,24 @@ impl Peripherals {
     }
 }
 impl Rp2350System {
-    pub(super) fn settle_usb(&mut self) {
+    /// Drive bank 1 USB pins while USBPHY_AS_GPIO is selected.
+    pub fn set_usb_gpio_input(&mut self, dp: bool, dm: bool) -> Result<(), &'static str> {
+        if !self.periph.sysctrl.usb.as_gpio() {
+            return Err("USB pins are owned by the PHY");
+        }
+        self.periph
+            .sysctrl
+            .io_qspi
+            .pins
+            .bank
+            .pads
+            .external(3, u64::from(dp) | u64::from(dm) << 1);
+        self.periph.settle_qspi();
+        self.periph.refresh_irq_poll();
+        Ok(())
+    }
+
+    pub(crate) fn settle_usb(&mut self) {
         let now = self.current_tick.0;
         if self.periph.sysctrl.usb.due <= now {
             self.periph.sysctrl.usb.step(now);
@@ -52,6 +69,14 @@ impl Rp2350System {
     }
 }
 impl UsbHost for Rp2350System {
+    fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
+        self.periph
+            .sysctrl
+            .usb
+            .bus_event(self.current_tick.0, event)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
     fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
         self.periph.sysctrl.usb.host.submit(transfer)?;
         self.periph.schedule_usb(self.current_tick.0);

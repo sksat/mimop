@@ -474,6 +474,12 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 if s.resets.reset & RESET_USBCTRL == 0 && s.usb.write(addr, value, kind).is_err() {
                     s.rom.schedule_halt("unsupported: USBCTRL host mode");
                 }
+                if off == 0x74 {
+                    if !s.usb.as_gpio() {
+                        s.io_qspi.pins.bank.pads.external(0, 0)
+                    }
+                    periph.settle_qspi();
+                }
                 periph.schedule_usb(now);
                 return true;
             }
@@ -959,11 +965,14 @@ mod tests {
             assert_eq!(sys.status(), Status::Detached);
             set(&mut sys, clocks::BASE + 0x60, 1 << 11, WriteKind::Set);
             sys.run_until(Tick(4100));
+            assert_eq!(sys.periph.sysctrl.usb.due, 454063);
+            sys.current_tick = Tick(454063);
+            sys.settle_usb();
             let due = sys.periph.sysctrl.usb.due;
             assert_eq!(due, 15_004_063);
             let mut asleep = sys.fork().unwrap();
             asleep.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
-            asleep.run_until(Tick(4100 + due));
+            asleep.run_until(Tick(454063 + due));
             assert_eq!(asleep.status(), Status::Debounce);
             assert_eq!(asleep.periph.sysctrl.usb.due, due * 2);
             assert_eq!(asleep.fork().unwrap().periph.sysctrl.usb.due, due * 2);

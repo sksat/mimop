@@ -241,6 +241,9 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
                 .usb()
                 .ok_or_else(|| InputError::Unsupported("USB connector".into()))?;
             match input {
+                UsbInput::Event(e) => host
+                    .bus_event(*e)
+                    .map_err(|e| InputError::InvalidArgument(e.into()))?,
                 UsbInput::Transfer(t) => host
                     .submit(t.clone())
                     .map_err(|e| InputError::InvalidArgument(e.into()))?,

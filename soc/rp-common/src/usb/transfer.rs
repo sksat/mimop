@@ -342,6 +342,8 @@ impl UsbDevicePort for Controller {
             *idle_until = Some(at.saturating_add(120000 + 9600));
         }
         self.cancel();
+        self.idle = None;
+        self.remote_wake = false;
         self.select = 0;
         self.registers[ADDR_ENDP] = 0;
         self.registers[EP_STALL_ARM] = 0;
@@ -353,6 +355,7 @@ impl UsbDevicePort for Controller {
             return;
         }
         self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
+        self.idle = Some(at.saturating_add(36000));
         self.registers[SOF_RD] = u32::from(frame & FRAME_NUMBER as u16);
         self.edges |= INTR_DEV_SOF;
         if self.is_rp2350() {
@@ -360,9 +363,12 @@ impl UsbDevicePort for Controller {
         }
     }
     fn suspend(&mut self, _: u64) {
+        self.idle = None;
         self.update_status(SIE_STATUS_SUSPENDED, true, INTR_DEV_SUSPEND);
     }
-    fn resume(&mut self, _: u64) {
+    fn resume(&mut self, at: u64) {
+        self.idle = Some(at.saturating_add(36000));
+        self.remote_wake = false;
         self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
         self.registers[SIE_STATUS] |= SIE_STATUS_RESUME;
     }
@@ -417,6 +423,11 @@ impl UsbDevicePort for Controller {
                 return Answer::Data(Pid::Data0, Packet::new(&data[..n]).unwrap());
             }
             return Answer::Silent;
+        }
+        if self.registers[LINESTATE_TUNING] & LINESTATE_TUNING_DEV_LS_WAKE_FIX != 0
+            && self.pull_up()
+        {
+            self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
         }
         match self.decide(t) {
             Decision::Ignore => Answer::Silent,

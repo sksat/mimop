@@ -65,6 +65,7 @@ struct Flight {
 pub struct Host {
     raw: Box<raw::Raw>,
     status: Status,
+    paused: bool,
     frame: u64,
     number: u16,
     cursor: u8,
@@ -135,6 +136,30 @@ impl Host {
             self.status = Status::Reset;
         }
     }
+    pub fn pause(&mut self) -> Result<(), &'static str> {
+        if !matches!(
+            self.status,
+            Status::Ready | Status::NoCdc | Status::Enumerating
+        ) {
+            return Err("USB bus not active");
+        }
+        self.paused = true;
+        Ok(())
+    }
+    pub fn restart(&mut self, at: u64) -> bool {
+        if !self.paused {
+            return false;
+        }
+        self.paused = false;
+        if self.pending.is_none() {
+            self.frame = at;
+            self.cursor = 1;
+        }
+        true
+    }
+    pub fn discard_pending(&mut self) {
+        self.pending = None
+    }
     fn slot(&self, i: u8) -> Option<Token> {
         if i == 0 && self.raw.active.is_some() {
             return self
@@ -194,6 +219,9 @@ impl Host {
         }
         if let Some(f) = self.pending {
             return Some(f.at);
+        }
+        if self.paused {
+            return None;
         }
         if self.cursor == 0 {
             return Some(self.frame);

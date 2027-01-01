@@ -479,3 +479,19 @@ fn e3_nonsecure_pads() {
         }
     }
 }
+
+// RP2350 §9.11 IO_QSPI.DORMANT_WAKE_INTE and §12.7.5 USB_MUXING.
+#[test]
+fn usb_dm_dormant_wake() {
+    let mut s = gpio_sleep();
+    sysbus_write32(&mut s, 0x5011_0074, 16);
+    sysbus_write32(&mut s, 0x4003_000c, 5);
+    sysbus_write32(&mut s, 0x4003_0234, 1 << 7);
+    s.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
+    s.run_until(Tick(50));
+    assert!(s.is_dormant());
+    s.set_usb_gpio_input(false, true).unwrap();
+    s.run_until(Tick(100));
+    assert!(!s.is_dormant());
+    assert_ne!(sysbus_read32(&mut s, 0xd000_0008) & (1 << 25), 0);
+}

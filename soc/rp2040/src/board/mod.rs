@@ -450,6 +450,9 @@ impl<W: Wiring> mimop::board::Board for Board<W> {
 }
 
 impl<W: Wiring> UsbHost for Board<W> {
+    fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
+        self.system.bus_event(event)
+    }
     fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
         self.system.submit(transfer)?;
         Ok(())

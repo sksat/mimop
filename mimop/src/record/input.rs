@@ -91,6 +91,7 @@ pub enum EthernetInput {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum UsbInput {
+    Event(crate::usb::BusEvent),
     Transfer(crate::usb::Transfer),
     Expect(Vec<u8>),
     Cable(bool),
@@ -163,6 +164,8 @@ struct RawEvent {
     usb: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transfer: Option<crate::usb::Transfer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<crate::usb::BusEvent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dtr: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -270,6 +273,9 @@ impl InputScript {
                 if r.fault.is_none() && fault_fields {
                     return Err("unexpected fault fields".into());
                 }
+                if r.event.is_some() && r.usb.as_deref() != Some("event") {
+                    return Err("unexpected USB event".into());
+                }
                 if r.transfer.is_some() && r.usb.as_deref() != Some("transfer") {
                     return Err("unexpected USB transfer".into());
                 }
@@ -285,6 +291,7 @@ impl InputScript {
                         return Err("unexpected fields for usb".into());
                     }
                     Action::Usb(match (kind.as_str(),r.bytes,r.text,r.dtr){
+ ("event",None,None,None)=>UsbInput::Event(r.event.ok_or("missing USB event")?),
  ("transfer",None,None,None)=>UsbInput::Transfer(r.transfer.filter(|t|t.valid()).ok_or("invalid USB transfer")?),
  ("expect",Some(b),None,None)=>UsbInput::Expect(b),
  ("plug",None,None,None)=>UsbInput::Cable(true),
@@ -292,7 +299,7 @@ impl InputScript {
  ("serial",Some(b),None,None) if !b.is_empty()=>UsbInput::Serial(b),
  ("serial",None,Some(t),None) if !t.is_empty()=>UsbInput::Serial(t.into_bytes()),
  ("dtr",None,None,Some(v))=>UsbInput::Dtr(v),
- _=>return Err("expected usb plug, unplug, transfer, expect, serial with bytes or text, or dtr with a boolean".into())
+ _=>return Err("expected usb plug, unplug, event, transfer, expect, serial with bytes or text, or dtr with a boolean".into())
  })
                 } else if let Some(x) = r.spi {
                     if r.level.is_some()
@@ -592,6 +599,7 @@ impl InputScript {
                     ethernet: None,
                     usb: None,
                     transfer: None,
+                    event: None,
                     dtr: None,
                     uart: None,
                     text: None,
@@ -620,6 +628,10 @@ impl InputScript {
                     Action::Usb(input) => {
                         r.usb = Some(
                             match input {
+                                UsbInput::Event(e) => {
+                                    r.event = Some(*e);
+                                    "event"
+                                }
                                 UsbInput::Transfer(t) => {
                                     r.transfer = Some(t.clone());
                                     "transfer"
@@ -1009,7 +1021,8 @@ fn usb_json_lines() {
 {"tick":2,"usb":"serial","bytes":[0,255]}
 {"tick":3,"usb":"transfer","transfer":{"out":{"endpoint":1,"size":64,"data":[42]}}}
 {"tick":4,"usb":"expect","bytes":[]}
-{"tick":5,"usb":"unplug"}"#,
+{"tick":5,"usb":"event","event":"suspend"}
+{"tick":6,"usb":"unplug"}"#,
     )
     .unwrap();
     assert_eq!(

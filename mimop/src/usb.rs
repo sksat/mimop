@@ -110,8 +110,23 @@ pub enum Status {
 
 pub const USB_PENDING: usize = 4096;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BusEvent {
+    Suspend,
+    Resume,
+    Reset,
+    Crc,
+    BitStuff,
+    Timeout,
+    Sequence,
+}
+
 /// Serial side of a single full-speed host. Queues survive disconnects.
 pub trait UsbHost {
+    fn bus_event(&mut self, _event: BusEvent) -> Result<(), &'static str> {
+        Err("USB bus event unsupported by board")
+    }
     fn submit(&mut self, _transfer: Transfer) -> Result<(), &'static str> {
         Err("raw USB unsupported by board")
     }

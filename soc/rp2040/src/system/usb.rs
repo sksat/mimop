@@ -71,6 +71,11 @@ impl Rp2040System {
     }
 }
 impl UsbHost for Rp2040System {
+    fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
+        self.periph.usb.bus_event(self.current_tick.0, event)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
     fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
         self.periph.usb.host.submit(transfer)?;
         self.periph.schedule_usb(self.current_tick.0);
@@ -135,6 +140,8 @@ mod tests {
         assert!(sys.make_dma_bus().write32(0x4000_8054, 1 << 11));
         sys.periph.step_usb(0);
         assert_eq!(sys.status(), Status::Debounce);
+        assert_eq!(sys.periph.usb.due, 375000);
+        sys.periph.step_usb(375000);
         assert_eq!(sys.periph.usb.due, 12_500_000);
         assert!(sys.make_dma_bus().write32(0x4000_b0a4, 1 << 10));
         assert_eq!(sys.status(), Status::Detached);

@@ -533,3 +533,21 @@ fn phy_signals() {
         }
     }
 }
+
+// USB 2.0 §7.1.7.6, RP2040 §4.1.2.8.4, RP2350 §12.7.3.8.4.
+#[test]
+fn missing_sof_and_resume() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        let mut d = device(v);
+        d.sof(42, 3);
+        let mut d: Controller = restore(&d);
+        assert_eq!(d.read(0x50, 36041) & 16, 0);
+        assert_ne!(d.read(0x50, 36042) & 16, 0);
+        d.write(0x4c, SIE_CTRL_RESUME, WriteKind::Set).unwrap();
+        assert!(d.remote_wake);
+        assert_eq!(d.read(0x50, 36042) & SIE_STATUS_RESUME, 0);
+        d.bus_reset(36043);
+        assert!(!d.remote_wake);
+        assert_eq!(d.read(0x50, 36043) & 16, 0);
+    }
+}

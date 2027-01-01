@@ -388,7 +388,7 @@ impl Native {
                     self.dtr = high;
                     json!({"kind":"usb_dtr","high":high})
                 }
-                UsbInput::Transfer(_) | UsbInput::Expect(_) => {
+                UsbInput::Event(_) | UsbInput::Transfer(_) | UsbInput::Expect(_) => {
                     return Err("raw USB requires scenario replay".into());
                 }
                 UsbInput::Serial(bytes) => {

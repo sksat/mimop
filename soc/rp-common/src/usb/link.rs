@@ -131,6 +131,37 @@ impl<const MHZ: u64> Link<MHZ> {
             .min()
     }
 
+    pub fn bus_event(&mut self, now: u64, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
+        use mimop::usb::BusEvent::*;
+        let at = Self::first_bit(now.saturating_sub(self.stopped));
+        if !self.device.pull_up() {
+            return Err("USB link detached");
+        }
+        match event {
+            Reset => self.host.reset(&mut *self.device, at),
+            Suspend => self.host.pause()?,
+            Resume => {
+                if !self.host.restart(at) {
+                    return Err("USB host is not suspended");
+                }
+                self.device.resume(at);
+            }
+            err => {
+                let error = match err {
+                    Crc => super::BusError::Crc,
+                    BitStuff => super::BusError::BitStuff,
+                    Timeout => super::BusError::Timeout,
+                    Sequence => super::BusError::Sequence,
+                    _ => unreachable!(),
+                };
+                if !self.device.inject_error(error) {
+                    return Err("no pending USB transaction");
+                }
+                self.host.discard_pending();
+            }
+        }
+        Ok(())
+    }
     pub fn power_inputs(&mut self, levels: u64) {
         self.device.overcurrent = levels & 0x2492_4924_9249 != 0;
         self.device.vbus = levels & 0x4924_9249_2492 != 0;
@@ -144,6 +175,9 @@ impl<const MHZ: u64> Link<MHZ> {
         let now = now.saturating_sub(self.stopped);
         let stable_at = stable_at.map(|t| t.saturating_sub(self.stopped));
         self.device.set_link(self.cable, clock, self.device.vbus);
+        if std::mem::take(&mut self.device.remote_wake) {
+            self.host.restart(Self::first_bit(now));
+        }
         if !self.device.pull_up() && self.host.status() != Status::Detached {
             self.host.step(&mut *self.device, Self::first_bit(now));
         }
@@ -166,6 +200,9 @@ impl<const MHZ: u64> Link<MHZ> {
             self.device.advance(bit);
             if self.host.next_due(&*self.device, bit) == Some(bit) {
                 self.host.step(&mut *self.device, bit);
+                if self.host.status() == Status::Debounce {
+                    self.device.idle = Some(bit.saturating_add(36000));
+                }
             }
         }
     }
