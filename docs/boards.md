@@ -5,7 +5,7 @@ emulates: LEDs, buttons, flash chips, connectors, clocks and measured voltages. 
 pictures are the ones of the browser version. What is inside the chip is listed in
 [MCU support](mcu.md). The [debugging guide](debugging.md) lists commands for every
 board. Use avr-gdb for the UNO and the Nano. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
-select Hazard3. Both nRF52840 boards use the same probe-rs chip name.
+select Hazard3. The nRF52840 boards use the same probe-rs chip name.
 
 | Board | `--board` | MCU | Clock after reset |
 |---|---|---|---|
@@ -281,9 +281,8 @@ The board exposes the following pads along its long edges.
 | SW2 RESET | ✅ | Reset button on P0.18, active low |
 | Native USB device | ✅ | USB is connected directly to the nRF52840. The board has no USB-UART debugger bridge. |
 | VDD OUT | ✅ | USB VBUS supplies VDDH. REGOUT0 selects VDD; its reset value produces 1.8 V in the model. |
-| External QSPI flash | ❌ | The board has no external QSPI flash chip. |
 | Factory USB DFU bootloader | ❌ | The factory bootloader is not included. mimop starts the application directly. |
-| MBR execution | ❌ | The MBR is not included. An application linked at address 0 starts from its vectors there. If no flash segment is loaded at 0 and the lowest flash segment starts at 0x1000, mimop uses the vectors at 0x1000. |
+| MBR | ❌ | The MBR is not included. An application linked at 0x1000 starts from the vectors there and receives its exceptions, as if the MBR forwarded them. Calls to the MBR (SVC) do not work. |
 | GDB and probe-rs | ✅ | Use the nRF52840 chip name shown in the [debugging guide](debugging.md). |
 
 The board uses 32 MHz and 32.768 kHz crystals. The model supplies a fixed 5.0 V

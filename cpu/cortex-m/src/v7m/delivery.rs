@@ -73,7 +73,11 @@ fn vector<C: V7mChip, B: V7mBus<Chip = C>>(
     scs: &mut Scs<C>,
     n: u16,
 ) -> Result<(u16, u32), String> {
-    let address = scs.vtor().wrapping_add(u32::from(n) * 4);
+    let base = match scs.vtor() {
+        0 => bus.zero_vectors(),
+        base => base,
+    };
+    let address = base.wrapping_add(u32::from(n) * 4);
     match bus.cpu_load::<true>(address, AccessWidth::Word) {
         Ok(v) => Ok((n, v)),
         Err(error) => {
@@ -83,7 +87,7 @@ fn vector<C: V7mChip, B: V7mBus<Chip = C>>(
                     "lockup: HardFault vector at {address:#010x}: {error:?}"
                 ));
             }
-            let hf = scs.vtor() + 12;
+            let hf = base + 12;
             bus.cpu_load::<true>(hf, AccessWidth::Word)
                 .map(|v| (3, v))
                 .map_err(|e| format!("lockup: HardFault vector at {hf:#010x}: {e:?}"))

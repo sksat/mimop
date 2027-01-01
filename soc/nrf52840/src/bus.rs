@@ -90,6 +90,8 @@ fn register(reg: &mut u32, w: Option<u32>, max: u32) -> Option<u32> {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Bus {
+    /// Vector table of the application. Zero unless a boot block precedes it.
+    pub boot_vectors: u32,
     pub(crate) flash: Vec<u8>,
     pub ram: Vec<u8>,
     pub analog: [Option<u32>; 8],
@@ -168,6 +170,7 @@ pub struct Bus {
 impl Default for Bus {
     fn default() -> Self {
         Self {
+            boot_vectors: 0,
             flash: vec![255; Self::FLASH_SIZE as usize],
             ram: vec![0; SIZE as usize],
             analog: Default::default(),
@@ -323,6 +326,7 @@ impl Bus {
     }
     pub fn reset(&mut self) {
         let mut fresh = Self::default();
+        fresh.boot_vectors = self.boot_vectors;
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
@@ -645,6 +649,9 @@ impl PollBus for Bus {
     }
 }
 impl V7mBus for Bus {
+    fn zero_vectors(&self) -> u32 {
+        self.boot_vectors
+    }
     fn cpu_load<const FLASH: bool>(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
         let (value, n) = match w {
             AccessWidth::Byte => (self.read8(&(), a)?.into(), 1),

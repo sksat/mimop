@@ -12,6 +12,8 @@ All crates in the workspace share one version and are released together.
 ## [Unreleased]
 
 - Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
+- nRF52840 Dongle (`nrf52840-dongle`): LEDs, buttons, native USB and the supply from VBUS through REGOUT0.
+  Applications linked at 0x1000 start without the bootloader of the board.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
   them as Markdown from <https://mimop.dev/llms.txt>, and `docs/agents.md` describes how to run
   firmware from a coding agent.
@@ -49,7 +51,7 @@ All crates in the workspace share one version and are released together.
   registers or memory, which lets the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
-- The nRF52840 Dongle (PCA10059) now has its own board profile, active-low LEDs, SW1 and reset inputs, VDDH/REGOUT0 supply setup, native USB and application-vector fallback at 0x1000. The factory USB DFU bootloader and MBR are not included. nRF52840 boards define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
+- nRF52840 boards now define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System

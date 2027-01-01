@@ -141,6 +141,11 @@ pub trait V7mBus: BusAccessor<()> + PollBus {
     const BIT_BAND: bool = true;
     /// Boot vectors need not be visible at zero.
     const BOOT_VECTOR_BASE: u32 = 0;
+    /// Table that serves exceptions while VTOR is zero. A boot block at address
+    /// zero can forward them to the application.
+    fn zero_vectors(&self) -> u32 {
+        0
+    }
 
     /// Size of a second flash window at address zero, if present.
     const BOOT_ALIAS_SIZE: u32 = 0;

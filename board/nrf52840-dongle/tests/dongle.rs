@@ -206,3 +206,36 @@ fn uart_firmware_uses_the_exposed_p0_09_pin() {
 fn the_board_wiring_uses_the_nrf52840_model() {
     assert_eq!(Nrf52840DongleWiring::ID, "nrf52840-dongle");
 }
+
+// The MBR at address zero forwards exceptions to the application behind it.
+#[test]
+fn exceptions_reach_an_application_behind_the_mbr() {
+    let mut code = vec![0x46c0u16; 32]; // nop
+    code[0] = 0xdf00; // svc 0
+    code[1] = 0xe7fe; // b .
+    code[8] = 0x2701; // handler: movs r7, #1
+    code[9] = 0x4770; // bx lr
+    let mut segment = vec![0u8; 64];
+    segment[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+    segment[4..8].copy_from_slice(&0x1041u32.to_le_bytes());
+    segment[44..48].copy_from_slice(&0x1051u32.to_le_bytes());
+    segment.extend(code.iter().flat_map(|half| half.to_le_bytes()));
+    let mut elf = vector_image(0x1000);
+    elf.truncate(84);
+    for field in [68, 72] {
+        elf[field..field + 4].copy_from_slice(&(segment.len() as u32).to_le_bytes());
+    }
+    elf[24..28].copy_from_slice(&0x1040u32.to_le_bytes());
+    elf.extend(segment);
+
+    let mut board = Nrf52840Dongle::new();
+    board.load_elf(&elf).unwrap();
+    board.run_until(Tick(200));
+    assert!(!board.is_halted(), "{}", board.debug_summary());
+    let cpu = &board.soc_mut().cpu;
+    assert_eq!((cpu.read_reg(7), cpu.pc()), (1, 0x1042));
+
+    board.reset().unwrap();
+    board.run_until(Tick(board.current_tick().0 + 200));
+    assert_eq!(board.soc_mut().cpu.pc(), 0x1042);
+}

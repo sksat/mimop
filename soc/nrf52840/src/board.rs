@@ -124,7 +124,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         system.bus.level = self.system.bus.level;
         system.bus.pressed = self.system.bus.pressed;
         system.bus.inputs();
-        system.boot_vector_base = l.vector_base;
+        system.bus.boot_vectors = l.vector_base;
         system.boot();
         self.system = system;
         W::connect(self);
@@ -470,7 +470,7 @@ impl<W: Wiring> SaveState for Board<W> {
             || system.bus.nor_id() != self.system.bus.nor_id()
             || !header.variant.is_empty()
             || system.bus.pullups != self.system.bus.pullups
-            || (system.boot_vector_base != 0 && W::VECTOR_FALLBACK != Some(system.boot_vector_base))
+            || (system.bus.boot_vectors != 0 && W::VECTOR_FALLBACK != Some(system.bus.boot_vectors))
         {
             return Err(StateError::InvalidState("nRF board wiring".into()));
         }
