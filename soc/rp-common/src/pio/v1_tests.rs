@@ -203,3 +203,23 @@ fn storage_mode_polls_as_an_empty_and_full_rx_fifo() {
     assert_eq!(p.poll_peek(12), Some(0));
     assert_eq!(p.poll_peek(0x128), None);
 }
+
+// §11.7 CTRL. Disable gates execution but the fractional dividers keep phase.
+#[test]
+fn restart_synchronises_even_disabled_dividers() {
+    let mut p = Block::new();
+    p.instr_mem.fill(0xa042);
+    for i in 0..2 {
+        write(&mut p, 0xc8 + 24 * i, 0x28000);
+    }
+    p.set_ctrl(0x301, Tick(0));
+    p.step(Tick(2), 0);
+    p.set_ctrl(3, Tick(3));
+    assert_eq!(p.next_due(), Some(Tick(5)));
+    p.step(Tick(5), 0);
+    p.set_ctrl(2, Tick(6));
+    p.step(Tick(7), 0);
+    p.set_ctrl(3, Tick(8));
+    p.step(Tick(10), 0);
+    assert_eq!((p.sm[0].pc, p.sm[1].pc), (3, 3));
+}

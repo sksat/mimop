@@ -49,6 +49,24 @@ impl Default for ClkDiv {
 }
 
 impl ClkDiv {
+    // Skip whole periods in 16.8 fixed point, retaining the fractional phase.
+    fn resume(&mut self, edge: u64, now: u64) -> u64 {
+        if edge > now {
+            return edge;
+        }
+        let period = u128::from(if self.int == 0 {
+            65536
+        } else {
+            u32::from(self.int)
+        }) * 256
+            + u128::from(self.frac);
+        let start = u128::from(edge) * 256 + u128::from(self.accum);
+        let gap = (u128::from(now) + 1) * 256 - start;
+        let next = start + gap.div_ceil(period) * period;
+        self.accum = (next & 255) as u16;
+        (next >> 8).min(u128::from(u64::MAX)) as u64
+    }
+
     /// Calculate the number of ticks until next execution and update accumulator.
     ///
     /// Returns the period in ticks for this cycle. The fractional accumulator
@@ -231,6 +249,13 @@ impl<V: PioVersion> Default for PioCore<V> {
 
 impl<V: PioVersion> PioCore<V> {
     pub fn defer(&mut self, ticks: u64) {
+        if let Some(ext) = V::extension_mut(&mut self.ext) {
+            for edge in &mut ext.parked_edge {
+                if *edge != 0 {
+                    *edge = edge.saturating_add(ticks);
+                }
+            }
+        }
         for d in &mut self.sm_next_due {
             *d = d.saturating_add(ticks);
         }
@@ -381,6 +406,14 @@ impl<V: PioVersion> PioCore<V> {
         for i in 0..4 {
             if clkdiv_restart_bits & (1 << i) != 0 {
                 self.clkdiv[i].accum = 0;
+                if let Some(ext) = V::extension_mut(&mut self.ext) {
+                    ext.parked_edge[i] = 0;
+                    if new_enable & (1 << i) == 0 {
+                        ext.parked_edge[i] =
+                            current_tick.0.saturating_add(self.clkdiv[i].period_ticks());
+                        continue;
+                    }
+                }
                 if old_enable & (1 << i) != 0 {
                     let period = self.clkdiv[i].period_ticks();
                     self.sm_next_due[i] = (current_tick + mimop::time::TickDelta(period)).0;
@@ -398,11 +431,21 @@ impl<V: PioVersion> PioCore<V> {
             if is_enabled && !was_enabled {
                 // SM just enabled: schedule first execution
                 self.sm[i].enabled = true;
-                let period = self.clkdiv[i].period_ticks();
-                self.sm_next_due[i] = (current_tick + mimop::time::TickDelta(period)).0;
+                let edge = V::extension_mut(&mut self.ext)
+                    .map_or(0, |e| std::mem::take(&mut e.parked_edge[i]));
+                self.sm_next_due[i] = if edge == 0 {
+                    current_tick.0.saturating_add(self.clkdiv[i].period_ticks())
+                } else {
+                    self.clkdiv[i].resume(edge, current_tick.0)
+                };
                 self.active_sm_count += 1;
             } else if !is_enabled && was_enabled {
                 // SM just disabled: stop scheduling but preserve state
+                if let Some(ext) = V::extension_mut(&mut self.ext)
+                    && clkdiv_restart_bits & (1 << i) == 0
+                {
+                    ext.parked_edge[i] = self.sm_next_due[i];
+                }
                 self.sm[i].enabled = false;
                 self.sm_next_due[i] = u64::MAX;
                 self.active_sm_count -= 1;

@@ -464,6 +464,9 @@ impl<V: PioVersion> PioCore<V> {
                 } else {
                     write_kind.apply(self.read_sm_reg(sm_idx, SM_CLKDIV), value)
                 };
+                if let Some(ext) = V::extension_mut(&mut self.ext) {
+                    ext.parked_edge[sm_idx] = 0;
+                }
                 self.clkdiv[sm_idx].int = (v >> 16) as u16;
                 self.clkdiv[sm_idx].frac = (v >> 8) as u8;
                 // RP2040: divisor writes take effect immediately. Recompute next_due
