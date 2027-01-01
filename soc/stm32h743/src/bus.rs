@@ -215,6 +215,9 @@ impl GpioMut<'_> {
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
         let changed = pin < 16 && self.bus.gpio[self.index].external_inputs()[pin] != level;
         self.bus.gpio[self.index].set_external(pin, level);
+        if changed {
+            self.bus.slave_input(self.index, pin);
+        }
         if changed && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin) {
             let high = self.bus.gpio[self.index].pad_levels() & (1 << pin) != 0;
             let now = self.bus.now;

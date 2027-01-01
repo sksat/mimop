@@ -126,6 +126,40 @@ impl Stm32h743Bus {
     }
 
     /// The VCP retains its fixed direction. External peers may also drive a shared TX pad.
+    pub(super) fn slave_input(&mut self, port: usize, pin: usize) {
+        let Some(&(_, _, i)) = self
+            .routes
+            .ck
+            .iter()
+            .chain(&self.routes.cts)
+            .find(|&&(p, n, _)| p == port && n == pin)
+        else {
+            return;
+        };
+        let u = &self.usart[i];
+        let cr2 = u.config(usart::reg::CR2).unwrap_or_default();
+        if cr2 & usart::bit::CR2_SLVEN == 0 {
+            return;
+        }
+        let level = |p: usize, n: usize| self.gpio[p].pad_levels() & (1 << n) != 0;
+        let nss = cr2 & usart::bit::CR2_DIS_NSS == 0
+            && self
+                .routes
+                .cts
+                .iter()
+                .any(|&(p, n, j)| i == j && level(p, n));
+        if !nss && !self.routes.ck.contains(&(port, pin, i)) {
+            return;
+        }
+        let rx = self
+            .routes
+            .data
+            .iter()
+            .any(|&(p, n, j, tx)| i == j && tx == u.swapped() && level(p, n));
+        let ck = level(port, pin);
+        let now = self.now;
+        self.usart_mut(UsartId::ALL[i]).slave_edge(now, nss, ck, rx);
+    }
     pub(super) fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
         self.routes.data.iter().find_map(|&(p, n, i, tx)| {
             let u = &self.usart[i];

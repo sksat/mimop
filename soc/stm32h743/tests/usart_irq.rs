@@ -173,3 +173,31 @@ fn timeout_survives_restore_and_matches_single_steps() {
         );
     }
 }
+
+// RM0433 §48.5.14. USART3 slave receives PD9 on PD10 edges while PD11 is low.
+#[test]
+fn slave_pad_clock_and_select() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut s = program(&[0xe7fe]);
+    for (a, v) in [
+        (R + 0xe0, 8),
+        (R + 0xe8, 1 << 18),
+        (0x58020c24, 0x7770),
+        (0x58020c00, 0xa8 << 16),
+        (U + reg::CR2, CR2_SLVEN),
+        (U, 5),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    for nss in [true, false] {
+        s.bus_mut().gpio_mut(PortId::D).set_external(11, Some(nss));
+        for i in 0..8 {
+            let mut g = s.bus_mut().gpio_mut(PortId::D);
+            g.set_external(9, Some(0x96 >> i & 1 != 0));
+            g.set_external(10, Some(true));
+            g.set_external(10, Some(false));
+        }
+        assert_eq!(s.cpu_read32(U + reg::ISR).unwrap() & ISR_RXFNE != 0, !nss);
+    }
+    assert_eq!(s.cpu_read32(U + reg::RDR).unwrap(), 0x96);
+}
