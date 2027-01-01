@@ -180,6 +180,12 @@ can use the public GPIO output levels and enables to supply their own wires.
 
 ## Verification
 
+- The F411 and F446 boards restore both data streams mid-slot. The F446
+  slave-pair test switches PB13 away from CK and checks that reception
+  stops. H743 remaps SD between clock edges without changing the deadline.
+  F446, L476 and H743 accept matching SAI blocks and reject mixed pins.
+  Browser configuration and TOML tests cover the new selectors.
+
 - The MB1364 runner exchanges bytes in all four Motorola modes, delivers
   the last clock before releasing NSS, and reproduces both snapshots after
   a seven-edge split. Philips I2S replay drives WS and SD before CK, allows
@@ -207,7 +213,7 @@ can use the public GPIO output levels and enables to supply their own wires.
   SUSP and cycling SPE. The test verifies the diagnostic and performs those
   writes in a separate replay before checking echo data and NSS timing.
   Formatting, strict all-target Clippy and 80 Python tests passed.
-- Nextest passed all 4,125 selected tests across 401 binaries, with 434
+- Nextest passed all 4,135 selected tests across 401 binaries, with 434
   skipped. The PlatformIO registry returned HTTP 403. The Uno replay case
   passed with `PLATFORMIO_CORE_DIR=$HOME/avr-pio`, using platform-atmelavr
   5.1.0, ArduinoCore-avr 1.8.6, Debian AVR GCC 5.4.0 and SCons 4.8.1.
@@ -227,7 +233,7 @@ can use the public GPIO output levels and enables to supply their own wires.
 ## Performance
 
 Callgrind 3.24 instruction counts for the same local mimop-icount firmware
-on 2ae1bff5 and the code in 06fa2383. The CI baseline check rejected the host
+on 2ae1bff5 and the code in 83eaaa8f. The CI baseline check rejected the host
 tool versions and lacks the nRF entries. These are direct measurements.
 None of the eight measured workloads increased its instruction count.
 
@@ -236,14 +242,14 @@ None of the eight measured workloads increased its instruction count.
 | nrf52840 | busy_loop | run_until | 150,019,962 | 150,019,962 | +0.000% |
 | nrf52840 | radio | run_until | 155,074,276 | 155,074,276 | +0.000% |
 | nrf52840 | uarte_dma | run_until | 370,538,539 | 370,487,011 | -0.014% |
-| stm32f411 | spi_loop | run_until | 156,717,801 | 155,266,894 | -0.926% |
-| stm32g071 | spi_loop | run_until | 748,507,930 | 740,465,007 | -1.075% |
+| stm32f411 | spi_loop | run_until | 156,717,801 | 155,670,524 | -0.668% |
+| stm32g071 | spi_loop | run_until | 748,507,930 | 740,450,618 | -1.076% |
 | stm32h743 | busy_loop | run_until | 182,533,728 | 182,533,728 | +0.000% |
 | stm32h743 | busy_loop | step_one | 101,728,373 | 101,728,373 | +0.000% |
 | stm32h743 | spi_loop | run_until | 55,935,484 | 53,828,126 | -3.767% |
 
 An optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
-at approximately 356,000 pairs/s during concurrent tests. The loop writes
+at approximately 614,000 pairs/s during concurrent tests. The loop writes
 packed 16-bit samples, advances 128 ticks per pair and checks both outputs.
-A separate Callgrind run used 147,508,070 instructions for 10,000 pairs.
+A separate Callgrind run used 147,508,100 instructions for 10,000 pairs.
 This excludes firmware execution, board routing and DMA.
