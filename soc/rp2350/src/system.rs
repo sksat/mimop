@@ -10069,7 +10069,16 @@ mod tests {
                         2 => WriteKind::Set,
                         _ => WriteKind::Clr,
                     };
-                    let value = 0x9248_3615u32.rotate_left((offset / 4) & 31);
+                    let mut value = 0x9248_3615u32.rotate_left((offset / 4) & 31);
+                    // §11.7. Exercise alias decoding within valid SM configurations.
+                    if (0xc8..0x128).contains(&offset) {
+                        match (offset - 0xc8) % 0x18 {
+                            0 => value &= 0xffff_0000,
+                            8 => value &= !(1 << 16),
+                            0x14 => value &= 0x6dff_ffff,
+                            _ => {}
+                        }
+                    }
                     assert!(bus.route_write32(&(), address, value), "{address:#010x}");
                     old.write_reg(offset, value, kind, Tick(0));
                     let actual = match index {
