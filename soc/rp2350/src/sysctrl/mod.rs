@@ -407,6 +407,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             if addr & !0xfff == 0x40100000 {
                 let s = &mut periph.sysctrl;
                 let pulse = kind.apply(0, value);
+                if value >> 16 == 0x5afe && matches!(addr & 0xfff, 4..=0x28 | 0x34..=0x40) {
+                    s.leniency.record(Leniency::PsmNotModelled);
+                }
                 if value >> 16 == 0x5afe && addr == 0x40100088 && (pulse & 0x700).count_ones() > 1 {
                     s.rom
                         .schedule_halt("POWMAN TIMER multiple tick sources requested");
@@ -939,6 +942,20 @@ mod tests {
         assert_eq!(read(p, 0x4000_8008, 0), Some(0xff00_ffff));
         write(p, 0x4000_8010, u32::MAX, WriteKind::Normal, 0);
         assert_eq!(read(p, 0x4000_8010, 0), Some(0x1fff));
+    }
+
+    // RP2350 §6.4 POW_DELAY and LPOSC require analogue timing.
+    #[test]
+    fn supply_timing_writes_report_nominal_model() {
+        let mut sys = Rp2350System::new();
+        write(
+            &mut sys.periph,
+            0x4010_0040,
+            0x5afe_1022,
+            WriteKind::Normal,
+            0,
+        );
+        assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
     }
 
     #[test]

@@ -101,11 +101,6 @@ impl Powman {
         }
         match self.source {
             Source::Xosc if !xosc || low_power => Some("POWMAN TIMER XOSC unavailable"),
-            Source::Lposc
-                if low_power && self.config[19] & 16 == 0 && self.config[13] & 256 == 0 =>
-            {
-                Some("POWMAN TIMER LPOSC disabled in P1")
-            }
             Source::Lposc if self.config[20] == 0 => Some("POWMAN LPOSC divider below one"),
             Source::Xosc if self.config[22] == 0 => Some("POWMAN XOSC divider below one"),
             Source::Gpio if self.timer & 0x2000 != 0 => {
@@ -117,7 +112,19 @@ impl Powman {
     pub(crate) fn ns_allowed(&self, address: u32, write: bool) -> bool {
         (0x4c..=0x8b).contains(&(address & 4095)) && (!write || self.timer & 1 != 0)
     }
+    fn switch_supply(&mut self, low: bool) {
+        let seq = self.config[13];
+        self.config[13] = (seq & !(1 << 20)) | if low { 0 } else { (seq & 0x1000) << 8 };
+        for (base, enable, status) in [(3, 4, 16), (7, 6, 17)] {
+            if seq & (1 << (enable + usize::from(!low))) != 0 {
+                self.config[base] = self.config[base + if low { 1 } else { 2 }]
+                    & if base == 3 { 0x1f2 } else { 0x1f1 };
+                self.config[13] = self.config[13] & !(1 << status) | (u32::from(low) << status);
+            }
+        }
+    }
     pub(crate) fn power_up(&mut self) -> [u32; 4] {
+        self.switch_supply(false);
         self.last = self.wake();
         self.record_reset(25);
         let remaining = self.state & self.config[13] & 3;
@@ -156,6 +163,9 @@ impl Powman {
             return None;
         }
         let off = (self.state >> 4) & 15;
+        if off & 8 != 0 {
+            self.switch_supply(true);
+        }
         self.state = self.state & 0x3f0 | off;
         Some(off)
     }
@@ -362,7 +372,7 @@ impl Powman {
         let old_irq = self.read(0xec);
         match off {
             0x2c => self.config[11] = self.config[11] & !(data & 16 | 1) | v & 1,
-            0x34 => self.config[13] = v & 0x11f3 | (v & 0x1000) << 8,
+            0x34 => self.config[13] = v & 0x11f3 | self.config[13] & 0x130000,
             0x38 => {
                 self.state &= !(data & 0x300);
                 if kind == WriteKind::Normal || data & 240 != 0 {
@@ -440,6 +450,31 @@ impl mimop::state::RestoreState for Powman {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // RP2350 §§6.3.3, 6.4 SEQ_CFG. The settings latch on actual power transitions.
+    #[test]
+    fn p1_switches_regulator_detector_and_clock() {
+        let mut p = Powman::default();
+        p.write(0x14, 0x5afe_00c0, WriteKind::Normal);
+        p.write(0x34, 0x5afe_00f0, WriteKind::Normal);
+        assert_eq!(p.read(0x34) >> 16, 16);
+        p.request(8);
+        assert_eq!(p.transition(false), None);
+        assert_eq!(p.read(0x1c) & 1, 1);
+        assert_eq!(p.transition(true), Some(8));
+        assert_eq!(p.read(0x34) >> 16, 3);
+        assert_eq!(p.read(0x1c) & 1, 0);
+        p.power_up();
+        assert_eq!(p.read(0x34) >> 16, 0);
+        assert_eq!(p.read(0x0c), 0xc0);
+        assert_eq!(p.read(0x1c) & 1, 1);
+        p.write(0x34, 0x5afe_1000, WriteKind::Normal);
+        p.request(8);
+        p.transition(true);
+        assert_eq!(p.read(0x1c) & 1, 1);
+        p.power_up();
+        assert_eq!(p.read(0x34) >> 16, 16);
+    }
+
     #[test]
     fn password_and_boot_words() {
         let mut p = Powman::default();

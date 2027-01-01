@@ -248,7 +248,9 @@ and returns version zero. Raw reads and fast math can differ from hardware.
 RCP uses the §3.6.3.6 generators and output bits 6–0. The text leaves open
 whether to sample before or after advancing the generators and whether a
 failed check advances them. The model samples first and advances on success.
-Faults raise NMI on both cores. A subsequent stalled RCP instruction halts.
+The instruction listing and SDK use odd parity despite §3.6.3.3 specifying even
+parity. A salt write from core 1 faults. The text assigns writes to core 0
+without specifying the result on core 1. Faults raise NMI on both cores. A subsequent stalled RCP instruction halts.
 
 Use `run_pin_reset()` or `inject_brownout()` at a step boundary. RP2350 also
 accepts `inject_glitch(0..=3)`. A forced detector event latches its status
@@ -566,7 +568,10 @@ Secure-only selection to the null function (0x1f).
   individual LPCK edges.
 - **POWMAN**: from P1, a pin, a CoreSight power request or the timer restarts the firmware from the boot ROM, the flash
   or SRAM that kept its power. SRAM without power loses its contents. Hazard3 firmware
-  cannot restart through the boot ROM, and external power supplies are not controlled.
+  cannot restart through the boot ROM. SEQ_CFG applies the selected VREG and BOD
+  entry and exit settings on switched-core transitions. BOD.EN gates injected events.
+  Rail voltages, detection thresholds, LPOSC trim, POW_FASTDIV and POW_DELAY
+  timing are unmodelled. Enabling EXT_CTRL GPIO sequencing halts execution.
 
 When nothing inside the chip can wake it, the run goes on to its timeout and reports that
 it waits for external input. Change a pin with a scenario, `--input`, the browser or

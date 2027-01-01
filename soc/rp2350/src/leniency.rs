@@ -47,7 +47,7 @@ impl Leniency {
                 "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
             }
             Self::PsmNotModelled => {
-                "PSM holds processors but the power rail sequence is instantaneous"
+                "Power sequencing is instantaneous. Rail voltages, thresholds and oscillator trim are unmodelled"
             }
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
