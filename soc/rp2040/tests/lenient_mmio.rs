@@ -777,10 +777,10 @@ fn busctrl_counts_apb_and_acknowledges_priority() {
 #[test]
 fn bypass_selects_live_pad_before_synchronizer_settles() {
     // RP2040 §2.21, Table 365.
-    let mut sys=system(MmioPolicy::Strict);
-    write32(&mut sys,0x4000_400c,1);
+    let mut sys = system(MmioPolicy::Strict);
+    write32(&mut sys, 0x4000_400c, 1);
     sys.set_gpio_input(3);
-    assert_eq!(read32(&mut sys,0xd000_0004)&3,1);
-    assert_eq!(read32(&mut sys,0xd000_0004)&3,1);
-    assert_eq!(read32(&mut sys,0xd000_0004)&3,3);
+    assert_eq!(read32(&mut sys, 0xd000_0004) & 3, 1);
+    assert_eq!(read32(&mut sys, 0xd000_0004) & 3, 1);
+    assert_eq!(read32(&mut sys, 0xd000_0004) & 3, 3);
 }

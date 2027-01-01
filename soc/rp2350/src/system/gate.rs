@@ -28,7 +28,73 @@ pub const SERIAL: mimop_rp_common::clock_gates::SerialGates =
         i2c: [I2C0, I2C1],
         usb: USB,
     };
-pub const MODELLED: u64 = ADC
+pub const INFRA: u64 = 1 << 0
+    | 1 << 1
+    | 1 << 4
+    | 1 << 5
+    | 1 << 8
+    | 1 << 13
+    | 1 << 17
+    | 1 << 21
+    | 1 << 22
+    | 1 << 26
+    | 1 << 27
+    | 1 << 28
+    | 1 << 29
+    | 1 << 31
+    | 1 << 36
+    | 1 << 37
+    | 1 << 38
+    | 1 << 39
+    | 1 << 40
+    | 1 << 41
+    | 1 << 42
+    | 1 << 43
+    | 1 << 44
+    | 1 << 45
+    | 1 << 46
+    | 1 << 47
+    | 1 << 48
+    | 1 << 61
+    | 1 << 62;
+#[cold]
+pub fn infra(address: u32) -> u64 {
+    let bit = match address >> 28 {
+        0 => 27,
+        1 => 61,
+        2 => match mimop_rp_common::busctrl::sram_bank::<true>(address) {
+            Some(b) => 36 + b,
+            None => return 0,
+        },
+        13 => 31,
+        _ => match io_address(address) & !0x3fff {
+            0x40000000 => 47,
+            0x40008000 => 46,
+            0x40010000 => 0,
+            0x40018000 => 29,
+            0x40020000 => 26,
+            0x40028000 => 13,
+            0x40030000 => 13,
+            0x40038000 => 17,
+            0x40040000 => 17,
+            0x40048000 => 62,
+            0x40050000 => 21,
+            0x40058000 => 22,
+            0x40060000 => 1,
+            0x40068000 => 5,
+            0x400c8000 => 61,
+            0x400d0000 => 61,
+            0x400e0000 => 4,
+            0x400e8000 => 28,
+            0x40158000 => 8,
+            0x40160000 => 48,
+            _ => return 0,
+        },
+    };
+    1 << bit
+}
+pub const MODELLED: u64 = INFRA
+    | ADC
     | DMA
     | HSTX
     | I2C0
@@ -350,4 +416,11 @@ fn sleepctrl_light_sleep_avoids_five_restart_cycles() {
             assert_eq!(c.reg.r[0], 1);
         }
     }
+}
+
+#[test]
+fn infrastructure_gates_follow_address_and_bank() {
+    // RP2040 §2.15 and RP2350 §8.1, WAKE_EN and SLEEP_EN.
+    assert_eq!(infra(0x20000004), 1 << 37);
+    assert_eq!(infra(0x40068000), 1 << 5);
 }

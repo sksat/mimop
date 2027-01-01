@@ -4989,6 +4989,7 @@ impl Rp2040System {
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
         if !self.core0.is_running()
             || self.periph.busctrl.active()
+            || self.periph.clocks.off & gate::INFRA != 0
             || self.periph.syscfg.memory.until > self.current_tick.0
         {
             return None;
@@ -5173,17 +5174,20 @@ impl Rp2040System {
         if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
             return;
         }
-        if self.periph.syscfg.memory.until > self.current_tick.0 {
+        if self.periph.clocks.off & gate::INFRA != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+        {
             let pc = if core_id == 0 {
                 self.core0.cpu.pc
             } else {
                 self.core1.cpu.pc
             };
-            if self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(pc, self.current_tick.0)
+            if self.periph.clocks.off & gate::infra(pc) != 0
+                || self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(pc, self.current_tick.0)
             {
                 self.halted = true;
                 self.halt_reason = Some(format!(
@@ -8089,12 +8093,14 @@ impl SystemBus<'_> {
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
-        if self.periph.syscfg.memory.until > self.current_tick.0
-            && self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(address, self.current_tick.0)
+        if self.periph.clocks.off & gate::INFRA != 0
+            && self.periph.clocks.off & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
         {
             return Err(BusError::AccessViolation { address });
         }
@@ -8125,12 +8131,14 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop::bus::BusError> {
-        if self.periph.syscfg.memory.until > self.current_tick.0
-            && self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(address, self.current_tick.0)
+        if self.periph.clocks.off & gate::INFRA != 0
+            && self.periph.clocks.off & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
         {
             return Err(BusError::AccessViolation { address });
         }
@@ -8162,12 +8170,14 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     // depend on how large the peripheral route is.
     #[inline(always)]
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
-        if self.periph.syscfg.memory.until > self.current_tick.0
-            && self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(address, self.current_tick.0)
+        if self.periph.clocks.off & gate::INFRA != 0
+            && self.periph.clocks.off & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
         {
             return Err(BusError::AccessViolation { address });
         }
@@ -8198,12 +8208,14 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u8,
     ) -> Result<(), mimop::bus::BusError> {
-        if self.periph.syscfg.memory.until > self.current_tick.0
-            && self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(address, self.current_tick.0)
+        if self.periph.clocks.off & gate::INFRA != 0
+            && self.periph.clocks.off & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
         {
             return Err(BusError::AccessViolation { address });
         }
@@ -8232,12 +8244,14 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u16,
     ) -> Result<(), mimop::bus::BusError> {
-        if self.periph.syscfg.memory.until > self.current_tick.0
-            && self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(address, self.current_tick.0)
+        if self.periph.clocks.off & gate::INFRA != 0
+            && self.periph.clocks.off & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
         {
             return Err(BusError::AccessViolation { address });
         }
@@ -8265,12 +8279,14 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u32,
     ) -> Result<(), mimop::bus::BusError> {
-        if self.periph.syscfg.memory.until > self.current_tick.0
-            && self
-                .periph
-                .syscfg
-                .memory
-                .blocked::<false>(address, self.current_tick.0)
+        if self.periph.clocks.off & gate::INFRA != 0
+            && self.periph.clocks.off & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
         {
             return Err(BusError::AccessViolation { address });
         }

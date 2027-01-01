@@ -5,10 +5,10 @@
 pub mod adc;
 pub mod bus;
 pub mod busctrl;
-pub mod syscfg;
 pub mod clock_gates;
 pub mod dma;
 pub mod elf;
+pub mod syscfg;
 pub use mimop::errata;
 pub mod gpio;
 pub mod interp;

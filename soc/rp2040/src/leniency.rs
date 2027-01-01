@@ -48,7 +48,9 @@ impl Leniency {
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
             }
-            Self::PsmInfrastructure => "PSM infrastructure reset does not model individual power rail transitions",
+            Self::PsmInfrastructure => {
+                "PSM infrastructure reset does not model individual power rail transitions"
+            }
             Self::FrequencyCounter => "FC0 waiting for an available source and nonzero FC0_REF_KHZ",
             Self::RoscStub => "ROSC COUNT and STATUS use register storage only",
             Self::UnreliableCount => {

@@ -32,7 +32,63 @@ pub(crate) mod gate {
             i2c: [I2C0, I2C1],
             usb: USB,
         };
-    pub const MODELLED: u64 = ADC
+    pub const INFRA: u64 = 1 << 0
+        | 1 << 3
+        | 1 << 8
+        | 1 << 10
+        | 1 << 11
+        | 1 << 14
+        | 1 << 15
+        | 1 << 16
+        | 1 << 18
+        | 1 << 19
+        | 1 << 20
+        | 1 << 23
+        | 1 << 28
+        | 1 << 29
+        | 1 << 30
+        | 1 << 31
+        | 1 << 32
+        | 1 << 33
+        | 1 << 34
+        | 1 << 35
+        | 1 << 36
+        | 1 << 45
+        | 1 << 46;
+    #[cold]
+    pub fn infra(address: u32) -> u64 {
+        let bit = match address >> 28 {
+            0 => 19,
+            1 => 45,
+            2 => match mimop_rp_common::busctrl::sram_bank::<false>(address) {
+                Some(b) => 28 + b,
+                None => return 0,
+            },
+            13 => 23,
+            _ => match address & !0x3fff {
+                0x40000000 => 35,
+                0x40004000 => 34,
+                0x40008000 => 0,
+                0x4000c000 => 18,
+                0x40010000 => 16,
+                0x40014000 => 8,
+                0x40018000 => 8,
+                0x4001c000 => 11,
+                0x40020000 => 11,
+                0x40024000 => 46,
+                0x40028000 => 14,
+                0x4002c000 => 15,
+                0x40030000 => 3,
+                0x40060000 => 20,
+                0x40064000 => 10,
+                0x4006c000 => 36,
+                _ => return 0,
+            },
+        };
+        1 << bit
+    }
+    pub const MODELLED: u64 = INFRA
+        | ADC
         | DMA
         | PIO0
         | PIO1
@@ -345,4 +401,11 @@ fn forced_resus() {
     assert_eq!((c.read(0x44), c.read(0xc4)), (1, 1));
     c.write(0x78, 1 << 16, WriteKind::Normal);
     assert_eq!((c.read(0x44), c.read(0xc4)), (2, 0));
+}
+
+#[test]
+fn infrastructure_gates_follow_address_and_bank() {
+    // RP2040 §2.15 and RP2350 §8.1, WAKE_EN and SLEEP_EN.
+    assert_eq!(gate::infra(0x20000004), 1 << 29);
+    assert_eq!(gate::infra(0x40030000), 1 << 3);
 }
