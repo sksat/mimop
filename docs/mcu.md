@@ -937,8 +937,8 @@ DMA, wave generation, calibration and sample-and-hold halt.
 
 Instructions and CPU data reads wait for a busy bank. Code in SRAM or another
 bank can keep running. A second programming store can set a sequence error.
-The H7 has a queue and stalls when it fills. DMA into H7 flash or from a busy
-H7 bank halts. The H7 model treats a second, different write to a programmed
+The H7 has a queue and stalls when it fills. DMA streams and MDMA program H7 flash through the same queue.
+A stream waits on a busy source bank. The H7 model treats a second, different write to a programmed
 word as a double ECC error. Silicon may produce a different result.
 
 **Option bytes.** On F103, unlock KEYR and OPTKEYR, erase with OPTER and
@@ -1007,9 +1007,12 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
-| DMA with circular and memory-to-memory transfers | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DMA FIFO packing and bursts | · | · | ❌ | · | 🟡 |
-| BDMA, MDMA | · | · | · | · | ✅ |
+| Circular and memory-to-memory DMA | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DMA streams, FIFO packing and bursts | · | · | 🟡 | · | 🟡 |
+| DMAMUX | 🟡 | · | · | · | 🟡 |
+| BDMA | · | · | · | · | 🟡 |
+| MDMA | · | · | · | · | 🟡 |
+| DMA2D (Chrom-ART) | · | · | · | · | 🟡 |
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
 | External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
@@ -1031,7 +1034,7 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 | SPDIFRX, camera interface (DCMI) | · | · | · / ❌ | · | ❌ |
 | HDMI-CEC | ❌ | · | · / ❌ | · | ❌ |
 | FMPI2C | · | · | · / ❌ | · | · |
-| LCD-TFT, DMA2D and JPEG codec | · | · | · | · | ❌ |
+| LCD-TFT and JPEG codec | · | · | · | · | ❌ |
 | Segment LCD, touch sensing (TSC), firewall | · | · | · | ❌ | · |
 | SWPMI | · | · | · | ❌ | ❌ |
 | MDIOS, hardware semaphores (HSEM), clock recovery (CRS) | · | · | · | · | ❌ |
@@ -1040,6 +1043,24 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 
 In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral.
 The supply voltage is always sufficient, so the detectors never trigger.
+
+**DMA streams.** The F4 and H7 share a 16-byte FIFO per stream, priority arbitration,
+packing in both directions, double buffering and flushing on disable. Peripheral flow
+control starts at 65535 and can stop on disable or count exhaustion. SDIO cannot
+supply a last-transfer signal yet. The bus grants requests immediately, so contention
+errors and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3 are absent.
+
+**DMAMUX.** Synchronization and request generators count acknowledgements, chain
+events and report overruns. EXTI and low-power timers can drive requests. Some
+internal wake and interrupt sources need explicit input from the host. Writes take
+effect immediately.
+
+**H743 and H753.** BDMA can use SRAM4 and backup SRAM with D3 running alone.
+SAI4 is missing. MDMA can follow a circular list one hardware request at a time.
+DMA completion, QUADSPI and DMA2D can trigger it. LTDC, JPEG and SDMMC are
+absent. DMA2D supports copying, filling, conversion, CLUTs, blending and YCbCr.
+It advances one pixel or palette entry per virtual tick plus programmed dead time.
+Bus contention and exact AXI timing are missing.
 
 **Memory on the H743 and H753.** QUADSPI works in indirect mode, not memory-mapped. The
 caches hold no data of their own, so a missing cache flush before a DMA transfer goes
