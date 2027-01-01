@@ -2739,3 +2739,24 @@ fn comparator_hysteresis() {
         assert_eq!(s.pad(PortId::A, 1).unwrap().high, high);
     }
 }
+
+// RM §22.1 and pioc-core 0.1.1 BitIo. Indirection also reaches special registers.
+#[test]
+fn pioc_bit_transfers() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    let base = 0x40026c00;
+    for (i, word) in [
+        0x221fu16, 0x2780, 0x0087, 0x2220, 0x00c6, 0x0096, 0x221f, 0x0200, 0x1021, 0x0014,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+    }
+    s.bus.access(base + 28, 1, Some(5)).unwrap();
+    s.run_until(97).unwrap();
+    assert_eq!(s.bus.access(base + 32, 1, None).unwrap(), 64);
+    assert_eq!(s.bus.access(base + 11, 1, None).unwrap() & 1, 1);
+    assert_eq!(s.bus.access(base + 33, 1, None).unwrap(), 128);
+}

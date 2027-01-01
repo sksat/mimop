@@ -31,7 +31,8 @@ impl Pioc {
         Ok(addr)
     }
     fn read(&self, reg: u8, input: u8) -> Result<u8, String> {
-        Ok(match self.address(reg)? {
+        let reg = self.address(reg)?;
+        Ok(match reg {
             2 => self.pc as u8,
             3 => self.sfr[3] | (u8::from(!self.stack.is_empty()) << 5),
             4..=10 | 12 | 28..=31 => self.sfr[reg as usize],
@@ -165,10 +166,34 @@ impl Pioc {
                     }
                 }
             }
+            0x80..=0xff => {
+                let port = r >> 3 & 3;
+                let addr = if r & 32 == 0 { self.address(0)? } else { 31 };
+                let mask = 1 << (r & 7);
+                let value = self.read(addr, input)?;
+                if port == 1 {
+                    return Err("unsupported PIOC codec bit transfer".into());
+                }
+                if r & 64 == 0 {
+                    let (dest, b) = if port == 0 { (3, 1) } else { (11, port - 1) };
+                    self.sfr[dest] = (self.sfr[dest] & !b) | if value & mask != 0 { b } else { 0 };
+                    if addr == 30 {
+                        self.sfr[28] &= !32;
+                    }
+                } else {
+                    let high = if port == 0 {
+                        self.sfr[3] & 1 != 0
+                    } else {
+                        input & (port - 1) != 0
+                    };
+                    let old = if addr == 11 { value & 3 } else { value };
+                    self.write(addr, (old & !mask) | if high { mask } else { 0 })?;
+                }
+            }
             0x100..=0x1ff => self.write(r, 0)?,
             0x200..=0x2ff => {
                 self.acc = self.read(r, input)?;
-                if r == 30 {
+                if self.address(r)? == 30 {
                     self.sfr[28] &= !32;
                 }
             }
