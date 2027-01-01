@@ -20,6 +20,10 @@ impl Syscfg {
         (0x4000_4000..0x4000_8000).contains(&addr)
     }
 
+    pub(crate) fn fifo_nmi(&self) -> bool {
+        (self.registers[0] | self.registers[1]) & (3 << 15) != 0
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }

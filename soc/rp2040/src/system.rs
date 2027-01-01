@@ -3301,21 +3301,15 @@ impl Rp2040System {
             // RP2040 §2.19.3. A level still asserted on exception
             // return is sampled again, independently on each processor.
             for (id, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
-                if core.is_running()
-                    && !core.scs.nvic.is_active(13)
-                    && self.periph.io_bank0.pending_pins(id) != 0
-                {
-                    core.scs.nvic.set_pending(13);
+                if core.is_running() && self.periph.io_bank0.pending_pins(id) != 0 {
+                    Self::assert_irq(core, self.periph.syscfg.read(id as u32 * 4), 13);
                 }
             }
         }
         if self.periph.qspi.io.bank.irq_enabled() {
             for (id, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
-                if core.is_running()
-                    && !core.scs.nvic.is_active(14)
-                    && self.periph.qspi.io.bank.pending_pins(id) != 0
-                {
-                    core.scs.nvic.set_pending(14);
+                if core.is_running() && self.periph.qspi.io.bank.pending_pins(id) != 0 {
+                    Self::assert_irq(core, self.periph.syscfg.read(id as u32 * 4), 14);
                 }
             }
         }
@@ -3782,7 +3776,7 @@ impl Rp2040System {
         if !self.fifo_settle_requested() {
             debug_assert!(!self.sio_fifo_needs_settle());
         }
-        if self.fifo_settle_requested() {
+        if self.fifo_settle_requested() || self.periph.syscfg.fifo_nmi() {
             self.settle_sio_fifo_irqs();
             self.periph.sio.fifo.clear_settle_needed();
             self.core0.scs.nvic.clear_latch_dropped();
@@ -5008,7 +5002,8 @@ impl Rp2040System {
         #[cfg(debug_assertions)]
         debug_assert!(self.fifo_settle_requested() || !self.sio_fifo_needs_settle());
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
-        if self.debug_halted[0]
+        if self.periph.syscfg.fifo_nmi()
+            || self.debug_halted[0]
             || self.pending_exception_entry[0]
             || self.core0.scs.pending_event()
             || nvic_busy(&self.core0.scs.nvic)
@@ -6318,13 +6313,7 @@ impl Rp2040System {
         let ints = self.periph.timer.read(self.current_tick, 0x40);
         for i in 0..4u8 {
             if ints & (1 << i) != 0 {
-                // Set pending on both NVICs (shared IRQ line)
-                if !self.core0.scs.nvic.is_active(i) {
-                    self.core0.scs.nvic.set_pending(i);
-                }
-                if self.core1.is_running() && !self.core1.scs.nvic.is_active(i) {
-                    self.core1.scs.nvic.set_pending(i);
-                }
+                self.set_irq_pending_both(i);
             }
         }
     }
@@ -6338,20 +6327,10 @@ impl Rp2040System {
             return;
         }
         if self.dma.ints0() != 0 {
-            if !self.core0.scs.nvic.is_active(11) {
-                self.core0.scs.nvic.set_pending(11);
-            }
-            if self.core1.is_running() && !self.core1.scs.nvic.is_active(11) {
-                self.core1.scs.nvic.set_pending(11);
-            }
+            self.set_irq_pending_both(11);
         }
         if self.dma.ints1() != 0 {
-            if !self.core0.scs.nvic.is_active(12) {
-                self.core0.scs.nvic.set_pending(12);
-            }
-            if self.core1.is_running() && !self.core1.scs.nvic.is_active(12) {
-                self.core1.scs.nvic.set_pending(12);
-            }
+            self.set_irq_pending_both(12);
         }
     }
 
@@ -6469,11 +6448,18 @@ impl Rp2040System {
 
     /// Set an IRQ pending on both NVICs (shared IRQ line).
     fn set_irq_pending_both(&mut self, irq: u8) {
-        if !self.core0.scs.nvic.is_active(irq) {
-            self.core0.scs.nvic.set_pending(irq);
+        Self::assert_irq(&mut self.core0, self.periph.syscfg.read(0), irq);
+        if self.core1.is_running() {
+            Self::assert_irq(&mut self.core1, self.periph.syscfg.read(4), irq);
         }
-        if self.core1.is_running() && !self.core1.scs.nvic.is_active(irq) {
-            self.core1.scs.nvic.set_pending(irq);
+    }
+
+    fn assert_irq(core: &mut Core, mask: u32, irq: u8) {
+        if !core.scs.nvic.is_active(irq) {
+            core.scs.nvic.set_pending(irq);
+        }
+        if mask & (1 << irq) != 0 && !core.scs.is_active(Exception::Nmi) {
+            core.scs.scb.set_pending(Exception::Nmi);
         }
     }
 
@@ -9059,6 +9045,24 @@ mod tests {
         assert_eq!(sys.periph.watchdog.read(8, 125), 0);
         sys.step_one();
         assert_eq!(sys.periph.watchdog.read(8, 125), 1);
+    }
+
+    // RP2040 §2.3.2. The mask selects a live peripheral line independently of ISER.
+    #[test]
+    fn nmi_source_is_not_nvic_pending() {
+        let mut sys = hardfault_system(&[0xe7fe], &[0xe7fe]);
+        sys.bus
+            .sram_mut()
+            .load(0x20000008, &0x20000201u32.to_le_bytes());
+        sys.core0.cpu.primask = true;
+        sys.periph.syscfg.write(0, 1, crate::bus::WriteKind::Normal);
+        sys.core0.scs.nvic.set_pending(0);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 0);
+        sys.periph.timer.write(sys.current_tick, 0x38, 1);
+        sys.periph.timer.write(sys.current_tick, 0x3c, 1);
+        sys.run_until(Tick(5));
+        assert_eq!(sys.core0.cpu.ipsr, 2);
     }
 
     // RP2040 §§2.4.2.8.2, 2.4.4 (SCR). Disabled IRQs send one event per transition.
