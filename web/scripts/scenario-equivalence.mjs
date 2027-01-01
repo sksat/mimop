@@ -147,13 +147,15 @@ function report(elf, board, seed, limit, source, verbose = false) {
   return { capture: capture && readFileSync(capture), outcome: JSON.parse(readFileSync(output, 'utf8')), uart: result.stdout, gpio: verbose ? cliGpio(result.stderr) : undefined };
 }
 function cliGpio(stderr) {
-  const match = stderr.match(/GPIO:\s*out=0x([0-9a-f]{8})\s+oe=0x([0-9a-f]{8})/i);
+  const match = stderr.match(/GPIO:\s*out=0x([0-9a-f]+)\s+oe=0x([0-9a-f]+)/i);
   assert.ok(match, `CLI GPIO summary missing: ${stderr}`);
-  return { outputLo: parseInt(match[1], 16), outputEnableLo: parseInt(match[2], 16) };
+  const [out, oe] = match.slice(1).map((hex) => BigInt(`0x${hex}`));
+  const word = (bits, shift) => Number((bits >> shift) & 0xffff_ffffn);
+  return { outputLo: word(out, 0n), outputHi: word(out, 32n), outputEnableLo: word(oe, 0n), outputEnableHi: word(oe, 32n) };
 }
-function lowGpio(snapshot) {
-  // The CLI summary has eight hex digits per field, so only the low 32 bits are comparable.
-  return { outputLo: snapshot.outputLo >>> 0, outputEnableLo: snapshot.outputEnableLo >>> 0 };
+// Ports beyond the first 64 pins are not part of the CLI summary.
+function summaryGpio({ outputLo, outputHi = 0, outputEnableLo, outputEnableHi = 0 }) {
+  return { outputLo: outputLo >>> 0, outputHi: outputHi >>> 0, outputEnableLo: outputEnableLo >>> 0, outputEnableHi: outputEnableHi >>> 0 };
 }
 function compare(label, expected, actual) {
   try { assert.deepStrictEqual(actual, expected); }
@@ -426,7 +428,7 @@ for (const [name, board, seed] of [['eth_ping', 'nucleo-h743zi2', 29], ['s1', 'p
   if (name === 'eth_ping' && replay.status === 0) compare(`${label} TOML pcap`, Buffer.from(pcap(interactive.frames)), readFileSync(join(temp, 'replay.pcap')));
   assert.equal(replay.status, 0, `${label} CLI replay: ${replay.error ?? replay.stderr}`);
   compare(`${label} TOML UART0`, interactive.uart, replay.stdout);
-  compare(`${label} TOML GPIO`, lowGpio(interactive.gpio), cliGpio(replay.stderr));
+  compare(`${label} TOML GPIO`, summaryGpio(interactive.gpio), cliGpio(replay.stderr));
   compare(`${label} applied TOML events`, interactive.entries, inputEvents(readFileSync(join(temp, 'out.toml'), 'utf8')));
   const source = toScenarioTs(interactive.entries, { board, sysClkHz: interactive.sysClkHz, endTick: interactive.endTick });
   const expected = report(elf, board, String(seed), undefined, source, true);
@@ -434,7 +436,7 @@ for (const [name, board, seed] of [['eth_ping', 'nucleo-h743zi2', 29], ['s1', 'p
   compare(`${label} CLI scenario inputs`, interactive.entries.map(({ tick, action }, index) => ({ index, tick, action: inputAction(action) })),
     expected.outcome.inputs.map(({ index, tick, action }) => ({ index, tick, action })));
   compare(`${label} CLI scenario UART0`, interactive.uart, expected.uart);
-  compare(`${label} CLI scenario GPIO`, lowGpio(interactive.gpio), expected.gpio);
+  compare(`${label} CLI scenario GPIO`, summaryGpio(interactive.gpio), expected.gpio);
   let random = seed;
   for (const [schedule, budgets] of [
     ['fixed', (step) => [1, 997, 1e12][Math.min(step, 2)]],
