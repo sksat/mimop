@@ -222,10 +222,8 @@ impl Stm32h743Bus {
                 Target::Ramecc(i)
             }
             // RM0433 §46.3.8. The RTC APB interface accepts words.
-            Block::Rtc if len == 4 && mimop_stm32_common::ip::rtc_v2::H7.implemented(offset) => {
-                Target::Rtc
-            }
-            Block::Dac if len == 4 && offset <= 0x4c => Target::Dac,
+            Block::Rtc if mimop_stm32_common::ip::rtc_v2::H7.implemented(offset) => Target::Rtc,
+            Block::Dac if offset <= 0x4c => Target::Dac,
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
             Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,

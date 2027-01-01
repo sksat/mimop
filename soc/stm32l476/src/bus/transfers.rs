@@ -37,6 +37,26 @@ enum Target {
     Tim(TimId),
     Dma(usize),
 }
+use mimop_stm32_common::bus::Register;
+impl Target {
+    fn register(&self, address: u32) -> Register {
+        use Register::*;
+        use Target::*;
+        let off = address & 0x3fc;
+        match self {
+            // RM0351 §§5.4, 11.6, 14.5, 30–38, 39.9, 40.8, 42.6.
+            Dma(_) => WordOnly,
+            Gpio(_) => Register::gpio(address),
+            Crc => Register::crc(address),
+            Spi(_) if off == 12 => Native,
+            Spi(_) | Iwdg | Wwdg | Tim(_) | Pwr => ApbHalf,
+            I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
+            I2c(_) | Usart(_) | Rtc | Syscfg | Exti | Lptim(_) => Apb,
+            _ => Native,
+        }
+    }
+}
+
 impl Stm32l476Bus {
     fn flash_offset(a: u32) -> Option<usize> {
         let offset = if a < m::FLASH_SIZE {
@@ -152,6 +172,12 @@ impl Stm32l476Bus {
         }
         let off = address & 0x3fc;
         let (shift, lanes) = lane(address, width);
+        let mask = lanes;
+        let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
+            target.register(address)
+        }) else {
+            return Ok(0);
+        };
         // The decoded target already resolves bit-band aliases. A second decode at
         // every CPU boundary would charge unrelated reads for every serial window.
         let side_effect = match target {
@@ -238,7 +264,7 @@ impl Stm32l476Bus {
                 v
             }
         };
-        Ok((word & lanes) >> shift)
+        Ok((word & mask) >> shift)
     }
     pub(super) fn write(
         &mut self,
@@ -284,8 +310,12 @@ impl Stm32l476Bus {
             return Ok(());
         }
         let off = address & 0x3fc;
-        let (shift, lanes) = lane(address, width);
-        let v = value << shift;
+        let (_, lanes) = lane(address, width);
+        let Some((v, lanes)) = Register::write(address, value, lanes, &mut self.attention, || {
+            target.register(address)
+        }) else {
+            return Ok(());
+        };
         match target {
             Target::Adc => {
                 self.dirty.adc = true;

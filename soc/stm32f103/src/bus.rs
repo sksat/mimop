@@ -1,5 +1,5 @@
 //! STM32F103C8 memory and MMIO (RM0008 Rev 21 §3.3 Table 3).
-//! Subword accesses select byte lanes of a word. USART reads have whole-register
+//! USART reads have whole-register
 //! side effects. TX drives idle high and routes frames at completion, RX at enqueue.
 //! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
 mod converters;
@@ -86,6 +86,24 @@ enum Target {
     Afio(u32),
     Pwr(u32),
     Exti(u32),
+}
+use mimop_stm32_common::bus::Register;
+impl Target {
+    fn register(&self, address: u32) -> Register {
+        use Register::*;
+        use Target::*;
+        let off = address & 0x3fc;
+        match self {
+            // RM0008 §§13.4, 18.4, 19.4, 20.6, 23.5, 25.5–27.6.
+            Crc => WordOnly,
+            Serial(Instance::Spi(_), _) if off == 12 => Native,
+            Serial(Instance::I2c(_), _) if off == 16 => Native,
+            Usart(..) if off == 4 => Native,
+            Serial(..) | Usart(..) | Tim(..) | Rtc | Iwdg(_) | Wwdg(_) => ApbHalf,
+            Gpio(..) | Afio(_) | Pwr(_) | Exti(_) | Adc(..) => Apb,
+            _ => Native,
+        }
+    }
 }
 
 /// One observed GPIO pad level transition.
@@ -1385,6 +1403,12 @@ impl Stm32f103Bus {
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
         let (_, lanes) = access_lanes(address, width);
+        let mask = lanes;
+        let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
+            target.register(address)
+        }) else {
+            return Ok(0);
+        };
         // The decoded target already resolves bit-band aliases. A second decode at
         // every CPU boundary would charge unrelated reads for every serial window.
         let side_effect = match target {
@@ -1451,7 +1475,7 @@ impl Stm32f103Bus {
             Target::Afio(o) => self.afio.read(o & !3),
             Target::Exti(o) => self.exti.read(o & !3),
         };
-        Ok((word & lanes) >> ((address & 3) * 8))
+        Ok((word & mask) >> ((address & 3) * 8))
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -1482,7 +1506,13 @@ impl Stm32f103Bus {
         if !self.enabled(target) {
             return Ok(());
         }
-        let value = value << ((address & 3) * 8);
+        let Some((value, lanes)) =
+            Register::write(address, value, lanes, &mut self.attention, || {
+                target.register(address)
+            })
+        else {
+            return Ok(());
+        };
         match target {
             Target::Rcc(o) => {
                 self.write_rcc(o & !3, value, lanes);

@@ -1,5 +1,5 @@
 // APB bridge: RM0008 §3.1, RM0383 §2.1.7, RM0390 §2.1.8,
-// RM0444 §2.1, RM0351 §2.1.6, RM0433 §§2.1.3, 16.5.
+// RM0444 §2.1, RM0351 §2.1.6, RM0433 §§2.1.3, 16.4.6.
 // WWDG accepts halfwords (respectively §§20.6, 16.6, 21.6, 29.5, 37.5, 44.5).
 #[test]
 fn narrow_apb_control_and_read_lanes() {

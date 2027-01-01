@@ -98,6 +98,25 @@ enum Target {
     Usart(UsartId),
     Crc,
 }
+use mimop_stm32_common::bus::Register;
+impl Target {
+    fn register(&self, address: u32) -> Register {
+        use Register::*;
+        use Target::*;
+        let off = address & 0x3fc;
+        match self {
+            // RM0433 §§6.8, 14.5–17.6, 20.6, 38–46, 47.9, 48.8, 50.11.8–9.
+            Dma(_) | Bdma | Exti => WordOnly,
+            Gpio(_) => Register::gpio(address),
+            Crc => Register::crc(address),
+            Spi(_) if matches!(off, 0x20 | 0x30) => Native,
+            Iwdg | Wwdg | Tim(_) => ApbHalf,
+            I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
+            I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Syscfg | Lptim(_) => Apb,
+            _ => Native,
+        }
+    }
+}
 
 /// Keeps a table that every fetch and data access reads at a fixed offset within a host cache line.
 /// Without it, each peripheral added to the bus moves the table (DESIGN.md §12.1).
@@ -926,7 +945,14 @@ impl Stm32h743Bus {
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
-        let word = match self.check_peripheral(address, n as u32)? {
+        let target = self.check_peripheral(address, n as u32)?;
+        let mask = lanes;
+        let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
+            target.register(address)
+        }) else {
+            return Ok(0);
+        };
+        let word = match target {
             Target::Signature(bytes) => return Ok(read_bytes(bytes, 0, n)),
             Target::Exti => {
                 self.sample_ports();
@@ -1021,7 +1047,7 @@ impl Stm32h743Bus {
             }
             _ => 0,
         };
-        Ok((word & lanes) >> ((address & 3) * 8))
+        Ok((word & mask) >> ((address & 3) * 8))
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -1064,8 +1090,15 @@ impl Stm32h743Bus {
     ) -> Result<(), BusError> {
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
-        let shifted = value << ((address & 3) * 8);
-        let result = match self.check_peripheral(address, n as u32)? {
+        let target = self.check_peripheral(address, n as u32)?;
+        let Some((shifted, lanes)) =
+            Register::write(address, value, lanes, &mut self.attention, || {
+                target.register(address)
+            })
+        else {
+            return Ok(());
+        };
+        let result = match target {
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
                 self.access_spi(id, offset, lanes, Some(shifted));
                 if offset != crate::spi::reg::TXDR {

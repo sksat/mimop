@@ -116,6 +116,27 @@ enum Target {
     Exti(u32),
     Unimplemented(&'static str),
 }
+use mimop_stm32_common::bus::Register;
+impl Target {
+    fn register(&self, address: u32) -> Register {
+        use Register::*;
+        use Target::*;
+        let off = address & 0x3fc;
+        match self {
+            // RM0444 §§4.4, 10.6, 11.6, 13.5, 21–30, 32.9, 33.8, 35.9.
+            Dma(_) => WordOnly,
+            Gpio(..) => Register::gpio(address),
+            Crc => Register::crc(address),
+            Serial(crate::dma_map::Serial::Spi(_), _) if off == 12 => Native,
+            Serial(crate::dma_map::Serial::Spi(_), _) | Iwdg(_) | Wwdg(_) | Tim(..) | Pwr(_) => {
+                ApbHalf
+            }
+            Serial(..) | Usart(..) if matches!(off, 36 | 40) => Native,
+            Serial(..) | Usart(..) | Rtc | Syscfg(_) | Adc(_) | Lptim(..) => Apb,
+            _ => Native,
+        }
+    }
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stm32g071Bus {
@@ -1546,6 +1567,17 @@ impl Stm32g071Bus {
         ) {
             self.next_due.set(None);
         }
+        if size != 4
+            && Register::lanes(
+                address,
+                lane_mask(address, size),
+                &mut self.attention,
+                || target.register(address),
+            )
+            .is_none()
+        {
+            return Ok(0);
+        }
         let (word, shift) = match target {
             Target::Serial(id, o) => (
                 self.serial_access(id, o, lane_mask(o, size), None),
@@ -1663,7 +1695,7 @@ impl Stm32g071Bus {
                 },
                 (o & 3) * 8,
             ),
-            Target::Rtc => (self.rtc_access(address, size, None), 0),
+            Target::Rtc => (self.rtc_access(address & !3, 4, None), (address & 3) * 8),
             Target::Crc => (
                 if self.rcc.gate(rcc::reg::AHBENR, 12) {
                     self.crc
@@ -1714,7 +1746,13 @@ impl Stm32g071Bus {
             self.pad_dirty = true;
         }
         let lanes = lane_mask(address, size);
-        let shifted = value << ((address & 3) * 8);
+        let Some((shifted, lanes)) =
+            Register::write(address, value, lanes, &mut self.attention, || {
+                target.register(address)
+            })
+        else {
+            return Ok(());
+        };
         match target {
             Target::Serial(id, o) => {
                 self.serial_access(id, o, lanes, Some(shifted));
@@ -2143,7 +2181,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Rtc => {
-                self.rtc_access(address, size, Some(shifted));
+                self.rtc_access(address & !3, 4, Some(shifted));
             }
             Target::Crc => {
                 if self.rcc.gate(rcc::reg::AHBENR, 12)

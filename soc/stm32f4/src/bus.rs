@@ -1,16 +1,8 @@
 //! STM32F4 memory and MMIO bus. Unknown peripherals fail visibly; SCS belongs to the CPU.
 //! This bus does not decode bit-band aliases at 0x2200_0000 and 0x4200_0000;
 //! they belong to Cortex-M4 core integration.
-//! AHB and APB sub-word accesses use byte enables: a read selects lanes of the
-//! aligned register, and a write changes only selected lanes. This is the
-//! deterministic bridge choice until a CPU-specific bus fabric is attached.
-//! A sub-word read of a USART register still has that register's read side
-//! effects, whichever lane it selects: AMBA APB has no read strobes, so the
-//! bridge reads the whole register and selects the lane afterwards.
 //! USART alternate-function pads are idle-high while enabled; individual data
 //! bit transitions are represented by completed frames, not GPIO edges.
-//! Byte accesses to DBGMCU (RM0383 §23.16), USART (§19.6), and GPIO IDR
-//! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     adc::Adc,
     chip::F4Chip,
@@ -129,6 +121,26 @@ enum Target {
     Dma(usize, u32),
     Adc(u32),
     FactoryCalibration(usize),
+}
+use mimop_stm32_common::bus::Register;
+impl Target {
+    fn register(&self, address: u32) -> Register {
+        use Register::*;
+        use Target::*;
+        let off = address & 0x3fc;
+        match self {
+            // RM0383 §§9.5, 13.4, 15.4–20.5; RM0390 §§9.5, 20.4–26.7.
+            Dma(..) | Crc => WordOnly,
+            Gpio(..) => Register::gpio(address),
+            Spi(..) if off == 12 => Native,
+            I2c(..) if off == 16 => Native,
+            Usart(..) if off == 4 => Native,
+            Spi(..) | I2c(..) | Iwdg(_) | Wwdg(_) => ApbHalf,
+            Tim(..) if !matches!(off, 0x24 | 0x2c | 0x34..=0x40) => ApbHalf,
+            Tim(..) | Usart(..) | Rtc | Pwr(_) | Syscfg(_) | Exti(_) | Adc(_) => Apb,
+            _ => Native,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2216,6 +2228,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
         let (byte_count, lanes) = access_lanes(address, width);
+        let mask = lanes;
+        let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
+            target.register(address)
+        }) else {
+            return Ok(0);
+        };
         let word = match target {
             Target::Flash(_) | Target::Sram(_) => unreachable!(),
             Target::FactoryCalibration(index) => {
@@ -2309,7 +2327,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 value
             }
         };
-        Ok((word & lanes) >> ((address & 3) * 8))
+        Ok((word & mask) >> ((address & 3) * 8))
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -2335,8 +2353,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return Ok(());
         }
         self.bump_boundary_generation();
-        let shift = (address & 3) * 8;
-        let value = value << shift;
+        let Some((value, lanes)) =
+            Register::write(address, value, lanes, &mut self.attention, || {
+                target.register(address)
+            })
+        else {
+            return Ok(());
+        };
         match target {
             Target::Rcc(offset) => {
                 self.write_rcc(offset & !3, value, lanes);
