@@ -1062,8 +1062,9 @@ absent. DMA2D supports copying, filling, conversion, CLUTs, blending and YCbCr.
 It advances one pixel or palette entry per virtual tick plus programmed dead time.
 Bus contention and exact AXI timing are missing.
 
-**Memory on the H743 and H753.** QUADSPI works in indirect mode, not memory-mapped. The
-caches hold no data of their own, so a missing cache flush before a DMA transfer goes
+**Memory on the H743 and H753.** QUADSPI supports indirect transfers and mapped SDR
+reads through the wired NOR device. Mapped reads issue one transaction per access.
+Prefetch, access latency and continuous read mode are missing. The caches hold no data of their own, so a missing cache flush before a DMA transfer goes
 unnoticed.
 
 **RTC.** The clock follows virtual time and runs from the LSE, the LSI or the HSE. In Stop

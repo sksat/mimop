@@ -1041,6 +1041,12 @@ impl Stm32h743Bus {
     /// dominate, and the list of peripherals must not shape their code.
     #[inline(never)]
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        if address >> 28 == 9 {
+            return self
+                .mapped_qspi(address, access_lanes(address, width).0)
+                .map(|v| v as u32)
+                .ok_or(BusError::Unmapped { address });
+        }
         match width {
             AccessWidth::Word => self.read_register::<true>(address, width),
             _ => self.read_register::<false>(address, width),

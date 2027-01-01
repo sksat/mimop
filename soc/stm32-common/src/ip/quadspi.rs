@@ -1,4 +1,4 @@
-//! RM0433 §23, indirect SDR transfers.
+//! RM0433 §23, indirect SDR transfers and memory-mapped reads.
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -117,12 +117,16 @@ impl QuadSpi {
     // The header and first byte share one deadline.
     fn begin(&mut self, w: &mut impl Wire) {
         self.selected = true;
+        let cycles = self.header(w, self.reg(AR));
+        self.delay = self.clocks(cycles);
+    }
+    fn header(&self, w: &mut impl Wire, address: u32) -> u32 {
         w.select(true);
         let c = self.ccr();
         let mut cycles = 1;
         for (mode, bits, count) in [
             (c >> 8, c & 255, 8),
-            (c >> 10, self.reg(AR), 8 * ((c >> 12 & 3) + 1) as u8),
+            (c >> 10, address, 8 * ((c >> 12 & 3) + 1) as u8),
         ] {
             let width = lanes(mode);
             if width != 0 {
@@ -135,15 +139,33 @@ impl QuadSpi {
         if dummy != 0 {
             w.shift(0, dummy as u8 * width, width);
         }
-        self.delay = self.clocks(
-            cycles
-                + dummy
-                + if self.data_lanes() != 0 {
-                    8 / width as u32
-                } else {
-                    0
-                },
-        );
+        cycles
+            + dummy
+            + if self.data_lanes() != 0 {
+                8 / width as u32
+            } else {
+                0
+            }
+    }
+    /// RM0433 §23.3.7. Each bus read issues a complete SDR transaction.
+    pub fn mapped_read(&self, w: &mut impl Wire, address: u32, n: usize) -> Option<u64> {
+        if self.reg(CR) & 1 == 0
+            || self.clock.is_none()
+            || self.ccr() >> 26 & 3 != 3
+            || !(1..=8).contains(&n)
+            || u64::from(address) + n as u64 > self.size().min(1 << 28)
+            || self.data_lanes() == 0
+            || self.busy()
+        {
+            return None;
+        }
+        self.header(w, address);
+        let mut bytes = [0u8; 8];
+        for byte in &mut bytes[..n] {
+            *byte = w.shift(0, 8, self.data_lanes()) as u8;
+        }
+        w.select(false);
+        Some(u64::from_le_bytes(bytes))
     }
     fn length(&self) -> Option<u64> {
         let addr = if self.ccr() & 0xc00 != 0 {
@@ -266,7 +288,10 @@ impl QuadSpi {
             CR if value & 4 != 0 => Some("DMAEN"),
             CR if value & 8 != 0 => Some("TCEN"),
             CR if value & 64 != 0 => Some("DFM"),
-            CCR if value & 1 << 27 != 0 => Some("FMODE auto-polling or memory-mapped"),
+            CCR if value >> 26 & 3 == 2 => Some("FMODE auto-polling"),
+            CCR if value >> 26 & 3 == 3 && (value & 0xc00 == 0 || lanes(value >> 24) == 0) => {
+                Some("memory-mapped mode requires address and data")
+            }
             CCR if value & 1 << 31 != 0 => Some("DDRM"),
             CCR if value & 1 << 29 != 0 => Some("FRCM"),
             CCR if value & 1 << 28 != 0 => Some("SIOO"),
@@ -287,6 +312,9 @@ impl QuadSpi {
             self.regs[i] &= !2;
         }
         if self.reg(CR) & 1 == 0 {
+            return;
+        }
+        if self.ccr() >> 26 & 3 == 3 {
             return;
         }
         let address = self.ccr() & 0xc00 != 0;
@@ -355,7 +383,8 @@ impl QuadSpi {
         self.now <= now
             && self.regs.iter().zip(MASKS).all(|(v, m)| v & !m == 0)
             && self.reg(CR) & 0x4e == 0
-            && self.ccr() & 0xb800c000 == 0
+            && self.ccr() & 0xb000c000 == 0
+            && self.ccr() >> 26 & 3 != 2
             && self.flags & !3 == 0
             && self
                 .clock

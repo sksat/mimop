@@ -92,7 +92,10 @@ fn blend(f: u32, b: u32) -> u32 {
         out | color << shift
     })
 }
-fn load(bus: &Stm32h743Bus, a: u32, n: u32) -> Option<u32> {
+fn load(bus: &mut Stm32h743Bus, a: u32, n: u32) -> Option<u32> {
+    if a >> 28 == 9 {
+        return bus.mapped_qspi(a, n as usize).map(|v| v as u32);
+    }
     let (i, pos) = m::window(a, n)?;
     if !(matches!(i, 3 | 4) || i == 0 && bus.flash_if.readable(pos, n as usize)) {
         return None;
@@ -274,14 +277,14 @@ impl Engine {
         }
         0
     }
-    fn ycbcr(&self, bus: &Stm32h743Bus) -> Option<u32> {
+    fn ycbcr(&self, bus: &mut Stm32h743Bus) -> Option<u32> {
         let css = self.r[7] >> 18 & 3;
         let w = if css == 0 { 1 } else { 2 };
         let h = if css == 2 { 2 } else { 1 };
         let row = (self.width() + self.r[4]) / (8 * w);
         let index = (self.y / (8 * h)) * row + self.x / (8 * w);
         let base = self.r[3].wrapping_add(index.wrapping_mul(64 * (w * h + 2)));
-        let sample =
+        let mut sample =
             |block, offset| load(bus, base.wrapping_add(64 * block + offset), 1).map(|v| v as i32);
         let y = sample(
             (self.y / 8 % h) * w + self.x / 8 % w,
@@ -298,7 +301,7 @@ impl Engine {
                 | component(116130 * cb),
         )
     }
-    fn input(&self, bus: &Stm32h743Bus, i: usize) -> Option<u32> {
+    fn input(&self, bus: &mut Stm32h743Bus, i: usize) -> Option<u32> {
         let cfg = self.r[7 + 2 * i];
         let cm = self.format(i);
         let color = self.r[8 + 2 * i];

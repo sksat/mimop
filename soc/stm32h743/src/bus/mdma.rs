@@ -312,6 +312,11 @@ impl Stm32h743Bus {
             buf[..size as usize].copy_from_slice(bytes);
             return Ok(u64::from_le_bytes(buf));
         }
+        if !ahb && !write && a >> 28 == 9 {
+            return self
+                .mapped_qspi(a, size as usize)
+                .ok_or_else(|| fault(a, false));
+        }
         if ahb || !(0x40000000..0x60000000).contains(&a) {
             return Err(fault(a, write));
         }

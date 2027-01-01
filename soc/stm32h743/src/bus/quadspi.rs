@@ -152,6 +152,10 @@ impl Stm32h743Bus {
         };
         (&mut q.ip, pins)
     }
+    pub(super) fn mapped_qspi(&mut self, a: u32, n: usize) -> Option<u64> {
+        let (ip, mut pins) = self.qspi_pins();
+        ip.mapped_read(&mut pins, a.checked_sub(0x90000000)?, n)
+    }
     pub(super) fn sync_qspi(&mut self) {
         let now = self.now;
         let (ip, mut pins) = self.qspi_pins();

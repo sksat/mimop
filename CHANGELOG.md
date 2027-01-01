@@ -146,6 +146,7 @@ All crates in the workspace share one version and are released together.
   MDMA accepts DMA completion, QUADSPI and DMA2D requests, follows hardware-triggered
   lists and writes acknowledgement masks. BDMA supports double buffering in D3.
   DMA2D fills, copies, converts and blends pixels with watermark interrupts.
+  DMA and MDMA read mapped QUADSPI NOR through the configured SDR protocol.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

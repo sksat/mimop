@@ -235,3 +235,42 @@ fn reset() {
     assert_eq!(s.qspi_storage(id)[1], 42);
     assert_eq!(s.bus().next_event(), None);
 }
+
+#[test]
+fn mapped_sdr_dma_masters_and_flash_size_fault() {
+    // RM0433 §23.3.7. FSIZE bounds apply independently of the attached NOR capacity.
+    let mut b = bus();
+    init(&mut b);
+    route(&mut b);
+    let id = b.attach_qspi_flash(wiring(false), SpiNor::w25q256jv());
+    b.qspi_storage_mut(id)[16..20].copy_from_slice(&[1, 2, 3, 4]);
+    let src = 0x90000010;
+    let dst = 0x24000000;
+    let c = 0x52000040;
+    let d = 0x40020010;
+    for (a, v) in [
+        (Q + 20, 0x0d002503),
+        (R + 0xd4, EN | 1),
+        (R + 0xd8, 1),
+        (c + 16, 0x500c0aaa),
+        (c + 20, 4),
+        (c + 24, src),
+        (c + 28, dst),
+        (c + 12, 0x10001),
+        (d + 4, 1),
+        (d + 8, src),
+        (d + 12, dst + 4),
+        (d, 0x5081),
+    ] {
+        w(&mut b, a, v);
+    }
+    for a in [src, dst, dst + 4] {
+        assert_eq!(r(&mut b, a), 0x04030201);
+    }
+    assert_eq!(b.take_unsupported(), None);
+    for (a, v) in [(d - 8, 0x3d), (d + 4, 1), (d + 8, 0x92000000), (d, 0x5081)] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(r(&mut b, d - 16) & 8, 8);
+    assert_eq!(r(&mut b, d) & 1, 0);
+}

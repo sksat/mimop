@@ -361,6 +361,7 @@ impl DmaPort for Stm32h743Bus {
         match m::window(a, width as u32) {
             Some((0, _)) => self.master_allowed(a, width, write),
             Some((3..=6, _)) => true,
+            None if a >> 28 == 9 => !write,
             None if m::fmc_external(a).is_some() => {
                 self.attention.set_unsupported_if_absent(|| {
                     format!("unsupported: DMA access to FMC external memory at {a:#010x}")
