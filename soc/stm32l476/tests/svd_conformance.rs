@@ -125,13 +125,23 @@ fn expected_reset(block: &str, name: &str, reset: u32) -> u32 {
         // RM0351 Debug support identifies revision 4 of the L476.
         ("DBGMCU", "IDCODE") => 0x1007_6415,
         // RM0351 USART and LPUART reserve ISR bit 25 on these non-FIFO instances.
-        ("USART1" | "USART2" | "USART3" | "LPUART1", "ISR") => reset & !(1 << 25),
+        ("USART1" | "USART2" | "USART3" | "UART4" | "UART5" | "LPUART1", "ISR") => {
+            reset & !(1 << 25)
+        }
         _ => reset,
     }
 }
 
 fn expected_mask(block: &str, name: &str, mask: u32) -> Option<u32> {
     Some(match (block, name) {
+        // RM0351 table 251 excludes smartcard and synchronous fields inherited from USART1 in the SVD.
+        ("UART4" | "UART5", "CR1") => mask & !(1 << 27),
+        ("UART4" | "UART5", "CR2") => mask & !0xf00,
+        // RM0351 USART_CR3 also defines UCESM on Stop-capable UARTs.
+        ("UART4" | "UART5", "CR3") => (mask & !0x10e0030) | (1 << 23),
+        ("UART4" | "UART5", "GTPR") => mask & 0xff,
+        ("UART4" | "UART5", "RTOR") => mask & 0xffffff,
+        ("UART4" | "UART5", "ICR") => mask & !(1 << 12),
         // RM0351 RCC allows software to select MCOPRE.
         ("RCC", "CFGR") => mask | 7 << 28,
         // RM0351 RCC reserves DMA2D on L476.
@@ -168,7 +178,7 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
     if block != "RCC" {
         for (off, v) in [
             (AHB2ENR, 255 | 1 << 13),
-            (APB1ENR1, 0x1006_0000),
+            (APB1ENR1, 0x101e_0000),
             (APB1ENR2, 1),
             (APB2ENR, 0x4001),
         ] {

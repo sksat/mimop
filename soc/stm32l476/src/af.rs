@@ -4,15 +4,19 @@ use PortId::*;
 use UsartId::*;
 use mimop::bus_component::BusSignal;
 
-pub const SERIAL: [(UsartId, PortId, usize, usize, u32); 8] = [
-    (Usart1, A, 9, 10, 7),
-    (Usart1, B, 6, 7, 7),
-    (Usart2, A, 2, 3, 7),
-    (Usart3, B, 10, 11, 7),
-    (Usart3, C, 4, 5, 7),
-    (Usart3, C, 10, 11, 7),
-    (Lpuart1, C, 1, 0, 8),
-    (Lpuart1, B, 11, 10, 8),
+type Pad = (PortId, usize);
+pub const SERIAL: [(UsartId, Pad, Pad, u32); 11] = [
+    (Usart1, (A, 9), (A, 10), 7),
+    (Usart1, (B, 6), (B, 7), 7),
+    (Usart2, (A, 2), (A, 3), 7),
+    (Usart3, (B, 10), (B, 11), 7),
+    (Usart3, (C, 4), (C, 5), 7),
+    (Usart3, (C, 10), (C, 11), 7),
+    (Lpuart1, (C, 1), (C, 0), 8),
+    (Lpuart1, (B, 11), (B, 10), 8),
+    (Uart4, (A, 0), (A, 1), 8),
+    (Uart4, (C, 10), (C, 11), 8),
+    (Uart5, (C, 12), (D, 2), 8),
 ];
 
 use TimId::*;

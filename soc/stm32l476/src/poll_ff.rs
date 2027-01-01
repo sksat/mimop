@@ -39,7 +39,14 @@ mod tests {
             regs.extend([base, base + 8]);
             assert!(poll_value(&bus, &scs, base + 64, Word, Tick(0)).is_none());
         }
-        for base in [USART1_BASE, USART2_BASE, USART3_BASE, LPUART1_BASE] {
+        for base in [
+            USART1_BASE,
+            USART2_BASE,
+            USART3_BASE,
+            LPUART1_BASE,
+            UART4_BASE,
+            UART5_BASE,
+        ] {
             regs.push(base + 0x1c);
             assert!(poll_value(&bus, &scs, base + 0x24, Word, Tick(0)).is_none());
         }

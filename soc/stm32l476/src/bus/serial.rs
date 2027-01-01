@@ -11,12 +11,9 @@ impl Stm32l476Bus {
     pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
         use PortId::*;
         use UsartId::*;
-        for (id, p, tx, rx, af) in SERIAL {
+        for (id, tx, rx, af) in SERIAL {
             let u = self.usart(id);
-            if port == p
-                && pin == if u.swapped() { rx } else { tx }
-                && self.alternate(port, pin, af)
-            {
+            if (port, pin) == if u.swapped() { rx } else { tx } && self.alternate(port, pin, af) {
                 return u.tx_pad_at(self.now);
             }
         }
@@ -36,6 +33,8 @@ impl Stm32l476Bus {
             (A, 1) => (Usart2, 7),
             (B, 1 | 14) | (D, 2) => (Usart3, 7),
             (B, 12) => (Lpuart1, 8),
+            (A, 15) => (Uart4, 8),
+            (B, 4) => (Uart5, 8),
             _ => return None,
         };
         self.alternate(port, pin, af)
@@ -43,21 +42,21 @@ impl Stm32l476Bus {
             .flatten()
     }
     pub(super) fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
-        SERIAL.into_iter().find_map(|(id, p, tx, rx, af)| {
+        SERIAL.into_iter().find_map(|(id, tx, rx, af)| {
             let u = self.usart(id);
             let rx = if u.swapped() ^ u.single_wire() {
                 tx
             } else {
                 rx
             };
-            (p == port && rx == pin && self.alternate(p, rx, af)).then_some(id)
+            (rx == (port, pin) && self.alternate(port, pin, af)).then_some(id)
         })
     }
     pub(super) fn route_tx(&mut self) {
         for id in UsartId::ALL {
             for frame in self.usart[id.index()].take_tx() {
-                for (instance, p, tx, rx, af) in SERIAL {
-                    let tx = if self.usart(id).swapped() { rx } else { tx };
+                for (instance, tx, rx, af) in SERIAL {
+                    let (p, tx) = if self.usart(id).swapped() { rx } else { tx };
                     if instance == id && self.alternate(p, tx, af) {
                         self.pin_tx[p.index()][tx].push(frame);
                     }

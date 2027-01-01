@@ -666,7 +666,8 @@ TX, CK and DE are visible in board GPIO snapshots on routed pins. This
 includes smartcard NACK on TX. G071 and H7 use the selected NSS input
 and all CPOL and CPHA combinations in synchronous slave mode.
 
-F446 USART3 and F446 / L476 UART4 and UART5 are absent from the SoC models.
+L476 UART4 and UART5 use APB1 and DMA2. UART5 transmits on PC12 and receives on PD2.
+F446 USART3, UART4 and UART5 are absent from the SoC model.
 UART4 and UART5 lack synchronous and smartcard modes on these chips.
 
 | Mode | Support |

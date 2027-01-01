@@ -5,7 +5,7 @@ pub const IRQ_COUNT: usize = 82;
 pub mod irq {
     pub const RCC: usize = 5;
     pub const EXTI_GPIO: [usize; 7] = [6, 7, 8, 9, 10, 23, 40];
-    pub const USART: [usize; 4] = [37, 38, 39, 70];
+    pub const USART: [usize; 6] = [37, 38, 39, 70, 52, 53];
 }
 pub const IMPLEMENTED: [u32; 3] = [!0, !0, 0x37fff];
 pub const IRQ_NAMES: [Option<&str>; IRQ_COUNT] = [
@@ -130,7 +130,7 @@ mod tests {
         }
         for (i, name) in irq::USART
             .into_iter()
-            .zip(["USART1", "USART2", "USART3", "LPUART1"])
+            .zip(["USART1", "USART2", "USART3", "LPUART1", "UART4", "UART5"])
         {
             assert_eq!(IRQ_NAMES[i], Some(name));
         }

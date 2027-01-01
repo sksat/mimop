@@ -55,6 +55,10 @@ pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Reque
         (1, 5, 2) | (2, 7, 2) => Rx(Usart1),
         (1, 6, 2) => Rx(Usart2),
         (1, 7, 2) => Tx(Usart2),
+        (2, 1, 2) => Tx(Uart5),
+        (2, 2, 2) => Rx(Uart5),
+        (2, 3, 2) => Tx(Uart4),
+        (2, 5, 2) => Rx(Uart4),
         (2, 6, 4) => Tx(Lpuart1),
         (2, 7, 4) => Rx(Lpuart1),
         // The engine emits update and capture/compare pulses only, not TRIG or COM.

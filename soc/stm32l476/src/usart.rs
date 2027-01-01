@@ -8,9 +8,18 @@ pub enum UsartId {
     Usart2,
     Usart3,
     Lpuart1,
+    Uart4,
+    Uart5,
 }
 impl UsartId {
-    pub const ALL: [Self; 4] = [Self::Usart1, Self::Usart2, Self::Usart3, Self::Lpuart1];
+    pub const ALL: [Self; 6] = [
+        Self::Usart1,
+        Self::Usart2,
+        Self::Usart3,
+        Self::Lpuart1,
+        Self::Uart4,
+        Self::Uart5,
+    ];
     pub const fn index(self) -> usize {
         self as usize
     }
@@ -20,16 +29,25 @@ impl UsartId {
             m::USART2_BASE,
             m::USART3_BASE,
             m::LPUART1_BASE,
+            m::UART4_BASE,
+            m::UART5_BASE,
         ][self.index()]
     }
     pub const fn name(self) -> &'static str {
-        ["USART1", "USART2", "USART3", "LPUART1"][self.index()]
+        ["USART1", "USART2", "USART3", "LPUART1", "UART4", "UART5"][self.index()]
     }
     pub const fn exti_mask(self) -> u32 {
-        1 << [26, 27, 28, 31][self.index()]
+        1 << [26, 27, 28, 31, 29, 30][self.index()]
     }
     pub const fn gate(self) -> (u32, u8) {
-        [(APB2ENR, 14), (APB1ENR1, 17), (APB1ENR1, 18), (APB1ENR2, 0)][self.index()]
+        [
+            (APB2ENR, 14),
+            (APB1ENR1, 17),
+            (APB1ENR1, 18),
+            (APB1ENR2, 0),
+            (APB1ENR1, 19),
+            (APB1ENR1, 20),
+        ][self.index()]
     }
 }
 impl UsartV2Instance for UsartId {
@@ -57,6 +75,14 @@ impl UsartV2Instance for UsartId {
                 ..UsartV2Capabilities::FULL
             },
         };
+        if matches!(self, Self::Uart4 | Self::Uart5) {
+            cap.cr1 &= !(1 << 27);
+            cap.cr2 &= !0xf00;
+            cap.cr3 &= !(bit::CR3_SCARCNT | bit::CR3_NACK | bit::CR3_SCEN | bit::CR3_TCBGTIE);
+            cap.gtpr = 0xff;
+            cap.rtor = 0xffffff;
+            cap.icr &= !bit::ISR_EOBF;
+        }
         cap.flow_control = true;
         cap
     }

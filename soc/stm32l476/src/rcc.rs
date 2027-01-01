@@ -127,7 +127,7 @@ pub mod bit {
     pub const PLLQEN: u32 = 1 << 20;
     pub const PLLREN: u32 = 1 << 24;
     pub const PLLPDIV: u32 = 31 << 27;
-    pub const USARTSEL: [u32; 4] = [3, 3 << 2, 3 << 4, 3 << 10];
+    pub const USARTSEL: [u32; 6] = [3, 3 << 2, 3 << 4, 3 << 10, 3 << 6, 3 << 8];
     pub const PWREN: u8 = 28;
     pub const SYSCFGEN: u8 = 0;
 }

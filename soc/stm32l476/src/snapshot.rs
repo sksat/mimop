@@ -97,7 +97,7 @@ pub struct Stm32l476Snapshot {
     pub scs: ScsSnapshot,
     pub rcc: RccSnapshot,
     pub gpio: [GpioSnapshot; 8],
-    pub usart: [UsartSnapshot; 4],
+    pub usart: [UsartSnapshot; 6],
     pub flash: Vec<u8>,
     pub sram1: Vec<u8>,
     pub sram2: Vec<u8>,

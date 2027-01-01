@@ -116,6 +116,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
                 | m::USART1_BASE
                 | m::USART2_BASE
                 | m::USART3_BASE
+                | m::UART4_BASE
+                | m::UART5_BASE
                 | m::LPUART1_BASE
                 | m::DBGMCU_BASE
         )

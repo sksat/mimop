@@ -72,7 +72,7 @@ pub struct Stm32l476Bus {
     dma: [ChannelDma<7>; 2],
     cselr: [DmaCselr; 2],
     links: spi_i2c::Links,
-    usart: [Usart; 4],
+    usart: [Usart; 6],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     #[serde(rename = "unsupported")]
     attention: mimop::op_limits::BusAttention,
@@ -83,7 +83,7 @@ pub struct Stm32l476Bus {
     #[serde(skip)]
     deadline: Cell<Option<Option<Tick>>>,
     #[serde(skip)]
-    usart_rtc_events: Deadlines<5>,
+    usart_rtc_events: Deadlines<7>,
 }
 /// Each host mutation is a sampling boundary, even between CPU instructions.
 pub struct GpioMut<'a> {
@@ -160,6 +160,8 @@ impl Stm32l476Bus {
                 (2, 0, 6, 7),
                 (2, 1, 13, 7),
                 (3, 1, 13, 8),
+                (4, 1, 7, 8),
+                (5, 1, 5, 8),
             ],
             &[
                 (0, 0, 12, 7),
@@ -169,6 +171,8 @@ impl Stm32l476Bus {
                 (2, 1, 14, 7),
                 (2, 3, 2, 7),
                 (3, 1, 12, 8),
+                (4, 0, 15, 8),
+                (5, 1, 4, 8),
             ],
             self.now,
             restore,
