@@ -131,3 +131,32 @@ fn remote_wakeup() {
     assert_ne!(word(&s, 0x5011_0048), before);
     assert_eq!(word(&s, 0x5011_0050) & 16, 0);
 }
+
+// RP2040 §4.1.2.9 and RP2350 §12.7.3.9. The HCD owns the bus.
+#[test]
+fn tinyusb_host() {
+    let Some(elf) = mimop_testkit::firmware::build_usb_fixture(
+        env!("CARGO_MANIFEST_DIR"),
+        BOARD,
+        "host_cdc_msc_hid",
+    ) else {
+        return;
+    };
+    let mut s = System::new();
+    s.load_elf(&elf).unwrap();
+    s.usb_peer_input("keyboard", &[]).unwrap();
+    for _ in 0..110 {
+        advance(&mut s, 1_000_000);
+        if s.usb_peer_state().unwrap().configured {
+            s.usb_peer_input("input", &[0, 0, 4, 0, 0, 0, 0, 0])
+                .unwrap();
+            advance(&mut s, 8_000_000);
+            assert_eq!(s.usb_peer_state().unwrap().pending, 0);
+            return;
+        }
+    }
+    panic!(
+        "TinyUSB failed to enumerate the keyboard: {}",
+        s.debug_summary()
+    );
+}
