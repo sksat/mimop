@@ -8888,6 +8888,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if !WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+            self.check_bus(ctx, address)?;
+        }
         if address >> 28 == 1 && self.xip_permission(ctx, address)? {
             return self
                 .nonsecure_xip::<1>(
@@ -8963,6 +8966,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if !WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+            self.check_bus(ctx, address)?;
+        }
         if address >> 28 == 1 && self.xip_permission(ctx, address)? {
             return self
                 .nonsecure_xip::<2>(
@@ -9033,6 +9039,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if !WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+            self.check_bus(ctx, address)?;
+        }
         if address >> 28 == 1 && self.xip_permission(ctx, address)? {
             return self
                 .nonsecure_xip::<4>(address, self.local.core(ctx).core_id, Some(value))
@@ -9345,7 +9354,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
 
     #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
-        if (WATCH || address >= 0x4000_0000) && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if self.bus.write8_memory(address, value) {
@@ -9358,7 +9367,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
 
     #[inline(always)]
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
-        if (WATCH || address >= 0x4000_0000) && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if self.bus.write16_memory(address, value) {
@@ -9371,7 +9380,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
 
     #[inline(always)]
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
-        if (WATCH || address >= 0x4000_0000) && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
+        if WATCH && self.periph.sysctrl.clocks.bus_until > self.tick.0 {
             self.check_bus(ctx, address)?;
         }
         if self.bus.write32_memory(address, value) {
