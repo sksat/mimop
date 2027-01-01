@@ -77,14 +77,19 @@ impl Target {
         .trace;
         let sleep = self.sys.is_asleep(i);
         let armed = enabled && !sleep && c.dwt.armed();
+        let mut raw = [0; 4];
         let access = if armed {
-            let mut bytes = [0; 4];
-            self.sys.read_memory(pc, &mut bytes);
-            mimop_cortex_m::debug::thumb_access(u32::from_le_bytes(bytes), |r| {
+            self.sys.read_memory(pc, &mut raw);
+            mimop_cortex_m::debug::thumb_access(u32::from_le_bytes(raw), |r| {
                 self.read_register(i as u8, r)
             })
         } else {
             None
+        };
+        let data = mimop_cortex_m::debug::thumb_data_register(u32::from_le_bytes(raw));
+        let stored = match access {
+            Some((_, _, true)) => data.and_then(|r| self.read_register(i as u8, r)),
+            _ => None,
         };
         let before = enabled.then(|| self.read_register(i as u8, 16).unwrap_or_default() & 511);
         let ok = if i == 0 {
@@ -94,9 +99,19 @@ impl Target {
         };
         if ok && let Some(ipsr) = before {
             let exception = self.read_register(i as u8, 16).unwrap_or_default() & 511 != ipsr;
-            let value = access.and_then(|(a, n, _)| {
+            let value = access.and_then(|(a, n, write)| {
+                if let Some(r) = data {
+                    return if write {
+                        stored
+                    } else {
+                        self.read_register(i as u8, r)
+                    };
+                }
+                // Reading a peripheral back could change it.
                 let mut bytes = [0; 4];
-                (n <= 4 && self.sys.read_memory(a, &mut bytes[..n as usize]) == n as usize)
+                (a < 0x4000_0000
+                    && n <= 4
+                    && self.sys.read_memory(a, &mut bytes[..n as usize]) == n as usize)
                     .then(|| u32::from_le_bytes(bytes))
             });
             let c = &mut self.cores[i];
@@ -808,6 +823,24 @@ mod tests {
             assert_eq!(t.word(1, a), 0);
             assert_ne!(t.word(0, a + 8) & (1 << 24), 0);
         }
+    }
+    // RP2350 §3.7.4.11. The XOR alias reads back the inverse of the stored value.
+    #[test]
+    fn data_comparator_sees_the_stored_value() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        t.sys.periph.sysctrl.watchdog.set_scratch(0, u32::MAX);
+        DebugTarget::write_memory(&mut t, 0x20000000, &[8, 0x60, 0xfe, 0xe7]);
+        t.write_register(0, 15, 0x20000000);
+        t.write_register(0, 0, 0x12345678);
+        t.write_register(0, 1, 0x400d900c);
+        t.write_word(0, DEMCR_ADDR, 1 << 24);
+        t.write_word(0, DHCSR_ADDR, 0xa05f0001);
+        t.write_word(0, 0xe0001050, 0x12345678);
+        t.write_word(0, 0xe0001058, 0x819);
+        t.run_until_stop(Tick(3));
+        assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(0), !0x12345678);
+        assert_eq!(t.read_register(0, 15), Some(0x20000002));
+        assert_ne!(t.word(0, 0xe0001058) & (1 << 24), 0);
     }
     // RP2350 §3.7.4.11. Restoring the machine while stopped must leave
     // the attached probe armed for the next store.

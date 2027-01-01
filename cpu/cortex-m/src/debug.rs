@@ -308,6 +308,33 @@ fn thumb_watch_ranges() {
     assert_eq!(thumb_access(0x6048, eq), None);
 }
 
+// A data-value comparator sees the transferred register, not the target's readback.
+#[test]
+fn thumb_data_registers() {
+    for (raw, r) in [
+        (0x6048, Some(0)),
+        (0x5808, Some(0)),
+        (0x9304, Some(3)),
+        (0x4d00, Some(5)),
+        (0x2003f891, Some(2)),
+        (0x0f01e851, None),
+        (0xb510, None),
+    ] {
+        assert_eq!(thumb_data_register(raw), r, "{raw:#x}");
+    }
+}
+
+/// Register that holds the data of a single-register Thumb load or store.
+pub fn thumb_data_register(raw: u32) -> Option<u16> {
+    let op = raw as u16;
+    Some(match op {
+        0x5000..=0x8fff => op & 7,
+        0x4800..=0x4fff | 0x9000..=0x9fff => op >> 8 & 7,
+        0xf800..=0xf8ff | 0xf900..=0xf9ff => (raw >> 28) as u16,
+        _ => return None,
+    })
+}
+
 /// Address, byte count and direction of a Thumb data transfer, before writeback.
 /// Only used while the debugger has armed a data comparator.
 pub fn thumb_access(raw: u32, r: impl Fn(u16) -> Option<u32>) -> Option<(u32, u32, bool)> {

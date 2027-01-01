@@ -69,8 +69,9 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             self.sys.watches()
         }
     }
-    fn arm_hit(&self) -> Option<(u8, Watch)> {
-        (0..self.sys.core_count()).find_map(|c| {
+    /// Watched transfers that the cores are about to execute, with the PC of each.
+    fn arm_hits(&self) -> Vec<(u8, u32, Watch)> {
+        let hit = |c| {
             if !self.sys.core_active(c) || self.sys.is_halted(c) {
                 return None;
             }
@@ -90,8 +91,9 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                         WatchKind::ReadWrite => true,
                     }
             })?;
-            Some((c, *watch))
-        })
+            Some((c, pc, *watch))
+        };
+        (0..self.sys.core_count()).filter_map(hit).collect()
     }
     fn firmware_trap(tid: Tid) -> RunEvent {
         // GDB silently resumes a swbreak stop if it has no breakpoint at the PC.
@@ -152,9 +154,11 @@ impl<T: GdbDebuggee> GdbTarget<T> {
         let small_batch = 10_000u64;
         loop {
             let start = self.sys.current_tick();
-            let watch = (!self.arm_watches.is_empty())
-                .then(|| self.arm_hit())
-                .flatten();
+            let watched = if self.arm_watches.is_empty() {
+                vec![]
+            } else {
+                self.arm_hits()
+            };
             let batch_end = Tick(
                 start.0
                     + if self.arm_watches.is_empty() {
@@ -165,9 +169,11 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             );
             let reason = self.sys.run_until_stop(batch_end);
 
-            if let Some((c, (addr, _, kind))) = watch
-                && self.sys.current_tick() > start
-                && matches!(reason, mimop::debug::StopReason::HaltRequest)
+            // A tick can advance only the other core.
+            if matches!(reason, mimop::debug::StopReason::HaltRequest)
+                && let Some((c, _, (addr, _, kind))) = watched
+                    .into_iter()
+                    .find(|&(c, pc, _)| self.sys.read_register(c, 15) != Some(pc))
             {
                 self.sys.halt(c);
                 return RunEvent::Stop(MultiThreadStopReason::Watch {
