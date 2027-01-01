@@ -8416,26 +8416,26 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
             _ => return FetchWindow::EMPTY,
         };
         let mem = self.bus.memory(memory as usize);
-        if mem.size() == 0
-            && matches!(memory, Memory::Xip)
-            && let Some(r) = self
-                .periph
-                .qmi
-                .as_ref()
-                .and_then(|q| q.fetch_range(self.bus, pc))
-        {
-            return FetchWindow {
-                lo: r.start,
-                len: r.end - r.start,
-                memory: Memory::Parked,
-            };
-        }
         let w = FetchWindow {
             lo: mem.base(),
             len: mem.size() as u32,
             memory,
         };
         if !w.contains(pc) {
+            if mem.size() == 0
+                && matches!(memory, Memory::Xip)
+                && let Some(r) = self
+                    .periph
+                    .qmi
+                    .as_ref()
+                    .and_then(|q| q.fetch_range(self.bus, pc))
+            {
+                return FetchWindow {
+                    lo: r.start,
+                    len: r.end - r.start,
+                    memory: Memory::Parked,
+                };
+            }
             return FetchWindow::EMPTY;
         }
         #[cfg(debug_assertions)]
@@ -8468,7 +8468,11 @@ impl<'a, L> SystemBus<'a, L> {
         }
         q.probe_xip(bus, address, len, kind == BusAccessKind::Write, ns)
             .then_some(())
-            .ok_or(BusError::AccessViolation { address })
+            .ok_or(if ns {
+                BusError::AccessViolation { address }
+            } else {
+                BusError::Unmapped { address }
+            })
     }
 
     fn xip_permission<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<bool, BusError>
@@ -8616,6 +8620,11 @@ impl<'a, L> SystemBus<'a, L> {
         if let Some([value]) = self.read_xip_alias::<1>(address, self.local.core(ctx).core_id) {
             return Ok(value);
         }
+        if address < 0x3000_0000
+            && let Ok(value) = self.bus.read8(ctx, address)
+        {
+            return Ok(value);
+        }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
             return self
@@ -8717,6 +8726,11 @@ impl<'a, L> SystemBus<'a, L> {
         if let Some(bytes) = self.read_xip_alias::<2>(address, self.local.core(ctx).core_id) {
             return Ok(u16::from_le_bytes(bytes));
         }
+        if address < 0x3000_0000
+            && let Ok(value) = self.bus.read16(ctx, address)
+        {
+            return Ok(value);
+        }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
             return self
@@ -8808,21 +8822,24 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        // The memory fast path has already rejected this word.
+        // Keep peripheral addresses out of the memory decoder.
         if !address.is_multiple_of(4) {
             return Err(BusError::Alignment {
                 address,
                 width: AccessWidth::Word,
             });
         }
-        if address >> 28 == 1 {
-            let core = self.local.core(ctx).core_id;
-            if self.xip_permission(ctx, address)? {
-                return self.nonsecure_xip::<4>(address, core, None);
+        if address < 0x3000_0000 {
+            if address >> 28 == 1 {
+                let core = self.local.core(ctx).core_id;
+                if self.xip_permission(ctx, address)? {
+                    return self.nonsecure_xip::<4>(address, core, None);
+                }
+                if let Some(bytes) = self.read_xip_alias::<4>(address, core) {
+                    return Ok(u32::from_le_bytes(bytes));
+                }
             }
-            if let Some(bytes) = self.read_xip_alias::<4>(address, core) {
-                return Ok(u32::from_le_bytes(bytes));
-            }
+            return self.bus.read32(ctx, address);
         }
         self.route_read32(ctx, address)
             .ok_or_else(|| self.rejected_access(address))
@@ -8857,6 +8874,10 @@ impl<'a, L> SystemBus<'a, L> {
                 address,
                 width: AccessWidth::Word,
             });
+        }
+        if address < 0x3000_0000 && self.bus.write32(ctx, address, value).is_ok() {
+            self.observe_core_write(self.local.core(ctx).core_id, address, 4);
+            return Ok(());
         }
         if self.route_write32(ctx, address, value) {
             return Ok(());

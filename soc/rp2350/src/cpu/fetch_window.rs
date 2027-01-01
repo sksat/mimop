@@ -76,6 +76,23 @@ impl CachedFetchWindow {
         word_starts: 0,
     };
 
+    // A clipped window may serve a parked byte that the ordinary linear mapping cannot.
+    fn checked_halfword<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>>(
+        &self,
+        bus: &B,
+        ctx: &Ctx,
+        addr: u32,
+    ) -> Option<u16> {
+        if matches!(self.window.memory, Memory::Parked) {
+            let window = bus.fetch_window(ctx, addr);
+            if !window.contains(addr) || !matches!(window.memory, Memory::Parked) {
+                return None;
+            }
+            return bus.fetch_memory(window.memory).read16(addr);
+        }
+        bus.fetch16_fast(ctx, addr)
+    }
+
     /// Kept separate from `halfword`, whose inlined refill shapes the dual
     /// quiet loop's codegen (sharing this helper cost dualcore_idle +1.5% Ir).
     #[inline(always)]
@@ -110,7 +127,7 @@ impl<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for Cached
         let off = (addr - self.memory_base) as usize;
         let bytes = &bus.fetch_memory(self.window.memory).as_slice()[off..off + len];
         debug_assert!(bytes.as_chunks().0.iter().enumerate().all(|(i, hw)| {
-            bus.fetch16_fast(ctx, addr + 2 * i as u32) == Some(u16::from_le_bytes(*hw))
+            self.checked_halfword(bus, ctx, addr + 2 * i as u32) == Some(u16::from_le_bytes(*hw))
         }));
         Some(bytes)
     }
@@ -138,7 +155,7 @@ impl<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for Cached
         let off = (addr - self.memory_base) as usize;
         let bytes = bus.fetch_memory(self.window.memory).as_slice();
         let hw = u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap());
-        debug_assert_eq!(bus.fetch16_fast(ctx, addr), Some(hw));
+        debug_assert_eq!(self.checked_halfword(bus, ctx, addr), Some(hw));
         Some(hw)
     }
 }
