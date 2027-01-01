@@ -51,6 +51,7 @@ impl Rp2350System {
         if address >> 28 == 1
             && let Some(q) = self.periph.qmi.as_mut()
         {
+            q.begin_access(self.current_tick.0, 2);
             return match width {
                 1 => q.dma_xip::<1>(&mut self.bus, address, write, level < 2),
                 2 => q.dma_xip::<2>(&mut self.bus, address, write, level < 2),
@@ -143,6 +144,14 @@ impl Rp2350System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
+        if self
+            .periph
+            .qmi
+            .as_ref()
+            .is_some_and(|q| q.stalled(2, self.current_tick.0))
+        {
+            return Default::default();
+        }
         // Use the same round-robin cursor as the inline loop for ordinary SP channels.
         let next = if self.dma.can_inline() {
             self.dma.peek_inline(|n| {

@@ -7,6 +7,7 @@ use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_rp_common::bus::SimpleBus;
 use std::collections::VecDeque;
 mod psram;
+mod timing;
 
 pub const BASE: u32 = 0x400d_0000;
 
@@ -87,6 +88,9 @@ pub struct Qmi {
     warned_stale: bool,
     #[serde(skip)]
     nonsecure: bool,
+    timing: timing::Timing,
+    #[serde(skip)]
+    request: (u64, usize),
 }
 
 impl Default for Qmi {
@@ -124,6 +128,8 @@ impl Default for Qmi {
             flash_override: false,
             warned_stale: false,
             nonsecure: false,
+            timing: Default::default(),
+            request: (0, 0),
         }
     }
 }
@@ -482,6 +488,7 @@ impl Qmi {
         if self.xip_blocked() {
             return None;
         }
+        self.charge(address, N, false);
         if m1 {
             if translated {
                 self.translate_address(address)?;
@@ -651,6 +658,70 @@ impl Qmi {
             .wrapping_add(self.flash.modification_generation())
     }
 
+    pub(crate) fn begin_access(&mut self, now: u64, master: usize) {
+        self.request = (now, master);
+    }
+    pub(crate) fn stalled(&self, master: usize, now: u64) -> bool {
+        self.timing.resume[master] > now
+    }
+    pub(crate) fn active_transfer(&self, now: u64) -> bool {
+        self.timing.direct.is_some() || self.timing.resume.iter().any(|&t| t > now)
+    }
+    fn charge(&mut self, address: u32, len: usize, write: bool) {
+        if !self.cache.exact {
+            return;
+        }
+        let (now, master) = self.request;
+        let bank = address >> 24 & 1;
+        let i = 3 + 5 * bank as usize;
+        let fmt = self.registers[i + if write { 3 } else { 1 }];
+        let physical = if address >> 26 == 7 {
+            address & 0xffffff
+        } else if let Some(a) = self.translate_address(address) {
+            a
+        } else {
+            return;
+        };
+        self.timing.transfer(
+            now,
+            physical | bank << 24,
+            len as u32,
+            write,
+            self.registers[i],
+            fmt,
+        );
+        self.timing.resume[master] = self.timing.done;
+    }
+    fn start_direct(&mut self, now: u64) {
+        if !self.direct_enabled() || self.timing.direct.is_some() || self.rx.len() >= 4 {
+            return;
+        }
+        if let Some(word) = self.tx.pop_front() {
+            let bits = if word & 0x40000 != 0 { 16u64 } else { 8 };
+            let cycles = (bits >> (word >> 16 & 3)) * timing::divider(self.direct_csr >> 22);
+            let delay = u64::from(self.direct_csr >> 30).div_ceil(2);
+            self.timing.direct = Some((now.saturating_add(cycles + delay), word));
+        }
+    }
+    pub(crate) fn advance_direct(&mut self, bus: &mut SimpleBus, now: u64) {
+        self.request.0 = now;
+        while let Some((end, word)) = self.timing.direct {
+            if end > now {
+                break;
+            }
+            self.timing.direct = None;
+            self.flash.set_time(end, crate::timer::SYS_CLK_HZ / 1000000);
+            self.shift_direct(
+                word,
+                LineLevels::default(),
+                bus.flash_array_mut().as_mut_slice(),
+            );
+            self.start_direct(end);
+            self.refresh_read_path();
+            self.sync_xip(bus);
+        }
+    }
+
     pub fn direct_enabled(&self) -> bool {
         self.direct_csr & 1 != 0
     }
@@ -719,7 +790,7 @@ impl Qmi {
     pub fn read(&mut self, offset: u32) -> u32 {
         match offset {
             0 => {
-                let mut csr = self.direct_csr;
+                let mut csr = self.direct_csr | (u32::from(self.timing.direct.is_some()) << 1);
                 if self.tx.is_empty() {
                     csr |= 1 << 11;
                 }
@@ -734,7 +805,13 @@ impl Qmi {
                 }
                 csr | ((self.rx.len().min(7) as u32) << 18) | (self.tx.len() as u32) << 12
             }
-            8 => u32::from(self.rx.pop_front().unwrap_or(0)),
+            8 => {
+                let word = self.rx.pop_front().unwrap_or(0);
+                if self.cache.exact {
+                    self.start_direct(self.request.0);
+                }
+                u32::from(word)
+            }
             0x0c..=0x50 if offset.is_multiple_of(4) => self.registers[(offset / 4) as usize],
             _ => 0,
         }
@@ -762,6 +839,9 @@ impl Qmi {
                 self.flash.set_selected(value & 4 != 0, storage);
                 if value & 1 == 0 {
                     self.rx.clear();
+                    self.timing.direct = None;
+                } else if self.cache.exact {
+                    self.start_direct(self.request.0);
                 } else {
                     while let Some(tx) = self.tx.pop_front() {
                         self.shift_direct(tx, undriven, storage);
@@ -769,12 +849,22 @@ impl Qmi {
                 }
                 self.generation = self.generation.wrapping_add(1);
             }
+            4 if value >> 16 & 3 == 3 => eprintln!("QMI DIRECT_TX reserved width"),
+            4 if self.cache.exact => {
+                if self.tx.len() < 4 {
+                    self.tx.push_back(value);
+                    self.start_direct(self.request.0);
+                }
+            }
             4 if self.direct_enabled() => self.shift_direct(value, undriven, storage),
             4 if self.tx.len() < 4 => self.tx.push_back(value),
             0x0c..=0x50 if offset.is_multiple_of(4) => {
                 let mask = match offset {
                     0x0c | 0x20 => 0xf3ff_f7ff,
                     0x10 | 0x18 | 0x24 | 0x2c => {
+                        if value & 0x4000 != 0 || (0..5).any(|i| value >> (i * 2) & 3 == 3) {
+                            eprintln!("QMI reserved transfer format {value:#x}");
+                        }
                         if value & 0x10000000 != 0 {
                             eprintln!(
                                 "QMI DTR requested at register {offset:#x}, attached SDR devices cannot respond"
@@ -1320,4 +1410,21 @@ fn exact_write_allocation() {
     assert_eq!(q.read_alias::<2>(&mut bus, 0x11000008), Some([2, 3]));
     assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 12), 3);
     assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 16), 5);
+}
+
+/// RP2350 §12.14 DIRECT_CSR. A quad 16-bit frame takes four clocks.
+#[test]
+fn direct_busy_restore() {
+    let mut q = Qmi::default();
+    let mut b = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    q.configure_cache(&mut b, true, false);
+    q.write_mapped(&mut b, 0, 5 | 6 << 22, LineLevels::default());
+    q.write_mapped(&mut b, 4, 6 << 16, LineLevels::default());
+    assert_eq!(q.read(0) & 2, 2);
+    q.advance_direct(&mut b, 23);
+    assert!(!q.direct_rx_available());
+    let mut q: Qmi = postcard::from_bytes(&postcard::to_allocvec(&q).unwrap()).unwrap();
+    q.advance_direct(&mut b, 24);
+    assert_eq!(q.read(0) & 2, 0);
+    assert!(q.direct_rx_available());
 }

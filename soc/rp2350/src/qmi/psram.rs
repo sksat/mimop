@@ -130,6 +130,7 @@ impl Qmi {
             && let Some(ram) = &mut self.psram
         {
             ram.bytes[i..i + 8].copy_from_slice(&line);
+            self.charge(a, 8, true);
         }
     }
     pub(super) fn psram_write(&mut self, a: u32, data: &[u8]) -> bool {
@@ -141,6 +142,7 @@ impl Qmi {
         }
         let offset = a & 0x3ffffff;
         if a >> 24 == 0x11 && self.cache_enabled() {
+            self.charge(a & !7, 8, false);
             let Some(mut line) = self.psram_read::<8>(a & !7) else {
                 return false;
             };
@@ -161,6 +163,7 @@ impl Qmi {
         let Some(i) = self.physical(a) else {
             return false;
         };
+        self.charge(a, data.len(), true);
         if !self.format(true) {
             return false;
         }

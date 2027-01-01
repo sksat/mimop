@@ -3962,6 +3962,9 @@ impl Rp2350System {
         // mid-step `step_core` halt still ticks this counter once — the
         // bump happens before either core executes.
         self.profile.inc_total_steps();
+        if self.bus.xip().size() == 0 {
+            return self.step_parked();
+        }
         if !self.step_core::<0>() {
             return false;
         }
@@ -3969,6 +3972,24 @@ impl Rp2350System {
             return false;
         }
 
+        self.finish_tick()
+    }
+
+    #[cold]
+    fn step_parked(&mut self) -> bool {
+        let now = self.current_tick.0;
+        if let Some(q) = &mut self.periph.qmi {
+            q.advance_direct(&mut self.bus, now);
+        }
+        if !self.periph.qmi.as_ref().is_some_and(|q| q.stalled(0, now)) && !self.step_core::<0>() {
+            return false;
+        }
+        if self.core1_running
+            && !self.periph.qmi.as_ref().is_some_and(|q| q.stalled(1, now))
+            && !self.step_core::<1>()
+        {
+            return false;
+        }
         self.finish_tick()
     }
 
@@ -6832,6 +6853,15 @@ impl Rp2350System {
         &mut self,
         limit: Tick,
     ) -> Option<(Tick, bool, bool, bool)> {
+        if self.bus.xip().size() == 0
+            && self
+                .periph
+                .qmi
+                .as_ref()
+                .is_some_and(|q| q.active_transfer(self.current_tick.0))
+        {
+            return None;
+        }
         let off = if GATED {
             self.periph.sysctrl.clocks.off
         } else {
@@ -7926,6 +7956,7 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::Other { addr, .. } => {
                 if let Some(qmi) = &mut self.periph.qmi {
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
+                        qmi.advance_direct(self.bus, self.tick.0);
                         return Some(qmi.read(addr - crate::qmi::BASE));
                     }
                     if (0x400c_8000..0x400c_9000).contains(&addr) {
@@ -8150,6 +8181,7 @@ impl<'a, L> SystemBus<'a, L> {
                 if let Some(qmi) = &mut self.periph.qmi {
                     qmi.flash
                         .set_time(self.tick.0, crate::timer::SYS_CLK_HZ / 1000000);
+                    qmi.advance_direct(self.bus, self.tick.0);
                     qmi.write_mapped(
                         self.bus,
                         4,
@@ -8165,6 +8197,7 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::Other { addr, write_kind } => {
                 if let Some(qmi) = &mut self.periph.qmi {
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
+                        qmi.advance_direct(self.bus, self.tick.0);
                         let offset = addr - crate::qmi::BASE;
                         let value = if write_kind == WriteKind::Normal {
                             value
@@ -8407,7 +8440,10 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
 }
 
 impl<'a, L> SystemBus<'a, L> {
-    fn read_xip_alias<const N: usize>(&mut self, address: u32) -> Option<[u8; N]> {
+    fn read_xip_alias<const N: usize>(&mut self, address: u32, core: u32) -> Option<[u8; N]> {
+        if address >> 28 != 1 {
+            return None;
+        }
         let qmi = self.periph.qmi.as_mut()?;
         if (0x1000_0000..0x1100_0000).contains(&address) && !qmi.xip_blocked() {
             self.periph
@@ -8415,7 +8451,10 @@ impl<'a, L> SystemBus<'a, L> {
                 .leniency
                 .record(Leniency::XipCacheUnmodelled);
         }
-        qmi.read_alias(self.bus, address)
+        qmi.begin_access(self.tick.0, core as usize);
+        let result = qmi.read_alias(self.bus, address);
+        self.effects.mmio_accessed |= qmi.stalled(core as usize, self.tick.0);
+        result
     }
 
     fn check_peripheral_access<Ctx>(
@@ -8500,7 +8539,7 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if let Some([value]) = self.read_xip_alias::<1>(address) {
+        if let Some([value]) = self.read_xip_alias::<1>(address, self.local.core(ctx).core_id) {
             return Ok(value);
         }
         if let Ok(v) = self.bus.read8(ctx, address) {
@@ -8537,7 +8576,10 @@ impl<'a, L> SystemBus<'a, L> {
             return Ok(());
         }
         if let Some(qmi) = self.periph.qmi.as_mut() {
+            let core = self.local.core(ctx).core_id as usize;
+            qmi.begin_access(self.tick.0, core);
             if qmi.write_alias(self.bus, address, [value]) {
+                self.effects.mmio_accessed |= qmi.stalled(core, self.tick.0);
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
@@ -8586,7 +8628,7 @@ impl<'a, L> SystemBus<'a, L> {
                     width: AccessWidth::HalfWord,
                 });
             }
-            if let Some(bytes) = self.read_xip_alias::<2>(address) {
+            if let Some(bytes) = self.read_xip_alias::<2>(address, self.local.core(ctx).core_id) {
                 return Ok(u16::from_le_bytes(bytes));
             }
         }
@@ -8628,7 +8670,10 @@ impl<'a, L> SystemBus<'a, L> {
             return Ok(());
         }
         if let Some(qmi) = self.periph.qmi.as_mut() {
+            let core = self.local.core(ctx).core_id as usize;
+            qmi.begin_access(self.tick.0, core);
             if qmi.write_alias(self.bus, address, value.to_le_bytes()) {
+                self.effects.mmio_accessed |= qmi.stalled(core, self.tick.0);
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
@@ -8682,7 +8727,7 @@ impl<'a, L> SystemBus<'a, L> {
                 });
             }
             if address >> 28 == 1
-                && let Some(bytes) = self.read_xip_alias::<4>(address)
+                && let Some(bytes) = self.read_xip_alias::<4>(address, self.local.core(ctx).core_id)
             {
                 return Ok(u32::from_le_bytes(bytes));
             }
@@ -8704,7 +8749,10 @@ impl<'a, L> SystemBus<'a, L> {
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
         {
+            let core = self.local.core(ctx).core_id as usize;
+            qmi.begin_access(self.tick.0, core);
             if qmi.write_alias(self.bus, address, value.to_le_bytes()) {
+                self.effects.mmio_accessed |= qmi.stalled(core, self.tick.0);
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
