@@ -80,6 +80,8 @@ use Phase::*;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Adc {
+    alternate: bool,
+    slow: bool,
     second: bool,
     regs: [u32; 20],
     phase: Phase,
@@ -102,6 +104,8 @@ impl Adc {
     }
     pub fn new(second: bool) -> Self {
         let mut adc = Self {
+            alternate: false,
+            slow: false,
             second,
             regs: [0; 20],
             phase: Idle,
@@ -241,7 +245,15 @@ impl Adc {
         Ok(())
     }
 
-    pub(crate) fn write(&mut self, o: u32, value: u32, lanes: u32, now: Tick, mapr: u32) -> Status {
+    pub(crate) fn write(
+        &mut self,
+        o: u32,
+        value: u32,
+        lanes: u32,
+        now: Tick,
+        mapr: u32,
+        starts: &mut [bool; 2],
+    ) -> Status {
         let mask = self.writable_mask(o);
         if mask == 0 {
             return Ok(());
@@ -253,8 +265,12 @@ impl Adc {
             return Ok(());
         }
         if o == CR1 {
-            if v & 0xf0000 != 0 {
+            if (v >> 16) & 15 > 9 {
                 return Err("unsupported: ADC dual mode");
+            }
+            if (v ^ old) & 0xf0000 != 0 {
+                self.alternate = false;
+                self.slow = false;
             }
             let modes = v & (DISCEN | JDISCEN | JAUTO);
             if modes.count_ones() > 1 || (v & DISCEN != 0 && self.peek(CR2) & CONT != 0) {
@@ -300,6 +316,8 @@ impl Adc {
         if v & ADON == 0 {
             self.regular_cursor = 0;
             self.injected_cursor = 0;
+            self.slow = false;
+            self.alternate = false;
             self.phase = Idle;
             self.due = None;
             self.request = false;
@@ -331,12 +349,68 @@ impl Adc {
         if (lanes & ADON != 0 && old == v)
             || (v & SWSTART != 0 && self.trigger(false) == Some(Software))
         {
-            self.start(false, now)?;
+            starts[0] = true;
         }
         if v & JSWSTART != 0 && self.trigger(true) == Some(Software) {
-            self.start(true, now)?;
+            starts[1] = true;
         }
         Ok(())
+    }
+
+    fn dual(&self) -> u32 {
+        self.peek(CR1) >> 16 & 15
+    }
+
+    pub(crate) fn pair_start(pair: &mut [Self; 2], i: usize, injected: bool, now: Tick) -> Status {
+        let [master, slave] = pair;
+        let mode = master.dual();
+        let linked = if injected {
+            matches!(mode, 1..=5 | 9)
+        } else {
+            matches!(mode,1..=4|6..=8)
+        };
+        if i == 1 {
+            return slave.start(injected, now);
+        }
+        if !linked || !slave.armed() || slave.trigger(injected).is_none() {
+            return master.start(injected, now);
+        }
+        if injected {
+            if matches!(mode, 2 | 9) {
+                let target = master.alternate;
+                master.alternate = !target;
+                return if target {
+                    slave.start(true, now)
+                } else {
+                    master.start(true, now)
+                };
+            }
+            slave.start(true, now)?;
+            return master.start(true, now);
+        }
+        if !matches!(master.phase, Idle) || !matches!(slave.phase, Idle) {
+            return Ok(());
+        }
+        let delay = match mode {
+            3 | 7 => 7,
+            4 | 8 => 14,
+            _ => 0,
+        };
+        for adc in [&mut *master, &mut *slave] {
+            adc.slow = delay == 14;
+            if adc.slow && (adc.peek(CR2) & CONT != 0 || adc.peek(SQR1) >> 20 != 0) {
+                return Err("unsupported: slow interleaved ADC scan or continuous mode");
+            }
+        }
+        slave.start(false, now)?;
+        master.start(false, Tick(now.0 + delay * master.divider))
+    }
+
+    pub(crate) fn pack(pair: &mut [Self; 2]) {
+        let [master, slave] = pair;
+        if matches!(master.dual(),1..=4|6..=8) {
+            master.set(DR, (master.peek(DR) & 0xffff) | (slave.peek(DR) << 16));
+        }
     }
 
     pub(crate) fn start(&mut self, injected: bool, now: Tick) -> Status {
@@ -399,8 +473,6 @@ impl Adc {
             Sampling(group, ch) => {
                 let mv = match ch {
                     16 | 17 if self.peek(CR2) & TSVREFE == 0 => 0,
-                    16 => 1410,
-                    17 => 1200,
                     _ => voltage(ch),
                 };
                 let raw = ((mv * 4095 + 1650) / 3300) as u16;
@@ -430,6 +502,21 @@ impl Adc {
                 self.set(DR, if left { raw << 4 } else { raw });
                 self.set(SR, self.peek(SR) | EOC);
                 self.request = self.peek(CR2) & DMA != 0;
+                if self.slow {
+                    // RM0008 §11.9.4 repeats each aperture every 28 clocks.
+                    let smp = self.peek(if ch < 10 { SMPR2 } else { SMPR1 }) >> (3 * (ch % 10)) & 7;
+                    let elapsed = match smp {
+                        0 => 14,
+                        1 => 20,
+                        2 => 26,
+                        _ => {
+                            return Err(
+                                "unsupported: slow interleaved ADC sample exceeds 14 clocks",
+                            );
+                        }
+                    };
+                    return self.begin(Regular(0), Tick(now.0 + (28 - elapsed) * self.divider));
+                }
                 if cr & SCAN != 0 && u32::from(rank) < self.peek(SQR1) >> 20 {
                     let count = 1 + ((cr >> 13) & 7) as u8;
                     if cr & DISCEN != 0 && (rank + 1).is_multiple_of(count) {
@@ -487,6 +574,7 @@ impl Adc {
             },
         };
         self.second == second
+            && self.dual() <= 9
             && group_ok
             && u32::from(self.regular_cursor) <= self.peek(SQR1) >> 20
             && u32::from(self.injected_cursor) <= self.peek(JSQR) >> 20

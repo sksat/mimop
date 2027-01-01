@@ -121,7 +121,7 @@ All crates in the workspace share one version and are released together.
   H743 and H753 support automatic injection and two queued ADC contexts.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
   capture, complementary outputs, interrupts and DMA requests.
-  F103 supports discontinuous regular and injected ADC sequences on ADC1 and ADC2.
+  F103 supports discontinuous sequences, dual ADC conversion and configurable internal inputs.
   F103 adds option halfword programming, write protection and readout regression.
   F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
   G071 adds option loading, page protection, fast rows and ECC interrupts.

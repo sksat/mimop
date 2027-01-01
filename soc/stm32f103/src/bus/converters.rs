@@ -12,6 +12,10 @@ impl Stm32f103Bus {
 
     /// Host voltages persist across peripheral resets. PC0–5 are unbonded on C8.
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
+        if matches!(channel, 250 | 251) {
+            self.internal.set(channel, millivolts);
+            return;
+        }
         if let Some(input) = self.analog.get_mut(channel as usize) {
             *input = millivolts.map(|mv| mv.min(3300));
         }
@@ -45,7 +49,19 @@ impl Stm32f103Bus {
         self.events_dirty.set(true);
         self.dirty_lines |= ADC;
         let mapr = self.afio.read(crate::afio::reg::MAPR);
-        if let Err(reason) = self.adc[i].write(o, value, lanes, self.now, mapr) {
+        let mut starts = [false; 2];
+        if let Err(reason) = self.adc[i].write(o, value, lanes, self.now, mapr, &mut starts) {
+            self.attention.set_unsupported(reason.into());
+            return;
+        }
+        for (injected, start) in [false, true].into_iter().zip(starts) {
+            if start {
+                self.start_adc(i, injected);
+            }
+        }
+    }
+    fn start_adc(&mut self, i: usize, injected: bool) {
+        if let Err(reason) = Adc::pair_start(&mut self.adc, i, injected, self.now) {
             self.attention.set_unsupported(reason.into());
         }
     }
@@ -58,6 +74,12 @@ impl Stm32f103Bus {
             }
             self.dirty_lines |= ADC;
             if let Err(reason) = adc.advance(self.now, |ch| {
+                if ch == 16 {
+                    return self.internal.temperature.unwrap_or(1410);
+                }
+                if ch == 17 {
+                    return self.internal.reference.unwrap_or(1200);
+                }
                 let Some((port, pin)) = crate::af::adc_pin(ch) else {
                     return 0;
                 };
@@ -71,6 +93,7 @@ impl Stm32f103Bus {
             }
             dma |= adc.dma_request();
         }
+        Adc::pack(&mut self.adc);
         dma
     }
 
@@ -107,19 +130,17 @@ impl Stm32f103Bus {
     }
 
     pub(super) fn trigger_adc(&mut self, matches: impl Fn(Trigger, &[Tim; 4], Tick) -> bool) {
-        for adc in &mut self.adc {
-            if !adc.armed() {
+        for i in 0..2 {
+            if !self.adc[i].armed() {
                 continue;
             }
             for injected in [false, true] {
-                if adc
+                if self.adc[i]
                     .trigger(injected)
                     .is_some_and(|src| matches(src, &self.tim, self.now))
                 {
                     self.events_dirty.set(true);
-                    if let Err(reason) = adc.start(injected, self.now) {
-                        self.attention.set_unsupported(reason.into());
-                    }
+                    self.start_adc(i, injected);
                 }
             }
         }

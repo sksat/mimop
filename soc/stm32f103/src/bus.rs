@@ -159,6 +159,7 @@ pub struct Stm32f103Bus {
     dma_servicing: bool,
     dma_due: Option<Tick>,
     adc: [Adc; 2],
+    internal: mimop_stm32_common::ip::adc::Internal,
     analog: [Option<u32>; 10],
     devices: Devices,
     usart: [Usart; 3],
@@ -291,6 +292,7 @@ impl Stm32f103Bus {
             dma_servicing: false,
             dma_due: None,
             adc: [Adc::new(false), Adc::new(true)],
+            internal: Default::default(),
             analog: [None; 10],
             devices: Devices::new(),
             usart: std::array::from_fn(|_| Usart::new()),
@@ -318,6 +320,7 @@ impl Stm32f103Bus {
         cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
+        fresh.internal = self.internal;
         fresh.analog = self.analog;
         fresh.inherit_usb(self);
         fresh.rcc.inherit(&self.rcc, cause);
@@ -1806,6 +1809,7 @@ impl mimop::state::RestoreState for Stm32f103Bus {
                 .enumerate()
                 .all(|(i, a)| a.valid(i == 1, self.now))
             || !self.rtc.valid(self.now)
+            || !self.internal.valid()
             || self.analog.iter().flatten().any(|&mv| mv > 3300)
             || !self.timer_requests.valid_for(TimId::ALL)
             || self.dma_due.is_some_and(|t| t <= self.now)

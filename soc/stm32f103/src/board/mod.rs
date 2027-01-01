@@ -633,6 +633,12 @@ impl<W: Wiring> BoardInput for Board<W> {
         Ok(())
     }
     fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if (250..=251).contains(&channel) && volts.is_finite() {
+            self.system
+                .bus_mut()
+                .set_analog_input(channel, Some((volts.clamp(0., 3.3) * 1000.).round() as u32));
+            return Ok(());
+        }
         if channel >= 10 || !volts.is_finite() {
             return Err(InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"

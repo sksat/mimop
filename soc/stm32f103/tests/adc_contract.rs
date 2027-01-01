@@ -196,7 +196,7 @@ fn compare_repeats_without_clearing_ccif_and_exti_injects() {
 #[test]
 fn unsupported_modes_and_overclock() {
     for (o, v) in [
-        (4, 1 << 16),
+        (4, 10 << 16),
         (4, (1 << 11) | (1 << 12)),
         (4, (1 << 10) | (1 << 12)),
         (8, 0x8001),
@@ -431,5 +431,64 @@ fn injected_discontinuous_advances_one_rank_per_trigger() {
             assert_eq!(read(&mut b, B + 64), 4095);
         }
         write(&mut b, B, 0);
+    }
+}
+
+// RM0008 §11.10. The internal multiplexer still requires TSVREFE.
+#[test]
+fn configurable_sensor_voltage() {
+    let mut b = Bus::new(None);
+    setup(&mut b);
+    b.set_analog_input(250, Some(1650));
+    write(&mut b, A + 52, 16);
+    write(&mut b, A + 8, 1);
+    write(&mut b, A + 8, SW | 1 << 23);
+    b.set_now(Tick(28));
+    assert_eq!(read(&mut b, A + 76), 2048);
+}
+
+// RM0008 §§11.9.2–4. ADC2 starts first in the two interleaved modes.
+#[test]
+fn paired_regular_apertures_and_packed_data() {
+    for (mode, delay) in [(6, 0), (7, 14), (8, 28)] {
+        let mut b = Bus::new(None);
+        setup(&mut b);
+        write(&mut b, A + 4, mode << 16);
+        write(&mut b, B + 52, 1);
+        write(&mut b, B + 8, SW & !(1 << 22));
+        write(&mut b, A + 8, 1);
+        write(&mut b, A + 8, SW);
+        b.set_now(Tick(28));
+        assert_eq!(read(&mut b, B + 76), 4095);
+        if delay > 0 {
+            assert_eq!(read(&mut b, A) & 2, 0);
+        }
+        b.set_now(Tick(28 + delay));
+        assert_eq!(read(&mut b, A + 76), 0x0fff0800);
+        if mode == 8 {
+            b.set_analog_input(1, Some(0));
+            b.set_now(Tick(112));
+            assert_eq!(read(&mut b, A + 76), 2048);
+        }
+    }
+}
+
+// RM0008 §§11.9.1, 11.9.5. Alternation is at injected sequence boundaries.
+#[test]
+fn paired_injected_routing() {
+    for mode in [5, 9] {
+        let mut b = Bus::new(None);
+        setup(&mut b);
+        write(&mut b, A + 4, mode << 16);
+        write(&mut b, B + 56, 1 << 15);
+        write(&mut b, B + 8, JSW & !(1 << 21));
+        write(&mut b, A + 8, 1);
+        write(&mut b, A + 8, JSW);
+        b.set_now(Tick(28));
+        assert_eq!(read(&mut b, A + 60), 2048);
+        assert_eq!(read(&mut b, B + 60), if mode == 5 { 4095 } else { 0 });
+        write(&mut b, A + 8, JSW);
+        b.set_now(Tick(56));
+        assert_eq!(read(&mut b, B + 60), 4095);
     }
 }
