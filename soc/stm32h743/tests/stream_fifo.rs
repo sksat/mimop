@@ -157,3 +157,18 @@ fn last_peripheral_request_flushes_without_zeroing_count() {
         assert_eq!(s.cpu_read32(S - 16).unwrap() & 32, 32);
     }
 }
+
+#[test]
+fn direct_tx_preloads_exactly_one_item() {
+    // RM0433 §15.3.14. Later stores affect only data still outside the preload register.
+    let mut s = start(0x640, 0, 2);
+    s.cpu_write32(B, 0x9911).unwrap();
+    s.cpu_write32(0x40000014, 1).unwrap();
+    s.run_until(Tick(1));
+    assert_eq!(s.cpu_read32(A), Ok(0x44332200));
+    let mut s = s.fork().unwrap();
+    s.cpu_write32(B, 0xffff).unwrap();
+    s.cpu_write32(0x40000014, 1).unwrap();
+    s.run_until(Tick(2));
+    assert_eq!(s.cpu_read32(A), Ok(0x44339900));
+}

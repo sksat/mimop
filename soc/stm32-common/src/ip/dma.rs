@@ -153,11 +153,7 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
         port.dma_mut(controller).set_flag(stream, FEIF);
         return DmaStart::StaleFlags;
     }
-    if s.direction() == 1
-        && s.fcr & FCR_DMDIS != 0
-        && !port.source_busy(s.active_memory())
-        && memory_fifo(port, controller, stream, false).is_err()
-    {
+    if s.direction() == 1 && preload(port, controller, stream).is_err() {
         port.dma_mut(controller).set_flag(stream, TEIF);
         return DmaStart::StaleFlags;
     }
@@ -200,6 +196,27 @@ fn check_boundary(port: &mut impl DmaPort, address: u32, bytes: usize) -> Result
         port.diagnostic("DMA burst crosses 1 KiB AHB boundary");
         return Err(DmaPortError);
     }
+    Ok(())
+}
+
+// Direct mode holds one item while waiting for the peripheral (RM0433 §15.3.14).
+fn preload(port: &mut impl DmaPort, c: usize, i: usize) -> Result<(), DmaPortError> {
+    let s = &port.dma(c).streams[i];
+    if !s.enabled() || s.ndtr == 0 || port.source_busy(s.memory()) {
+        return Ok(());
+    }
+    if s.fcr & FCR_DMDIS != 0 {
+        return memory_fifo(port, c, i, false);
+    }
+    let width = s.peripheral_size().ok_or(DmaPortError)?;
+    let a = s.memory();
+    if !port.memory_accessible(a, width, false) {
+        return Err(DmaPortError);
+    }
+    let value = port.read_beat(a, width)?;
+    let s = &mut port.dma_mut(c).streams[i];
+    s.fifo[..4].copy_from_slice(&value.to_le_bytes());
+    s.level = width as u8;
     Ok(())
 }
 
@@ -271,7 +288,9 @@ fn fifo_item(
 ) -> Result<(), DmaPortError> {
     let s = &port.dma(c).streams[i];
     if s.direction() == 1 {
-        memory_fifo(port, c, i, false)?;
+        if !port.source_busy(s.memory()) {
+            memory_fifo(port, c, i, false)?;
+        }
         let s = &mut port.dma_mut(c).streams[i];
         if (s.level as usize) < size {
             return Err(DmaPortError);
@@ -400,11 +419,19 @@ fn service_requests(port: &mut impl DmaPort, last: Option<(usize, usize, bool)>)
                     } else {
                         (memory, peripheral)
                     };
-                    if port.source_busy(source) {
+                    if (dir != 1 || usize::from(s.level) < size) && port.source_busy(source) {
+                        if dir == 1 {
+                            port.dma_mut(controller).set_flag(stream, FEIF);
+                            port.dma_irq_dirty(controller, stream);
+                        }
                         break;
                     }
                     let failed = if s.fcr & FCR_DMDIS != 0 {
                         fifo_item(port, controller, stream, peripheral, size).is_err()
+                    } else if dir == 1 && s.level != 0 {
+                        let v = u32::from_le_bytes(s.fifo[..4].try_into().unwrap());
+                        port.dma_mut(controller).streams[stream].level = 0;
+                        port.write_beat(peripheral, size, v).is_err()
                     } else {
                         !port.memory_accessible(memory, size, dir != 1)
                             || port
@@ -424,6 +451,10 @@ fn service_requests(port: &mut impl DmaPort, last: Option<(usize, usize, bool)>)
                             suspend(port, controller, stream);
                             port.dma_mut(controller).streams[stream].cr &= !CR_EN;
                             done.complete = true;
+                        }
+                        if dir == 1 && preload(port, controller, stream).is_err() {
+                            port.dma_mut(controller).streams[stream].cr &= !CR_EN;
+                            port.dma_mut(controller).set_flag(stream, TEIF);
                         }
                         if done.half {
                             port.dma_mut(controller).set_flag(stream, bit::HTIF);
@@ -728,7 +759,7 @@ impl Dma {
                     16 => s.m1ar,
                     20 => {
                         (s.fcr & !0x38)
-                            | (match s.level {
+                            | (match if s.fcr & FCR_DMDIS == 0 { 0 } else { s.level } {
                                 0 => 4,
                                 16 => 5,
                                 n => u32::from(n / 4),
