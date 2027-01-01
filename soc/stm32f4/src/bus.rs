@@ -324,6 +324,18 @@ pub struct GpioMut<'a, C: F4Chip = Stm32f411> {
     before: u16,
     cs_levels_before: Option<u16>,
 }
+impl<C: F4Chip> GpioMut<'_, C> {
+    pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
+        self.bus.gpio[self.index].set_external(pin, level);
+        if pin < 16
+            && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin)
+        {
+            let high = self.bus.gpio[self.index].pad_levels() & (1 << pin) != 0;
+            let now = self.bus.now;
+            self.bus.usart_mut(id).rx_pad(high, now);
+        }
+    }
+}
 impl<C: F4Chip> Deref for GpioMut<'_, C> {
     type Target = GpioPort;
     fn deref(&self) -> &GpioPort {

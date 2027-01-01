@@ -8,7 +8,7 @@ impl Stm32l476Bus {
         g.config(MODER) >> (2 * pin) & 3 == 2
             && g.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
     }
-    fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
+    pub(super) fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
         SERIAL.into_iter().find_map(|(id, p, tx, rx, af)| {
             let u = self.usart(id);
             let rx = if u.swapped() ^ u.single_wire() {

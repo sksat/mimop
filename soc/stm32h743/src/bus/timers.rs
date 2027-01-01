@@ -126,12 +126,15 @@ impl Stm32h743Bus {
     }
 
     /// The VCP retains its fixed direction. External peers may also drive a shared TX pad.
-    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, word: u16, at: Tick) -> bool {
-        let Some(id) = self.routes.data.iter().find_map(|&(p, n, i, tx)| {
+    pub(super) fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
+        self.routes.data.iter().find_map(|&(p, n, i, tx)| {
             let u = &self.usart[i];
             (p == port as usize && n == pin && tx == (u.swapped() ^ u.single_wire()))
                 .then_some(UsartId::ALL[i])
-        }) else {
+        })
+    }
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, word: u16, at: Tick) -> bool {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         self.usart_mut(id).push_rx(word, at)

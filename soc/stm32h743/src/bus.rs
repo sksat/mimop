@@ -214,6 +214,13 @@ impl GpioMut<'_> {
     // first timer, NSS or USART route even without devices or an enabled MAC.
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
         self.bus.gpio[self.index].set_external(pin, level);
+        if pin < 16
+            && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin)
+        {
+            let high = self.bus.gpio[self.index].pad_levels() & (1 << pin) != 0;
+            let now = self.bus.now;
+            self.bus.usart_mut(id).rx_pad(high, now);
+        }
     }
 }
 impl std::ops::Deref for GpioMut<'_> {
