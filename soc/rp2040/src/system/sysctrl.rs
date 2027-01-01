@@ -278,7 +278,10 @@ pub(super) fn write(
         }
         periph.sync_qspi();
         effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
-        if stale != periph.qspi.needs_lookup() {
+        // A flush also invalidates instructions decoded while the flash was parked.
+        if stale != periph.qspi.needs_lookup()
+            || (addr & !0x3000 == 0x14000004 && kind.apply(0, value) & 1 != 0)
+        {
             bus.mark_all_stale();
         }
         if periph.rom_flash || stale || periph.qspi.needs_lookup() {

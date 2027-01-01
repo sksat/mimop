@@ -5186,8 +5186,13 @@ impl Rp2040System {
             if self.periph.qspi.resume[core_id] > self.current_tick.0 {
                 return true;
             }
-            self.bus
-                .set_xip_wait(self.periph.qspi.resume[1 - core_id] > self.current_tick.0);
+            self.bus.set_xip_wait(
+                self.periph
+                    .qspi
+                    .resume
+                    .iter()
+                    .any(|&end| end > self.current_tick.0),
+            );
         }
         if self.bus.is_code_dirty() {
             self.flush_dirty();
@@ -7867,7 +7872,7 @@ impl<'a> SystemBus<'a> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.read_io(addr));
                 }
-                if (0x10..=0x15).contains(&(addr >> 24)) && self.core_id < 2 {
+                if (0x10..=0x15).contains(&(addr >> 24)) {
                     let offset = (addr & 0xffffff) % self.bus.flash().size() as u32;
                     self.periph.qspi.charge_read(
                         self.core_id as usize,

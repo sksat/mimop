@@ -399,10 +399,10 @@ impl Rp2040System {
             self.dma.settle();
             return Default::default();
         };
-        if ((matches!(t.read_addr >> 24, 0x10..=0x13) || t.read_addr == 0x14000004)
-            && self.periph.qspi.flushing(self.current_tick.0))
-            || !self.bus.is_bank_available(t.read_addr, &MasterId::Dma)
-            || !self.bus.is_bank_available(t.write_addr, &MasterId::Dma)
+        if (self.bus.attention() & 32 != 0 && self.periph.qspi.resume[2] > self.current_tick.0)
+            || ((matches!(t.read_addr >> 24, 0x10..=0x13) || t.read_addr == 0x14000004)
+                && self.periph.qspi.flushing(self.current_tick.0))
+            || self.bus.dma_blocked(t.read_addr, t.write_addr)
         {
             self.profile.inc_dma_stalls();
             self.dma.settle();

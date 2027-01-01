@@ -89,7 +89,7 @@ fn flash_call(
 ) -> Option<()> {
     let [offset, source, count] = args;
     if name == "flash_flush_cache" {
-        q.write(0x14000004, 1, crate::bus::WriteKind::Normal, 0, &mut []);
+        q.rom_flush();
     } else {
         let (len, program) = match name {
             "flash_range_erase" => (source as usize, None),

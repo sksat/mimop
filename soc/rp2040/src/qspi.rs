@@ -19,7 +19,7 @@ pub struct Qspi {
     pads: [u32; 7],
     cache: mimop_rp_common::xip::XipCache,
     ready_at: u64,
-    pub(crate) resume: [u64; 2],
+    pub(crate) resume: [u64; 3],
     ram_read_wait: u64,
     warned_stale: bool,
     xip_ctrl: [u32; 9],
@@ -40,7 +40,7 @@ impl Default for Qspi {
             pads: PAD_RESET,
             cache: Default::default(),
             ready_at: 0,
-            resume: [0; 2],
+            resume: [0; 3],
             ram_read_wait: 0,
             warned_stale: false,
             xip_ctrl: [3, 0, 3, 0, 0, 0, 0, 0, 0],
@@ -84,6 +84,12 @@ impl Qspi {
             self.io.configure(i * 4, self.pads[i as usize], self.source);
         }
     }
+    pub(crate) fn rom_flush(&mut self) {
+        self.cache.flush();
+        self.flash.changed_lines = Some(Default::default());
+        self.ready_at = 0;
+    }
+
     pub(crate) fn finish_flush(&mut self, now: u64) -> bool {
         if self.ready_at != 0 && now >= self.ready_at {
             self.ready_at = 0;
@@ -109,10 +115,16 @@ impl Qspi {
             } else {
                 0
             };
-            self.ready_at
-                .max(now)
-                .max(self.resume[core])
-                .saturating_add(cycles)
+            let start = self.ready_at.max(now);
+            if cycles == 0 {
+                start
+            } else {
+                self.resume
+                    .iter()
+                    .copied()
+                    .fold(start, u64::max)
+                    .saturating_add(cycles)
+            }
         } else if addr == 0x14000004 {
             self.ready_at.saturating_add(1)
         } else if alias == 0x15 && now != 0 && now == self.ram_read_wait {
@@ -224,7 +236,7 @@ impl Qspi {
         self.cache.flush();
         self.flash.changed_lines = Some(Default::default());
         self.ready_at = 0;
-        self.resume = [0; 2];
+        self.resume = [0; 3];
         self.ram_read_wait = 0;
         self.xip_ctrl = [3, 0, 3, 0, 0, 0, 0, 0, 0];
         self.stream = Default::default();
@@ -365,8 +377,7 @@ impl Qspi {
                 if matches!(index, 3 | 4) {
                     self.cache.counter(offset, true);
                 } else if index == 1 && kind.apply(0, value) & 1 != 0 {
-                    self.cache.flush();
-                    self.flash.changed_lines = Some(Default::default());
+                    self.rom_flush();
                     self.ready_at = now.saturating_add(1025);
                 } else if index == 0 {
                     let ctrl = kind.apply(self.xip_ctrl[0], value);

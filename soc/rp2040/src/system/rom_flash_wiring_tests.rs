@@ -572,3 +572,34 @@ fn cache_ram_turnaround() {
     s.step_one().unwrap();
     assert_eq!(s.core0.cpu.r[3], 1);
 }
+
+/// RP2040 §§2.5.2, 2.6.3, 4.10.10. A second DMA read waits for the SSI miss.
+#[test]
+fn dma_wait_survives_restore() {
+    let mut s = Rp2040System::new();
+    s.load_flash_bytes(XIP, &[1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    enable_xip(&mut s);
+    s.configure_xip_cache(true, false);
+    s.bus.sram_mut().load(SRAM, &[0xfe, 0xe7]);
+    s.core0.cpu.pc = SRAM;
+    for (off, v) in [
+        (0, XIP),
+        (4, SRAM + 16),
+        (8, 2),
+        (12, 1 | 8 | 16 | 32 | (63 << 15)),
+    ] {
+        s.dma.write_reg(off, v, WriteKind::Normal);
+    }
+    s.run_until(Tick(40));
+    assert_eq!(s.periph.qspi.counter(16), 1);
+    let mut copy = Rp2040System::new();
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    copy.run_until(Tick(194));
+    while s.current_tick.0 < 194 {
+        s.step_one().unwrap();
+    }
+    for sys in [&mut s, &mut copy] {
+        assert_eq!(sys.periph.qspi.counter(16), 2);
+        assert_eq!(sys.bus.sram().read32(SRAM + 20), Some(0x08070605));
+    }
+}
