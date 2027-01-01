@@ -2815,3 +2815,22 @@ fn cca_mid_scan() {
         );
     }
 }
+
+// PS §6.6 and nrf52840.svd CC_DIN.DIN_CPU_DATA, DIN_WRITE_ALIGN and CC_DOUT.DOUT_READ_ALIGN.
+#[test]
+fn cc310_cpu_fifo() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x5002a500, 1).unwrap();
+    writes(
+        &mut b,
+        CC,
+        &[(0x820, 1), (0x900, 0), (0xc48, 5), (0xc00, 0x44332211)],
+    );
+    assert_eq!(b.read32(&(), CC + 0xd50).unwrap(), 1);
+    writes(&mut b, CC, &[(0xc4c, 1), (0xc00, 0xff55)]);
+    assert_eq!(b.read32(&(), CC + 0xd50).unwrap(), 0);
+    assert_eq!(b.read32(&(), CC + 0xc00).unwrap(), 0x44332211);
+    b.write32(&(), CC + 0xd44, 1).unwrap();
+    assert_eq!(b.read32(&(), CC + 0xc00).unwrap(), 0x55);
+    assert_eq!(b.read32(&(), CC + 0xd50).unwrap(), 1);
+}
