@@ -88,6 +88,8 @@ pub struct Adc {
     divider: u64,
     overclock: bool,
     request: bool,
+    regular_cursor: u8,
+    injected_cursor: u8,
 }
 type Status = Result<(), &'static str>;
 impl Adc {
@@ -108,6 +110,8 @@ impl Adc {
             divider: 2,
             overclock: false,
             request: false,
+            regular_cursor: 0,
+            injected_cursor: 0,
         };
         adc.set(HTR, 4095);
         adc
@@ -252,11 +256,9 @@ impl Adc {
             if v & 0xf0000 != 0 {
                 return Err("unsupported: ADC dual mode");
             }
-            // RM0008 §11: with SCAN off a single trigger exhausts the regular group.
-            if v & JDISCEN != 0
-                || (v & DISCEN != 0 && (v & SCAN != 0 || self.peek(CR2) & CONT != 0))
-            {
-                return Err("unsupported: ADC discontinuous mode");
+            let modes = v & (DISCEN | JDISCEN | JAUTO);
+            if modes.count_ones() > 1 || (v & DISCEN != 0 && self.peek(CR2) & CONT != 0) {
+                return Err("unsupported: conflicting ADC discontinuous modes");
             }
         }
         if o == CR2 && v & CONT != 0 && self.peek(CR1) & DISCEN != 0 {
@@ -273,6 +275,16 @@ impl Adc {
         if in_use && v != old {
             return Err("unsupported: ADC sequence change during conversion");
         }
+        if v != old {
+            if matches!(o, SQR1 | SQR2 | SQR3)
+                || (o == CR1 && (old ^ v) & (SCAN | DISCEN | 7 << 13) != 0)
+            {
+                self.regular_cursor = 0;
+            }
+            if o == JSQR || (o == CR1 && (old ^ v) & (SCAN | JDISCEN) != 0) {
+                self.injected_cursor = 0;
+            }
+        }
         self.set(o, v);
         if matches!(o, CR1 | CR2) {
             self.check_triggers(mapr)?;
@@ -286,6 +298,8 @@ impl Adc {
         let commands = CAL | RSTCAL | SWSTART | JSWSTART;
         self.set(CR2, v & !(SWSTART | JSWSTART));
         if v & ADON == 0 {
+            self.regular_cursor = 0;
+            self.injected_cursor = 0;
             self.phase = Idle;
             self.due = None;
             self.request = false;
@@ -330,13 +344,13 @@ impl Adc {
             return Ok(());
         }
         let group = match (injected, self.phase) {
-            (false, Idle) => Regular(0),
+            (false, Idle) => Regular(self.regular_cursor),
             (true, Idle) => Injected {
-                rank: 0,
+                rank: self.injected_cursor,
                 resume: None,
             },
             (true, Sampling(Regular(r), _) | Converting(Regular(r), _, _)) => Injected {
-                rank: 0,
+                rank: self.injected_cursor,
                 resume: Some(r),
             },
             _ => return Ok(()),
@@ -417,8 +431,15 @@ impl Adc {
                 self.set(SR, self.peek(SR) | EOC);
                 self.request = self.peek(CR2) & DMA != 0;
                 if cr & SCAN != 0 && u32::from(rank) < self.peek(SQR1) >> 20 {
-                    Some(Regular(rank + 1))
+                    let count = 1 + ((cr >> 13) & 7) as u8;
+                    if cr & DISCEN != 0 && (rank + 1).is_multiple_of(count) {
+                        self.regular_cursor = rank + 1;
+                        None
+                    } else {
+                        Some(Regular(rank + 1))
+                    }
                 } else {
+                    self.regular_cursor = 0;
                     let resume = (self.peek(CR2) & CONT != 0).then_some(0);
                     if cr & JAUTO != 0 {
                         Some(Injected { rank: 0, resume })
@@ -435,11 +456,17 @@ impl Adc {
                     (if left { signed << 3 } else { signed }) & 0xffff,
                 );
                 if cr & SCAN != 0 && u32::from(rank) < self.peek(JSQR) >> 20 {
-                    Some(Injected {
-                        rank: rank + 1,
-                        resume,
-                    })
+                    if cr & JDISCEN != 0 {
+                        self.injected_cursor = rank + 1;
+                        resume.map(Regular)
+                    } else {
+                        Some(Injected {
+                            rank: rank + 1,
+                            resume,
+                        })
+                    }
                 } else {
+                    self.injected_cursor = 0;
                     self.set(SR, self.peek(SR) | JEOC | EOC);
                     resume.map(Regular)
                 }
@@ -461,6 +488,8 @@ impl Adc {
         };
         self.second == second
             && group_ok
+            && u32::from(self.regular_cursor) <= self.peek(SQR1) >> 20
+            && u32::from(self.injected_cursor) <= self.peek(JSQR) >> 20
             && matches!(
                 self.divider,
                 2 | 4 | 6 | 8 | 12 | 16 | 24 | 32 | 48 | 64 | 96 | 128

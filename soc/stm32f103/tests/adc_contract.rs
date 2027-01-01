@@ -197,8 +197,8 @@ fn compare_repeats_without_clearing_ccif_and_exti_injects() {
 fn unsupported_modes_and_overclock() {
     for (o, v) in [
         (4, 1 << 16),
-        (4, (1 << 11) | (1 << 8)),
-        (4, 1 << 12),
+        (4, (1 << 11) | (1 << 12)),
+        (4, (1 << 10) | (1 << 12)),
         (8, 0x8001),
         (8, SW),
     ] {
@@ -368,4 +368,68 @@ fn single_regular_rank_with_discen_stops_after_one_trigger() {
     assert_eq!(b.next_event(), None);
     write(&mut b, A + 8, 3);
     assert!(b.take_unsupported().unwrap().contains("discontinuous"));
+}
+
+// RM0008 §11.3.10. A short final subgroup never borrows ranks from the next scan.
+#[test]
+fn discontinuous_regular_subgroups_restore_and_restart() {
+    let mut seed = 0xa341316cu32;
+    for count in 1..=8 {
+        let mut s = common::program(&[0xe7fe]);
+        let b = s.bus_mut();
+        setup(b);
+        write(b, A + 4, 256 | 1 << 11 | (count - 1) << 13);
+        write(b, A + 44, 8 << 20);
+        write(b, A + 52, 32 | 1 << 15 | 1 << 25);
+        write(b, A + 48, 32);
+        write(b, A + 8, 1);
+        assert_eq!(b.take_unsupported(), None);
+        let mut start = 0;
+        for first in (0..9).step_by(count as usize).chain([0]) {
+            s.cpu_write32(A + 8, SW).unwrap();
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            s.run_until(Tick(start + 1 + u64::from(seed % 26)));
+            let mut slow = s.fork().unwrap();
+            for rank in first..(first + count).min(9) {
+                start += 28;
+                s.run_until(Tick(start));
+                while slow.current_tick() < Tick(start) {
+                    assert!(slow.step_one());
+                }
+                for sys in [&mut s, &mut slow] {
+                    assert_eq!(sys.cpu_read32(A).unwrap() & 2, 2);
+                    assert_eq!(
+                        sys.cpu_read32(A + 76).unwrap(),
+                        if rank % 2 == 0 { 2048 } else { 4095 }
+                    );
+                }
+            }
+            assert_eq!(s.bus().next_event(), None);
+            assert_eq!(s.save_state().unwrap(), slow.save_state().unwrap());
+        }
+    }
+}
+
+// RM0008 §11.3.10. JEOC and EOC occur only on the last injected rank.
+#[test]
+fn injected_discontinuous_advances_one_rank_per_trigger() {
+    let mut b = Bus::new(None);
+    setup(&mut b);
+    write(&mut b, B + 4, 256 | 1 << 12);
+    write(&mut b, B + 56, 1 << 20 | 1 << 15);
+    write(&mut b, B + 8, 1);
+    assert_eq!(b.take_unsupported(), None);
+    for i in 1..=4 {
+        write(&mut b, B + 8, JSW);
+        b.set_now(Tick(28 * i));
+        assert_eq!(b.next_event(), None);
+        assert_eq!(read(&mut b, B) & 6, if i % 2 == 0 { 6 } else { 0 });
+        assert_eq!(read(&mut b, B + 60), 2048);
+        if i % 2 == 0 {
+            assert_eq!(read(&mut b, B + 64), 4095);
+        }
+        write(&mut b, B, 0);
+    }
 }
