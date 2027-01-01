@@ -3004,7 +3004,7 @@ impl Rp2350System {
                 apb_pads_dirty: false,
                 sysctrl: periph_sysctrl,
                 qmi: Some(crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size)),
-                sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
+                sio: Sio::with_errata(errata),
                 io_bank0: {
                     let mut io = IoBank0::new(IO_BANK0_BASE, GPIO_COUNT);
                     io.pads = mimop_rp_common::pads::PadBank::rp2350();
@@ -16926,6 +16926,7 @@ impl Rp2350System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
+        system.periph.sio.e1 = system.errata.has(crate::errata::RP2350_E1);
         system.periph.e28 = system.errata.has(crate::errata::RP2350_E28);
         system.periph.e17 = system.errata.has(crate::errata::RP2350_E17);
         system.periph.e3 = system.errata.has(crate::errata::RP2350_E3);

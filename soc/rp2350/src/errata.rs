@@ -99,7 +99,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.9.1",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("SIO interpolators are not implemented"),
+        model: ModelStatus::Modelled,
     },
     // The alias release is modelled; the higher SIO registers themselves are not.
     ErratumInfo {
@@ -531,7 +531,7 @@ mod tests {
             if matches!(entry.model, ModelStatus::Modelled) {
                 assert!(matches!(
                     entry.id,
-                    "RP2350-E2" | "RP2350-E6" | "RP2350-E7" | "RP2350-E8"
+                    "RP2350-E1" | "RP2350-E2" | "RP2350-E6" | "RP2350-E7" | "RP2350-E8"
                 ));
             }
             if entry.id == "RP2350-E5" {
@@ -617,12 +617,12 @@ mod tests {
         );
         assert_eq!(
             ErrataSet::resolve(
-                &c.clone().with_override("RP2350-E1", Override::ForceOn),
+                &c.clone().with_override("RP2350-E4", Override::ForceOn),
                 ERRATA
             )
             .unwrap_err()
             .to_string(),
-            "RP2350-E1 is not modelled (SIO interpolators are not implemented), it can only be forced off"
+            "RP2350-E4 is not modelled (debug SBA and clock-gated core1 sleep not modelled), it can only be forced off"
         );
         assert!(matches!(
             ErrataSet::resolve(
@@ -648,7 +648,7 @@ mod tests {
             Err(ErrataError::DuplicateOverride(_))
         ));
         assert!(matches!(
-            ErrataSet::resolve(&c.with_override("RP2350-E1", Override::ForceOn), ERRATA),
+            ErrataSet::resolve(&c.with_override("RP2350-E4", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
     }

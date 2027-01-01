@@ -52,10 +52,11 @@
 //! also releases SPINLOCK[(offset - 0x180) / 4]. Reads there are decoded
 //! correctly and never claim.
 //!
-//! TMDS and the interpolators (interp0/1) are not yet
+//! TMDS is not yet
 //! implemented. The Cortex-M33 has hardware divide, so RP2040's SIO
 //! divider has no RP2350 counterpart at all.
 
+mod interp;
 use mimop_rp_common::gpio::GpioState;
 
 /// Capacity of each inter-core FIFO direction. The hardware spec (and the
@@ -236,6 +237,9 @@ pub struct Sio {
     /// Hardware spinlock state, bit n = SPINLOCKn claimed (SPINLOCK_ST).
     spinlocks: u32,
     e2_alias: bool,
+    #[serde(skip)]
+    pub(crate) e1: bool,
+    interp: [[interp::Interp; 2]; 2],
     pub(crate) interrupts: Interrupts,
 }
 
@@ -386,9 +390,16 @@ impl Sio {
         Self::with_e2(true)
     }
 
+    pub(crate) fn with_errata(set: crate::errata::ErrataSet) -> Self {
+        Self {
+            e1: set.has(crate::errata::RP2350_E1),
+            ..Self::with_e2(set.has(crate::errata::RP2350_E2))
+        }
+    }
     pub fn with_e2(enabled: bool) -> Self {
         Self {
             e2_alias: enabled,
+            e1: true,
             ..Self::default()
         }
     }
@@ -432,6 +443,9 @@ impl Sio {
             0x034 => self.gpio_hi.oe(),
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.read_rd(core_id),
+            0x80..=0xff => {
+                self.interp[core_id as usize][((offset >> 6) & 1) as usize].read(offset, self.e1)
+            }
             SPINLOCK_ST => self.spinlocks,
             0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
             _ => match spinlock_read_index(offset) {
@@ -454,6 +468,9 @@ impl Sio {
             0x034 => self.gpio_hi.oe(),
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.peek_rd(core_id).unwrap_or(0),
+            0x80..=0xff => {
+                self.interp[core_id as usize][((offset >> 6) & 1) as usize].peek(offset, self.e1)
+            }
             SPINLOCK_ST => self.spinlocks,
             0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
             // What a claim would return, without claiming.
@@ -478,6 +495,10 @@ impl Sio {
         tick: u64,
     ) -> SioWriteEffect {
         match offset {
+            0x80..=0xff => {
+                self.interp[core_id as usize][((offset >> 6) & 1) as usize].write(offset, value);
+                return SioWriteEffect::None;
+            }
             0x010 => self.gpio.set_out(value),
             0x014 => self.gpio_hi.set_out(value),
             0x018 => self.gpio.set_out_bits(value),

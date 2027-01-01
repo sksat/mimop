@@ -61,6 +61,7 @@ uses one of the missing features.
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
+| RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
 | RP2350-E5: Aborting a DMA channel can still trigger its `CHAIN_TO` | A2, A3, A4 | 🟡 |
@@ -89,7 +90,7 @@ RP2350-E29 applies the CSR write at a Hazard3 GDB hardware breakpoint and again 
 
 RP2350-E6 reverses PMP R and X bits in Hazard3. E19 stops core 0 on A2 boot re-entry if any FRCE_OFF bit except PROC1 remains set, including watchdog and POWMAN resets that retain those bits.
 
-RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. E1 requires the unimplemented SIO interpolators. D.6.5 does not specify the incorrect mepc value for E31.
+RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. D.6.5 does not specify the incorrect mepc value for E31.
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware does.
