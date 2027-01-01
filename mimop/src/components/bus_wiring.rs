@@ -157,11 +157,16 @@ pub trait PinWiring {
             self.attach_audio_routed(id, audio_route::<Self>(&resolved))?;
         } else if spec.is_spi() {
             let model = match spec.model {
-                St7789 { width, height } => {
-                    SpiComponent::St7789(Box::new(crate::components::st7789::Display::new(
+                St7789 {
+                    width,
+                    height,
+                    offset,
+                } => {
+                    SpiComponent::St7789(Box::new(crate::components::st7789::Display::with_offset(
                         [Dc, Rst, Bl].map(|s| Self::pad_key(pin(s).unwrap())),
                         width,
                         height,
+                        offset,
                     )))
                 }
                 SpiLoopback => SpiComponent::Loopback,

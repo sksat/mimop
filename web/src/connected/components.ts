@@ -40,7 +40,10 @@ const KINDS: ComponentKind[] = [
   { id: "led", title: "LED", detail: "Lights when the pin is high", signals: ["pin"], options: [NAME] },
   { id: "joystick", title: "5-way joystick", detail: "Four directions and a center press, one pin each",
     signals: ["up", "down", "left", "right", "press"], options: [NAME, ACTIVE] },
-  { id: "st7789", title: "Color display", detail: "ST7789, 240 × 240 pixels, SPI", signals: ["sck", "mosi", "dc", "cs", "rst", "bl"], options: [] },
+  { id: "st7789", title: "Color display", detail: "ST7789, SPI", signals: ["sck", "mosi", "dc", "cs", "rst", "bl"], options: [
+    { id: "width", label: "Width (default 240)" }, { id: "height", label: "Height (default 240)" },
+    { id: "x_offset", label: "X offset (default 0)" }, { id: "y_offset", label: "Y offset (default 0)" },
+  ] },
   { id: "w25q16", title: "Flash memory", detail: "W25Q16, 2 MiB, SPI", signals: ["sck", "mosi", "miso", "cs"], options: [] },
   { id: "eeprom", title: "EEPROM", detail: "24C01 to 24C256, 128 bytes to 32 KiB, I²C", signals: ["scl", "sda"], options: [
     { id: "model", label: "Size", choices: EEPROMS.map(([value, size]) => ({ value, label: `${size} (${value.toUpperCase()})` })) },
@@ -176,6 +179,9 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
   const head = kind.id === "eeprom" ? `${values.model}@${values.address}` : kind.id;
   const fields = kind.signals.map(signal => `${signal}=${values[signal]}`);
   if (values.bank && values.size) fields.push(`bank=${values.bank}`, `size=${values.size}`);
+  if (kind.id === "st7789") {
+    for (const { id } of kind.options) if (values[id]) fields.push(`${id}=${values[id]}`);
+  }
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);
   if (values.active === "high") fields.push("active=high");
   // The pins of the example reach two controllers. For others the emulator finds the controller.

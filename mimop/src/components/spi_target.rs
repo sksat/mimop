@@ -57,6 +57,7 @@ impl SpiComponent {
             Self::St7789(d) if [Dc, Rst, Bl].map(pin) == d.pins.map(Some) => St7789 {
                 width: d.width,
                 height: d.height,
+                offset: d.offset,
             },
             _ => return false,
         };

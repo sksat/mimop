@@ -50,7 +50,11 @@ pub enum BusComponentModel {
     Aps6404,
     I2cEeprom(EepromPart),
     I2cRegisterFile,
-    St7789 { width: u16, height: u16 },
+    St7789 {
+        width: u16,
+        height: u16,
+        offset: [u16; 2],
+    },
     CustomSpi,
     CustomI2c,
     Audio,
@@ -64,6 +68,7 @@ impl BusComponentModel {
             Self::St7789 {
                 width: 240,
                 height: 240,
+                offset: [0; 2],
             },
         ),
         ("audio", Self::Audio),
@@ -154,6 +159,15 @@ impl BusComponentSpec {
             .map(|(_, pin)| pin.as_str())
     }
     fn validate_signals(&self) -> Result<(), String> {
+        if let BusComponentModel::St7789 {
+            width,
+            height,
+            offset,
+        } = self.model
+            && !crate::components::st7789::fits(width, height, offset)
+        {
+            return Err("ST7789 glass must fit in 240×320 memory".into());
+        }
         use BusSignal::*;
         if self.model == BusComponentModel::Aps6404 {
             return if self.pins.is_empty() && self.instance.is_none() {
@@ -256,19 +270,24 @@ impl FromStr for BusComponentSpec {
             pins: Vec::new(),
             instance: None,
         };
-        let mut dimensions = [false; 2];
+        let mut dimensions = [false; 4];
         for field in fields {
             let (key, value) = field
                 .split_once('=')
                 .filter(|(_, v)| !v.is_empty() && !v.contains('='))
                 .ok_or_else(|| format!("expected key=value, got '{field}'"))?;
-            if let BusComponentModel::St7789 { width, height } = &mut spec.model
-                && matches!(key, "width" | "height")
+            if let BusComponentModel::St7789 {
+                width,
+                height,
+                offset,
+            } = &mut spec.model
+                && matches!(key, "width" | "height" | "x_offset" | "y_offset")
             {
-                let (index, slot, max) = if key == "width" {
-                    (0, width, 240)
-                } else {
-                    (1, height, 320)
+                let (index, slot) = match key {
+                    "width" => (0, width),
+                    "height" => (1, height),
+                    "x_offset" => (2, &mut offset[0]),
+                    _ => (3, &mut offset[1]),
                 };
                 if std::mem::replace(&mut dimensions[index], true) {
                     return Err(format!("duplicate {key}"));
@@ -276,7 +295,6 @@ impl FromStr for BusComponentSpec {
                 *slot = value
                     .parse()
                     .ok()
-                    .filter(|v| (1..=max).contains(v))
                     .ok_or_else(|| format!("invalid ST7789 {key}"))?;
                 continue;
             }
@@ -360,10 +378,17 @@ impl fmt::Display for BusComponentSpec {
                 write!(f, ",{}={pin}", s.key())?;
             }
         }
-        if let BusComponentModel::St7789 { width, height } = self.model
-            && (width, height) != (240, 240)
+        if let BusComponentModel::St7789 {
+            width,
+            height,
+            offset,
+        } = self.model
+            && (width, height, offset) != (240, 240, [0; 2])
         {
             write!(f, ",width={width},height={height}")?;
+            if offset != [0; 2] {
+                write!(f, ",x_offset={},y_offset={}", offset[0], offset[1])?;
+            }
         }
         if let Some(id) = self.instance {
             if self.model == BusComponentModel::Sai {
@@ -471,7 +496,6 @@ pub fn resolve_component<P: Copy + Eq>(
         || spec.instance.is_some_and(|id| !(1..=8).contains(&id))
         || (spec.is_spi() && spec.address.is_some())
         || (!spec.is_spi() && !spec.address.is_some_and(|a| (0x08..=0x77).contains(&a)))
-        || matches!(spec.model,BusComponentModel::St7789{width,height} if !(1..=240).contains(&width)||!(1..=320).contains(&height))
     {
         return Err("invalid component spec".into());
     }
@@ -858,11 +882,27 @@ mod tests {
 #[test]
 fn display_spec_roundtrip() {
     let s = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
-    for suffix in ["", ",width=240,height=240", ",height=320,width=200"] {
+    for suffix in [
+        "",
+        ",width=240,height=240",
+        ",height=320,width=200",
+        ",height=135,y_offset=53",
+        ",height=280,y_offset=20",
+        ",width=135,x_offset=52",
+    ] {
         let spec: BusComponentSpec = format!("{s}{suffix}").parse().unwrap();
         assert_eq!(spec.to_string().parse::<BusComponentSpec>().unwrap(), spec);
     }
-    for suffix in [",width=241", ",height=0", ",width=1,width=2", ",miso=GP3"] {
+    for suffix in [
+        ",width=241",
+        ",height=0",
+        ",width=1,width=2",
+        ",miso=GP3",
+        ",x_offset=1",
+        ",y_offset=81",
+        ",y_offset=65535",
+        ",x_offset=0,x_offset=0",
+    ] {
         assert!(format!("{s}{suffix}").parse::<BusComponentSpec>().is_err());
     }
 }

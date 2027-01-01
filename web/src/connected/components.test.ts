@@ -108,3 +108,9 @@ it("lets LEDs observe the same pad without reserving it", () => {
   expect(led.error).toBeUndefined();
   expect(add("button", "pico", ["led,pin=GP7,name=D"]).spec).toBe("button,pin=GP7,name=A");
 });
+
+it("passes the display crop to the component parser", () => {
+  const draft = draftComponent(componentKinds("pico").find(kind => kind.id === "st7789")!, "pico", [], () => true);
+  const values = { ...draft.values, height: "135", y_offset: "53" };
+  expect(draftSpec(draft, values, "pico")).toContain(",height=135,y_offset=53");
+});

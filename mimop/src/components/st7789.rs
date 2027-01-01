@@ -11,6 +11,7 @@ pub struct Display {
     pub pins: [u16; 3],
     pub width: u16,
     pub height: u16,
+    pub offset: [u16; 2],
     rgb: Vec<u8>,
     changes: u64,
     dc: bool,
@@ -31,12 +32,22 @@ pub struct Display {
     pub unsupported: Option<String>,
 }
 
+pub(crate) fn fits(width: u16, height: u16, offset: [u16; 2]) -> bool {
+    (1..=240).contains(&width)
+        && (1..=320).contains(&height)
+        && offset[0] <= 240 - width
+        && offset[1] <= 320 - height
+}
 impl Display {
     pub fn new(pins: [u16; 3], width: u16, height: u16) -> Self {
+        Self::with_offset(pins, width, height, [0; 2])
+    }
+    pub fn with_offset(pins: [u16; 3], width: u16, height: u16, offset: [u16; 2]) -> Self {
         Self {
             pins,
             width,
             height,
+            offset,
             rgb: vec![0; usize::from(width) * usize::from(height) * 3],
             changes: 0,
             dc: false,
@@ -47,8 +58,8 @@ impl Display {
             invert: false,
             rgb565: false,
             madctl: 0,
-            columns: [0, width - 1],
-            rows: [0, height - 1],
+            columns: [0, if offset == [0; 2] { width - 1 } else { 239 }],
+            rows: [0, if offset == [0; 2] { height - 1 } else { 319 }],
             x: 0,
             y: 0,
             cmd: 0,
@@ -85,8 +96,16 @@ impl Display {
         self.invert = false;
         self.rgb565 = false;
         self.madctl = 0;
-        self.columns = [0, self.width - 1];
-        self.rows = [0, self.height - 1];
+        let [w, h] = self.memory_size();
+        self.columns = [0, w - 1];
+        self.rows = [0, h - 1];
+    }
+    fn memory_size(&self) -> [u16; 2] {
+        if self.offset == [0; 2] {
+            [self.width, self.height]
+        } else {
+            [240, 320]
+        }
     }
     pub fn write(&mut self, word: u16, bits: u8) {
         if self.reset || self.unsupported.is_some() {
@@ -174,14 +193,17 @@ impl Display {
         if self.madctl & 32 != 0 {
             std::mem::swap(&mut x, &mut y)
         }
-        if x >= self.width || y >= self.height {
-            return;
-        }
+        let [w, h] = self.memory_size();
         if self.madctl & 64 != 0 {
-            x = self.width - 1 - x
+            x = (w - 1).wrapping_sub(x);
         }
         if self.madctl & 128 != 0 {
-            y = self.height - 1 - y
+            y = (h - 1).wrapping_sub(y);
+        }
+        x = x.wrapping_sub(self.offset[0]);
+        y = y.wrapping_sub(self.offset[1]);
+        if x >= self.width || y >= self.height {
+            return;
         }
         let expand = |c: u16| ((c << 3) | (c >> 2)) as u8;
         let g = (v >> 5) & 63;
@@ -198,8 +220,7 @@ impl Display {
 }
 impl RestoreState for Display {
     fn validate_restored(&self) -> Result<(), StateError> {
-        if !(1..=240).contains(&self.width)
-            || !(1..=320).contains(&self.height)
+        if !fits(self.width, self.height, self.offset)
             || self.pins.iter().any(|&p| p >= 48)
             || self.rgb.len() != usize::from(self.width) * usize::from(self.height) * 3
             || self.count
@@ -218,6 +239,31 @@ impl RestoreState for Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // ST7789V §§9.1.20–22, 9.1.28: advance through hidden pixels before cropping.
+    #[test]
+    fn offset_window_after_axis_exchange() {
+        let mut d = Display::with_offset([1, 2, 3], 1, 1, [0, 1]);
+        d.pads(12);
+        for (cmd, data) in [(0x3a, 0x55), (0x36, 0x20)] {
+            d.write(cmd, 8);
+            d.pads(14);
+            d.write(data, 8);
+            d.pads(12);
+        }
+        d.write(0x2a, 8);
+        d.pads(14);
+        d.write(0, 16);
+        let mut d: Display = postcard::from_bytes(&postcard::to_allocvec(&d).unwrap()).unwrap();
+        d.validate_restored().unwrap();
+        d.write(1, 16);
+        d.pads(12);
+        d.write(0x2c, 8);
+        d.pads(14);
+        d.write(0xf800, 16);
+        assert_eq!(d.rgb, [0, 0, 0]);
+        d.write(0x07e0, 16);
+        assert_eq!(d.rgb, [0, 255, 0]);
+    }
     #[test]
     fn partial_pixel_survives_restore_and_only_changes_count() {
         let mut d = Display::new([1, 2, 3], 2, 2);
