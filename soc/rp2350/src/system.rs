@@ -8055,6 +8055,8 @@ impl<'a, L> SystemBus<'a, L> {
                 if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
                 {
                     local.scs.ns_mpu.write(address - 0xe002_ed90, value);
+                } else if matches!(address,0xe0000000..=0xe0002fff|0xe0040000..=0xe0042fff) {
+                    self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
                 }
                 true
             }
@@ -11321,6 +11323,14 @@ mod tests {
         state.reg.set_pc(0x2000_0000);
         state.reg.set_sp_main(0x2008_0000);
         state.reg.set_lr(0xDEAD_BEEF);
+    }
+
+    // RP2350 §§3.5.7, 3.7.4.11–12. Firmware PPB programming must be visible in the report.
+    #[test]
+    fn firmware_trace_warning() {
+        let mut sys = Rp2350System::new();
+        sysbus_write32(&mut sys, 0xe0000e80, 1);
+        assert!(sys.leniencies().contains(&Leniency::FirmwareTrace));
     }
 
     /// Write a 32-bit word through the real `SystemBus` MMIO decode path

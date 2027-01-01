@@ -21,6 +21,7 @@ pub enum Leniency {
     DeepSleepAsSleep,
     ClockGate,
     UsbPhy,
+    FirmwareTrace,
 }
 
 impl Leniency {
@@ -55,6 +56,9 @@ impl Leniency {
             Self::SauAccessEnforcement => "SAU attribution is not enforced on memory accesses",
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
+            Self::FirmwareTrace => {
+                "Firmware programming of the Arm debug and trace units is unsupported"
+            }
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
@@ -96,6 +100,7 @@ impl LeniencyBits {
             Leniency::DeepSleepAsSleep,
             Leniency::ClockGate,
             Leniency::UsbPhy,
+            Leniency::FirmwareTrace,
         ]
         .into_iter()
         .filter(|item| self.has(*item))
