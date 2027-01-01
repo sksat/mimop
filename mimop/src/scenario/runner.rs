@@ -88,12 +88,6 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
             }
         }
     }
-    for pin in 64..gpio_count {
-        let label = board.pin_label(pin);
-        if board.pin_by_name(&label) == Some(pin) {
-            pins.push((label, pin));
-        }
-    }
     if matches!(name, "nrf52840-dk" | "xiao-nrf52840") {
         for alias in (0..gpio_count)
             .map(|n| format!("P{}.{:02}", n / 32, n % 32))
@@ -102,6 +96,15 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
             if let Some(pin) = board.pin_by_name(&alias) {
                 pins.push((alias, pin));
             }
+        }
+    }
+    for pin in 0..gpio_count {
+        let label = board.pin_label(pin);
+        if board.pin_by_name(&label) == Some(pin)
+            && !(name == "arduino-uno" && label.starts_with("gpio"))
+            && !pins.iter().any(|(alias, _)| *alias == label)
+        {
+            pins.push((label, pin));
         }
     }
     pins
