@@ -502,3 +502,35 @@ fn reset_keeps_exact_lookup_and_reopens_flushed_direct_flash() {
     sys.configure_xip_cache(false, false);
     assert_ne!(sys.bus.xip().size(), 0);
 }
+
+/// RP2040 §2.6.3.1–2 and Table 157. An outstanding flush holds the issuing core.
+#[test]
+fn flush_stalls_and_resumes_across_batches() {
+    fn make() -> Rp2040System {
+        let mut s = Rp2040System::new();
+        s.bus
+            .sram_mut()
+            .load(0x20000000, &[0x08, 0x68, 1, 0x32, 0xfd, 0xe7]);
+        s.core0.cpu.pc = 0x20000000;
+        s.core0.cpu.r[1] = 0x14000004;
+        write(&mut s, 0x14000004, 1);
+        s
+    }
+    let mut a = make();
+    let mut b = make();
+    let mut seed = 77u32;
+    while a.current_tick.0 < 1100 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(a.current_tick.0 + 1 + u64::from(seed >> 27));
+        a.run_until(end);
+        while b.current_tick < end {
+            b.step_one().unwrap();
+        }
+        assert_eq!(a.core0.cpu.r, b.core0.cpu.r);
+        assert_eq!(a.current_tick, b.current_tick);
+        if end.0 <= 1025 {
+            assert_eq!(a.core0.cpu.r[2], 0);
+        }
+    }
+    assert!(a.core0.cpu.r[2] > 0);
+}

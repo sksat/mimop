@@ -355,7 +355,7 @@ impl Rp2040System {
             bus: &mut self.bus,
             nvic: self.core0.as_parts_mut().1,
             ipsr: [0; 2],
-            core_id: 0,
+            core_id: if address >> 28 == 1 { 2 } else { 0 },
             periph: &mut self.periph,
             dma: &mut self.dma,
             current_tick: self.current_tick,
@@ -399,7 +399,9 @@ impl Rp2040System {
             self.dma.settle();
             return Default::default();
         };
-        if !self.bus.is_bank_available(t.read_addr, &MasterId::Dma)
+        if ((matches!(t.read_addr >> 24, 0x10..=0x13) || t.read_addr == 0x14000004)
+            && self.periph.qspi.flushing(self.current_tick.0))
+            || !self.bus.is_bank_available(t.read_addr, &MasterId::Dma)
             || !self.bus.is_bank_available(t.write_addr, &MasterId::Dma)
         {
             self.profile.inc_dma_stalls();

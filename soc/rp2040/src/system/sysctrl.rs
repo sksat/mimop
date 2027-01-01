@@ -44,7 +44,7 @@ fn read_gated_flash(periph: &mut Peripherals, bus: &mut ArbitratedBus, addr: u32
     }
     let offset = (addr & 0xffffff) % bus.flash().size() as u32;
     if periph.qspi.exact() {
-        bus.mark_all_stale();
+        bus.mark_xip_line(addr);
         return periph
             .qspi
             .exact_word(addr >> 24, offset, bus.flash().as_slice());
@@ -59,7 +59,7 @@ fn read_gated_flash(periph: &mut Peripherals, bus: &mut ArbitratedBus, addr: u32
     }
     if addr >> 24 == 0x12 && periph.qspi.needs_lookup() {
         periph.qspi.invalidate(0x10000000 + offset);
-        bus.mark_all_stale();
+        bus.mark_xip_line(addr);
         bus.set_xip_gate(!periph.qspi.needs_lookup());
     }
     bus.flash().read32(0x10000000 + offset)
@@ -71,6 +71,12 @@ pub(super) fn read_timed(
     addr: u32,
     now: u64,
 ) -> Option<u32> {
+    if periph.qspi.finish_flush(now) {
+        bus.set_xip_gate(
+            !periph.qspi.needs_lookup()
+                && (!periph.rom_flash || periph.qspi.readiness() == XipReadiness::Ready),
+        );
+    }
     if matches!(addr, 0x1400000c | 0x14000010) {
         return Some(periph.qspi.counter(addr & 0xff));
     }
@@ -228,7 +234,7 @@ pub(super) fn write(
         let stale = periph.qspi.needs_lookup();
         let accepted = periph.qspi.invalidate(addr);
         if stale && accepted {
-            bus.mark_all_stale();
+            bus.mark_xip_line(addr);
             bus.set_xip_gate(
                 (!periph.rom_flash || periph.qspi.readiness() == XipReadiness::Ready)
                     && !periph.qspi.needs_lookup(),
@@ -241,6 +247,7 @@ pub(super) fn write(
             return false;
         };
         word.copy_from_slice(&value.to_le_bytes());
+        periph.qspi.ram_written(now);
         return true;
     }
     if periph.qspi.stream.write(addr, value, bus.flash()) {

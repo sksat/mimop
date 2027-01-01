@@ -19,6 +19,8 @@ pub struct Qspi {
     pads: [u32; 7],
     cache: mimop_rp_common::xip::XipCache,
     ready_at: u64,
+    pub(crate) resume: [u64; 2],
+    ram_read_wait: u64,
     warned_stale: bool,
     xip_ctrl: [u32; 9],
 }
@@ -38,6 +40,8 @@ impl Default for Qspi {
             pads: PAD_RESET,
             cache: Default::default(),
             ready_at: 0,
+            resume: [0; 2],
+            ram_read_wait: 0,
             warned_stale: false,
             xip_ctrl: [3, 0, 3, 0, 0, 0, 0, 0, 0],
         }
@@ -80,6 +84,45 @@ impl Qspi {
             self.io.configure(i * 4, self.pads[i as usize], self.source);
         }
     }
+    pub(crate) fn finish_flush(&mut self, now: u64) -> bool {
+        if self.ready_at != 0 && now >= self.ready_at {
+            self.ready_at = 0;
+            return true;
+        }
+        false
+    }
+    pub(crate) fn ram_written(&mut self, now: u64) {
+        self.ram_read_wait = now.saturating_add(1);
+    }
+    pub(crate) fn flushing(&self, now: u64) -> bool {
+        now < self.ready_at
+    }
+
+    pub(crate) fn charge_read(&mut self, core: usize, addr: u32, now: u64, offset: u32) {
+        let alias = addr >> 24;
+        let until = if (0x10..=0x13).contains(&alias) {
+            let enabled = self.xip_ctrl[0] & 9 == 1;
+            let hit = enabled && alias < 0x12 && self.cache.lookup(offset, None).is_some();
+            let bits = if enabled && alias & 1 == 0 { 64 } else { 32 };
+            let cycles = if self.exact() && !hit {
+                self.ssi.xip_cycles(bits)
+            } else {
+                0
+            };
+            self.ready_at
+                .max(now)
+                .max(self.resume[core])
+                .saturating_add(cycles)
+        } else if addr == 0x14000004 {
+            self.ready_at.saturating_add(1)
+        } else if alias == 0x15 && now != 0 && now == self.ram_read_wait {
+            now.saturating_add(2)
+        } else {
+            return;
+        };
+        self.resume[core] = self.resume[core].max(until);
+    }
+
     pub(crate) fn status(&self, now: u64) -> u32 {
         (self.stream.peek(0x14000008).unwrap() & !1) | u32::from(now >= self.ready_at)
     }
@@ -130,7 +173,7 @@ impl Qspi {
         ))
     }
     pub(crate) fn needs_lookup(&self) -> bool {
-        self.cache.exact || self.stale()
+        self.cache.exact || self.stale() || self.ready_at != 0
     }
     pub(crate) fn stale(&self) -> bool {
         self.xip_ctrl[0] & 9 == 1
@@ -181,6 +224,8 @@ impl Qspi {
         self.cache.flush();
         self.flash.changed_lines = Some(Default::default());
         self.ready_at = 0;
+        self.resume = [0; 2];
+        self.ram_read_wait = 0;
         self.xip_ctrl = [3, 0, 3, 0, 0, 0, 0, 0, 0];
         self.stream = Default::default();
     }

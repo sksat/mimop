@@ -487,6 +487,21 @@ impl DwApbSsi {
             }
         }
     }
+    /// Serial clocks for an XIP miss, including mode bits in ADDR_L.
+    pub fn xip_cycles(&self, data_bits: u32) -> u64 {
+        let spi = self.regs[(SPI_CTRLR0 / 4) as usize];
+        let lanes = u32::from(self.lanes());
+        let instruction = [0, 4, 8, 16][((spi >> 8) & 3) as usize];
+        let address = ((spi >> 2) & 15) * 4;
+        let prefix_lanes = if spi & 3 == 2 { lanes } else { 1 };
+        let address_lanes = if spi & 3 == 0 { 1 } else { lanes };
+        let clocks = instruction / prefix_lanes
+            + address / address_lanes
+            + ((spi >> 11) & 31)
+            + data_bits / lanes;
+        u64::from(clocks) * self.divisor()
+    }
+
     pub fn xip_readiness(&self, flash: &SpiNor) -> XipReadiness {
         if !self.enabled() {
             return XipReadiness::Disabled;
@@ -774,6 +789,17 @@ mod tests {
             s.write_reg(CTRLR0, ctrlr0, 0, &mut f, &mut d, LineLevels::default());
             s.write_reg(SPI_CTRLR0, spi, 0, &mut f, &mut d, LineLevels::default());
             s.write_reg(SSIENR, 1, 0, &mut f, &mut d, LineLevels::default());
+            // RP2040 §4.10.3, §4.10.10.6.1. Include both words of the cache line.
+            assert_eq!(
+                s.xip_cycles(64),
+                match lanes {
+                    1 => 192,
+                    2 => 96,
+                    4 => 56,
+                    _ => unreachable!(),
+                },
+                "{name}"
+            );
             assert_eq!(s.xip_readiness(&f), XipReadiness::Ready, "{name}");
         }
     }

@@ -23,6 +23,15 @@ impl Rp2040System {
         match self.bus.take_code_dirty() {
             None => {}
             Some(StaleCode::All) => self.flush_code_caches(),
+            Some(StaleCode::Flash { start, end }) => {
+                for core in [&mut self.core0, &mut self.core1] {
+                    let cache = core.as_parts_mut().2;
+                    for base in (0x10000000..0x14000000).step_by(0x1000000) {
+                        cache.invalidate_range(base + start, base + end);
+                    }
+                }
+                self.finish_code_flush();
+            }
             Some(StaleCode::Range { start, end }) => {
                 for core in [&mut self.core0, &mut self.core1] {
                     core.as_parts_mut().2.invalidate_range(start, end);

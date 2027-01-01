@@ -3666,6 +3666,7 @@ impl Rp2040System {
         if RUN_CORE0
             && !self.core0.is_sleeping()
             && !self.debug_halted[0]
+            && self.current_tick.0 >= self.periph.qspi.resume[0]
             && !self.pending_exception_entry[0]
         {
             self.step_cpu(0);
@@ -3680,6 +3681,7 @@ impl Rp2040System {
             && self.core1.is_running()
             && !self.core1.is_sleeping()
             && !self.debug_halted[1]
+            && self.current_tick.0 >= self.periph.qspi.resume[1]
             && !self.pending_exception_entry[1]
         {
             self.step_cpu(1);
@@ -4996,7 +4998,14 @@ impl Rp2040System {
         let sleeping_dma = inline_dma && self.dma_alone();
         // Sleeping DMA resolves pads after each PIO step. PWM and GPIO IRQ
         // sampling still require the full tick tail.
-        if self.periph.qspi.io.bank.irq_enabled() {
+        if self.periph.qspi.io.bank.irq_enabled()
+            || self
+                .periph
+                .qspi
+                .resume
+                .iter()
+                .any(|&t| t > self.current_tick.0)
+        {
             return None;
         }
         if sleeping_dma {
@@ -7850,6 +7859,15 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.read_io(addr));
+                }
+                if (0x10..=0x15).contains(&(addr >> 24)) && self.core_id < 2 {
+                    let offset = (addr & 0xffffff) % self.bus.flash().size() as u32;
+                    self.periph.qspi.charge_read(
+                        self.core_id as usize,
+                        addr,
+                        self.current_tick.0,
+                        offset,
+                    );
                 }
                 sysctrl::read_timed(self.periph, self.bus, addr, self.current_tick.0)
             }

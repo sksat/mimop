@@ -60,6 +60,10 @@ impl std::ops::DerefMut for FlashMut<'_> {
 pub enum StaleCode {
     #[default]
     All,
+    Flash {
+        start: u32,
+        end: u32,
+    },
     Range {
         start: u32,
         end: u32,
@@ -380,6 +384,20 @@ impl ArbitratedBus {
         self.attention |= 1;
     }
 
+    pub(crate) fn mark_xip_line(&mut self, address: u32) {
+        let start = address & 0xfffff8;
+        let end = start + 8;
+        if !self.is_code_dirty() {
+            self.stale = StaleCode::Flash { start, end };
+            self.attention |= 1;
+        } else if let StaleCode::Flash { start: lo, end: hi } = &mut self.stale {
+            *lo = start.min(*lo);
+            *hi = end.max(*hi);
+        } else {
+            self.mark_all_stale();
+        }
+    }
+
     #[cold]
     fn mark_stale_range(&mut self, address: u32, width: u32) {
         let base = RP2040_MEMORY_MAP.sram_base;
@@ -395,6 +413,8 @@ impl ArbitratedBus {
         } else if let StaleCode::Range { start: lo, end: hi } = &mut self.stale {
             *lo = start.min(*lo);
             *hi = end.max(*hi);
+        } else if matches!(self.stale, StaleCode::Flash { .. }) {
+            self.mark_all_stale();
         }
     }
 
@@ -773,6 +793,18 @@ impl BusAccessor<MasterId> for ArbitratedBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RP2040 §2.6.3.2. A maintenance store invalidates one eight-byte line.
+    #[test]
+    fn xip_line_invalidation() {
+        let mut bus = ArbitratedBus::new();
+        bus.take_code_dirty();
+        bus.mark_xip_line(0x1000000c);
+        assert_eq!(
+            bus.take_code_dirty(),
+            Some(StaleCode::Flash { start: 8, end: 16 })
+        );
+    }
 
     #[test]
     fn rom_writes_do_not_fault_or_change_contents() {
