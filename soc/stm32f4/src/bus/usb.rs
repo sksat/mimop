@@ -12,8 +12,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn usb_connector(&mut self) -> Option<&mut dyn UsbHost> {
         self.usb.wired.then_some(self)
     }
-    pub(crate) fn inherit_usb(&mut self, old: &mut Self) {
+    pub(crate) fn inherit_cables(&mut self, old: &mut Self) {
         self.usb.inherit(&mut old.usb);
+        self.can.inherit(&mut old.can);
     }
     fn usb_enabled(&self) -> bool {
         self.rcc.read(reg::AHB2ENR) & OTGFSEN != 0 && self.rcc.read(reg::AHB2RSTR) & OTGFSEN == 0

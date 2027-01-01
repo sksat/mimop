@@ -33,3 +33,7 @@ fn echo_replay() {
     session.restore_state(&checkpoint).unwrap();
     assert_eq!(session.run_until(7_000_000_000).unwrap(), trace);
 }
+mod cable {
+    use mimop_blue_pill::BluePill as Dut;
+    include!("../../tests/can.rs");
+}

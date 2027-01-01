@@ -255,7 +255,7 @@ impl Stm32l476Bus {
         bus.watchdog_options = self.watchdog_options;
         bus.adc.reset(now);
         bus.adc.inputs = self.adc.inputs;
-        bus.inherit_usb(self);
+        bus.inherit_cables(self);
         bus.rcc.inherit(&self.rcc, cause);
         if self.power.shutdown() {
             bus.rcc.power_on_flags();

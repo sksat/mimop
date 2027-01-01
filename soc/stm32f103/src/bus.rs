@@ -331,7 +331,7 @@ impl Stm32f103Bus {
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
         fresh.analog = self.analog;
-        fresh.inherit_usb(self);
+        fresh.inherit_cables(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);
         if self.standby() {

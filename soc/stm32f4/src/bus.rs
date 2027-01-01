@@ -878,7 +878,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
-        fresh.inherit_usb(self);
+        fresh.inherit_cables(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);
         if self.standby() {

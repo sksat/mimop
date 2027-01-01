@@ -6,8 +6,9 @@ const USBEN: u32 = 1 << 23;
 const CANEN: u32 = 1 << 25;
 const USBPRE: u32 = 1 << 22;
 impl Stm32f103Bus {
-    pub(crate) fn inherit_usb(&mut self, old: &mut Self) {
+    pub(crate) fn inherit_cables(&mut self, old: &mut Self) {
         self.usb.inherit(&mut old.usb);
+        self.can.inherit(&mut old.can);
         self.schedule_usb();
     }
     fn usb_enabled(&self) -> bool {

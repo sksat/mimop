@@ -582,8 +582,18 @@ impl BxCan {
             divider: c.divider,
             external: c.external,
             host_ack: c.host_ack,
+            log: std::mem::take(&mut c.log),
             ..Cell::default()
         }
+    }
+    /// The cable and the other nodes on it outlive the controller that `old` describes.
+    pub fn inherit(&mut self, old: &mut Self) {
+        for (c, old) in self.cells.iter_mut().zip(&mut old.cells) {
+            c.external = old.external;
+            c.host_ack = old.host_ack;
+            c.log = std::mem::take(&mut old.log);
+        }
+        self.cache.set(None);
     }
     /// Enable and reset masks are relative to CAN1EN.
     pub fn clock(

@@ -178,7 +178,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         let op_limit_policy = self.op_limit_policy;
         let mut staged = Stm32f4Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
-        staged.inherit_usb(&mut self.bus);
+        staged.inherit_cables(&mut self.bus);
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
         self.op_limit_policy = op_limit_policy;
