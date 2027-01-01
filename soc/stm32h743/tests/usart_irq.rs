@@ -200,4 +200,18 @@ fn slave_pad_clock_and_select() {
         assert_eq!(s.cpu_read32(U + reg::ISR).unwrap() & ISR_RXFNE != 0, !nss);
     }
     assert_eq!(s.cpu_read32(U + reg::RDR).unwrap(), 0x96);
+
+    // Selecting the slave while CK is high is not a clock edge.
+    for (pin, level) in [(11, true), (10, true), (11, false), (10, false)] {
+        s.bus_mut()
+            .gpio_mut(PortId::D)
+            .set_external(pin, Some(level));
+    }
+    for i in 0..8 {
+        let mut g = s.bus_mut().gpio_mut(PortId::D);
+        g.set_external(9, Some(0x5a >> i & 1 != 0));
+        g.set_external(10, Some(true));
+        g.set_external(10, Some(false));
+    }
+    assert_eq!(s.cpu_read32(U + reg::RDR).unwrap(), 0x5a);
 }
