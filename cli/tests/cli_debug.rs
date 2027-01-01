@@ -1396,3 +1396,48 @@ fn nrf_data_watchpoints() {
         assert!(log.contains(reason) && log.contains(pc), "{log}");
     }
 }
+
+// RP2350 §3.7.4.11. Also exercise the shared adapter on v6-M and v7E-M.
+#[test]
+fn cortex_watch_packets() {
+    fn check<T: mimop_gdb::GdbDebuggee>(sys: T) {
+        let log = rsp(
+            sys,
+            &[
+                "?",
+                "Hg1",
+                "Hc1",
+                "M20000100,6:08600a6800be",
+                "P1=00000020",
+                "Pf=00010020",
+                "Z4,20000001,1",
+                "c",
+                "pf",
+                "z4,20000001,1",
+                "Z3,20000000,4",
+                "c",
+                "pf",
+                "z3,20000000,4",
+                "D",
+            ],
+        );
+        for reply in [
+            "awatch:20000001",
+            "$02010020#",
+            "rwatch:20000000",
+            "$04010020#",
+        ] {
+            assert!(log.contains(reply), "{reply} missing in {log}");
+        }
+    }
+    let elf = debug_elf(0x10000000, &[]);
+    let mut pico = mimop_rp2040::system::Rp2040System::new();
+    pico.load_elf(&elf).unwrap();
+    check(pico);
+    let mut pico2 = mimop_rp2350::system::Rp2350System::new();
+    pico2.load_elf(&elf).unwrap();
+    check(mimop_rp2350::system::debug::Target::new(pico2, u64::MAX));
+    let mut f411 = mimop_stm32f4::system::Stm32f411System::new(None);
+    f411.load_elf(&debug_elf(FLASH, &[])).unwrap();
+    check(f411);
+}
