@@ -7995,6 +7995,8 @@ impl<'a, L> SystemBus<'a, L> {
                     if pio_v1::invalid_config(pio, offset, write_kind, value) {
                         return false;
                     }
+                    // Firmware that skips RESETS still reaches the PIO here.
+                    self.periph.start_pio_inputs(self.tick.0);
                     if mimop_rp_common::pio::link::is_sm_instr(offset) {
                         self.periph.sample_forced_pins(index, self.tick);
                     }
@@ -15916,6 +15918,7 @@ mod host_input_contract_tests {
         sys.periph.pio0.instr_mem[1] = 0x4001;
         sys.periph.pio0.sm_config[0].in_base = 3;
         sys.periph.pio0.set_ctrl(1, Tick::ZERO);
+        sys.periph.start_pio_inputs(0);
         sys.step_one();
         assert_eq!(sys.periph.pio0.sm[0].pc, 0);
         sys.set_external_gpio_input(1 << 3);

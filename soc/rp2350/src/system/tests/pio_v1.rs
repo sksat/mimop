@@ -433,3 +433,31 @@ fn hidden_pin_is_low_for_every_instruction_source() {
         assert_eq!((sm.isr, sm.pc, sm.x), (0, 0, 0));
     }
 }
+
+// §11.5.6.3. The history starts when RESETS releases a PIO, or with its first register write.
+#[test]
+fn input_history_starts_with_the_first_use_of_a_pio() {
+    for released in [false, true] {
+        let mut s = parked();
+        enable_pads(&mut s, &[3]);
+        sysbus_write32(&mut s, IO_BANK0_BASE + 4 + 8 * 3, FUNCSEL_SIO as u32);
+        sysbus_write32(&mut s, SIO_BASE + 0x38, 8);
+        sysbus_write32(&mut s, SIO_BASE + 0x18, 8);
+        assert!(!s.periph.keeps_pio_inputs());
+        s.run_until(Tick(10));
+        if released {
+            sysbus_write32(&mut s, 0x4002_0000 + 0x3000, 1 << 11);
+        } else {
+            sysbus_write32(&mut s, PIO0_BASE + 0x48, 0xa042);
+        }
+        assert!(s.periph.keeps_pio_inputs());
+        s.run_until(Tick(20));
+        // The output falls, and `mov x, pins` still sees the old level in the same clock.
+        sysbus_write32(&mut s, SIO_BASE + 0x20, 8);
+        sysbus_write32(&mut s, PIO0_BASE + 0xd8, 0xa020);
+        assert_eq!(s.periph.pio0.sm[0].x & 8, 8, "released {released}");
+        s.run_until(Tick(22));
+        sysbus_write32(&mut s, PIO0_BASE + 0xd8, 0xa020);
+        assert_eq!(s.periph.pio0.sm[0].x & 8, 0, "released {released}");
+    }
+}

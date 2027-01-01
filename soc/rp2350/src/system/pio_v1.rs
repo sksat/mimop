@@ -14,15 +14,36 @@ impl PioConfig {
 }
 
 // §11.5.6.3. Timestamp transitions so an idle or divided SM needs no per-tick work.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Inputs {
     changed: u64,
     levels: u64,
     previous: u64,
     earlier: u64,
 }
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            changed: Self::UNUSED,
+            levels: 0,
+            previous: 0,
+            earlier: 0,
+        }
+    }
+}
 impl Inputs {
+    // No PIO block can have sampled a pin: all are in reset and were never configured.
+    const UNUSED: u64 = u64::MAX;
+
     fn sample(&mut self, t: u64, pins: u64) -> u64 {
+        if self.changed == Self::UNUSED {
+            *self = Self {
+                changed: t,
+                levels: pins,
+                previous: pins,
+                earlier: pins,
+            };
+        }
         if pins != self.levels && t >= self.changed {
             if t > self.changed {
                 self.earlier = if t - self.changed == 1 {
@@ -61,7 +82,21 @@ fn sampled(b: &PioBlock, pins: u64, sync: u64) -> u32 {
 }
 
 impl Peripherals {
+    #[inline]
     pub(super) fn record_pio_inputs(&mut self, t: u64) {
+        if self.pio_inputs.changed != Inputs::UNUSED {
+            self.start_pio_inputs(t);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn keeps_pio_inputs(&self) -> bool {
+        self.pio_inputs.changed != Inputs::UNUSED
+    }
+
+    /// Keep the history of the pads from now on.
+    #[inline(never)]
+    pub(crate) fn start_pio_inputs(&mut self, t: u64) {
         let pins = pad_levels(self);
         self.pio_inputs.sample(t, pins);
     }

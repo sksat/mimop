@@ -490,6 +490,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     }
     let s = &mut periph.sysctrl;
     let mut reset_mask = 0;
+    let mut start_pio = false;
     let refresh = match base {
         clocks::BASE => {
             let fc0_src = (off == 0xa0).then(|| s.clocks.fc0_source_after(value, kind));
@@ -550,6 +551,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             if asserted & (3 << 18) != 0 {
                 periph.apb_pads_dirty = true;
+            }
+            if old & !s.resets.reset & (7 << 11) != 0 {
+                start_pio = true;
             }
             if s.resets.reset & !old & RESET_USBCTRL != 0 {
                 s.usb.reset();
@@ -613,6 +617,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     }
     if base == resets::BASE {
         periph.reset_qspi(reset_mask);
+        if start_pio {
+            periph.start_pio_inputs(now);
+        }
         periph.refresh_spi_due();
     }
     periph.schedule_usb(now);
