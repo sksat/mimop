@@ -152,3 +152,58 @@ fn eth_ping() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RM0433 §50.9 and nRF52840 PS §6.11. Both boards use 64 MHz ticks here.
+#[test]
+fn audio_to_nrf_easydma_after_mid_slot_restore() {
+    use mimop::bus::BusAccessor;
+    use mimop_nrf52840_dk::Nrf52840Dk;
+    use mimop_stm32h743::spi::{SpiId, bit::*};
+    let mut tx = NucleoH753zi::new();
+    let source = tx.soc_mut().bus_mut();
+    source.audio_port(SpiId::Spi1).unwrap();
+    for (addr, value) in [
+        (0x58024450, 4 << 12),
+        (0x580244f0, 1 << 12),
+        (0x40013050, 5 | (2 << 16)),
+        (0x40013000, CR1_SPE),
+        (0x40013020, 0x7fff8000),
+        (0x40013000, CR1_SPE | CR1_CSTART),
+    ] {
+        source.write32(&(), addr, value).unwrap();
+    }
+    source.sync(Tick(150));
+    let mut rx = Nrf52840Dk::new();
+    rx.attach_bus_component(&"audio,ck=P0.01,ws=P0.02,sdin=P0.03".parse().unwrap())
+        .unwrap();
+    let system = rx.soc_mut();
+    for (off, value) in [
+        (0x508, 1),
+        (0x50c, 0),
+        (0x518, 0),
+        (0x538, 0x20000010),
+        (0x550, 1),
+        (0x564, 1),
+        (0x568, 2),
+        (0x56c, 3),
+        (0x500, 1),
+        (0, 1),
+    ] {
+        system.bus.write32(&(), 0x40025000 + off, value).unwrap();
+    }
+    for _ in 0..2 {
+        let sample = source.audio_port(SpiId::Spi1).unwrap().take().unwrap();
+        system.bus.audio_port().enqueue(sample).unwrap();
+    }
+    system.tick = Tick(150);
+    system.sync();
+    let mut restored = Nrf52840Dk::new();
+    restored.restore_state(&rx.save_state().unwrap()).unwrap();
+    for board in [&mut rx, &mut restored] {
+        let system = board.soc_mut();
+        system.tick = Tick(512);
+        system.sync();
+        assert_eq!(system.bus.read32(&(), 0x20000010).unwrap(), 0x7fff8000);
+    }
+    assert!(rx.save_state().unwrap() == restored.save_state().unwrap());
+}
