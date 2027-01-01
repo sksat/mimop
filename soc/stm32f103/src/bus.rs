@@ -327,6 +327,7 @@ impl Stm32f103Bus {
         } else {
             fresh.sram = std::mem::take(&mut self.sram);
         }
+        fresh.flash_if.reload(&self.flash_if);
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();
@@ -349,6 +350,9 @@ impl Stm32f103Bus {
         fresh.bind_rtc();
         fresh.inherit_devices(self);
         fresh.sample_exti();
+        if fresh.flash_if.read(crate::flash_interface::reg::OBR) & 4 == 0 {
+            fresh.write_iwdg(0, 0xcccc, !0);
+        }
         fresh
     }
 
@@ -454,6 +458,16 @@ impl Stm32f103Bus {
 
     /// Inspect side-effect-free memory.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        if (0x1ffff800..0x1ffff810).contains(&address)
+            && width <= 4
+            && (address & 15) as usize + width <= 16
+        {
+            return Some(read_bytes(
+                self.flash_if.option_bytes(),
+                (address & 15) as usize,
+                width,
+            ));
+        }
         let (bytes, offset) = if address < m::FLASH_SIZE {
             (&self.flash, address as usize)
         } else if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
@@ -514,6 +528,11 @@ impl Stm32f103Bus {
 
     pub(crate) fn standby(&self) -> bool {
         self.stopped && self.pwr.read(0) & 2 != 0
+    }
+    pub(crate) fn low_power_reset(&self) -> bool {
+        self.flash_if.read(crate::flash_interface::reg::OBR)
+            & (8 << u32::from(self.pwr.read(0) & 2 != 0))
+            == 0
     }
     pub(crate) fn enter_stop(&mut self) -> Result<(), &'static str> {
         if self.flash_if.deadline().is_some() {
@@ -1075,6 +1094,9 @@ impl Stm32f103Bus {
         self.watchdog_idle = false;
     }
     pub(crate) fn debug_visible(&self) -> bool {
+        if self.flash_if.protected() {
+            return false;
+        }
         !self.stopped
             || (self.dbg.read(crate::dbgmcu::reg::CR) & (if self.standby() { 4 } else { 2 }) != 0)
     }
@@ -1478,8 +1500,23 @@ impl Stm32f103Bus {
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
-        let target = self.check(address, width)?;
         let (byte_count, lanes) = access_lanes(address, width);
+        if (0x1ffff800..0x1ffff810).contains(&address) {
+            if !address.is_multiple_of(byte_count as u32) {
+                return Err(BusError::Alignment { address, width });
+            }
+            self.flash_if.option_store(
+                self.now,
+                self.rcc.clocks().hclk_hz,
+                (address & 15) as usize,
+                byte_count,
+                value as u8,
+            );
+            self.events_dirty.set(true);
+            self.dirty_lines |= FLASH;
+            return Ok(());
+        }
+        let target = self.check(address, width)?;
         match target {
             Target::Flash => {
                 self.dirty_lines |= FLASH;

@@ -80,3 +80,37 @@ fn halfword_and_page() {
     assert_eq!(b.read16(&(), 0), Ok(65535));
     assert_eq!(b.read8(&(), 1024), Ok(0));
 }
+
+// PM0075 §§2.3–2.4, option halfwords and medium-density WRP groups.
+#[test]
+fn options_are_complemented_and_loaded_on_reset() {
+    use mimop::time::Tick;
+    use mimop_stm32f103::system::Stm32f103System;
+    let mut s = Stm32f103System::new(None);
+    s.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    s.reset().unwrap();
+    let f = FLASH_INTERFACE_BASE;
+    for r in [KEYR, OPTKEYR] {
+        for k in [KEY1, KEY2] {
+            s.cpu_write32(f + r, k).unwrap();
+        }
+    }
+    s.cpu_write32(f + CR, 0x260).unwrap();
+    s.run_until(Tick(200000));
+    s.cpu_write32(f + CR, 0x210).unwrap();
+    s.bus_mut().write16(&(), 0x1ffff800, 0xa5).unwrap();
+    s.run_until(Tick(201000));
+    s.bus_mut().write16(&(), 0x1ffff808, 0xfe).unwrap();
+    s.run_until(Tick(202000));
+    assert_eq!(s.bus_mut().read16(&(), 0x1ffff808), Ok(0x01fe));
+    assert_eq!(s.cpu_read32(f + WRPR), Ok(!0));
+    s.reset().unwrap();
+    assert_eq!(s.cpu_read32(f + WRPR), Ok(!1));
+    for k in [KEY1, KEY2] {
+        s.cpu_write32(f + KEYR, k).unwrap();
+    }
+    s.cpu_write32(f + CR, 1).unwrap();
+    s.bus_mut().write16(&(), FLASH_BASE + 4094, 0).unwrap();
+    assert_eq!(s.cpu_read32(f + SR), Ok(16));
+}

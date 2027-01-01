@@ -53,6 +53,8 @@ pub struct FlashInterface {
     ar: u32,
     key: Key,
     optkey: Key,
+    raw: [u8; 16],
+    loaded: [u8; 8],
     pending: Option<Operation>,
     #[serde(skip)]
     pub(crate) changed: bool,
@@ -73,6 +75,10 @@ impl FlashInterface {
             ar: 0,
             key: Key::Locked,
             optkey: Key::Locked,
+            raw: [
+                0xa5, 0x5a, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
+            ],
+            loaded: [0xa5, 255, 255, 255, 255, 255, 255, 255],
             pending: None,
             changed: false,
         }
@@ -104,15 +110,19 @@ impl FlashInterface {
                     }
             }
             AR => self.ar,
-            // STM32F103.svd reset image with RDPRT clear and erased USER/data fields.
-            OBR => 0x03ff_fffc,
-            WRPR => !0,
+            OBR => {
+                (u32::from(self.protected()) << 1)
+                    | (u32::from(self.loaded[1]) << 2)
+                    | (u32::from(self.loaded[2]) << 10)
+                    | (u32::from(self.loaded[3]) << 18)
+            }
+            WRPR => u32::from_le_bytes(self.loaded[4..].try_into().unwrap()),
             _ => 0,
         }
     }
     pub(crate) fn irq_line(&self) -> bool {
         self.cr & 4096 != 0 && self.sr & 32 != 0
-            || self.cr & CR_ERRIE != 0 && self.sr & SR_PGERR != 0
+            || self.cr & CR_ERRIE != 0 && self.sr & (SR_PGERR | 16) != 0
     }
     pub fn set_pgerr(&mut self) {
         self.sr |= SR_PGERR;
@@ -140,7 +150,7 @@ impl FlashInterface {
                 if lanes & value & CR_LOCK != 0 {
                     self.key.lock();
                 }
-                if lanes & value & 0x30 != 0 {
+                if lanes & value & 0x30 != 0 && !matches!(self.optkey, Key::Open) {
                     return Some("FLASH: option programming");
                 }
             }
@@ -156,12 +166,61 @@ impl FlashInterface {
         self.pending.as_ref().map(|op| op.due)
     }
     pub(crate) fn complete(&mut self, flash: &mut [u8]) {
-        self.pending.take().unwrap().apply(flash);
+        let op = self.pending.take().unwrap();
+        if self.cr & 0x30 != 0 {
+            op.apply(&mut self.raw);
+            if self.protected() && self.raw[0] == 0xa5 {
+                flash.fill(255);
+            }
+        } else {
+            op.apply(flash);
+        }
         self.sr = (self.sr & !1) | 32;
         self.changed = true;
     }
+    pub(crate) fn reload(&mut self, old: &Self) {
+        self.raw = old.raw;
+        self.loaded = std::array::from_fn(|i| self.raw[2 * i]);
+    }
+    pub(crate) fn protected(&self) -> bool {
+        self.loaded[0] != 0xa5
+    }
+    pub(crate) fn option_bytes(&self) -> &[u8] {
+        &self.raw
+    }
+    pub(crate) fn option_store(&mut self, now: Tick, hz: u32, i: usize, n: usize, v: u8) {
+        if self.read(CR) & (CR_LOCK | CR_OPTWRE | 0x37) != 0x210
+            || self.pending.is_some()
+            || n != 2
+            || self.raw[i..i + 2] != [255; 2]
+        {
+            self.set_pgerr();
+            return;
+        }
+        let us = if i == 0 && self.protected() && v == 0xa5 {
+            20040
+        } else {
+            40
+        };
+        self.pending = Some(Operation::new(
+            now,
+            hz,
+            us,
+            i,
+            2,
+            Some(u16::from_le_bytes([v, !v]).into()),
+        ));
+        self.sr |= 1;
+    }
+    fn blocked(&self, i: usize) -> bool {
+        self.read(WRPR) & (1 << (i / 4096)) == 0 || self.protected() && i < 4096
+    }
     // PM0075 §2.3.2. Zero may be programmed over an existing halfword.
     pub(crate) fn program(&mut self, now: Tick, hz: u32, i: usize, n: usize, v: u32, array: &[u8]) {
+        if self.blocked(i) {
+            self.sr |= 16;
+            return;
+        }
         if self.read(CR) & (CR_LOCK | 7) != 1
             || self.pending.is_some()
             || n != 2
@@ -179,6 +238,11 @@ impl FlashInterface {
             return;
         }
         self.cr &= !64;
+        if self.read(CR) & 0x237 == 0x220 {
+            self.pending = Some(Operation::new(now, hz, 20000, 0, 16, None));
+            self.sr |= 1;
+            return;
+        }
         let i = self.ar.wrapping_sub(0x08000000) as usize;
         let (start, len, us) = match self.cr & 7 {
             4 => (0, 65536, 20_000),
@@ -188,6 +252,10 @@ impl FlashInterface {
                 return;
             }
         };
+        if (start..start + len).step_by(1024).any(|i| self.blocked(i)) {
+            self.sr |= 16;
+            return;
+        }
         self.pending = Some(Operation::new(now, hz, us, start, len, None));
         self.sr |= 1;
     }
