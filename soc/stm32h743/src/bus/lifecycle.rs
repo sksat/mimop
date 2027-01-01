@@ -16,6 +16,9 @@ impl Stm32h743Bus {
             hse_bypass: bypass,
             lse_hz: self.rcc.lse_hz,
         });
+        if self.caches.is_some() {
+            fresh.enable_exact_cache();
+        }
         fresh.adc.model.inherit_pads(&self.adc.model);
         fresh
     }
@@ -26,6 +29,9 @@ impl Stm32h743Bus {
         self.sync(now);
         self.sync_rtc(now);
         self.rcc.system_reset(cause);
+        if self.caches.take().is_some() {
+            self.enable_exact_cache();
+        }
         self.reset_usb();
         self.crc = Default::default();
         self.iwdg = mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7);
@@ -205,6 +211,7 @@ impl Stm32h743Bus {
             || !self.valid_qspi(tick)
             || !self.can.valid()
             || !self.eth.valid(tick)
+            || self.caches.as_ref().is_some_and(|c| !c.valid())
             || !self.valid_checks()
             || self.ramecc_irq != self.ramecc.iter().any(ramecc::Ramecc::irq)
             || self

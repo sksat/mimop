@@ -378,6 +378,11 @@ impl<
         if let Some((target, bit)) = Self::alias(address) {
             return self.read_alias(target, bit, width);
         }
+        if self.bus.exact_cache()
+            && let Some(v) = self.bus.cache_access(self.scs, address, width, None, false)
+        {
+            return Ok(v);
+        }
         self.bus.cpu_load::<FLASH>(address, width)
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -443,7 +448,11 @@ impl<
             }
             return match width {
                 AccessWidth::Word if address & 3 == 0 => {
-                    self.scs.write_at(address, value, self.tick.0)
+                    self.scs.write_at(address, value, self.tick.0)?;
+                    if (0xe000ef50..=0xe000ef74).contains(&address) {
+                        self.bus.cache_maintenance(address & 4095, value);
+                    }
+                    Ok(())
                 }
                 AccessWidth::Byte => self.scs.write_lane(address, 1, value),
                 AccessWidth::HalfWord if address & 1 == 0 => self.scs.write_lane(address, 2, value),
@@ -452,6 +461,14 @@ impl<
         }
         if let Some((target, bit)) = Self::alias(address) {
             return self.write_alias(target, bit, width, value);
+        }
+        if self.bus.exact_cache()
+            && self
+                .bus
+                .cache_access(self.scs, address, width, Some(value), false)
+                .is_some()
+        {
+            return Ok(());
         }
         self.bus.cpu_store(address, width, value)
     }
@@ -517,6 +534,21 @@ impl<
         self.checked()
     }
     fn fetch16(&mut self, _: &(), a: u32) -> Result<u16, BusError> {
+        if self.bus.exact_cache() {
+            self.check(a, AccessWidth::HalfWord, Access::Execute)?;
+            if let Some(v) = self
+                .bus
+                .cache_access(self.scs, a, AccessWidth::HalfWord, None, true)
+            {
+                return Ok(v as u16);
+            }
+            if B::ordinary_memory(a) {
+                return self
+                    .bus
+                    .cpu_load::<FLASH>(a, AccessWidth::HalfWord)
+                    .map(|v| v as u16);
+            }
+        }
         if CHECK {
             self.check(a, AccessWidth::HalfWord, Access::Execute)?;
             return self.read_inner(a, AccessWidth::HalfWord).map(|v| v as u16);
@@ -527,6 +559,9 @@ impl<
         // DirectFetch checks each halfword, including a wide instruction's
         // second half. A denial falls back to fetch16 for fault reporting.
         self.check(a, AccessWidth::HalfWord, Access::Execute).ok()?;
+        if self.bus.exact_cache() {
+            return None;
+        }
         self.bus.cpu_fetch::<FLASH>(a)
     }
     fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {

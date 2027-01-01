@@ -38,6 +38,20 @@ pub trait PollBus {
 
 /// Raw memory and peripheral transfers below PPB and bit-band translation.
 pub trait V7mBus: BusAccessor<()> + PollBus {
+    fn exact_cache(&self) -> bool {
+        false
+    }
+    fn cache_access(
+        &mut self,
+        _scs: &super::scs::Scs<Self::Chip>,
+        _a: u32,
+        _width: AccessWidth,
+        _store: Option<u32>,
+        _instruction: bool,
+    ) -> Option<u32> {
+        None
+    }
+    fn cache_maintenance(&mut self, _op: u32, _value: u32) {}
     fn trace_access(
         &mut self,
         _a: u32,

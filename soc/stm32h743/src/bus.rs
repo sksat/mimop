@@ -1,6 +1,7 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
 mod adc;
+mod cache;
 mod ramecc;
 pub use ramecc::RamError;
 mod bdma;
@@ -169,6 +170,7 @@ pub struct Stm32h743Bus {
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     pub(crate) hrtim: Option<Box<crate::hrtim::Hrtim>>,
+    pub(crate) caches: Option<Box<cache::Caches>>,
     pub(crate) ram_checks: std::collections::BTreeMap<u32, u8>,
     ramecc: Box<[ramecc::Ramecc; 3]>,
     pub(crate) ramecc_irq: bool,
@@ -355,6 +357,7 @@ impl Stm32h743Bus {
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             hrtim: None,
+            caches: None,
             ram_checks: Default::default(),
             ramecc: Default::default(),
             ramecc_irq: false,

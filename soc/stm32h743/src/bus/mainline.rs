@@ -115,6 +115,22 @@ impl V7mBus for Stm32h743Bus {
             || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
     }
 
+    fn exact_cache(&self) -> bool {
+        self.caches.is_some()
+    }
+    fn cache_access(
+        &mut self,
+        scs: &crate::scs::Scs,
+        a: u32,
+        w: AccessWidth,
+        store: Option<u32>,
+        instruction: bool,
+    ) -> Option<u32> {
+        self.cached(scs, a, w, store, instruction)
+    }
+    fn cache_maintenance(&mut self, op: u32, v: u32) {
+        self.maintain(op, v);
+    }
     fn cpu_load<const FLASH: bool>(
         &mut self,
         address: u32,
@@ -164,6 +180,9 @@ impl V7mBus for Stm32h743Bus {
     }
     fn sram_bank_mut(&mut self, window: usize) -> Option<&mut [u8]> {
         if !self.ram_checks.is_empty() {
+            return None;
+        }
+        if self.caches.is_some() && window != m::DTCM {
             return None;
         }
         Some(&mut self.memory[window])

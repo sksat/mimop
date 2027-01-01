@@ -337,7 +337,9 @@ impl Stm32h743System {
             && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
         {
             // A RAM read can raise an interrupt before the next ordinary MMIO boundary.
-            if !self.bus.ram_checks.is_empty() && self.sleep.kind.is_none() {
+            if (self.bus.caches.is_some() || !self.bus.ram_checks.is_empty())
+                && self.sleep.kind.is_none()
+            {
                 if !self.step_one_impl::<DEBUG>() {
                     break;
                 }
@@ -552,6 +554,9 @@ impl Stm32h743System {
     #[cold]
     #[inline(never)]
     fn poll_pause(&mut self, batch_end: Tick) {
+        if self.bus.exact_cache() {
+            return;
+        }
         let pc = self.cpu.pc();
         let skipped = poll_ff::fast_forward(
             &self.cpu,
