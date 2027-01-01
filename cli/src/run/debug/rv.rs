@@ -34,6 +34,7 @@ pub(crate) trait Reset: DebugMachine {
     fn reset_harts(&mut self, _: u32) {
         self.restart()
     }
+    fn resume_mode(&mut self, _: usize, _: bool) {}
     fn machine_mode(&self, _: usize) -> bool {
         true
     }
@@ -62,6 +63,9 @@ impl Reset for mimop_rp2350::system::Rp2350System {
     }
     fn reset_harts(&mut self, mask: u32) {
         self.probe_reset_harts(mask)
+    }
+    fn resume_mode(&mut self, i: usize, m: bool) {
+        self.probe_resume_mode(i, m)
     }
     fn machine_mode(&self, i: usize) -> bool {
         self.probe_machine_mode(i)
@@ -132,6 +136,10 @@ impl<M: Reset> RvProbe<M> {
         ((self.control >> 16) & 3) as usize
     }
     fn stop(&mut self, i: usize, cause: u32) {
+        if M::HAZARD && !self.h[i].halt {
+            self.h[i].dcsr =
+                (self.h[i].dcsr & !3) | if self.machine.machine_mode(i) { 3 } else { 0 };
+        }
         self.h[i].halt = true;
         self.h[i].dcsr = (self.h[i].dcsr & !0x1c0) | (cause << 6)
     }
@@ -158,8 +166,14 @@ impl<M: Reset> RvProbe<M> {
                     continue;
                 }
             }
-            if u32::from_le_bytes(bytes) == 0x00100073
-                || u16::from_le_bytes([bytes[0], bytes[1]]) == 0x9002
+            let ebreak = if self.machine.machine_mode(i) {
+                0x8000
+            } else {
+                0x1000
+            };
+            if (!M::HAZARD || self.h[i].dcsr & ebreak != 0)
+                && (u32::from_le_bytes(bytes) == 0x00100073
+                    || u16::from_le_bytes([bytes[0], bytes[1]]) == 0x9002)
             {
                 self.stop(i, 1);
                 continue;
@@ -192,15 +206,7 @@ impl<M: Reset> RvProbe<M> {
             0x7a0 => h.select as u32,
             0x7a1 => 0x20000000 | h.triggers[h.select].0,
             0x7a2 => h.triggers[h.select].1,
-            0x7b0 => {
-                0x40000600
-                    | h.dcsr
-                    | if self.machine.machine_mode(c as usize) {
-                        3
-                    } else {
-                        0
-                    }
-            }
+            0x7b0 => 0x40000600 | h.dcsr,
             0x7b1 => self.machine.reg(c, 32)?,
             0xbff => self.data,
             0..=32 => return None,
@@ -224,7 +230,7 @@ impl<M: Reset> RvProbe<M> {
                     h.triggers[h.select].0 = f;
                 }
                 0x7a2 => h.triggers[h.select].1 = v,
-                0x7b0 => h.dcsr = h.dcsr & 0x1c0 | v & 0x9004,
+                0x7b0 => h.dcsr = h.dcsr & 0x1c0 | v & 0x9004 | if v & 2 != 0 { 3 } else { 0 },
                 0x7b1 => {
                     self.machine.put(c, 32, v).then_some(())?;
                 }
@@ -235,19 +241,34 @@ impl<M: Reset> RvProbe<M> {
         self.machine.put(c, rd, old).then_some(())
     }
     fn postexec(&mut self, c: u8) {
-        for raw in self.program {
+        let mut bits = u64::from(self.program[0]) | u64::from(self.program[1]) << 32;
+        let mut left = 64;
+        while left != 0 {
+            let mut raw = bits as u32;
             if raw == 0x00100073 || raw as u16 == 0x9002 {
+                break;
+            }
+            let width = if raw & 3 == 3 {
+                32
+            } else {
+                raw &= 65535;
+                16
+            };
+            if width > left {
+                self.error = 3;
                 break;
             }
             let ok = if raw & 127 == 0x73 && raw & 0x3000 != 0 {
                 self.csr(c, raw).is_some()
             } else {
-                raw & 3 == 3 && self.machine.instruction(c.into(), raw)
+                self.machine.instruction(c.into(), raw)
             };
             if !ok {
                 self.error = 3;
                 break;
             }
+            left -= width;
+            bits >>= width;
         }
     }
     fn command(&mut self, v: u32) {
@@ -413,9 +434,12 @@ impl<M: Reset> RvProbe<M> {
                 self.stop(i, 3);
             } else if selected & bit != 0 && v & 0x40000000 != 0 {
                 h.ack = true;
+                if !h.halt {
+                    continue;
+                }
+                self.machine.resume_mode(i, h.dcsr & 3 == 3);
                 h.halt = false;
-                if h.dcsr & 4 != 0 {
-                    self.run(Some(i));
+                if h.dcsr & 4 != 0 && self.run(Some(i)) {
                     self.stop(i, 4)
                 }
             }
@@ -647,6 +671,9 @@ impl<M: Reset> DapTarget for RvProbe<M> {
         self.machine.restart();
         for h in &mut self.h {
             h.reset = true;
+            if M::HAZARD {
+                h.dcsr = 0xc3;
+            }
             h.halt = true
         }
     }
@@ -736,6 +763,9 @@ fn hazard_program_buffer() {
     assert_eq!(p.dmi(4, None), 0x400006c3);
     assert_eq!(p.dmi(4, None), 0x400006c4);
     p.dmi(0x18, Some(0));
+    p.dmi(0x20, Some(0x90020405));
+    p.dmi(0x17, Some(0x240000));
+    assert_eq!(p.machine.reg(0, 8), Some(0x400006c7));
     p.dmi(0x20, Some(0x17));
     p.dmi(0x17, Some(0x240000));
     assert_eq!(p.dmi(0x16, None) & 0x700, 0x300);
@@ -802,4 +832,25 @@ fn hazard_sba() {
     assert_eq!(p.dmi(0x3c, None), 30);
     p.dmi(0x39, Some(0xd0000000));
     assert_eq!(p.dmi(0x3c, None), 1);
+}
+
+// RP2350 §3.8.5.4 and table 418. Resume privilege applies when leaving Debug mode.
+#[test]
+fn hazard_resume_privilege() {
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let mut p = RvProbe::new(
+        Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        }),
+        u64::MAX,
+    );
+    p.dmi(0x10, Some(0x80000001));
+    p.machine.put(0, 8, 0x1000);
+    p.csr(0, 0x7b041073).unwrap();
+    p.csr(0, 0x7b002473).unwrap();
+    assert_eq!(p.machine.reg(0, 8), Some(0x400016c0));
+    assert!(p.machine.machine_mode(0));
+    p.dmi(0x10, Some(0x40000001));
+    assert!(!p.machine.machine_mode(0));
 }

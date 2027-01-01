@@ -933,6 +933,49 @@ impl Hart {
     }
 }
 
+impl Hart {
+    /// Debug execution leaves the interrupted PC and both retirement counters untouched.
+    pub fn debug_instruction<B: BusAccessor<()>>(&mut self, raw: u32, bus: &mut B) -> bool {
+        match crate::decode::decode(raw).insn {
+            insn @ (Insn::Lui { .. } | Insn::OpImm { .. } | Insn::Op { .. }) => {
+                self.register_op(insn, 0).is_some()
+            }
+            Insn::Fence | Insn::FenceI => true,
+            Insn::Load { kind, rd, rs1, imm } => {
+                let a = self.reg(rs1 as usize).wrapping_add(imm);
+                let result = match kind {
+                    LoadKind::Byte => bus.read8(&(), a).map(|x| x as i8 as u32),
+                    LoadKind::ByteUnsigned => bus.read8(&(), a).map(u32::from),
+                    LoadKind::Half if a & 1 == 0 => bus.read16(&(), a).map(|x| x as i16 as u32),
+                    LoadKind::HalfUnsigned if a & 1 == 0 => bus.read16(&(), a).map(u32::from),
+                    LoadKind::Word if a & 3 == 0 => bus.read32(&(), a),
+                    _ => return false,
+                };
+                let Ok(v) = result else { return false };
+                self.set_reg(rd as usize, v);
+                true
+            }
+            Insn::Store {
+                kind,
+                rs1,
+                rs2,
+                imm,
+            } => {
+                let a = self.reg(rs1 as usize).wrapping_add(imm);
+                let v = self.reg(rs2 as usize);
+                match kind {
+                    StoreKind::Byte => bus.write8(&(), a, v as u8),
+                    StoreKind::Half if a & 1 == 0 => bus.write16(&(), a, v as u16),
+                    StoreKind::Word if a & 3 == 0 => bus.write32(&(), a, v),
+                    _ => return false,
+                }
+                .is_ok()
+            }
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod properties {
     use super::*;
@@ -982,48 +1025,5 @@ mod mem_check_tests {
         hart.csr_write_debug(0xbd0, 1);
         assert!(hart.fetch_needs_pmp);
         assert!(hart.data_needs_pmp);
-    }
-}
-
-impl Hart {
-    /// Debug execution leaves the interrupted PC and both retirement counters untouched.
-    pub fn debug_instruction<B: BusAccessor<()>>(&mut self, raw: u32, bus: &mut B) -> bool {
-        match crate::decode::decode(raw).insn {
-            insn @ (Insn::Lui { .. } | Insn::OpImm { .. } | Insn::Op { .. }) => {
-                self.register_op(insn, 0).is_some()
-            }
-            Insn::Fence | Insn::FenceI => true,
-            Insn::Load { kind, rd, rs1, imm } => {
-                let a = self.reg(rs1 as usize).wrapping_add(imm);
-                let result = match kind {
-                    LoadKind::Byte => bus.read8(&(), a).map(|x| x as i8 as u32),
-                    LoadKind::ByteUnsigned => bus.read8(&(), a).map(u32::from),
-                    LoadKind::Half if a & 1 == 0 => bus.read16(&(), a).map(|x| x as i16 as u32),
-                    LoadKind::HalfUnsigned if a & 1 == 0 => bus.read16(&(), a).map(u32::from),
-                    LoadKind::Word if a & 3 == 0 => bus.read32(&(), a),
-                    _ => return false,
-                };
-                let Ok(v) = result else { return false };
-                self.set_reg(rd as usize, v);
-                true
-            }
-            Insn::Store {
-                kind,
-                rs1,
-                rs2,
-                imm,
-            } => {
-                let a = self.reg(rs1 as usize).wrapping_add(imm);
-                let v = self.reg(rs2 as usize);
-                match kind {
-                    StoreKind::Byte => bus.write8(&(), a, v as u8),
-                    StoreKind::Half if a & 1 == 0 => bus.write16(&(), a, v as u16),
-                    StoreKind::Word if a & 3 == 0 => bus.write32(&(), a, v),
-                    _ => return false,
-                }
-                .is_ok()
-            }
-            _ => false,
-        }
     }
 }
