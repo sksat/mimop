@@ -732,20 +732,26 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cfg2 & CFG2_MASTER == 0
             && (self.flags & SR_UDR != 0 || self.tx.len() < self.width())
         {
-            self.flags |= SR_UDR;
-            return match (self.cfg1 & CFG1_UDRCFG_MASK) >> CFG1_UDRCFG_SHIFT {
-                1 => {
-                    if self.receive() {
-                        self.last_rx
-                    } else {
-                        0
-                    }
-                }
-                2 => self.last_tx,
-                _ => self.udrdr,
-            };
+            // End-of-frame and NSS detection have their own capture points.
+            if self.cfg1 & CFG1_UDRDET_MASK == 0 {
+                self.flags |= SR_UDR;
+            }
+            return self.underrun_word();
         }
         self.tx.pop_word(self.width())
+    }
+    fn underrun_word(&self) -> u32 {
+        match (self.cfg1 & CFG1_UDRCFG_MASK) >> CFG1_UDRCFG_SHIFT {
+            1 => {
+                if self.receive() {
+                    self.last_rx
+                } else {
+                    0
+                }
+            }
+            2 => self.last_tx,
+            _ => self.udrdr,
+        }
     }
     pub fn select_external(&mut self) {
         if self.cfg2 & (CFG2_MASTER | CFG2_SSM) == 0
@@ -921,7 +927,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 } else if self.tx.len() >= self.width() && self.flags & SR_UDR == 0 {
                     self.tx.clone().pop_word(self.width())
                 } else {
-                    self.udrdr
+                    self.underrun_word()
                 }
             });
             let wire = engine::wire_order(word, bits, lsb);

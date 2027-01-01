@@ -889,3 +889,33 @@ fn ti_sync_pulses_and_falling_edge_sampling() {
     }
     assert_ne!(sr(&s) & SR_TIFRE, 0);
 }
+
+// RM0433 §50.5, Fig.625. Check capture separately from the unspecified
+// propagation delay. UDRDET=10 samples NSS, not subsequent word boundaries.
+#[test]
+fn underrun_capture_edges() {
+    for detect in 0..=2 {
+        let mut s = SpiV3::new(Caps::FULL);
+        for (r, v) in [(CFG1, 7 | (detect << 11)), (IER, IER_UDRIE), (CR1, CR1_SPE)] {
+            s.write(r, v, !0, Tick(0));
+        }
+        if detect != 0 {
+            s.write(TXDR, 0x85, 255, Tick(0));
+        }
+        s.slave_pads(true, false, false);
+        s.slave_pads(false, false, false);
+        assert!(!s.irq_line());
+        for n in 0..16 {
+            s.slave_pads(false, true, false);
+            assert_eq!(
+                s.irq_line(),
+                detect == 0 || detect == 1 && n >= 7,
+                "{detect} {n}"
+            );
+            s.slave_pads(false, false, false);
+        }
+        s.slave_pads(true, false, false);
+        s.slave_pads(false, false, false);
+        assert!(s.irq_line());
+    }
+}
