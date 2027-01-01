@@ -7,6 +7,13 @@ only the addressed lanes and zeros the others. Apply XOR, SET or CLR
 (+0x1000, +0x2000 or +0x3000) to that operand. No implicit CPU or DMA
 read precedes a store. Peripheral masks and side effects still apply.
 
+The [Hazard3 manual](https://wren.wtf/hazard3/doc/) §§2.5.8–9 leaves unused
+HWDATA lanes undefined. The [Hazard3 RTL](https://github.com/Wren6991/Hazard3/blob/stable/hdl/hazard3_core.v#L1343-L1345)
+repeats SB and SH data, consistent with the RP2350 bus contract.
+The model retains byte lanes for ordinary boot RAM stores and rejects
+narrow M0+ PPB stores as unsupported. The latter are architecturally
+unpredictable. OTP programming remains unsupported.
+
 | Destination | Treatment |
 | --- | --- |
 | APB and AHB registers including DMA, PWM, TIMER, WATCHDOG, USB control, XIP_CTRL, SSI/QMI | IO word, including atomic aliases where supported |
