@@ -101,11 +101,11 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   GPIO API. The test delivers the last clock before releasing NSS at the
   same tick. Philips I2S replay drives WS and SD before CK and restores
   both boards mid-slot. These tests supply the wires in Rust.
-- All 75 common SPI generation contracts and ten SAI contracts passed.
+- All 76 common SPI generation contracts and ten SAI contracts passed.
   Tests cover SPDIF clock recovery, retries and acquisition restore,
   F446 and H743 idle timeouts, H743 SAI master and slave edges, and F4
   and G071 board audio attachment.
-- All 383 common STM32 tests passed. The chip serial contracts cover
+- All 384 common STM32 tests passed. The chip serial contracts cover
   mid-word deselection, all four Motorola phases and polarities, bit order,
   H7 reload, randomized step versus batch execution and in-flight restore.
   The H7 and L476 SVD tests pass. RM0433 §51.3 overrides inherited PDM
@@ -114,11 +114,15 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
 - All 26 targeted CLI, MB1364 and H743 firmware cases passed, including
   the four requested SPI examples, the I2S PAC fixture and H753 to nRF
   replay. Formatting, strict all-target Clippy and 80 Python tests passed.
-- Nextest ran 4,078 tests across the touched crates, boards and CLI.
-  4,077 passed and 434 additional tests were skipped. The only failure,
-  `wire_slave_records_and_replays_host_write`, occurred before emulation.
-  PlatformIO could not download the Arduino Uno platform. The registry
-  returned HTTP 403 through the network proxy on retry.
+- Nextest passed all 4,086 selected tests across 401 binaries, with 434
+  skipped. The PlatformIO registry returned HTTP 403. The Uno replay case
+  passed with `PLATFORMIO_CORE_DIR=$HOME/avr-pio`, using platform-atmelavr
+  5.1.0, ArduinoCore-avr 1.8.6, Debian AVR GCC 5.4.0 and SCons 4.8.1.
+- TI release tests cover three dividers on F411, F446, G071, L476 and
+  H743. H7 also checks fractional kernel timing, batched edges, another
+  sync pulse, snapshot replay and external clock stalls. SPI1–3 resume
+  after seven PC9 pulses and finish on pulse sixteen at MBR=0. H743 and
+  MB1364 use snapshot schema 33 for the hold deadline and divider state.
 - External clock contracts cover all four I2S parts and all three SAI
   families. H743 replay restores SPI1 and SAI1 mid-transfer with different
   dividers on PC9 and compares step and batch state. Both PDM instances
