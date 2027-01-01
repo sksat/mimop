@@ -71,7 +71,7 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
             if task {
                 o <= 12
             } else {
-                matches!(o, 0x100 | 0x104 | 0x11c..=0x124)
+                matches!(o, 0x100 | 0x104 | 0x108 | 0x11c..=0x124)
             }
         }
         GPIOTE => {

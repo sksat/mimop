@@ -118,15 +118,15 @@ impl Comparator {
             _ => None,
         }
     }
-    fn compare(&mut self, analog: &[Option<u32>; 8], initial: bool) -> bool {
+    fn compare(&mut self, analog: &[Option<u32>; 8], initial: bool, vdd: i32) -> bool {
         // Use 1/64 mV to retain the ladder fractions and half-hysteresis thresholds.
         let vin = analog[self.pin as usize].unwrap_or(0) as i32 * 64;
         let ext = analog[self.external as usize].unwrap_or(0) as i32;
         let (threshold, band) = if self.enable == 1 {
             let reference = match self.reference {
                 7 => ext * 64,
-                r @ 0..=6 => 3300 * (r as i32 + 1) * 8,
-                r => 3300 * (2 * r as i32 - 15) * 4,
+                r @ 0..=6 => vdd * (r as i32 + 1) * 8,
+                r => vdd * (2 * r as i32 - 15) * 4,
             };
             (reference, 35 * 32)
         } else if self.mode & 256 != 0 {
@@ -136,7 +136,7 @@ impl Comparator {
                 0 => 1200,
                 1 => 1800,
                 2 => 2400,
-                4 => 3300,
+                4 => vdd,
                 _ => ext,
             };
             let tap = if self.above && !initial {
@@ -160,10 +160,10 @@ impl Comparator {
         }
         old != self.above
     }
-    pub fn startup(&mut self, analog: &[Option<u32>; 8]) {
+    pub fn startup(&mut self, analog: &[Option<u32>; 8], vdd: i32) {
         self.signal.due = None;
         self.ready = true;
-        self.compare(analog, true);
+        self.compare(analog, true, vdd);
         self.signal.raise(1);
         if self.shorts & 1 != 0 {
             self.result = self.above
@@ -177,7 +177,7 @@ impl Bus {
     pub fn analog_changed(&mut self) {
         let off = self.off_mode();
         let c = &mut self.comp;
-        if !c.ready || !c.compare(&self.analog, false) {
+        if !c.ready || !c.compare(&self.analog, false, self.supply.0.into()) {
             return;
         }
         if off {

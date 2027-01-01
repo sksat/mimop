@@ -231,7 +231,7 @@ impl Bus {
             self.finish_device(25, ECB);
         }
         if self.comp.signal.due == Some(now) {
-            self.comp.startup(&self.analog);
+            self.comp.startup(&self.analog, self.supply.0.into());
             self.finish_device(24, COMP);
         }
         if self.qdec.signal.due == Some(now) {
@@ -266,7 +266,11 @@ impl Bus {
             }
         }
         if self.adc.signal.due == Some(now) {
-            if self.adc.advance(now, &self.analog, &mut self.ram).is_none() {
+            if self
+                .adc
+                .advance(now, self.supply, &self.analog, &mut self.ram)
+                .is_none()
+            {
                 self.failure = Some("SAADC invalid conversion or EasyDMA at 0x4000762c".into())
             }
             self.finish_device(6, ADC);
@@ -323,7 +327,7 @@ impl Controller for Bus {
     }
 }
 impl Bus {
-    fn power_event(&mut self, bit: u32) {
+    pub(super) fn power_event(&mut self, bit: u32) {
         self.clock.events.flags |= 1 << bit;
         self.events.push(CLOCK_POWER + 0x100 + 4 * bit);
     }

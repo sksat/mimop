@@ -81,7 +81,9 @@ impl Clock {
                 return Some(0);
             }
             0x438 if w.is_none() => return Some(self.vbus),
-            0x11c | 0x120 | 0x124 => return self.events.access(o, Some((o - 0x100) / 4), w),
+            0x108 | 0x11c | 0x120 | 0x124 => {
+                return self.events.access(o, Some((o - 0x100) / 4), w);
+            }
             HFCLKRUN | LFCLKRUN => {
                 let i = usize::from(o == LFCLKRUN);
                 return Some((self.active[i] || self.due[i].is_some()).into());

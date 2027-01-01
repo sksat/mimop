@@ -200,7 +200,13 @@ impl Saadc {
             _ => None,
         }
     }
-    pub fn advance(&mut self, now: u64, analog: &[Option<u32>; 8], ram: &mut [u8]) -> Option<()> {
+    pub fn advance(
+        &mut self,
+        now: u64,
+        supply: (u16, Option<u16>),
+        analog: &[Option<u32>; 8],
+        ram: &mut [u8],
+    ) -> Option<()> {
         self.signal.due = None;
         match self.phase {
             Phase::Starting(run) => {
@@ -218,17 +224,22 @@ impl Saadc {
             Phase::Convert => {
                 let [pos, neg, c, limit] = self.channels[self.channel];
                 // An externally supplied voltage is an ideal source. Bias only floating pins.
+                let vdd = u32::from(supply.0);
                 let voltage = |p, bias: u32| match p {
                     1..=8 => analog[(p - 1) as usize]
-                        .unwrap_or([0, 0, 3300, 1650][(bias & 3) as usize])
+                        .unwrap_or([0, 0, vdd, vdd / 2][(bias & 3) as usize])
                         as i32,
-                    9 => 3300,
-                    13 => 660,
+                    9 => vdd as i32,
+                    13 => i32::from(supply.1.unwrap_or(supply.0)) / 5,
                     _ => 0,
                 };
                 let diff = c & (1 << 20) != 0;
                 let input = voltage(pos, c) - if diff { voltage(neg, c >> 4) } else { 0 };
-                let reference = if c & 4096 != 0 { 825 } else { 600 };
+                let reference = if c & 4096 != 0 {
+                    vdd.max(4) as i32 / 4
+                } else {
+                    600
+                };
                 let (mul, div) = [
                     (1, 6),
                     (1, 5),

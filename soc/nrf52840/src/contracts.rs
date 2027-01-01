@@ -2020,3 +2020,36 @@ fn scan_oversampling() {
         }
     }
 }
+
+// PS §5.3.1.6. Clearing POFWARN does not release the flash interlock.
+#[test]
+fn power_failure_hysteresis() {
+    let mut b = Bus::default();
+    b.set_supply_mv(2390, None);
+    writes(&mut b, 0x40000000, &[(0x510, 23)]);
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
+    b.write32(&(), 0x40000108, 0).unwrap();
+    b.write32(&(), 0x4001e504, 1).unwrap();
+    b.write32(&(), 0, 0).unwrap();
+    assert_eq!(b.peek(0, 4), Some(!0));
+    b.set_supply_mv(2420, None);
+    b.set_supply_mv(2380, None);
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 0);
+    b.set_supply_mv(2460, None);
+    b.set_supply_mv(2380, None);
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
+    b.set_supply_mv(3300, None);
+    b.write32(&(), 0, 0).unwrap();
+    assert_eq!(b.peek(0, 4), Some(0));
+}
+
+// PS §§5.3.1.6, 5.3.7.20. VDDH supervision is independent of VDD.
+#[test]
+fn high_voltage_supply() {
+    let mut b = Bus::default();
+    b.set_supply_mv(3000, Some(4000));
+    assert_eq!(b.read32(&(), 0x40000640).unwrap(), 1);
+    b.write32(&(), 0x40000510, 0xd1f).unwrap();
+    b.set_supply_mv(3000, Some(3900));
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
+}

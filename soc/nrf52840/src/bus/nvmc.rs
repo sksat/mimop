@@ -95,6 +95,12 @@ impl Bus {
         self.schedule();
     }
     pub(super) fn nonvolatile(&mut self, a: u32, w: Option<u32>) -> Option<u32> {
+        if self.low_supply.contains(&true)
+            && w.is_some()
+            && matches!(a,0..=0xfffff|0x10001000..=0x10001fff)
+        {
+            return Some(0);
+        }
         let n = &mut self.nvmc;
         let idle = n.due.is_none();
         let mut us = 41;

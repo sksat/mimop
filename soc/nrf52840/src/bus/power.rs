@@ -146,3 +146,44 @@ impl Bus {
         true
     }
 }
+
+impl Bus {
+    /// Supply measured at VDD, plus VDDH in high voltage mode (millivolts).
+    pub fn set_supply_mv(&mut self, vdd: u16, vddh: Option<u16>) {
+        self.supply = (vdd, vddh);
+        self.check_supply();
+        self.analog_changed();
+        self.propagate();
+    }
+    pub(super) fn pof_config(&mut self, w: Option<u32>) -> Option<u32> {
+        if let Some(v) = w {
+            if v & !0xf1f != 0 || v & 1 != 0 && v & 30 < 8 {
+                return None;
+            }
+            if self.pofcon != v {
+                self.pofcon = v;
+                self.low_supply = [false; 2];
+                self.check_supply();
+            }
+        }
+        Some(self.pofcon)
+    }
+    fn check_supply(&mut self) {
+        if self.off_mode() || self.pofcon & 1 == 0 {
+            return;
+        }
+        let (vdd, high) = self.supply;
+        let limits = [
+            1300 + 100 * ((self.pofcon >> 1) & 15),
+            2700 + 100 * (self.pofcon >> 8),
+        ];
+        let was_low = self.low_supply.contains(&true);
+        for (i, mv) in [vdd, high.unwrap_or(u16::MAX)].into_iter().enumerate() {
+            let margin = if self.low_supply[i] { 50 } else { 0 };
+            self.low_supply[i] = u32::from(mv) < limits[i] + margin;
+        }
+        if !was_low && self.low_supply.contains(&true) {
+            self.power_event(2)
+        }
+    }
+}

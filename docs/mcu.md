@@ -1089,7 +1089,7 @@ because the bootloader and UF2 files are not supported.
 | GPIO with SENSE, GPIOTE | ✅ | |
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
-| Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. No access protection or regulator effects |
+| Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. REGOUT0 and DC/DC load effects remain open |
 | System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention | 🟡 | RAM power switching in System ON |
 | GDB and LLDB | ✅ | Software watchpoints only |
 | probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
@@ -1117,7 +1117,7 @@ because the bootloader and UF2 files are not supported.
 | NFC-A | 🟡 | Rust reader via `bus.set_nfc_field`, `inject_nfc` and `take_nfc_frame`. Field wake, full UID cascade selection, CRC-A and EasyDMA. Implicit parity and framing, no partial-bit anticollision or exact frame grid. |
 | CryptoCell ENABLE and HOST_RGF | ✅ | Lifecycle, key selection, lock and key validity. Only the written-word mask is retained for KDR. |
 | Access control lists (ACL) and memory watch unit (MWU) | ❌ | |
-| Power-fail comparator (POF) | ❌ | |
+| Power-fail comparator (POF) | 🟡 | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. HFCLK gating during sleep remains open. |
 | Trace (ITM, ETM) | ❌ | |
 | CryptoCell engines | ❌ | Need the CC310 engine register map, DMA descriptor formats, interrupt sources and timing. PS v1.1 §6.6 refers to the firmware API. |
 

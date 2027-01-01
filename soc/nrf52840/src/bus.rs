@@ -110,6 +110,9 @@ pub struct Bus {
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
+    pub(crate) supply: (u16, Option<u16>),
+    pofcon: u32,
+    low_supply: [bool; 2],
     pub(crate) identity: [u32; 5],
     power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
@@ -172,6 +175,9 @@ impl Default for Bus {
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
+            supply: (3300, None),
+            pofcon: 0,
+            low_supply: [false; 2],
             identity: [
                 0x52840,
                 u32::from_le_bytes(*b"MIMP"),
@@ -278,6 +284,7 @@ impl Bus {
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.identity = self.identity;
+        fresh.supply = self.supply;
         fresh.now = self.now;
         fresh.nfct.field = self.nfct.field;
         fresh.pdm.samples = std::mem::take(&mut self.pdm.samples);
@@ -378,6 +385,10 @@ impl Bus {
                     return None;
                 }
                 return self.ppi.access(o, w);
+            }
+            CLOCK_POWER if o == 0x510 => return self.pof_config(w),
+            CLOCK_POWER if o == 0x640 && w.is_none() => {
+                return Some(self.supply.1.is_some().into());
             }
             CLOCK_POWER if o == 0x400 => {
                 if let Some(v) = w {
