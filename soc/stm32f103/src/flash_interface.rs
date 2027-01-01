@@ -168,8 +168,9 @@ impl FlashInterface {
     pub(crate) fn complete(&mut self, flash: &mut [u8]) {
         let op = self.pending.take().unwrap();
         if self.cr & 0x30 != 0 {
+            let was_locked = self.raw[0] != 0xa5;
             op.apply(&mut self.raw);
-            if self.protected() && self.raw[0] == 0xa5 {
+            if was_locked && self.protected() && self.raw[0] == 0xa5 {
                 flash.fill(255);
             }
         } else {

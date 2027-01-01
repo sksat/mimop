@@ -114,3 +114,36 @@ fn options_are_complemented_and_loaded_on_reset() {
     s.bus_mut().write16(&(), FLASH_BASE + 4094, 0).unwrap();
     assert_eq!(s.cpu_read32(f + SR), Ok(16));
 }
+
+// PM0075 §2.4.1. Only the transition back to the unprotected RDP key erases main flash.
+#[test]
+fn regression_erases_once() {
+    use mimop::time::Tick;
+    use mimop_stm32f103::system::Stm32f103System;
+    let mut s = Stm32f103System::new(None);
+    s.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    s.reset().unwrap();
+    let f = FLASH_INTERFACE_BASE;
+    for round in 0..2 {
+        for r in [KEYR, OPTKEYR] {
+            for k in [KEY1, KEY2] {
+                s.cpu_write32(f + r, k).unwrap();
+            }
+        }
+        if round == 0 {
+            s.cpu_write32(f + CR, 0x260).unwrap();
+            s.run_until(Tick(200000));
+            s.reset().unwrap();
+            assert_ne!(s.cpu_read32(f + OBR).unwrap() & 2, 0);
+        }
+    }
+    s.cpu_write32(f + CR, 0x210).unwrap();
+    s.bus_mut().write16(&(), 0x1ffff800, 0xa5).unwrap();
+    s.bus_mut().set_now(Tick(400000));
+    assert_eq!(s.bus_mut().read32(&(), FLASH_BASE), Ok(!0));
+    s.bus_mut().load_flash(4096, &[17]);
+    s.bus_mut().write16(&(), 0x1ffff804, 0x55).unwrap();
+    s.bus_mut().set_now(Tick(401000));
+    assert_eq!(s.bus_mut().read8(&(), FLASH_BASE + 4096), Ok(17));
+}
