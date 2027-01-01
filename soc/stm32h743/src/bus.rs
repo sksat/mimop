@@ -157,6 +157,8 @@ pub struct Stm32h743Bus {
     pub(crate) mux2: Dmamux<8, 8>,
     #[serde(skip)]
     servicing_bdma: bool,
+    #[serde(skip)]
+    mux2_inputs: Option<u32>,
     pub(crate) mux: Dmamux<16, 8>,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
@@ -336,6 +338,7 @@ impl Stm32h743Bus {
             bdma: Default::default(),
             mux2: Default::default(),
             servicing_bdma: false,
+            mux2_inputs: None,
             mux: Default::default(),
             fmc: Default::default(),
             package,
@@ -1534,6 +1537,7 @@ impl Stm32h743Bus {
         if self.rcc.bdma_reset() {
             self.bdma = Default::default();
             self.mux2 = Default::default();
+            self.mux2_inputs = None;
         }
         if self.rcc.dma_reset(0) && self.rcc.dma_reset(1) {
             self.mux = Default::default();

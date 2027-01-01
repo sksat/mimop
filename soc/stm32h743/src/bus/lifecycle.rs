@@ -57,6 +57,7 @@ impl Stm32h743Bus {
         self.mdma = Default::default();
         self.bdma = Default::default();
         self.mux2 = Default::default();
+        self.mux2_inputs = None;
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();

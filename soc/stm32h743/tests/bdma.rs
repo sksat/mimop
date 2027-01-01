@@ -253,3 +253,18 @@ fn ct_without_double_buffer_selects_cm1() {
     assert_eq!(r(&mut b, S + 4), 0);
     assert_eq!(r(&mut b, S + 8), 0x55);
 }
+
+#[test]
+fn interrupt_edges_feed_generators() {
+    // RM0433 Tables 129–130. Both edges of BDMA_CH0_IT drive channel 1.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, S, 0xab);
+    w(&mut b, M + 4, 1);
+    w(&mut b, M + 256, 28 | 0x70000);
+    start(&mut b, 1, S, S + 4, 2, 128);
+    start(&mut b, 0, S, S + 8, 1, 0x4002);
+    assert_eq!(r(&mut b, S + 4), 0xab);
+    w(&mut b, D + 4, 15);
+    assert_eq!(r(&mut b, S + 4), 0xabab);
+}

@@ -54,8 +54,8 @@ impl Stm32h743Bus {
                 self.bdma.write(offset, 0, EN);
                 return result;
             }
-            self.service_bdma();
         }
+        self.service_bdma();
         Ok(())
     }
     pub(super) fn write_mux2(
@@ -74,6 +74,7 @@ impl Stm32h743Bus {
         if result.is_err() {
             self.mux2.write(offset, old, !0);
         } else {
+            self.rebuild_mux2_inputs();
             if self.lptim.configured() {
                 self.route_lptim(self.now);
             }
@@ -99,12 +100,75 @@ impl Stm32h743Bus {
                 _ => false,
             }
     }
+    // RM0433 Tables 129–130. Rebuild the previous levels without replaying an edge.
+    pub(crate) fn rebuild_mux2_inputs(&mut self) {
+        self.mux2_inputs = [9, 11, 13, 14, 19, 22, 23, 24, 25, 26, 27, 28, 29]
+            .into_iter()
+            .any(|id| self.mux2.listens((id == 19).then_some(13), Some(id)))
+            .then(|| self.mux2_levels());
+    }
+    fn mux2_levels(&self) -> u32 {
+        let uart = self.usart(UsartId::Lpuart1);
+        let status = uart.config(usart::reg::ISR).unwrap_or_default();
+        let enabled = uart.config(usart::reg::CR1).unwrap_or_default();
+        let spi = SpiId::Spi6;
+        let i2c = I2cId::I2c4;
+        let mut levels = self.rtc_lines() & (1 << 19);
+        for (id, high) in [
+            (9, self.lptim.irq(1)),
+            (11, self.lptim.irq(2)),
+            (13, self.lptim.irq(3)),
+            (14, self.lptim.irq(4)),
+            (
+                22,
+                self.rcc.link_enabled(i2c.gate()) && self.links.i2c[i2c.index()].ev_irq_line(),
+            ),
+            (
+                23,
+                self.rcc.link_enabled(spi.gate()) && self.links.spi[spi.index()].irq_line(),
+            ),
+            (
+                24,
+                self.rcc.usart_enabled(UsartId::Lpuart1)
+                    && enabled & status & (usart::bit::ISR_TXE | usart::bit::ISR_TC) != 0,
+            ),
+            (
+                25,
+                self.rcc.usart_enabled(UsartId::Lpuart1)
+                    && enabled & status & usart::bit::ISR_RXNE != 0,
+            ),
+            (26, self.adc_irq(127)),
+            (
+                27,
+                self.peek_adc(0x58026000, 4, self.now).unwrap_or_default() & (1 << 7) != 0,
+            ),
+            (28, self.bdma.irq(0)),
+            (29, self.bdma.irq(1)),
+        ] {
+            levels |= u32::from(high) << id;
+        }
+        levels
+    }
+    fn sample_mux2_inputs(&mut self) {
+        let Some(old) = self.mux2_inputs else { return };
+        let levels = self.mux2_levels();
+        let mut changed = levels ^ old;
+        self.mux2_inputs = Some(levels);
+        while changed != 0 {
+            let id = changed.trailing_zeros() as u8;
+            changed &= changed - 1;
+            self.mux2
+                .edge((id == 19).then_some(13), Some(id), levels & (1 << id) != 0);
+            self.lines_dirty = true;
+        }
+    }
     pub(super) fn service_bdma(&mut self) {
         if !self.bdma_running() || self.servicing_bdma {
             return;
         }
         // D3 MMIO writes may themselves change a request level.
         self.servicing_bdma = true;
+        self.sample_mux2_inputs();
         let mut passes = 0;
         while self.bdma_running() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i))) {
             passes += 1;
@@ -114,6 +178,7 @@ impl Stm32h743Bus {
                 break;
             }
             channel::service(self, 0);
+            self.sample_mux2_inputs();
         }
         self.servicing_bdma = false;
     }
@@ -215,9 +280,6 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
     }
     // RM0433 Rev 9 §16.3.5. Only transfer errors clear EN in hardware.
     fn transfer_complete(&mut self, _: usize, i: usize) {
-        if i < 2 && self.bdma.irq(i) {
-            self.mux2.edge(None, Some(28 + i as u8), true);
-        }
         if self.mux2.selected_request(i) == Some(17)
             && self.bdma.read(control(i)) & (MEM2MEM | DBM | CIRC) == 0
         {
