@@ -150,6 +150,10 @@ impl SerialBuses {
             }
             s.set_apb_divider(div, now);
             s.set_clock_enabled(Spi(id).enabled(rcc), now);
+            if s.i2s_selected() {
+                let (num, den) = rcc.i2s_ratio().unwrap_or_default();
+                s.set_i2s_clock(num, den, now);
+            }
         }
         for id in I2cId::ALL {
             let s = &mut self.i2c[id.index()];
@@ -321,6 +325,9 @@ impl Stm32g071Bus {
             self.refresh_links();
         }
         i
+    }
+    pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
+        self.serial.spi[id.index()].audio_port()
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.serial.spi_ports[id.index()]
@@ -511,7 +518,14 @@ impl Stm32g071Bus {
                     return s.read_lanes(o, lanes, now);
                 };
                 s.write(o, v, lanes, now);
-                s.unsupported()
+                let mut reason = s.unsupported();
+                if o == spi::reg::I2SCFGR && s.i2s_selected() {
+                    match self.rcc.i2s_ratio() {
+                        Ok((num, den)) => s.set_i2s_clock(num, den, now),
+                        Err(e) => reason = Some(e),
+                    }
+                }
+                reason
             }
             I2c(id) => {
                 let i = id.index();

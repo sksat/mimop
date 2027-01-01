@@ -171,6 +171,31 @@ impl Rcc {
         }
         self.regs[(off / 4) as usize] = next;
     }
+    // RM0444 RCC_CCIPR.I2C2I2S1SEL selects the SPI1 audio kernel on G071.
+    pub(crate) fn i2s_ratio(&self) -> Result<(u64, u64), &'static str> {
+        let cpu = u64::from(self.hclk_hz());
+        let cr = self.read(reg::CR);
+        match self.read(reg::CCIPR) >> 14 & 3 {
+            0 => Ok((cpu, u64::from(self.sysclk_hz()))),
+            1 => {
+                let cfg = self.read(reg::PLLCFGR);
+                let p = u64::from(cfg >> 17 & 31) + 1;
+                if cr & (1 << 25) == 0 || cfg & (1 << 16) == 0 || p == 1 {
+                    return Ok((0, 0));
+                }
+                let m = u64::from(cfg >> 4 & 7) + 1;
+                let n = u64::from(cfg >> 8 & 127);
+                let source = if cfg & 3 == 2 {
+                    16_000_000
+                } else {
+                    self.hse_hz.unwrap_or(0)
+                };
+                Ok((cpu * m * p, u64::from(source) * n))
+            }
+            2 => Ok((cpu, if cr & (1 << 10) != 0 { 16_000_000 } else { 0 })),
+            _ => Err("I2S_CKIN"),
+        }
+    }
     fn hsi_hz(&self) -> u32 {
         16_000_000 >> ((self.regs[0] >> 11) & 7)
     }

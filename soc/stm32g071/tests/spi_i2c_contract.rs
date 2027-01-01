@@ -127,7 +127,7 @@ fn i2s_only_on_spi1() {
     for (base, en, bit) in [(SPI, 64, 12), (0x40003800, 60, 14)] {
         let mut b = Stm32g071Bus::new(None);
         b.write32(&(), RCC + en, 1 << bit).unwrap();
-        b.write32(&(), base + 28, 1 << 11).unwrap();
+        b.write32(&(), base + 28, 3 << 10).unwrap();
         assert_eq!(b.halt_reason().is_some(), base == SPI);
     }
 }
@@ -419,4 +419,27 @@ fn slave_dma_captures_pec_even_when_nacked() {
             if pec == 0x11 { 32 } else { 0x820 }
         );
     }
+}
+
+// RM0444 RCC_CCIPR.I2C2I2S1SEL and §35.7. Master clocked by SYSCLK.
+#[test]
+fn i2s_sysclk_stereo() {
+    let mut b = Stm32g071Bus::new(None);
+    for (a, v) in [
+        (RCC + 64, 1 << 12),
+        (SPI + 32, 2),
+        (SPI + 28, 0xe00),
+        (SPI + 12, 0x8000),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    assert!(b.halt_reason().is_none());
+    b.audio_port(SpiId::Spi1).unwrap();
+    b.set_tick(Tick(4));
+    b.write32(&(), SPI + 12, 0x7fff).unwrap();
+    b.set_tick(Tick(128));
+    let p = b.audio_port(SpiId::Spi1).unwrap();
+    assert_eq!(p.take().unwrap().value, -32768);
+    assert_eq!(p.take().unwrap().value, 32767);
+    assert!(b.audio_port(SpiId::Spi2).is_none());
 }
