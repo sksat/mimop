@@ -288,11 +288,26 @@ impl mimop::state::RestoreState for Peripherals {
 impl Peripherals {
     // Keep ordinary transfers independent of dormant bus monitors and power controls.
     pub(crate) fn refresh_bus(&mut self) {
-        self.clocks.bus_until = if self.busctrl.active() || self.clocks.off & gate::INFRA != 0 {
+        self.clocks.blocked = gate::INFRA & (self.clocks.off | self.psm.held());
+        self.clocks.bus_until = if self.busctrl.active() || self.clocks.blocked != 0 {
             u64::MAX
         } else {
             self.syscfg.memory.until
         };
+    }
+
+    /// The block exists, but it has no system clock or the PSM holds it in reset.
+    #[cold]
+    pub(crate) fn unreachable(&self, address: u32) -> bool {
+        self.clocks.off & gate::endpoint(address) != 0
+            || self.clocks.blocked & gate::infra(address) != 0
+    }
+
+    /// The selected clock gates changed.
+    pub(crate) fn refresh_gates(&mut self, now: u64) {
+        self.refresh_bus();
+        self.watchdog
+            .set_stopped(self.clocks.off & gate::WATCHDOG != 0, now);
     }
 
     fn external_rtc(&self) -> bool {
@@ -526,6 +541,7 @@ const CPU_EFFECT_SIO_RESET: u32 = 1 << 6;
 const CPU_EFFECT_SIO_SETTLE: u32 = 1 << 7;
 const CPU_EFFECT_PSM_PROC0_RESET: u32 = 1 << 9;
 const CPU_EFFECT_PSM_PROC0_RELEASE: u32 = 1 << 10;
+const CPU_EFFECT_PSM_STAGES: u32 = 1 << 13;
 
 /// A FIFO write the core 1 boot ROM has not completed yet.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -544,6 +560,11 @@ fn write_psm(
     let was_done = periph.psm.done(16);
     let was_proc0_done = periph.psm.done(15);
     let off = periph.psm.write(addr & 0xfff, value, write_kind);
+    periph.refresh_bus();
+    effects.psm_stages |= off & crate::psm::STAGES;
+    if effects.psm_stages != 0 {
+        effects.cpu_flags |= CPU_EFFECT_PSM_STAGES;
+    }
     if off & (1 << 14) != 0 {
         periph.sio = Sio::new();
         periph.sync_qspi();
@@ -576,6 +597,9 @@ pub(crate) struct StepEffects {
     /// Bus side effects (`CPU_EFFECT_*`), consumed after each CPU or DMA
     /// step so a DMA PSM write resets core 1 in its transfer tick.
     cpu_flags: u32,
+    /// PSM stages before SIO that entered reset, consumed with `cpu_flags`.
+    #[serde(skip)]
+    psm_stages: u32,
     /// Set by a core 0 read of a pollable PIO status register
     /// (`PioBlock::is_poll_register`), SIO FIFO_ST, or a TIMER time register
     /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL); consumed by the fused loop,
@@ -637,6 +661,7 @@ fn dma_access_stays_local(periph: &Peripherals, address: u32, is_write: bool) ->
                 &periph.pio1
             };
             (0x010..=0x02c).contains(&offset)
+                && periph.clocks.off & (gate::PIO0 << index) == 0
                 && offset.is_multiple_of(4)
                 && pio.cpu_access_stays_local(offset, is_write)
         }
@@ -2647,7 +2672,7 @@ impl Rp2040System {
         if asleep != self.periph.clocks.asleep {
             let before = self.periph.clocks.off;
             self.periph.clocks.select(asleep);
-            self.periph.refresh_bus();
+            self.periph.refresh_gates(self.current_tick.0);
             if (before ^ self.periph.clocks.off) & gate::USB != 0 {
                 self.periph.schedule_usb(self.current_tick.0);
             }
@@ -5250,7 +5275,7 @@ impl Rp2040System {
                 .2
                 .invalidate_range(pc, pc.saturating_add(2));
         }
-        if self.periph.clocks.off & gate::infra(pc) != 0
+        if self.periph.clocks.blocked & gate::infra(pc) != 0
             || self
                 .periph
                 .syscfg
@@ -5259,7 +5284,7 @@ impl Rp2040System {
         {
             self.halted = true;
             self.halt_reason = Some(format!(
-                "instruction fetch from powered-down memory at {pc:#x}"
+                "instruction fetch from memory without a clock, in reset or powered down at {pc:#x}"
             ));
             return true;
         }
@@ -5524,6 +5549,14 @@ impl Rp2040System {
             self.effects.batch_break = true;
             return;
         }
+        let e = match e {
+            execute::CpuError::BusError(BusError::Unmapped { address })
+                if self.periph.unreachable(address) =>
+            {
+                execute::CpuError::BusError(BusError::AccessViolation { address })
+            }
+            e => e,
+        };
         let retried = self.retry_unmapped_cpu_step(core_id, e);
         if let Some(message) = self.effects.mpu_error.take() {
             self.invalid_mpu(core_id, message);
@@ -5581,6 +5614,11 @@ impl Rp2040System {
                 &self.core1.cpu
             };
             let detail = match e {
+                execute::CpuError::BusError(BusError::AccessViolation { address })
+                    if self.periph.unreachable(address) =>
+                {
+                    format!("access to {address:#010x} without a clock or in reset")
+                }
                 execute::CpuError::BusError(
                     BusError::AccessViolation { address }
                     | BusError::PrivilegeViolation { address },
@@ -5912,6 +5950,10 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn handle_step_effects(&mut self, flags: u32) {
+        if flags & CPU_EFFECT_PSM_STAGES != 0 {
+            let stages = std::mem::take(&mut self.effects.psm_stages);
+            self.enter_psm_stages(stages);
+        }
         if flags & CPU_EFFECT_PAD_WRITE != 0 {
             // A pad write precedes this tick's PIO snapshot.
             self.settle_gpio();
@@ -7766,6 +7808,9 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     /// tick and stay window-local, with a core 0 read setting the timer
     /// dispatch hint.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        if self.periph.clocks.off != 0 && self.periph.clocks.off & gate::endpoint(address) != 0 {
+            return None;
+        }
         if let Some(index) = Self::direct_pio_index(address) {
             let offset = address & 0xFFF;
             let pio = if index == 0 {
@@ -7861,11 +7906,6 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                     Some(uart.read(offset))
                 }
             }
-            _ if self.periph.clocks.off != 0
-                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
-            {
-                None
-            }
             MmioRegion::Spi { index, offset, .. } => {
                 let spi = if index == 0 {
                     &mut self.periph.spi0
@@ -7930,6 +7970,9 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
     /// effects (GPIO dirty, FIFO events) propagate to the step loop.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        if self.periph.clocks.off != 0 && self.periph.clocks.off & gate::endpoint(address) != 0 {
+            return false;
+        }
         if let Some(index) = Self::direct_pio_index(address) {
             let offset = address & 0xFFF;
             let write_kind = match (address >> 12) & 3 {
@@ -8067,11 +8110,6 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                 }
                 true
             }
-            _ if self.periph.clocks.off != 0
-                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
-            {
-                false
-            }
             MmioRegion::Spi {
                 index,
                 offset,
@@ -8175,8 +8213,7 @@ impl<const WATCH: bool> CpuBus<'_, WATCH> {
 impl<const WATCH: bool> CpuBus<'_, WATCH> {
     #[cold]
     fn check_bus(&mut self, ctx: &MasterId, address: u32, dma: u8) -> Result<(), BusError> {
-        if self.periph.clocks.off & gate::INFRA != 0
-            && self.periph.clocks.off & gate::infra(address) != 0
+        if self.periph.clocks.blocked != 0 && self.periph.clocks.blocked & gate::infra(address) != 0
             || self.periph.syscfg.memory.until > self.current_tick.0
                 && self
                     .periph

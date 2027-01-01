@@ -371,6 +371,9 @@ impl Rp2040System {
             .map(|_| 0),
         }
         .ok();
+        if result.is_none() && self.periph.unreachable(address) {
+            return Err(None);
+        }
         result.map(Ok).unwrap_or_else(|| {
             mimop_rp_common::lenient_mmio::dma_miss(
                 crate::silicon_map::slave_for_address,

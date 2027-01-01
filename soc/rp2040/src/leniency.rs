@@ -1,23 +1,22 @@
 //! Explicitly reported RP2040 model deviations.
 
+/// The numbers are bit positions in saved states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Leniency {
-    MissingGpin,
-    DebugPins,
-    BusTiming,
-    ClockGate,
-    UsbPhy,
-    UartFallbackClock,
-    TimerWithoutWatchdogTick,
-    SysTickWithoutWatchdogTick,
-    HostDrainBypassedWire,
-    PsmInfrastructure,
-    ResetsAccessUngated,
-    UnreliableBadwrite,
-    UnreliableCount,
-    RoscStub,
-    FrequencyCounter,
+    MissingGpin = 0,
+    DebugPins = 1,
+    BusTiming = 2,
+    UsbPhy = 4,
+    UartFallbackClock = 5,
+    TimerWithoutWatchdogTick = 6,
+    SysTickWithoutWatchdogTick = 7,
+    HostDrainBypassedWire = 8,
+    ResetsAccessUngated = 10,
+    UnreliableBadwrite = 11,
+    UnreliableCount = 12,
+    RoscStub = 13,
+    FrequencyCounter = 14,
 }
 
 impl Leniency {
@@ -33,9 +32,6 @@ impl Leniency {
             Self::BusTiming => {
                 "BUSCTRL samples bus transactions. Fetch width, downstream waits and grant timing are approximate"
             }
-            Self::ClockGate => {
-                "Clock gates outside DMA, ADC, PIO, PWM, RTC, TIMER, UART, SPI, I2C and USB are unmodelled"
-            }
             Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
             Self::TimerWithoutWatchdogTick => {
                 "TIMER and WATCHDOG count at 1 MHz without a configured watchdog tick"
@@ -45,9 +41,6 @@ impl Leniency {
             }
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
-            }
-            Self::PsmInfrastructure => {
-                "PSM infrastructure reset does not model individual power rail transitions"
             }
             Self::FrequencyCounter => "FC0 waiting for an available source and nonzero FC0_REF_KHZ",
             Self::RoscStub => "ROSC COUNT and STATUS use register storage only",
@@ -77,7 +70,6 @@ impl LeniencyBits {
             Leniency::TimerWithoutWatchdogTick,
             Leniency::SysTickWithoutWatchdogTick,
             Leniency::HostDrainBypassedWire,
-            Leniency::PsmInfrastructure,
             Leniency::ResetsAccessUngated,
             Leniency::UnreliableBadwrite,
             Leniency::UnreliableCount,
@@ -85,7 +77,6 @@ impl LeniencyBits {
             Leniency::FrequencyCounter,
             Leniency::DebugPins,
             Leniency::BusTiming,
-            Leniency::ClockGate,
             Leniency::UsbPhy,
             Leniency::MissingGpin,
         ]

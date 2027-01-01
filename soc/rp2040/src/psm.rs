@@ -3,12 +3,16 @@
 //! FRCE_OFF.SIO resets the modelled GPIO output/enable state, spinlocks,
 //! inter-core FIFOs and dividers. It does not reset external pad levels or
 //! unrelated peripherals. PROC1 entering reset returns core 1 to its ROM
-//! handshake. Not modelled: PROC0 entering reset (core 0 resetting itself),
-//! the other domains' side effects.
+//! handshake. The stages before SIO lose their register state, and the bus cannot
+//! reach a stage until it leaves reset. Memory contents survive.
+//! Power rails and the time a stage needs are not specified; a released stage is ready
+//! on the next tick.
 
 use crate::bus::WriteKind;
 
 const DOMAIN_MASK: u32 = 0x1_ffff;
+/// Every stage before SIO.
+pub(crate) const STAGES: u32 = 0x3fff;
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Psm {
@@ -52,6 +56,18 @@ impl Psm {
 
     pub fn done(&self, bit: u32) -> bool {
         self.done & (1 << bit) != 0
+    }
+
+    /// Blocks in reset, as the clock gates that stop the same accesses.
+    pub(crate) fn held(&self) -> u64 {
+        if self.done == DOMAIN_MASK {
+            return 0;
+        }
+        crate::clocks::gate::STAGES
+            .iter()
+            .enumerate()
+            .filter(|&(stage, _)| !self.done(stage as u32))
+            .fold(0, |held, (_, &bit)| held | 1 << bit)
     }
 
     /// §2.13: each stage follows the previous one unless forced on.

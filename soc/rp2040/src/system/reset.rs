@@ -64,6 +64,12 @@ impl Rp2040System {
         });
     }
 
+    /// FRCE_OFF or an earlier stage put these in reset.
+    pub(super) fn enter_psm_stages(&mut self, stages: u32) {
+        let peripherals = if stages & 1 << 3 != 0 { ALL_RESETS } else { 0 };
+        self.apply_reset_domains(stages, peripherals, true);
+    }
+
     #[cold]
     #[inline(never)]
     fn apply_reset_domains(&mut self, domains: u32, peripherals: u32, watchdog: bool) {
@@ -172,7 +178,7 @@ impl Rp2040System {
         if peripherals & (1 << 18) != 0 {
             p.syscfg.reset();
         }
-        p.refresh_bus();
+        p.refresh_gates(now.0);
         if peripherals & (1 << 21) != 0 {
             p.timer.reset_at(now);
         }

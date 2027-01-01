@@ -340,9 +340,6 @@ pub(super) fn write(
     }
     if Psm::contains(addr) {
         write_psm(periph, effects, addr, value, kind);
-        if periph.psm.read(4) & 0x3fff != 0 {
-            periph.leniency.record(Leniency::PsmInfrastructure);
-        }
         return true;
     }
     if Resets::contains(addr) {
@@ -409,7 +406,7 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
-        periph.refresh_bus();
+        periph.refresh_gates(now);
         effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
         if addr & 0xfff == 0x94 {
             let c = &mut periph.clocks;
@@ -423,9 +420,6 @@ pub(super) fn write(
         if matches!(addr & 0xfff, 0x6c | 0x70) {
             effects.sync_rtc(&mut periph.rtc, mimop::time::Tick(now));
             periph.refresh_rtc(now);
-        }
-        if periph.clocks.unsupported_gate(addr & 0xfff) {
-            periph.leniency.record(Leniency::ClockGate);
         }
         periph.update_uart_clock(now);
         periph.schedule_usb(now);

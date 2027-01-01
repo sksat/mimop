@@ -10,14 +10,18 @@ const CLK_USB_CTRL: u32 = 0x54;
 const CLK_USB_DIV: u32 = 0x58;
 const USB_DIV_INT: u32 = 3 << 8;
 
-// WAKE_EN1 and SLEEP_EN1 occupy the high word.
+// WAKE_EN1 and SLEEP_EN1 occupy the high word. Where a block has a system clock and
+// a function clock, its constant covers both and either one pauses its work.
 pub(crate) mod gate {
     pub const ADC: u64 = 3 << 1;
     pub const DMA: u64 = 1 << 5;
     pub const PIO0: u64 = 1 << 12;
     pub const PIO1: u64 = 1 << 13;
     pub const PWM: u64 = 1 << 17;
+    /// The counter and its alarm run from clk_rtc alone.
     pub const RTC: u64 = 1 << 21;
+    pub const WATCHDOG: u64 = 1 << 44;
+    pub const BUSFABRIC: u64 = 1 << 4;
     pub const TIMER: u64 = 1 << 37;
     pub const UART0: u64 = 3 << 38;
     pub const UART1: u64 = 3 << 40;
@@ -32,7 +36,9 @@ pub(crate) mod gate {
             i2c: [I2C0, I2C1],
             usb: USB,
         };
-    pub const INFRA: u64 = 1 << 0
+    /// Blocks whose absence can also stop an instruction fetch or a quiet bus access.
+    pub const INFRA: u64 = BUSFABRIC
+        | 1 << 0
         | 1 << 3
         | 1 << 8
         | 1 << 10
@@ -55,6 +61,8 @@ pub(crate) mod gate {
         | 1 << 36
         | 1 << 45
         | 1 << 46;
+    /// The PSM stages before the processors, in chain order, as clock gates.
+    pub const STAGES: [u8; 15] = [20, 46, 0, 18, 4, 19, 28, 29, 30, 31, 32, 33, 45, 10, 23];
     #[cold]
     pub fn infra(address: u32) -> u64 {
         let bit = match address >> 28 {
@@ -62,9 +70,11 @@ pub(crate) mod gate {
             1 => 45,
             2 => match mimop_rp_common::busctrl::sram_bank::<false>(address) {
                 Some(b) => 28 + b,
-                None => return 0,
+                None => return BUSFABRIC,
             },
-            13 => 23,
+            // The processors reach SIO without the fabric (§2.1).
+            13 => return 1 << 23,
+            14 => return 0,
             _ => match address & !0x3fff {
                 0x40000000 => 35,
                 0x40004000 => 34,
@@ -82,35 +92,34 @@ pub(crate) mod gate {
                 0x40060000 => 20,
                 0x40064000 => 10,
                 0x4006c000 => 36,
-                _ => return 0,
+                0x50400000 => 45,
+                _ => return BUSFABRIC,
             },
         };
-        1 << bit
+        1 << bit | BUSFABRIC
     }
-    pub const MODELLED: u64 = INFRA
-        | ADC
-        | DMA
-        | PIO0
-        | PIO1
-        | PWM
-        | RTC
-        | TIMER
-        | UART0
-        | UART1
-        | SPI0
-        | SPI1
-        | I2C0
-        | I2C1
-        | USB;
+    /// The system clock behind a peripheral's registers.
+    #[cold]
     pub fn endpoint(address: u32) -> u64 {
-        match address & !0x3fff {
-            0x4003_c000 => SPI0,
-            0x4004_0000 => SPI1,
-            0x4004_4000 => I2C0,
-            0x4004_8000 => I2C1,
-            0x5010_0000 | 0x5011_0000 => USB,
-            _ => 0,
-        }
+        let bit = match address & !0x3fff {
+            0x4003_4000 => 39,
+            0x4003_8000 => 41,
+            0x4003_c000 => 25,
+            0x4004_0000 => 27,
+            0x4004_4000 => 6,
+            0x4004_8000 => 7,
+            0x4004_c000 => 2,
+            0x4005_0000 => 17,
+            0x4005_4000 => 37,
+            0x4005_8000 => 44,
+            0x4005_c000 => 22,
+            0x5000_0000 => 5,
+            0x5010_0000 | 0x5011_0000 => 42,
+            0x5020_0000 => 12,
+            0x5030_0000 => 13,
+            _ => return 0,
+        };
+        1 << bit
     }
 }
 
@@ -137,6 +146,9 @@ pub struct Clocks {
     pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
     pub(crate) off: u64,
+    /// INFRA blocks without a clock or held in reset by the PSM.
+    #[serde(skip)]
+    pub(crate) blocked: u64,
     #[serde(skip)]
     pub(crate) bus_until: u64,
     #[serde(with = "mimop::state::sorted_u32_map")]
@@ -144,18 +156,10 @@ pub struct Clocks {
 }
 
 impl Clocks {
-    pub(crate) fn unsupported_gate(&self, offset: u32) -> bool {
-        let disabled = !self.read(offset);
-        match offset {
-            0xa0 | 0xa8 => disabled & !(gate::MODELLED as u32) != 0,
-            0xa4 | 0xac => disabled & 0x7fff & !((gate::MODELLED >> 32) as u32) != 0,
-            _ => false,
-        }
-    }
     pub(crate) fn select(&mut self, asleep: bool) {
         self.asleep = asleep;
         self.off =
-            gate::MODELLED & !(u64::from(self.read(0xb0)) | u64::from(self.read(0xb4)) << 32);
+            0x7fff_ffff_ffff & !(u64::from(self.read(0xb0)) | u64::from(self.read(0xb4)) << 32);
     }
     pub fn new() -> Self {
         Self::default()
@@ -271,6 +275,8 @@ impl Clocks {
             0x7c | 0xb8 => u32::from(self.resus.latched),
             0xc4 => (self.read(0xb8) | self.read(0xc0)) & self.read(0xbc),
             0x44 if self.resus.latched => 1,
+            // §2.15.3.5.1: the fabric and CLOCKS keep their clocks in wake mode.
+            0xb0 if !self.asleep => self.read(0xa0) | gate::BUSFABRIC as u32 | 1,
             0xb0 | 0xb4 => self.read(offset - if self.asleep { 8 } else { 16 }),
             0xa0 | 0xa8 => self.registers.get(&offset).copied().unwrap_or(u32::MAX),
             0xa4 | 0xac => self.registers.get(&offset).copied().unwrap_or(0x7fff) & 0x7fff,
@@ -391,7 +397,6 @@ fn serial_gates_are_modelled() {
     let mut c = Clocks::new();
     for (offset, mask) in [(0xa8, 0x0f00_00c0), (0xac, 0xc00)] {
         c.write(offset, mask, WriteKind::Clr);
-        assert!(!c.unsupported_gate(offset));
         assert_eq!(c.off, 0);
     }
     c.select(true);
@@ -441,8 +446,8 @@ fn forced_resus() {
 #[test]
 fn infrastructure_gates_follow_address_and_bank() {
     // RP2040 §2.15 and RP2350 §8.1, WAKE_EN and SLEEP_EN.
-    assert_eq!(gate::infra(0x20000004), 1 << 29);
-    assert_eq!(gate::infra(0x40030000), 1 << 3);
+    assert_eq!(gate::infra(0x20000004), 1 << 29 | 1 << 4);
+    assert_eq!(gate::infra(0x40030000), 1 << 3 | 1 << 4);
 }
 
 #[test]

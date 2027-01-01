@@ -3,6 +3,8 @@
 //! Model assumptions: LOAD=0 fires on the next grid boundary, TRIGGER fires
 //! at the end of its write tick, and a fired watchdog disables its counter.
 //! PAUSE_DBG0/1 freeze the counter while the respective core is debug-halted.
+//! It also stands still without clk_sys (§2.11). Its tick generator runs from clk_ref
+//! and keeps the grid going for TIMER and SysTick.
 //! PAUSE_JTAG has no effect because there is no JTAG/DAP-access model.
 
 use crate::bus::WriteKind;
@@ -33,7 +35,8 @@ pub struct Watchdog {
     deadline: u64,
     force_pending: bool,
     debug_halted: [bool; 2],
-    debug_paused: bool,
+    paused: bool,
+    stopped: bool,
 }
 
 impl Default for Watchdog {
@@ -49,7 +52,8 @@ impl Default for Watchdog {
             deadline: u64::MAX,
             force_pending: false,
             debug_halted: [false; 2],
-            debug_paused: false,
+            paused: false,
+            stopped: false,
         }
     }
 }
@@ -74,7 +78,7 @@ impl Watchdog {
     }
 
     fn count_at(&self, now: u64) -> u32 {
-        if self.ctrl & ENABLE == 0 || self.debug_paused {
+        if self.ctrl & ENABLE == 0 || self.paused {
             return self.count_at_ref;
         }
         let boundaries = (now / TICKS_PER_US).saturating_sub(self.ref_tick / TICKS_PER_US);
@@ -84,7 +88,7 @@ impl Watchdog {
     }
 
     fn timer_deadline(&self) -> u64 {
-        if self.ctrl & ENABLE == 0 || self.debug_paused {
+        if self.ctrl & ENABLE == 0 || self.paused {
             return u64::MAX;
         }
         let n = u64::from(self.count_at_ref.div_ceil(self.dec)).max(1);
@@ -101,20 +105,28 @@ impl Watchdog {
         };
     }
 
-    fn refresh_debug_pause(&mut self, now: u64) {
-        let paused = (self.ctrl & PAUSE_DBG0 != 0 && self.debug_halted[0])
+    fn refresh_pause(&mut self, now: u64) {
+        let paused = self.stopped
+            || (self.ctrl & PAUSE_DBG0 != 0 && self.debug_halted[0])
             || (self.ctrl & PAUSE_DBG1 != 0 && self.debug_halted[1]);
-        if paused != self.debug_paused {
+        if paused != self.paused {
             self.count_at_ref = self.count_at(now);
             self.ref_tick = now;
-            self.debug_paused = paused;
+            self.paused = paused;
         }
         self.reschedule();
     }
 
+    pub(crate) fn set_stopped(&mut self, stopped: bool, now: u64) {
+        if stopped != self.stopped {
+            self.stopped = stopped;
+            self.refresh_pause(now);
+        }
+    }
+
     pub fn set_debug_halted(&mut self, halted: [bool; 2], now: u64) {
         self.debug_halted = halted;
-        self.refresh_debug_pause(now);
+        self.refresh_pause(now);
     }
 
     pub fn read(&self, offset: u32, now: u64) -> u32 {
@@ -139,7 +151,7 @@ impl Watchdog {
                 if next & TRIGGER != 0 {
                     self.force_pending = true;
                 }
-                self.refresh_debug_pause(now);
+                self.refresh_pause(now);
             }
             4 => {
                 self.count_at_ref = kind.apply(0, value) & COUNT_MASK;
