@@ -152,7 +152,7 @@ impl Peer {
     pub(super) fn hub_request(&self, s: [u8; 8]) -> Option<Vec<u8>> {
         let p = || self.ports.get(usize::from(s[4].checked_sub(1)?));
         Some(match s {
-            [160, 6, 0, 41, ..] => vec![9, 41, self.ports.len() as u8, 9, 0, 0, 0, 0, 255],
+            [160, 6, 0, 0 | 41, ..] => vec![9, 41, self.ports.len() as u8, 9, 0, 0, 0, 0, 255],
             [160, 0, ..] => vec![0; 4],
             [163, 0, 0, 0, _, 0, ..] => {
                 let p = p()?;

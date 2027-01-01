@@ -336,3 +336,12 @@ fn bot_cases() {
         assert_eq!(s.bytes()[8..12], (len - transfer).to_le_bytes());
     }
 }
+
+#[test]
+fn tinyusb_hub_descriptor() {
+    let mut hub = Peer::hub(Speed::Full, vec![Peer::keyboard()]).unwrap();
+    assert_eq!(
+        control(&mut hub, [160, 6, 0, 0, 0, 0, 9, 0]),
+        control(&mut hub, [160, 6, 0, 41, 0, 0, 9, 0])
+    );
+}
