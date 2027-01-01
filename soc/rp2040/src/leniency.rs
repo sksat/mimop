@@ -31,7 +31,7 @@ impl Leniency {
             }
             Self::DebugPins => "DBGFORCE needs a host SW-DP for bit-level SWD transfers",
             Self::BusTiming => {
-                "BUSCTRL samples bus transactions. Fetch cache hits, downstream waits and grant timing are not modelled"
+                "BUSCTRL samples bus transactions. Fetch width, downstream waits and grant timing are approximate"
             }
             Self::ClockGate => {
                 "Clock gates outside DMA, ADC, PIO, PWM, RTC, TIMER, UART, SPI, I2C and USB are unmodelled"

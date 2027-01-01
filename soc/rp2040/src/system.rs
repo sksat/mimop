@@ -5217,11 +5217,18 @@ impl Rp2040System {
         if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
             return true;
         }
-        let pc = if core_id == 0 {
-            self.core0.cpu.pc
+        let core = if core_id == 0 {
+            &mut self.core0
         } else {
-            self.core1.cpu.pc
+            &mut self.core1
         };
+        let pc = core.cpu.pc;
+        if self.periph.busctrl.active() {
+            // Route fetches through the same bus as data while arbitration is visible.
+            core.as_parts_mut()
+                .2
+                .invalidate_range(pc, pc.saturating_add(2));
+        }
         if self.periph.clocks.off & gate::infra(pc) != 0
             || self
                 .periph
@@ -9209,6 +9216,29 @@ mod tests {
         assert_eq!(sys.periph.watchdog.read(8, 125), 0);
         sys.step_one();
         assert_eq!(sys.periph.watchdog.read(8, 125), 1);
+    }
+
+    // RP2040 §2.1.1.2. A decoded loop still accesses its SRAM port.
+    #[test]
+    fn busctrl_counts_repeated_fetches_across_restore() {
+        let mut sys = hardfault_system(&[0xe7fe], &[0xe7fe]);
+        sys.step_one();
+        sys.periph
+            .busctrl
+            .write(12, 15, crate::bus::WriteKind::Normal);
+        sys.periph.refresh_bus();
+        sys.step_one();
+        let mut batch = sys.fork().unwrap();
+        let mut seed = 42u32;
+        for _ in 0..12 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..=seed % 17 {
+                sys.step_one();
+            }
+            batch.run_until(sys.current_tick);
+            assert_eq!(sys.periph.busctrl.read(8) as u64, sys.current_tick.0 - 1);
+            assert_eq!(batch.periph.busctrl, sys.periph.busctrl);
+        }
     }
 
     // RP2040 §2.3.2. The mask selects a live peripheral line independently of ISER.

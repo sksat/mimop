@@ -610,7 +610,7 @@ the QMI register, with no FIFO side effect. The chip read value is unspecified.
 BUSCTRL counts routed transactions and same-tick conflicts. Equal priorities
 rotate on monitored ports. RP2350 counts exact QMI wait cycles on the
 two striped XIP ports. ACK is immediate. Transfers retire in issue order
-and losers wait on the following tick. Cached fetches and downstream
+and losers wait on the following tick. Instruction accesses use emulator fetch widths. Downstream
 wait states outside the QMI timing model are missing.
 RP2040 FC0 integrates nominal input rates over the programmed interval
 after mux delay. It tracks GPIN start, rate changes and loss. External
