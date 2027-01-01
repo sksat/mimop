@@ -741,3 +741,38 @@ fn smartcard_restore_between_edges() {
     v.sync(Tick(17));
     assert_eq!(u.take_wire_events(), v.take_wire_events());
 }
+
+// RM0444 §§33.4, 33.5.20, 34.4.13. Basic USARTs retain both delay fields.
+// LPUART counts kernel cycles with P derived from the high bits of BRR.
+#[test]
+fn de_delays_by_instance() {
+    for (id, brr, idle, assertion, release) in [
+        (Id::Basic, 16, 160, 24, 19),
+        (Id::Lp, 1024, 40, 25, 20),
+        (Id::Lp, 4096, 160, 49, 39),
+    ] {
+        let mut u = uart(id, brr, 9 | 24 << 21 | 19 << 16);
+        u.observe_wire();
+        u.write(reg::CR3, bit::CR3_DEM, !0, Tick(0));
+        u.write(reg::TDR, 65, !0, Tick(0));
+        let end = 2 * idle + assertion;
+        u.sync(Tick(end + release));
+        assert_eq!(u.take_tx()[0].end, Tick(end));
+        assert!(
+            u.take_wire_events()
+                .contains(&WireEvent::De(Tick(end + release), false))
+        );
+    }
+}
+
+// RM0444 §33.8.1. A write during DEDT must wait through both delays.
+#[test]
+fn de_restart_during_release() {
+    let mut u = uart(Id::Full, 16, 9 | 2 << 21 | 3 << 16);
+    u.observe_wire();
+    u.write(reg::CR3, bit::CR3_DEM, !0, Tick(0));
+    u.write(reg::TDR, 65, !0, Tick(0));
+    u.write(reg::TDR, 66, !0, Tick(323));
+    u.sync(Tick(490));
+    assert_eq!(u.take_tx()[1].end, Tick(487));
+}

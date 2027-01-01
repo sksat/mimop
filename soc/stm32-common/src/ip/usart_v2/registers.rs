@@ -155,7 +155,7 @@ impl UsartV2Capabilities {
         flow_control: false,
         fifo: false,
         lp: false,
-        cr1: 0x103f_fffd,
+        cr1: 0x13ff_fffd,
         cr2: 0xff0f_bf19,
         cr3: 0x0000_ffc9,
         brr: 0xffff,

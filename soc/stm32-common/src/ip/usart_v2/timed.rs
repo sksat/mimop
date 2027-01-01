@@ -10,8 +10,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.emit(WireEvent::De(t, self.driver_level()));
     }
     fn samples(&self, shift: u32) -> u64 {
+        let count = u64::from((self.regs[0] >> shift) & 31);
+        if self.cap().lp {
+            let p = (self.r(reg::BRR) >> 11).max(1);
+            return self.kernel_ticks(1 + count * u64::from(p));
+        }
         self.bit_ticks(
-            ((self.regs[0] >> shift) & 31) as u64,
+            count,
             if self.regs[0] & bit::CR1_OVER8 != 0 {
                 8
             } else {
@@ -21,10 +26,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
     pub(super) fn wait_driver(&mut self, t: Tick) -> bool {
         if self.timing().driver {
-            self.timing()
-                .pending
-                .retain(|v| !matches!(v.1, Action::Disable));
-            return self.timing().waiting;
+            let wire = self.timing();
+            return wire.waiting || wire.pending.iter().any(|v| matches!(v.1, Action::Disable));
         }
         if self.duration().is_none() {
             return true;
@@ -339,7 +342,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     self.timing().waiting = false;
                     self.start(t);
                 }
-                Action::Disable => self.driver(t, false),
+                Action::Disable => {
+                    self.driver(t, false);
+                    self.start(t);
+                }
                 Action::Break(low) if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
                     let threshold = self.bit_ticks(10 + ((self.regs[1] >> 5) & 1) as u64, 1);
                     if threshold != 0 && low >= threshold {
