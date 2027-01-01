@@ -128,7 +128,8 @@ All crates in the workspace share one version and are released together.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
   F411, F446, G071 and L476 delay TI slave MISO release according to BR.
   F411 and F446 add I2S master and slave transfers, PLLI2S, I2S_CKIN, DMA and interrupts.
-  F411 adds I2S2ext and I2S3ext. F446 can link the clocks of two I2S instances.
+  F411 routes duplex audio through I2S2ext and I2S3ext. F446 links two I2S components through CK and WS.
+  F446 and L476 accept SAI block and pin declarations and preserve queued samples across reset.
   F446 recovers SPDIFRX signals from GPIO with parity checks, channel status, DMA and interrupts.
   Both F446 SAI instances support timed slots, DMA2 and interrupts. SAI1 can use I2S_CKIN.
   F411, F446 and G071 accept I2S audio components through alternate-function pins.
@@ -160,6 +161,7 @@ All crates in the workspace share one version and are released together.
   timestamped samples through the Rust audio port. I2S honors bit order and resynchronizes variable-length slave slots on WS.
   SPDIFRX recovers biphase data from GPIO with channel status, DMAMUX and IRQ 97.
   SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
+  MB1364 SAI audio components follow the pin mux and retain the clock phase when SD moves.
   SAI1 and SAI4 sample up to three PDM microphone pairs through GPIO or the Rust input API.
   F446, L476 and H7 SAI support GPIO clocks, companding, mute and slot release.
   SAI flags misplaced slave frame sync and drives AC’97 sync with an external bit clock.

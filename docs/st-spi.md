@@ -108,7 +108,7 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   H753 to nRF replay transfers samples into EasyDMA without a digital clock
   link. F411, F446 and G071 boards accept a single data direction, e.g.
   `audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1`. The extension and paired full
-  duplex links, SAI and SPDIFRX still require Rust attachment.
+  duplex links also accept board declarations. SPDIFRX uses GPIO or the Rust symbol API.
 - SAI models A/B FIFOs, free and masked TDM slots, synchronization, AC'97
   slots, SPDIF output, clock gates, IRQ and DMA. F446 SAI1 and H7 use
   I2S_CKIN. F446 SAI2 selects HSI/HSE instead (RM0390 RCC_DCKCFGR).
@@ -125,7 +125,9 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   LFSDET without moving the word boundary. AC’97 drives FS even with
   external SCK and forces tag bit 2 low. SPDIF forces master transmit mode,
   rejects synchronous operation and restarts with B after underrun recovery.
-  Live AF changes, precise release timing and codec handshakes remain incomplete. The first two invalid
+  SAI refreshes enabled blocks after AF changes. Remapping only SD leaves
+  the pending clock edge unchanged while other signal changes can restart
+  the divider. Precise release timing and codec handshakes remain incomplete. The first two invalid
   PDM words and sub-tick microphone setup and hold times are unspecified here.
 - SPDIFRX accepts raw GPIO transitions or recovered unit intervals through
   `spdif_symbol`. It models clock acquisition, retries, timeouts, preambles,
@@ -136,6 +138,29 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   sample. An overrun drops the incoming subframe and, in stereo, its partner
   (RM0433 Figs. 681–682). Jitter tolerance and exact buffer timing still
   need validation. Some unmodeled options lack an explicit diagnostic.
+
+## Audio component declarations
+
+Use the same declaration with `--component` and the browser. In `mimop.toml`,
+put the pin assignments in `pins` and specify `type = "audio"`. Use `bus` for
+the I2S instance. The optional `source` number and `sai` string belong at the
+component level.
+
+- F411 accepts `audio,ck=PB13,ws=PB12,sdout=PB15,sdin=PB14,i2s=2`.
+  PB14 uses AF6 for I2S2ext and the other three pins use AF5 for I2S2.
+  The extension has its own queue accessible through `extension_audio_port`.
+- On F446 attach `audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1` first and then
+  `audio,source=1,ck=PB13,ws=PB12,sdin=PB15,i2s=2`. Each declaration
+  has its own data queue. The second instance uses the first instance's
+  CK and WS only when both clock routes are configured. With two slaves
+  use `i2s_input` on the first instance for external CK and WS. The second
+  samples its own SD pin. Only one such pair is supported per board.
+- SAI uses `ck` for SCK and `ws` for FS. Specify one data direction.
+  Examples include `audio,ck=PB10,ws=PA3,sdout=PB2,sai=1A` on F446,
+  `audio,ck=PB3,ws=PA4,sdin=PB5,sai=1B` on L476 and
+  `audio,ck=PD0,ws=PD4,sdout=PD1,mck=PD15,sai=3A` on MB1364.
+  Only blocks with all declared pins bonded on the board are selectable.
+  The controller registers determine the direction during operation.
 
 ## Board links
 
