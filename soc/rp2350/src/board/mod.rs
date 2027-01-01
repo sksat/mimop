@@ -401,9 +401,14 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             paced_uart_ports: 0b11,
             ethernet: false,
             usb: true,
-            reset: false,
+            reset: true,
         }
     }
+    fn reset(&mut self) -> Result<(), mimop::board_io::InputError> {
+        self.system.run_pin_reset();
+        Ok(())
+    }
+
     fn drive_gpio(
         &mut self,
         pin: u8,

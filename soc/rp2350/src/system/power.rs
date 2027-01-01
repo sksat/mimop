@@ -11,7 +11,7 @@ impl Rp2350System {
         };
         (0x20040000 - lo as u32, lo + hi)
     }
-    fn switch_ram(&mut self) {
+    pub(super) fn switch_ram(&mut self) {
         let (base, size) = self.powered_ram();
         let old = self.bus.sram();
         if (old.base(), old.size()) == (base, size) {

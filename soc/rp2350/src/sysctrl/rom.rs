@@ -10,6 +10,7 @@ pub struct PendingRomAction {
     pub proc1_hold: bool,
     pub proc1_release: bool,
     pub sysresetreq: bool,
+    pub glitch_reset: bool,
     pub halt_reason: Option<&'static str>,
 }
 
@@ -182,8 +183,8 @@ impl RomMmio {
             0x400e_8000 => self.rosc.write(off, value, kind),
             0x4015_8000 => {
                 self.glitch.write(off, value, kind);
-                if off == 0x14 && value & 0xf != 0 && self.glitch.read(0) & 0xffff != 0x5bad {
-                    self.pending_action.halt_reason = Some("glitch detector reset is not modelled");
+                if off == 0x14 && value & 0xf != 0 && self.glitch.armed() {
+                    self.pending_action.glitch_reset = true;
                 }
             }
             _ => unreachable!(),
@@ -204,7 +205,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn otp_programming_and_armed_glitch_request_halt() {
+    fn otp_halts_and_armed_glitch_requests_reset() {
         let mut mmio = RomMmio::default();
         mmio.write(0x4012_0100, 0x6000_0000, WriteKind::Normal);
         assert_eq!(
@@ -219,9 +220,6 @@ mod tests {
         mmio.write(0x4015_8000, 0, WriteKind::Normal);
         mmio.write(0x4015_8014, 0b1000, WriteKind::Normal);
         assert_eq!(mmio.glitch.read(0x10), 0b1000);
-        assert_eq!(
-            mmio.take_pending_action().halt_reason,
-            Some("glitch detector reset is not modelled")
-        );
+        assert!(mmio.take_pending_action().glitch_reset);
     }
 }

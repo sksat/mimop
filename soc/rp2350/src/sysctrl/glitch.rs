@@ -12,17 +12,25 @@ impl Default for Glitch {
     }
 }
 impl Glitch {
+    pub fn armed(&self) -> bool {
+        self.regs[0] != 0x5bad
+    }
+
     pub fn read(&self, off: u32) -> u32 {
         self.regs[(off / 4) as usize]
     }
     pub fn write(&mut self, off: u32, value: u32, kind: WriteKind) {
         let i = (off / 4) as usize;
+        if off < 0x10 && self.regs[3] != 0 {
+            return;
+        }
         if off == 0x10 {
             self.regs[i] &= !value;
         } else if off == 0x14 {
             self.regs[0x10 / 4] |= value & 0xf;
         } else {
-            self.regs[i] = kind.apply(self.regs[i], value);
+            let mask = [0xffff, 0xffff, 0xff00ffff, 0xff][i];
+            self.regs[i] = kind.apply(self.regs[i], value) & mask;
         }
     }
 }

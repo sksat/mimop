@@ -155,7 +155,7 @@ impl Target {
                 msplim: None,
             });
         }
-        self.sys.apply_reset_domains(0x1ffffff, 0);
+        self.sys.chip_reset(19);
         for c in &mut self.cores {
             c.halted = false;
             c.skip = None;
@@ -740,7 +740,7 @@ impl Rp2350System {
     }
 
     pub fn probe_reset(&mut self) {
-        self.apply_reset_domains(0x1ffffff, 0)
+        self.chip_reset(27)
     }
 }
 #[cfg(test)]

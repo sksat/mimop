@@ -22,6 +22,13 @@ impl Rp2040System {
         self.periph.watchdog.fire_timer(self.current_tick.0);
         self.reset_with_cause(ResetCause::WatchdogTimer);
     }
+    pub fn inject_brownout(&mut self) {
+        if self.periph.vreg.read(4) & 1 != 0 {
+            self.run_pin_reset();
+            self.periph.vreg = Vreg::new();
+        }
+    }
+
     /// Apply rst_n_run at the host's current step boundary.
     pub fn run_pin_reset(&mut self) {
         self.reset_with_cause(ResetCause::RunPin);
@@ -436,4 +443,17 @@ mod tests {
         assert_eq!(sys.periph.sio.fifo.irq_lines() & 1, 1);
         assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
     }
+}
+
+// RP2040 §2.12. The power-on reset latch includes a brown-out.
+#[test]
+fn brownout_reset_latch() {
+    let mut sys = Rp2040System::new();
+    sys.run_pin_reset();
+    sys.periph.vreg.write(4, 0, WriteKind::Normal);
+    sys.inject_brownout();
+    assert_eq!(sys.periph.vreg.read(8), 1 << 16);
+    sys.periph.vreg.write(4, 1, WriteKind::Normal);
+    sys.inject_brownout();
+    assert_eq!(sys.periph.vreg.read(8), 1 << 8);
 }

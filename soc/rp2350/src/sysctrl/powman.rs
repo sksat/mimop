@@ -40,8 +40,30 @@ impl Default for Powman {
     fn default() -> Self {
         Self {
             config: [
-                0, 0x8050, 0, 0xb0, 0xb4, 0xb0, 0, 0xb1, 0xb0, 0xb1, 0x203, 0, 0, 0x1011f0, 0,
-                0x40, 0x2011, 63, 63, 0, 32, 0xc49c, 12000, 0,
+                0,
+                0x8050,
+                0,
+                0xb0,
+                0xb4,
+                0xb0,
+                0,
+                0xb1,
+                0xb0,
+                0xb1,
+                0x203,
+                1 << 16,
+                0,
+                0x1011f0,
+                0,
+                0x40,
+                0x2011,
+                63,
+                63,
+                0,
+                32,
+                0xc49c,
+                12000,
+                0,
             ],
             scratch: [0; 8],
             boot: [0; 4],
@@ -95,7 +117,7 @@ impl Powman {
     }
     pub(crate) fn power_up(&mut self) -> [u32; 4] {
         self.last = self.wake();
-        self.config[11] = 1 << 25;
+        self.record_reset(25);
         let remaining = self.state & self.config[13] & 3;
         self.state = remaining * 17;
         self.bootdis >>= 1;
@@ -190,8 +212,27 @@ impl Powman {
         self.bootdis = 1;
         self.state = 0;
     }
+    pub(crate) fn record_reset(&mut self, bit: u8) {
+        let flags = self.config[11] & 17;
+        self.config[11] = 1 << bit
+            | match bit {
+                16 | 17 => 0,
+                18 | 19 => flags & 1,
+                21 => flags | 16,
+                _ => flags,
+            };
+    }
+
+    pub(crate) fn reset_manager(&mut self, bit: u8, now: u64) {
+        let flags = self.config[11];
+        self.reset_keep_scratch_boot();
+        self.config[11] = flags;
+        self.record_reset(bit);
+        self.epoch = now;
+    }
+
     pub(crate) fn rescue(&mut self) {
-        self.config[11] |= 0x20_0010;
+        self.record_reset(21);
     }
     pub fn reset_keep_scratch_boot(&mut self) {
         *self = Self {

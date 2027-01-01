@@ -4862,6 +4862,10 @@ impl Rp2350System {
             self.halt_reason = Some(reason.into());
             return;
         }
+        if effect.glitch_reset {
+            self.chip_reset(26);
+            return;
+        }
         if effect.proc1_hold {
             self.apply_proc1_psm_transition(true);
         } else if effect.proc1_release {
@@ -8310,8 +8314,6 @@ impl<'a, L> SystemBus<'a, L> {
                         self.periph.sync_i2c(self.tick.0);
                     }
                 }
-                // Unsupported OTP programming (§13) and glitch resets (§10.9)
-                // must halt regardless of which code issued the write.
                 if self.periph.sysctrl.rom.has_pending_action() {
                     self.effects.deferred.get_or_insert(Deferred::RomAction);
                 }

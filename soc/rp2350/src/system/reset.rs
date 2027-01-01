@@ -3,6 +3,48 @@
 use super::*;
 
 impl Rp2350System {
+    pub fn run_pin_reset(&mut self) {
+        self.chip_reset(18);
+    }
+
+    pub fn inject_brownout(&mut self) {
+        if self.periph.sysctrl.rom.powman.read(0x1c) & 1 != 0 {
+            self.chip_reset(17);
+        }
+    }
+
+    pub fn inject_glitch(&mut self, detector: u8) -> Result<(), &'static str> {
+        if detector >= 4 {
+            return Err("glitch detector index must be 0..=3");
+        }
+        let g = &mut self.periph.sysctrl.rom.glitch;
+        g.write(0x14, 1 << detector, WriteKind::Normal);
+        if g.armed() {
+            self.chip_reset(26);
+        }
+        Ok(())
+    }
+
+    pub(super) fn chip_reset(&mut self, bit: u8) {
+        let s = &mut self.periph.sysctrl;
+        if bit <= 21 {
+            s.rom.powman.reset_manager(bit, self.current_tick.0);
+        } else {
+            s.rom.powman.record_reset(bit);
+        }
+        let glitch = s.rom.glitch.clone();
+        s.psm = Default::default();
+        s.watchdog = Default::default();
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_values();
+        }
+        self.switch_ram();
+        self.apply_reset_domains(0x01ff_ffff, 0);
+        if bit >= 26 {
+            self.periph.sysctrl.rom.glitch = glitch;
+        }
+    }
+
     pub fn inject_watchdog_reset(&mut self) {
         self.periph.sysctrl.watchdog.fire_timer(self.current_tick.0);
         self.reset_watchdog_domains();
@@ -22,8 +64,11 @@ impl Rp2350System {
         let wdsel = self.periph.sysctrl.rom.powman.read(0x30);
         if domains & (1 << 5) != 0 && wdsel & 0x1111 != 0 {
             domains = 0x01ff_ffff;
+            let p = &mut self.periph.sysctrl.rom.powman;
             if wdsel & 0x11 != 0 {
-                self.periph.sysctrl.rom.powman.reset_keep_scratch_boot();
+                p.reset_manager(if wdsel & 1 != 0 { 22 } else { 23 }, self.current_tick.0);
+            } else {
+                p.record_reset(if wdsel & 256 != 0 { 24 } else { 28 });
             }
             // §7.3.1: chip-level resets include the PSM and watchdog scratch.
             self.periph.sysctrl.psm = Default::default();
@@ -844,4 +889,30 @@ mod tests {
         sys.apply_reset_domains(1 << 23, 0);
         assert_eq!(sys.rcp.fault, None);
     }
+}
+
+// RP2350 §§6.4 (CHIP_RESET), 10.9. A glitch restarts the PSM and preserves POWMAN.
+#[test]
+fn chip_reset_sources() {
+    let mut s = Rp2350System::new();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 16);
+    s.periph
+        .sysctrl
+        .rom
+        .powman
+        .write(0x2c, 0x5afe0001, WriteKind::Normal);
+    s.run_pin_reset();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), (1 << 18) | 1);
+    s.inject_brownout();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 17);
+    s.periph.sysctrl.rom.glitch.write(0, 0, WriteKind::Normal);
+    s.periph.sysctrl.rom.glitch.write(12, 1, WriteKind::Normal);
+    s.periph
+        .sysctrl
+        .rom
+        .glitch
+        .write(0, 0x5bad, WriteKind::Normal);
+    s.inject_glitch(2).unwrap();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 26);
+    assert_eq!(s.periph.sysctrl.rom.glitch.read(16), 4);
 }
