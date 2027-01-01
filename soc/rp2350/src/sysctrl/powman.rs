@@ -456,6 +456,9 @@ mod tests {
         let mut p = Powman::default();
         p.write(0x14, 0x5afe_00c0, WriteKind::Normal);
         p.write(0x34, 0x5afe_00f0, WriteKind::Normal);
+        // SEQ_CFG.RUN_LPOSC_IN_LP was removed (§6.4).
+        p.write(0x88, 0x5afe_0102, WriteKind::Normal);
+        assert_eq!(p.check_sources(false, true), None);
         assert_eq!(p.read(0x34) >> 16, 16);
         p.request(8);
         assert_eq!(p.transition(false), None);

@@ -172,12 +172,12 @@ mod tests {
         let mut s = Rp2350System::new();
         let p = &mut s.periph.sysctrl.rom.powman;
         p.write(0x34, 0x5afe0000, WriteKind::Normal);
-        p.write(0x88, 0x5afe0102, WriteKind::Normal);
+        p.write(0x88, 0x5afe0202, WriteKind::Normal);
         p.write(0x38, 0x5afe00f0, WriteKind::Normal);
         s.wfi_sleeping[0] = true;
         s.settle_power();
         assert!(s.halted);
-        assert!(s.halt_reason.as_ref().unwrap().contains("LPOSC"));
+        assert!(s.halt_reason.as_ref().unwrap().contains("XOSC"));
         assert_eq!(
             s.fork().unwrap().bus.sram().size(),
             RP2350_MEMORY_MAP.sram_size
