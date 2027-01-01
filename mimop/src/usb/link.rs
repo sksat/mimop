@@ -6,7 +6,7 @@ use crate::{
     time::Tick,
     usb::{Status, UsbDevicePort, UsbHost},
 };
-pub use peer::Peer;
+pub use peer::{Peer, PeerState};
 const BIT_HZ: u128 = 12_000_000;
 
 /// CPU ticks to USB bit times. The host counts bits, so a clock change restarts the

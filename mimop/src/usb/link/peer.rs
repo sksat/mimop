@@ -311,10 +311,10 @@ impl UsbDevicePort for Peer {
         fresh.output = std::mem::take(&mut self.output);
         *self = fresh;
     }
-    fn sof(&mut self, at: u64, frame: u16) {
+    fn sof(&mut self, _at: u64, frame: u16) {
         for p in &mut self.ports {
             if p.active() && !p.child.keyboard {
-                p.child.sof(at, frame)
+                p.child.sof(_at, frame)
             }
         }
         self.frame = Some(frame);
@@ -432,6 +432,94 @@ impl UsbDevicePort for Peer {
                 self.rx = self.rx.toggle();
             }
             _ => (),
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+pub struct PeerState {
+    pub device: &'static str,
+    pub address: u8,
+    pub configured: bool,
+    pub pending: usize,
+    pub output: Vec<u8>,
+    pub ports: Vec<PeerState>,
+}
+impl Peer {
+    pub fn state(&self) -> PeerState {
+        PeerState {
+            device: if self.keyboard {
+                "keyboard"
+            } else if self.disk.is_some() {
+                "storage"
+            } else if self.stream {
+                "iso"
+            } else if !self.ports.is_empty() {
+                "hub"
+            } else {
+                "cdc"
+            },
+            address: self.address,
+            configured: self.configured,
+            pending: self.input.len(),
+            output: self.output.clone(),
+            ports: self.ports.iter().map(|p| p.child.state()).collect(),
+        }
+    }
+    pub fn inject(&mut self, spec: &str, bytes: &[u8]) -> Result<(), &'static str> {
+        let mut fields = spec.split(':');
+        let action = fields.next().unwrap();
+        let port = fields
+            .next()
+            .unwrap_or("0")
+            .parse::<u8>()
+            .map_err(|_| "invalid USB port")?;
+        let lba = fields.next();
+        if fields.next().is_some() {
+            return Err("invalid USB input");
+        }
+        if matches!(action, "connect" | "disconnect") && bytes.is_empty() && lba.is_none() {
+            return self.connect_port(port, action == "connect");
+        }
+        let d = if port == 0 {
+            self
+        } else {
+            self.child(port).ok_or("invalid USB port")?
+        };
+        match (action, lba) {
+            ("input", None) => d.enqueue(bytes),
+            ("sector", Some(i)) => {
+                d.write_sector(i.parse().map_err(|_| "invalid USB sector")?, bytes)
+            }
+            ("drain", None) if bytes.is_empty() => {
+                d.take_output();
+                Ok(())
+            }
+            _ => Err("invalid USB peer input"),
+        }
+    }
+}
+impl std::str::FromStr for Peer {
+    type Err = &'static str;
+    fn from_str(spec: &str) -> Result<Self, Self::Err> {
+        fn device(s: &str) -> Result<Peer, &'static str> {
+            match s {
+                "cdc" => Ok(Peer::cdc()),
+                "keyboard" => Ok(Peer::keyboard()),
+                "iso" => Ok(Peer::isochronous()),
+                "storage" => Peer::storage(2048),
+                _ => Err("expected USB keyboard, cdc, storage or iso"),
+            }
+        }
+        if let Some(children) = spec.strip_prefix("hub:") {
+            if children.len() > 64 {
+                return Err("invalid USB hub");
+            }
+            Self::hub(
+                Speed::Full,
+                children.split(',').map(device).collect::<Result<_, _>>()?,
+            )
+        } else {
+            device(spec)
         }
     }
 }

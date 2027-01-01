@@ -192,6 +192,12 @@ pub trait BoardInput {
         None
     }
 
+    fn usb_peer(&mut self, _spec: &str, _bytes: &[u8]) -> Result<(), InputError> {
+        Err(InputError::Unsupported("firmware USB host port".into()))
+    }
+    fn usb_peer_state(&self) -> Option<crate::usb::link::PeerState> {
+        None
+    }
     fn usb(&mut self) -> Option<&mut dyn crate::usb::UsbHost> {
         None
     }

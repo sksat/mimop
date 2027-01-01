@@ -526,3 +526,41 @@ impl crate::System {
         self.bus.usb.device.host.peer.as_mut()
     }
 }
+
+impl crate::System {
+    pub fn usb_peer_input(&mut self, spec: &str, bytes: &[u8]) -> Result<(), String> {
+        match spec {
+            "board" if bytes.len() <= 4194304 => {
+                self.set_usb_board(Self::load_package(bytes, true)?.0)
+            }
+            "detach" if bytes.is_empty() => self.set_usb_peer(None),
+            _ if matches!(
+                spec.split(':').next(),
+                Some("input" | "sector" | "drain" | "connect" | "disconnect")
+            ) =>
+            {
+                self.usb_peer_mut()
+                    .ok_or("missing USB peer")?
+                    .inject(spec, bytes)?;
+                self.bus.usb_config()?;
+                self.bus.schedule(&mut self.hart.pfic)
+            }
+            _ if bytes.is_empty() => self.set_usb_peer(Some(spec.parse()?)),
+            _ => Err("unexpected USB peer payload".into()),
+        }
+    }
+    pub fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        let h = &self.bus.usb.device.host;
+        if let Some(d) = &h.board {
+            return Some(mimop::usb::link::PeerState {
+                device: "board",
+                address: d.bus.usb.device.address & 127,
+                configured: false,
+                pending: 0,
+                output: vec![],
+                ports: vec![],
+            });
+        }
+        h.peer.as_ref().map(Peer::state)
+    }
+}

@@ -92,6 +92,7 @@ pub enum EthernetInput {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsbInput {
+    Peer { spec: String, bytes: Vec<u8> },
     Event(crate::usb::BusEvent),
     Transfer(crate::usb::Transfer),
     Expect(Vec<u8>),
@@ -292,6 +293,7 @@ impl InputScript {
                         return Err("unexpected fields for usb".into());
                     }
                     Action::Usb(match (kind.as_str(),r.bytes,r.text,r.dtr){
+ ("peer",b,Some(spec),None) if !spec.is_empty()&&spec.len()<=256&&b.as_ref().is_none_or(|v|v.len()<=4194304)=>UsbInput::Peer{spec,bytes:b.unwrap_or_default()},
  ("event",None,None,None)=>UsbInput::Event(r.event.ok_or("missing USB event")?),
  ("transfer",None,None,None)=>UsbInput::Transfer(r.transfer.filter(|t|t.valid()).ok_or("invalid USB transfer")?),
  ("expect",Some(b),None,None)=>UsbInput::Expect(b),
@@ -300,7 +302,7 @@ impl InputScript {
  ("serial",Some(b),None,None) if !b.is_empty()=>UsbInput::Serial(b),
  ("serial",None,Some(t),None) if !t.is_empty()=>UsbInput::Serial(t.into_bytes()),
  ("dtr",None,None,Some(v))=>UsbInput::Dtr(v),
- _=>return Err("expected usb plug, unplug, event, transfer, expect, serial with bytes or text, or dtr with a boolean".into())
+ _=>return Err("expected usb peer, plug, unplug, event, transfer, expect, serial with bytes or text, or dtr with a boolean".into())
  })
                 } else if let Some(x) = r.spi {
                     if r.level.is_some()
@@ -629,6 +631,13 @@ impl InputScript {
                     Action::Usb(input) => {
                         r.usb = Some(
                             match input {
+                                UsbInput::Peer { spec, bytes } => {
+                                    r.text = Some(spec.clone());
+                                    if !bytes.is_empty() {
+                                        r.bytes = Some(bytes.clone())
+                                    }
+                                    "peer"
+                                }
                                 UsbInput::Event(e) => {
                                     r.event = Some(*e);
                                     "event"
@@ -1023,7 +1032,9 @@ fn usb_json_lines() {
 {"tick":3,"usb":"transfer","transfer":{"out":{"endpoint":1,"size":64,"data":[42]}}}
 {"tick":4,"usb":"expect","bytes":[]}
 {"tick":5,"usb":"event","event":"suspend"}
-{"tick":6,"usb":"unplug"}"#,
+{"tick":6,"usb":"unplug"}
+{"tick":7,"usb":"peer","text":"hub:keyboard,storage"}
+{"tick":8,"usb":"peer","text":"input:1","bytes":[0,0,4,0,0,0,0,0]}"#,
     )
     .unwrap();
     assert_eq!(

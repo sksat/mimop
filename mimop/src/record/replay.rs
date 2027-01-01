@@ -236,11 +236,13 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
         Action::Spi(x) => board.spi_transfer(x.clone())?,
         Action::I2c(x) => board.i2c_transfer(x.clone())?,
         Action::Reset => board.reset()?,
+        Action::Usb(UsbInput::Peer { spec, bytes }) => board.usb_peer(spec, bytes)?,
         Action::Usb(input) => {
             let host = board
                 .usb()
                 .ok_or_else(|| InputError::Unsupported("USB connector".into()))?;
             match input {
+                UsbInput::Peer { .. } => unreachable!(),
                 UsbInput::Event(e) => host
                     .bus_event(*e)
                     .map_err(|e| InputError::InvalidArgument(e.into()))?,

@@ -78,6 +78,7 @@ pub struct Board {
     #[serde(rename = "type")]
     pub kind: String,
     pub firmware: String,
+    pub usb_peer: Option<String>,
     pub load_addr: Option<u32>,
     pub revision: Option<String>,
     pub package: Option<String>,

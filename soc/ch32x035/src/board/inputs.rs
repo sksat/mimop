@@ -80,6 +80,17 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn take_spi_result(&mut self) -> Option<SpiResult> {
         self.soc.bus.buses.replies.pop_front()
     }
+    fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), InputError> {
+        if !W::USB {
+            return Err(InputError::Unsupported("no USB connector".into()));
+        }
+        self.soc
+            .usb_peer_input(spec, bytes)
+            .map_err(InputError::InvalidArgument)
+    }
+    fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.soc.usb_peer_state()
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         W::USB.then_some(&mut self.soc.bus)
     }
