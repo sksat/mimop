@@ -294,7 +294,14 @@ impl<I: Generation> Controller<I> {
         }
     }
 
+    #[inline]
     fn status(&self) -> u32 {
+        // Polling a single frame normally sees both queues empty until RXNE.
+        if matches!(self.active, Shift::Spi(_)) && (self.tx.len() | self.rx.len()) == 0 {
+            let busy = I::FIFO
+                || self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) != CR1_MSTR | CR1_BIDIMODE;
+            return self.errors | SR_TXE | if busy { SR_BSY } else { 0 };
+        }
         if let Shift::Audio(a) = &self.active {
             return self.errors | a.status(self.i2scfgr);
         }
@@ -315,6 +322,7 @@ impl<I: Generation> Controller<I> {
     }
 
     /// An SR read can complete DR→SR overrun clearing or arm SR→CR1 mode-fault clearing.
+    #[inline]
     pub fn poll_status(&self) -> Option<u32> {
         (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE | SR_UDR) == 0 && !self.modf_sr_read)
             .then(|| self.status())
