@@ -235,6 +235,12 @@ impl CpuBus<'_> {
             }
             return Ok(value);
         }
+        self.read_peripheral(a, size)
+    }
+
+    // Keep the peripheral decoder out of instruction fetches and SRAM loads.
+    #[inline(never)]
+    fn read_peripheral(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
         self.touched_mmio |= a >= 0x4000_0000;
         if (0x4000_0000..0xe000_0000).contains(&a) {
             self.bus.set_tick(Tick(self.now));
