@@ -1,6 +1,8 @@
 //! Frame scheduler for RM0383 §20 and RM0008 §25.
+mod audio;
 mod transfer;
 use crate::ip::merge;
+pub use audio::I2sPins;
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 pub use transfer::External;
@@ -180,6 +182,24 @@ struct Frame {
     lsb: bool,
 }
 
+// The first two tags retain the postcard representation of Option<Frame>.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+enum Shift {
+    #[default]
+    Idle,
+    Spi(Frame),
+    Audio(Box<audio::Audio>),
+}
+impl Shift {
+    fn spi(&self) -> Option<&Frame> {
+        if let Self::Spi(f) = self {
+            Some(f)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 enum CrcPhase {
     Data,
@@ -215,7 +235,7 @@ pub struct Controller<I> {
     modf_sr_read: bool,
     apb: u32,
     clock_enabled: bool,
-    active: Option<Frame>,
+    active: Shift,
     // Byte queues preserve packing across access widths. V1 reserves both
     // bytes for a single DR value even in 8-bit mode.
     tx: engine::ByteFifo,
@@ -248,7 +268,7 @@ impl<I: Generation> Controller<I> {
             modf_sr_read: false,
             apb: 1,
             clock_enabled: true,
-            active: None,
+            active: Shift::Idle,
             tx: engine::ByteFifo::default(),
             rx: engine::ByteFifo::default(),
         }
@@ -274,13 +294,16 @@ impl<I: Generation> Controller<I> {
     }
 
     fn status(&self) -> u32 {
+        if let Shift::Audio(a) = &self.active {
+            return self.errors | a.status(self.i2scfgr);
+        }
         // A queued frame needs SPE, but an active frame drains even after an invalid
         // mid-frame disable (RM0383).
         let busy = if !I::FIFO
             && self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) == CR1_MSTR | CR1_BIDIMODE
         {
             0
-        } else if self.active.is_some()
+        } else if self.active.spi().is_some()
             || (self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE | CR1_MSTR && !self.tx.is_empty())
         {
             SR_BSY
@@ -326,8 +349,8 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn unsupported(&self) -> Option<&'static str> {
-        if self.i2scfgr & I2SCFGR_I2SMOD != 0 {
-            Some("I2S")
+        if self.i2s_selected() {
+            self.audio_error()
         } else if I::FIFO
             && self.cr1 & (CR1_SPE | CR1_CRCEN) == CR1_SPE | CR1_CRCEN
             && !matches!(self.bits(), 8 | 16)
@@ -352,7 +375,10 @@ impl<I: Generation> Controller<I> {
 
     #[inline]
     pub fn next_event(&self) -> Option<Tick> {
-        let active = self.active.as_ref().map(|frame| frame.end);
+        if let Shift::Audio(a) = &self.active {
+            return a.due;
+        }
+        let active = self.active.spi().map(|frame| frame.end);
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
         } else {
@@ -456,13 +482,16 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if self.i2s_selected() {
+            return None;
+        }
         if self.clock_enabled
             && self.cr2 & (CR2_SSOE | CR2_FRF) == 0
             && self.cr1 & (CR1_MSTR | CR1_SPE | CR1_SSM) == CR1_MSTR | CR1_SPE
         {
             self.errors |= SR_MODF;
             self.cr1 &= !(CR1_SPE | CR1_MSTR);
-            self.active = None;
+            self.active = Shift::Idle;
             return None;
         }
         if !self.clock_enabled
@@ -487,7 +516,11 @@ impl<I: Generation> Controller<I> {
     }
 
     fn start(&mut self, now: Tick) {
-        if self.active.is_some()
+        if let Shift::Audio(a) = &mut self.active {
+            a.schedule(self.i2scfgr, self.i2spr, self.clock_enabled, now);
+            return;
+        }
+        if self.active.spi().is_some()
             || !self.clock_enabled
             || self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE | CR1_MSTR
             || self.unsupported().is_some()
@@ -498,7 +531,7 @@ impl<I: Generation> Controller<I> {
         let bits = I::bits(self.cr1, self.cr2);
         let br = (self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT;
         let duration = engine::frame_cycles(bits, br) * u64::from(self.apb);
-        self.active = Some(Frame {
+        self.active = Shift::Spi(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
             word: self.outgoing(bits),
@@ -516,13 +549,17 @@ impl<I: Generation> Controller<I> {
         {
             self.sync(now, slave);
         } else {
-            if peer_ti && self.active.as_ref().is_some_and(|f| f.end <= now) {
+            if peer_ti && self.active.spi().is_some_and(|f| f.end <= now) {
                 slave.errors |= SR_FRE;
             }
             self.sync(now, &mut Disconnected);
         }
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
+        if let Shift::Audio(a) = &mut self.active {
+            a.sync(self.i2scfgr, self.i2spr, now, &mut self.errors);
+            return;
+        }
         if self.external.is_some() {
             let mut external = self.external.take().unwrap();
             external.advance(now, |w, b, drain| {
@@ -538,8 +575,10 @@ impl<I: Generation> Controller<I> {
             });
             self.external = Some(external);
         }
-        while self.active.as_ref().is_some_and(|f| f.end <= now) {
-            let frame = self.active.take().unwrap();
+        while self.active.spi().is_some_and(|f| f.end <= now) {
+            let Shift::Spi(frame) = std::mem::take(&mut self.active) else {
+                unreachable!()
+            };
             let response = engine::exchange(peer, frame.word, frame.bits, frame.lsb);
             self.finish(frame.word, response, frame.bits);
             if self.cr2 & CR2_FRF != 0 || I::pulse(self.cr1, self.cr2) {
@@ -578,6 +617,13 @@ impl<I: Generation> Controller<I> {
             }
             DR if lanes & HALFWORD_WRITABLE != 0 => {
                 self.ovr_dr_read = self.errors & SR_OVR != 0;
+                if let Shift::Audio(a) = &mut self.active {
+                    return if self.i2scfgr & 256 != 0 {
+                        a.buffer.take().unwrap_or(0).into()
+                    } else {
+                        0
+                    };
+                }
                 let width = if I::FIFO && lanes & HALFWORD_WRITABLE != HALFWORD_WRITABLE {
                     1
                 } else {
@@ -630,8 +676,16 @@ impl<I: Generation> Controller<I> {
             CR2 => self.cr2 = I::normalize_cr2(update(self.cr2)),
             SR => self.errors &= update(SR_CRCERR) | !SR_CRCERR,
             CRCPR => self.crcpr = update(self.crcpr),
-            I2SCFGR => self.i2scfgr = update(self.i2scfgr),
+            I2SCFGR => self.select_audio(update(self.i2scfgr)),
             I2SPR => self.i2spr = update(self.i2spr),
+            DR if self.i2s_selected() => {
+                if self.i2scfgr & 256 == 0
+                    && let Shift::Audio(a) = &mut self.active
+                    && a.buffer.is_none()
+                {
+                    a.buffer = Some(update(0) as u16);
+                }
+            }
             DR => {
                 let mut word = update(0);
                 let mut width = 2;
@@ -666,6 +720,8 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
             (I2SPR, self.i2spr),
         ];
         if self.apb == 0
+            || self.i2s_selected() != matches!(self.active, Shift::Audio(_))
+            || matches!(&self.active,Shift::Audio(a) if !a.valid(self.i2scfgr))
             || self.cr2 != I::normalize_cr2(self.cr2)
             || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE) != 0
             || matches!(self.crc_phase, CrcPhase::Check(n) if !matches!(n, 8 | 16))
@@ -677,7 +733,7 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
             || [self.tx.len(), self.rx.len()]
                 .into_iter()
                 .any(|n| n > Self::capacity() || !I::FIFO && n == 1)
-            || self.active.as_ref().is_some_and(|frame| {
+            || self.active.spi().is_some_and(|frame| {
                 if I::FIFO {
                     !(4..=16).contains(&frame.bits)
                 } else {
@@ -710,7 +766,7 @@ mod tests {
         spi.write(DR, 0x1234, !0, Tick(101));
         spi.rx.push_word(0x7856, 2);
         spi.errors = SR_OVR | SR_MODF;
-        assert!(spi.active.is_some());
+        assert!(spi.active.spi().is_some());
 
         let encode = |spi: &Controller<I>| {
             encode_state_with(

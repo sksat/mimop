@@ -1,0 +1,275 @@
+//! RM0383 §20.4, RM0390 §26.6 and RM0444 §35.7 use a 16-bit shift register.
+use super::*;
+use mimop::components::audio::{AudioPort, AudioSample, AudioStandard};
+
+const ENABLE: u32 = 1 << 10;
+const MASTER: u32 = 1 << 9;
+const RX: u32 = 1 << 8;
+const SIDE: u32 = 1 << 2;
+const MCK: u32 = 1 << 9;
+
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+pub struct I2sPins {
+    pub ws: bool,
+    pub ck: bool,
+    pub sd: bool,
+    pub mck: bool,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub(super) struct Audio {
+    port: Option<AudioPort>,
+    pins: I2sPins,
+    num: u64,
+    den: u64,
+    phase: u128,
+    pub(super) due: Option<Tick>,
+    sub: u8,
+    bit: u8,
+    right: bool,
+    running: bool,
+    side: bool,
+    word: u32,
+    pub(super) buffer: Option<u16>,
+}
+
+impl Audio {
+    fn width(cfg: u32) -> u8 {
+        16 + 8 * ((cfg >> 1) & 3) as u8
+    }
+    fn slot(cfg: u32) -> u8 {
+        if cfg & 1 == 0 { 16 } else { 32 }
+    }
+    fn standard(cfg: u32) -> AudioStandard {
+        match (cfg >> 4) & 3 {
+            0 => AudioStandard::Philips,
+            1 => AudioStandard::Left,
+            2 => AudioStandard::Right,
+            _ if cfg & 128 == 0 => AudioStandard::PcmShort,
+            _ => AudioStandard::PcmLong,
+        }
+    }
+    fn pcm(cfg: u32) -> bool {
+        cfg & 48 == 48
+    }
+    fn enabled(cfg: u32) -> bool {
+        cfg & ENABLE != 0
+    }
+    fn shift(cfg: u32) -> u8 {
+        if Self::standard(cfg) == AudioStandard::Right {
+            0
+        } else {
+            Self::slot(cfg) - Self::width(cfg)
+        }
+    }
+    fn parts(cfg: u32) -> u8 {
+        if Self::width(cfg) == 16 { 1 } else { 2 }
+    }
+    pub(super) fn valid(&self, cfg: u32) -> bool {
+        self.bit < Self::slot(cfg)
+            && (Self::width(cfg) <= Self::slot(cfg) || (!self.running && self.due.is_none()))
+            && self.sub < 128 / Self::slot(cfg)
+            && self.port.as_ref().is_none_or(AudioPort::valid)
+            && self.phase < 2 * u128::from(self.den.max(1))
+            && (self.due.is_none() || self.num > 0 && self.den > 0 && Self::enabled(cfg))
+    }
+    pub(super) fn status(&self, cfg: u32) -> u32 {
+        let mut sr = 0;
+        if Self::enabled(cfg) {
+            if self.running {
+                sr |= SR_BSY;
+            }
+            if cfg & RX == 0 && self.buffer.is_none() {
+                sr |= SR_TXE;
+            }
+            if cfg & RX != 0 && self.buffer.is_some() {
+                sr |= SR_RXNE;
+            }
+            if self.side && !Self::pcm(cfg) {
+                sr |= SIDE;
+            }
+        }
+        sr
+    }
+    pub(super) fn schedule(&mut self, cfg: u32, pr: u32, enabled: bool, now: Tick) {
+        if !enabled
+            || self.den == 0
+            || self.num == 0
+            || !Self::enabled(cfg)
+            || cfg & MASTER == 0
+            || pr & 255 < 2
+            || Self::width(cfg) > Self::slot(cfg)
+            || now.0 == u64::MAX
+        {
+            self.due = None;
+            return;
+        }
+        if !self.running && (cfg & RX != 0 || self.buffer.is_some()) {
+            self.running = true;
+        }
+        if self.due.is_some() || !self.running && pr & MCK == 0 && self.pins.ck == (cfg & 8 != 0) {
+            return;
+        }
+        let divisor = 2 * (pr & 255) + ((pr >> 8) & 1);
+        let den = u128::from(self.den) * 2;
+        let period = u128::from(self.num) * u128::from(divisor);
+        let ticks = period.saturating_sub(self.phase).div_ceil(den);
+        self.phase = self.phase + ticks * den - period;
+        self.due = Some(Tick(
+            now.0
+                .saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX)),
+        ));
+    }
+    fn load(&mut self, cfg: u32, now: Tick) {
+        let width = Self::width(cfg);
+        let slot = Self::slot(cfg);
+        let mask = u32::MAX >> (32 - width);
+        if self.bit == 0 {
+            self.word = 0;
+            if cfg & RX != 0 {
+                self.word = (self
+                    .port
+                    .as_mut()
+                    .map_or(0, |p| p.input(now, u8::from(self.right)))
+                    as u32
+                    & mask)
+                    << Self::shift(cfg);
+            }
+        }
+        if cfg & RX == 0 && (self.bit == 0 || self.bit == 16 && Self::parts(cfg) == 2) {
+            let data = u32::from(self.buffer.take().unwrap_or(0));
+            let shift = if Self::parts(cfg) == 1 {
+                Self::shift(cfg)
+            } else {
+                16 - self.bit
+            };
+            self.word |= (data << shift) & (mask << Self::shift(cfg));
+            self.side = self.right ^ (self.bit == 16 || Self::parts(cfg) == 1);
+        }
+        self.pins.sd = cfg & RX == 0 && self.word & (1 << (slot - 1 - self.bit)) != 0;
+        self.pins.ws = Self::standard(cfg).ws(self.right, self.bit, slot);
+    }
+    fn sample(&mut self, cfg: u32, now: Tick, errors: &mut u32) {
+        let slot = Self::slot(cfg);
+        self.bit += 1;
+        if cfg & RX != 0 && (self.bit == slot || self.bit == 16 && Self::parts(cfg) == 2) {
+            if self.buffer.is_some() {
+                *errors |= SR_OVR;
+            } else if *errors & SR_OVR == 0 {
+                self.side = self.right;
+                let shift = if Self::parts(cfg) == 1 {
+                    Self::shift(cfg)
+                } else {
+                    slot - self.bit
+                };
+                self.buffer = Some((self.word >> shift) as u16);
+            }
+        }
+        if self.bit != slot {
+            return;
+        }
+        if cfg & RX == 0
+            && let Some(p) = &mut self.port
+        {
+            let shift = 32 - Self::width(cfg);
+            let value = (((self.word >> Self::shift(cfg)) << shift) as i32) >> shift;
+            p.capture(AudioSample {
+                tick: now,
+                channel: u8::from(self.right),
+                value,
+            });
+        }
+        self.bit = 0;
+        self.right = !Self::pcm(cfg) && !self.right;
+        if cfg & RX == 0 && !self.right && self.buffer.is_none() {
+            self.running = false;
+        }
+    }
+    pub(super) fn sync(&mut self, cfg: u32, pr: u32, now: Tick, errors: &mut u32) {
+        while let Some(t) = self.due.filter(|t| *t <= now) {
+            self.due = None;
+            if pr & MCK != 0 {
+                self.pins.mck = !self.pins.mck;
+            }
+            if self.running || self.pins.ck != (cfg & 8 != 0) {
+                self.sub += 1;
+                if pr & MCK == 0 || self.sub == 128 / Self::slot(cfg) {
+                    self.sub = 0;
+                    self.pins.ck = !self.pins.ck;
+                    if self.pins.ck != (cfg & 8 != 0) {
+                        self.load(cfg, t);
+                        self.sample(cfg, t, errors);
+                    }
+                }
+            }
+            self.schedule(cfg, pr, true, t);
+        }
+    }
+}
+
+impl<I: Generation> Controller<I> {
+    pub fn i2s_selected(&self) -> bool {
+        self.i2scfgr & I2SCFGR_I2SMOD != 0
+    }
+    pub fn audio_port(&mut self) -> Option<&mut AudioPort> {
+        if let Shift::Audio(a) = &mut self.active {
+            Some(a.port.get_or_insert_with(Default::default))
+        } else {
+            None
+        }
+    }
+    pub fn i2s_pins(&self) -> Option<I2sPins> {
+        if let Shift::Audio(a) = &self.active {
+            Some(a.pins)
+        } else {
+            None
+        }
+    }
+    pub fn set_i2s_clock(&mut self, num: u64, den: u64, now: Tick) {
+        if let Shift::Audio(a) = &mut self.active {
+            if (a.num, a.den) != (num, den) {
+                a.num = num;
+                a.den = den;
+                a.phase = 0;
+            }
+            a.schedule(self.i2scfgr, self.i2spr, self.clock_enabled, now);
+        }
+    }
+    pub(super) fn audio_error(&self) -> Option<&'static str> {
+        let cfg = self.i2scfgr;
+        if !Audio::enabled(cfg) {
+            return None;
+        }
+        if cfg & MASTER == 0 {
+            Some("I2S slave clock")
+        } else if Audio::width(cfg) > Audio::slot(cfg) {
+            Some("I2S data length")
+        } else if self.i2spr & 255 < 2 {
+            Some("I2S reserved prescaler")
+        } else {
+            None
+        }
+    }
+    pub(super) fn select_audio(&mut self, cfg: u32) {
+        self.i2scfgr = cfg;
+        if self.i2s_selected() {
+            if !matches!(self.active, Shift::Audio(_)) {
+                self.active = Shift::Audio(Box::default());
+            }
+            if let Shift::Audio(a) = &mut self.active {
+                **a = Audio {
+                    num: a.num,
+                    den: a.den,
+                    port: a.port.take(),
+                    pins: I2sPins {
+                        ck: cfg & 8 != 0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+            }
+        } else if matches!(self.active, Shift::Audio(_)) {
+            self.active = Shift::Idle;
+        }
+    }
+}
