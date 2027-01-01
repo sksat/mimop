@@ -75,10 +75,14 @@ impl Stm32h743Bus {
             || self.nand.is_some())
             && (off <= 0x1c || off == 0x80 && self.nand.is_some())
         {
-            self.fmc.write_connected(off, v, lanes)
+            self.fmc.write_connected(off, v, lanes)?;
         } else {
-            self.fmc.write(off, v, lanes)
+            self.fmc.write(off, v, lanes)?;
         }
+        if off == 0 {
+            self.refresh_memory_mode();
+        }
+        Ok(())
     }
     fn af12(&self, p: usize) -> bool {
         Self::pad_alternate(&self.gpio[p / 16], p % 16, 12)

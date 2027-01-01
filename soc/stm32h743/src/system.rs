@@ -364,7 +364,7 @@ impl Stm32h743System {
                 Execution::Plain => self.run_unchecked_batch::<DEBUG>(batch_limit),
                 Execution::Checked => self.run_checked_batch::<false, DEBUG>(batch_limit),
                 // FMC and ECC can cross a boundary on an instruction fetch alone.
-                Execution::Flash if self.bus.precise_memory() => {
+                Execution::Flash if self.bus.precise_memory => {
                     if !self.execute::<true, true, DEBUG>() {
                         break;
                     }

@@ -79,6 +79,7 @@ impl Stm32h743Bus {
                 data: Array::new(4),
             })
         });
+        self.refresh_memory_mode();
     }
     fn clean_line(&mut self, line: &mut Line) {
         if !line.dirty {

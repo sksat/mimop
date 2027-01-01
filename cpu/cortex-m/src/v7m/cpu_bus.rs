@@ -22,8 +22,7 @@ pub enum Execution {
 impl Execution {
     #[inline]
     pub fn select<B: V7mBus>(bus: &B, scs: &Scs<B::Chip>) -> Self {
-        // The fully checked view also handles cache hits. Keep cache probes out of ordinary batches.
-        if bus.exact_cache() || (B::TIMED_FLASH && bus.flash_attention()) {
+        if B::TIMED_FLASH && bus.flash_attention() {
             Self::Flash
         } else if scs.mpu_enabled() || scs.bfhfnmign() {
             Self::Checked

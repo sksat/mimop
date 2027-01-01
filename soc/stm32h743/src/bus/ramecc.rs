@@ -40,6 +40,7 @@ impl Stm32h743Bus {
         } else {
             self.ram_checks.insert(address, code);
         }
+        self.refresh_memory_mode();
         true
     }
 
@@ -81,6 +82,7 @@ impl Stm32h743Bus {
                 }
                 if write {
                     self.ram_checks.remove(&address);
+                    self.refresh_memory_mode();
                 }
             }
             bytes[start - pos..end - pos]

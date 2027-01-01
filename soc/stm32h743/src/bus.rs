@@ -174,6 +174,8 @@ pub struct Stm32h743Bus {
     external: [Option<ExternalMemory>; 4],
     #[serde(skip)]
     pub(crate) fmc_line_dirty: bool,
+    #[serde(skip)]
+    pub(crate) precise_memory: bool,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     pub(crate) hrtim: Option<Box<crate::hrtim::Hrtim>>,
@@ -361,6 +363,7 @@ impl Stm32h743Bus {
             nand: None,
             external: Default::default(),
             fmc_line_dirty: true,
+            precise_memory: false,
             fmc: Default::default(),
             package,
             adc: Box::default(),
@@ -742,9 +745,11 @@ impl Stm32h743Bus {
             self.rcc.timer_divider(true)
         }
     }
-    #[inline]
-    pub(crate) fn precise_memory(&self) -> bool {
-        self.caches.is_some() || !self.ram_checks.is_empty() || self.fmc.read(0).unwrap() >> 31 != 0
+    // Rebuild the dispatch hint on restore and changes to memory configuration.
+    fn refresh_memory_mode(&mut self) {
+        self.precise_memory = self.caches.is_some()
+            || !self.ram_checks.is_empty()
+            || self.fmc.read(0).unwrap() >> 31 != 0;
     }
     pub(crate) fn fmc_irq(&self) -> bool {
         if !self.rcc.fmc_enabled() {
@@ -1613,6 +1618,7 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn invalidate_groups(&mut self) {
+        self.refresh_memory_mode();
         self.fmc_line_dirty = true;
         self.timer_events.invalidate_all();
         self.usart_events.invalidate_all();
@@ -1652,6 +1658,7 @@ impl Stm32h743Bus {
         if self.rcc.fmc_reset() {
             self.sd = Default::default();
             self.fmc = Default::default();
+            self.refresh_memory_mode();
         }
         if self.rcc.link_reset(crate::hrtim::GATE) {
             self.hrtim = None;
