@@ -664,14 +664,12 @@ rejects shorter ones. The manuals allow either result between one and two cycles
 
 | Instances | Remaining limitations | Reference |
 |---|---|---|
-| F103 USART1–3 | Shared-line wiring, NACK output and CK / TX observation | RM0008 §27 |
+| F103 USART1–3 | NACK output and CK / TX observation | RM0008 §27 |
 | F411 / F446 USART1, 2, 6 | Same as F103 | RM0383 §19, RM0390 table 148 |
 | G071 USART1, 2 | Smartcard timing | RM0444 tables 183–184 |
 | G071 USART3, 4 | CK observation | RM0444 tables 183–184 |
 | L476 USART1–3 | Same as F103 plus DE observation | RM0351 table 251 |
-| H743 / H753 USART1–3, 6 | Shared-line wiring, NACK output | RM0433 table 402 |
-| H743 / H753 UART4, 5, 7, 8 | Shared-line collisions | RM0433 table 402 |
-| G071, L476, H743 / H753 LPUART1 | Shared-line collisions | Same tables as the corresponding USARTs |
+| H743 / H753 USART1–3, 6 | NACK output | RM0433 table 402 |
 
 F446 USART3 and F446 / L476 UART4 and UART5 are absent from the SoC models.
 UART4 and UART5 lack synchronous and smartcard modes on these chips.
@@ -679,11 +677,11 @@ UART4 and UART5 lack synchronous and smartcard modes on these chips.
 | Mode | Support |
 |---|---|
 | RS-485 driver enable, receiver timeout, auto baud rate | On equipped v2 instances. RX edge measurements support all four patterns. Mode 3 checks intermediate edges against the adjacent vote windows at BR0. RM0444 §33.5.9, RM0351 §40.5.6 and RM0433 §48.5.9 leave the exact synchronization margin unspecified |
-| Half-duplex | 🟡 A resolved external line supports unequal rates. Decoded frames are injected past the pad and model equal-period overlap only |
+| Half-duplex | Local and external low levels share the same pad sampler, including LPUART. Decoded frames are injected past the pad and model equal-period overlap only |
 | Synchronous mode | Master CK samples RX. G071 and H7 slave RX and TX follow CK and NSS pads. LBCL applies only to the master |
 | Smartcard | 🟡 Guard time, observed CK edges and NACK sampling on TX. Automatic retries on v2 only. G071 exposes the parity rejection pulse on TX |
 | IrDA | TX pulse timing on the observed wire. RX accepts SIR pulses or decoded frames |
-| Sampling | 🟡 `push_timed_rx` samples a sender with a different bit period. GPIO events can cause noise and framing errors. No analog noise or clock jitter |
+| Sampling | `push_timed_rx` samples a sender with a different bit period. GPIO events can cause noise and framing errors. No analog noise or clock jitter |
 
 Some instances lack modes, as on the chip: LPUART has no receiver timeout, auto baud
 rate, LIN, synchronous mode, IrDA or smartcard mode, and UART4, UART5, UART7 and UART8 of

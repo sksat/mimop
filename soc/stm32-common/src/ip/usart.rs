@@ -282,6 +282,7 @@ impl Usart {
         if self.single_wire()
             && let Some(word) = self.shift.and_then(|s| s.data)
         {
+            self.wire().bypass_pad();
             pending.data &= super::serial::overlap(
                 word,
                 self.shift.unwrap().end,
@@ -344,7 +345,7 @@ impl Usart {
                 if let Some(data) = completed.data {
                     self.tx.push(TxFrame { data, end: t });
                     if self.timing.is_some() {
-                        self.release(t, data);
+                        self.release(t);
                     }
                 } else if self
                     .timing

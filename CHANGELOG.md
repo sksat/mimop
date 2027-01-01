@@ -67,6 +67,7 @@ All crates in the workspace share one version and are released together.
   G0, L4 and H7 sample RX on asynchronous and synchronous transfers and respect
   the LPUART driver enable delays. LPUART samples retain the BRR fraction through the final stop vote.
   Auto baud checks intermediate 0x55 edges and reports failed measurements through ABRF, ABRE, FE and RXNE.
+  Half-duplex receivers sample both local and external drives on the shared TX line.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.

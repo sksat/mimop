@@ -1064,3 +1064,39 @@ fn slave_fifo_pad_dma_and_underrun() {
     }
     assert_ne!(u.read(reg::ISR, Tick(580)) & bit::ISR_TC, 0);
 }
+
+// RM0008 §27, RM0383 §19, RM0444 §§33.5.15 and 34.4.
+// A peer only pulls down bit 2. The local start must arm the sampler
+// even when there is no trace and the peer never drives a start bit.
+#[test]
+fn shared_pad_local_start_and_remote_low() {
+    for (id, brr) in [(Id::Full, 32), (Id::Basic, 32), (Id::Lp, 8192)] {
+        let mut u = uart(id, brr, 0);
+        u.write(reg::CR3, 8, !0, Tick(0));
+        u.write(reg::CR1, 13, !0, Tick(0));
+        u.write(reg::TDR, 0xf5, !0, Tick(0));
+        u.rx_pad(false, Tick(420));
+        let mut v: UsartV2<Id> = postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+        for rx in [&mut u, &mut v] {
+            rx.rx_pad(true, Tick(440));
+            assert_eq!(rx.read(reg::ISR, Tick(640)) & 0x2f, 32);
+            assert_eq!(rx.read(reg::RDR, Tick(640)), 0xf1);
+            assert_eq!(rx.read(reg::ISR, Tick(800)) & 0x2f, 0);
+        }
+    }
+    use mimop_stm32_common::ip::usart::{Usart, reg as legacy};
+    let mut u = Usart::new();
+    for (r, v) in [
+        (legacy::BRR, 32),
+        (legacy::CR3, 8),
+        (legacy::CR1, 0x200c),
+        (legacy::DR, 0xf5),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    u.rx_pad(false, Tick(420));
+    u.rx_pad(true, Tick(440));
+    assert_eq!(u.read(legacy::SR, Tick(640)) & 0x2f, 32);
+    assert_eq!(u.read(legacy::DR, Tick(640)), 0xf1);
+    assert_eq!(u.read(legacy::SR, Tick(800)) & 0x2f, 0);
+}

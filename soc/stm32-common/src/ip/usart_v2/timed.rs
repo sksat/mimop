@@ -161,7 +161,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let word = self.encode_word(data);
         let clock = self.regs[1] & bit::CR2_CLKEN != 0 && self.regs[2] & bit::CR3_SCEN == 0;
         self.emit(WireEvent::Drive(at, word));
-        if clock || self.timing.as_ref().is_some_and(|w| w.trace.is_some()) {
+        let readback =
+            self.regs[2] & bit::CR3_HDSEL != 0 && self.enabled_rx() && self.rx_shift.is_none();
+        if readback || clock || self.timing.as_ref().is_some_and(|w| w.trace.is_some()) {
             let pulse = (self.regs[2] & bit::CR3_IREN != 0).then(|| {
                 if self.regs[2] & bit::CR3_IRLP != 0 {
                     self.kernel_ticks(3 * u64::from(self.regs[4] & 255))
@@ -170,6 +172,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
             });
             let mut w = self.timing.take().unwrap_or_default();
+            w.readback = readback;
             w.edges(
                 at,
                 word,
@@ -180,6 +183,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 |n, d| self.bit_ticks(n, d),
             );
             self.timing = Some(w);
+            self.readback_edge(at);
         }
         if self.single_wire()
             && let Some(r) = self.rx_shift.as_ref()
@@ -211,12 +215,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             w.tx = None;
         }
         self.emit(WireEvent::Release(t));
-        if self.regs[2] & bit::CR3_HDSEL != 0
-            && !self.timing().take_readback()
-            && self.enabled_rx()
-            && self.rx_shift.is_none()
-        {
-            self.deliver(self.encode_word(data), 0);
+        if let Some(w) = &mut self.timing {
+            w.readback = false;
         }
     }
     pub(super) fn abort_wire(&mut self, t: Tick) {
@@ -305,6 +305,23 @@ impl<I: UsartV2Instance> UsartV2<I> {
     /// Supply a transition on the selected physical receive pad.
     pub fn rx_pad(&mut self, high: bool, at: Tick) {
         self.sync(at);
+        let high = if self.regs[2] & bit::CR3_HDSEL != 0 {
+            let w = self.timing();
+            w.peer_low = !high;
+            high && w.tx != Some(false)
+        } else {
+            high
+        };
+        self.sample_pad(high, at);
+    }
+    fn readback_edge(&mut self, at: Tick) {
+        let w = self.timing();
+        if w.readback {
+            let high = !w.peer_low && w.tx != Some(false);
+            self.sample_pad(high, at);
+        }
+    }
+    fn sample_pad(&mut self, high: bool, at: Tick) {
         if self.regs[2] & bit::CR3_SCEN != 0 {
             if self.timing().pulling_low {
                 return;
@@ -444,7 +461,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
         while self.timing().pending.front().is_some_and(|v| v.0 == t) {
             match self.timing().pending.pop_front().unwrap().1 {
                 Action::CardClock(half) => self.timing().toggle_card(t, half),
-                Action::Tx(level) => self.tx_edge(t, level),
+                Action::Tx(level) => {
+                    self.tx_edge(t, level);
+                    self.readback_edge(t);
+                }
                 Action::Edge(level, sample, i, tx) => {
                     self.timing().clock_edge(t, level, sample, i, tx);
                 }
@@ -530,7 +550,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         if self.regs[2] & bit::CR3_HDSEL != 0
                             && let Some(tx) = self.shift.and_then(|s| s.data)
                         {
-                            self.timing().pad_readback = true;
                             if self.encode_word(tx) != data {
                                 self.collision(t);
                             }

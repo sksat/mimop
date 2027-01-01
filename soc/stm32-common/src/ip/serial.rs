@@ -48,7 +48,8 @@ pub(crate) enum Action {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Timing {
     pub break_active: bool,
-    pub pad_readback: bool,
+    pub readback: bool,
+    pub peer_low: bool,
     pub pad_busy: bool,
     pub baud_start: Option<Tick>,
     pub baud_edges: u8,
@@ -178,7 +179,7 @@ impl Timing {
                 );
             }
         }
-        if self.trace.is_none() {
+        if self.trace.is_none() && !self.readback {
             return;
         }
         if let Some(length) = pulse {
@@ -412,10 +413,17 @@ impl Timing {
         }
     }
 
-    // A resolved wire frame replaces the local echo, including when another
-    // transmitter holds the line low beyond the end of the local stop bit.
-    pub fn take_readback(&mut self) -> bool {
-        std::mem::take(&mut self.pad_readback) || self.width != 0
+    // Decoded injection owns the receiver until its frame completes.
+    pub fn bypass_pad(&mut self) {
+        if self.readback {
+            self.readback = false;
+            self.pending
+                .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
+            self.width = 0;
+            self.pad_busy = false;
+            self.votes = 0;
+            self.low = self.peer_low;
+        }
     }
 
     pub fn vote(&mut self, slot: u8, last: bool) -> Option<(u16, u8)> {

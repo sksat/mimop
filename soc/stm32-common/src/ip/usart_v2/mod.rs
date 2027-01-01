@@ -397,6 +397,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if self.single_wire()
             && let Some(data) = self.shift.and_then(|s| s.data)
         {
+            if let Some(w) = self.timing.as_mut() {
+                w.bypass_pad();
+            }
             let local = crate::ip::serial::overlap(
                 self.encode_word(data),
                 self.shift.unwrap().end,

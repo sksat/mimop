@@ -56,6 +56,23 @@ impl Usart {
     /// Supply a transition on the selected physical receive pad.
     pub fn rx_pad(&mut self, high: bool, at: Tick) {
         self.sync(at);
+        let high = if self.cr3 & bit::CR3_HDSEL != 0 {
+            let w = self.wire();
+            w.peer_low = !high;
+            high && w.tx != Some(false)
+        } else {
+            high
+        };
+        self.sample_pad(high, at);
+    }
+    fn readback_edge(&mut self, at: Tick) {
+        let w = self.wire();
+        if w.readback {
+            let high = !w.peer_low && w.tx != Some(false);
+            self.sample_pad(high, at);
+        }
+    }
+    fn sample_pad(&mut self, high: bool, at: Tick) {
         if self.cr3 & bit::CR3_SCEN != 0 {
             if self.wire().pulling_low {
                 return;
@@ -180,24 +197,26 @@ impl Usart {
         });
         let cr2 = self.cr2;
         let clock = cr2 & CR2_CLKEN != 0 && self.cr3 & CR3_SCEN == 0;
+        let readback =
+            self.cr3 & bit::CR3_HDSEL != 0 && self.enabled_rx() && self.rx_shift.is_none();
         let w = self.wire();
+        w.readback = readback;
         w.emit(WireEvent::Drive(at, word));
         w.edges(at, word, mask.count_ones(), cr2, clock, pulse, |n, d| {
             period * n / d
         });
+        self.readback_edge(at);
     }
-    pub(super) fn release(&mut self, t: Tick, data: u16) {
+    pub(super) fn release(&mut self, t: Tick) {
         let w = self.wire();
         w.tx = None;
         w.emit(WireEvent::Release(t));
         let received = w.received.take();
-        let readback = w.take_readback();
-        if self.enabled_rx() {
-            if let Some(word) = received {
-                self.deliver(word, 0);
-            } else if !readback && self.cr3 & CR3_HDSEL != 0 && self.rx_shift.is_none() {
-                self.deliver(data, 0);
-            }
+        w.readback = false;
+        if self.enabled_rx()
+            && let Some(word) = received
+        {
+            self.deliver(word, 0);
         }
         if self.cr3 & CR3_SCEN != 0 && self.gtpr >> 8 != 0 {
             let end = Tick(t.0 + self.period() * u64::from(self.gtpr >> 8));
@@ -219,6 +238,7 @@ impl Usart {
                 Action::Tx(level) => {
                     self.wire().tx = Some(level);
                     self.wire().emit(WireEvent::Tx(t, level));
+                    self.readback_edge(t);
                 }
                 Action::Break(low) if self.enabled_rx() => {
                     let threshold = self.period() * (10 + u64::from(self.cr2 & CR2_LBDL != 0));
@@ -274,7 +294,6 @@ impl Usart {
                         if self.cr3 & CR3_HDSEL != 0
                             && let Some(tx) = self.shift.and_then(|s| s.data)
                         {
-                            self.wire().pad_readback = true;
                             let mask = self.data_mask() >> u32::from(self.cr1 & CR1_PCE != 0);
                             if (data ^ tx) & mask != 0 {
                                 self.wire().emit(WireEvent::Collision(t));
