@@ -1368,3 +1368,47 @@ fn ti_auto_suspend_does_not_announce_a_missing_word() {
     });
     assert_ne!(sr(&s) & SR_EOT, 0);
 }
+
+// RM0433 §§50.5.3 and 50.11.2. A reload cannot put 0xffff in TSIZE with CRC enabled.
+#[test]
+fn crc_reload_limit() {
+    let cfg = 7 | CFG1_CRCEN | (7 << CFG1_CRCSIZE_SHIFT);
+    for size in [0x0001_fffe, 0xfffe_0001] {
+        let s = setup(Caps::FULL, cfg, CFG2_SSM, size);
+        assert_eq!(s.unsupported(), None);
+    }
+    let mut s = setup(Caps::FULL, cfg, CFG2_SSM, 1);
+    s.write(CR2, 0xffff0000, 0xffff0000, Tick(0));
+    assert_eq!(s.unsupported(), Some("SPI CRC configuration"));
+    let s = setup(Caps::FULL, 7, CFG2_SSM, 0xffff0001);
+    assert_eq!(s.unsupported(), None);
+}
+
+// RM0433 §§50.5.3 and 50.11.1. Only the single CRC frame follows the final TSER segment.
+#[test]
+fn masrx_reload_and_crc() {
+    let mut s = setup(
+        Caps::BASIC,
+        7 | CFG1_CRCEN | (7 << 16),
+        CFG2_SSM,
+        8 | (1 << 16),
+    );
+    let mut p = Trace::default();
+    s.write(TXDR, 0x04030201, !0, Tick(0));
+    s.write(TXDR, 0x08070605, !0, Tick(0));
+    s.write(CR1, GO | CR1_MASRX, !0, Tick(0));
+    s.write(TXDR, 9, 255, Tick(1));
+    s.sync(Tick(128), &mut p);
+    assert_eq!(sr(&s) & (SR_TSERF | SR_SUSP | SR_EOT), SR_TSERF | SR_SUSP);
+    assert_eq!(sr(&s) >> 16, 1);
+    let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    s.validate_restored().unwrap();
+    assert_eq!(s.read_lanes(RXDR, 255, Tick(129)), 1);
+    s.write(IFCR, IFCR_SUSPC, !0, Tick(130));
+    s.sync(Tick(146), &mut p);
+    assert_eq!(s.next_event(), Some(Tick(162)));
+    s.sync(Tick(162), &mut p);
+    assert_eq!(p.0.len(), 10);
+    assert_eq!(p.0[9], (0x85, 8));
+    assert_eq!(sr(&s) & (SR_SUSP | SR_OVR | SR_CRCE | SR_EOT), SR_EOT);
+}

@@ -372,6 +372,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cfg1 & CFG1_CRCEN != 0
             && (self.size() == 0
                 || self.size() == u16::MAX
+                || self.extension() == u16::MAX
                 || self.crc_size() > self.id.capabilities().max_bits
                 || !self.crc_size().is_multiple_of(self.bits())
                 || self.crc_poly & 1 == 0
