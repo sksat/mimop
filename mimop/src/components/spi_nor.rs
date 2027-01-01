@@ -563,6 +563,29 @@ mod tests {
         f.set_selected(false, data);
         out
     }
+    /// W25Q16JV §9 AC characteristics, tPP, tSE, tBE1, tBE2 and tCE.
+    #[test]
+    fn busy_tracks_virtual_time_across_restore() {
+        for (cmd, us) in [
+            (2, 400),
+            (0x20, 45000),
+            (0x52, 120000),
+            (0xd8, 150000),
+            (0x60, 5000000),
+        ] {
+            let mut f = SpiNor::default();
+            let mut data = [0xff; 256];
+            f.set_time(10, 125);
+            transaction(&mut f, &mut data, &[6]);
+            transaction(&mut f, &mut data, &[cmd, 0, 0, 0, 0]);
+            f.set_time(10 + us * 125 / 2, 125);
+            let mut f: SpiNor = postcard::from_bytes(&postcard::to_allocvec(&f).unwrap()).unwrap();
+            transaction(&mut f, &mut data, &[6]);
+            assert_eq!(transaction(&mut f, &mut data, &[5, 0])[1] & 3, 1);
+            f.set_time(10 + us * 125, 125);
+            assert_eq!(transaction(&mut f, &mut data, &[5, 0])[1] & 3, 0);
+        }
+    }
     #[test]
     fn nordic_page_program() {
         for opcode in [0x32, 0x38] {
