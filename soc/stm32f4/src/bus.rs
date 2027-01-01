@@ -932,14 +932,25 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .then(|| read_bytes(bytes, offset, width))
     }
 
-    fn adc_timer(&self, index: usize) -> Option<Option<usize>> {
-        let (i, ch) = self.adc.trigger()?.timer()?;
-        (i == index).then_some(ch)
+    fn adc_timers(&self, index: usize) -> impl Iterator<Item = Option<usize>> + use<C> {
+        [self.adc.trigger(), self.adc.injected_trigger()]
+            .into_iter()
+            .flatten()
+            .filter_map(move |src| {
+                let (i, ch) = src.timer()?;
+                (i == index).then_some(ch)
+            })
     }
     fn adc_timer_edges(&mut self, i: usize, e: mimop_stm32_common::ip::tim::trgo::Edges) {
-        if let Some(src) = self.adc.trigger()
-            && self.adc.external(src.edges(i, e), self.now)
-        {
+        let regular = self
+            .adc
+            .trigger()
+            .is_some_and(|src| self.adc.external(src.edges(i, e), self.now));
+        let injected = self
+            .adc
+            .injected_trigger()
+            .is_some_and(|src| self.adc.inject_edge(src.edges(i, e), self.now));
+        if regular || injected {
             self.invalidate_adc_deadline();
         }
     }
@@ -1015,8 +1026,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return None;
             }
             let trigger = self
-                .adc_timer(index)
-                .and_then(|ch| self.tim[index].trigger_deadline(ch));
+                .adc_timers(index)
+                .filter_map(|ch| self.tim[index].trigger_deadline(ch))
+                .min();
             let irq = self
                 .timer_requests
                 .next_event(index, &self.tim[index])
@@ -1120,7 +1132,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if self.tim_events.next() == Some(due) {
                 due_mask = self.tim_events.due_mask();
                 for index in mimop_stm32_common::boundary::indices(due_mask.into()) {
-                    if self.adc_timer(index).is_some() {
+                    if self.adc_timers(index).next().is_some() {
                         let (_, edges) =
                             self.timer_requests
                                 .sync_edges(index, &mut self.tim[index], due);
@@ -1848,7 +1860,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let old_pending = self.exti.read(0x14);
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
         let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
-        let previous = self.exti.line11();
+        let previous = self.exti.adc_lines();
         self.exti.sample(&ports, &codes);
         self.finish_exti_sample(old_pending, previous)
     }
@@ -1856,7 +1868,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.bump_boundary_generation();
         self.exti_sample_dirty = false;
         let old_pending = self.exti.read(0x14);
-        let previous = self.exti.line11();
+        let previous = self.exti.adc_lines();
         for index in 0..self.gpio.len() {
             if ports & (1 << index) != 0 {
                 self.exti.sample_port(index, self.gpio[index].pad_levels());
@@ -1864,8 +1876,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.finish_exti_sample(old_pending, previous)
     }
-    fn finish_exti_sample(&mut self, old_pending: u32, previous: (u8, bool)) -> bool {
-        let (port, level) = self.exti.line11();
+    fn finish_exti_sample(&mut self, old_pending: u32, previous: [(u8, bool); 2]) -> bool {
+        let [(port, level), (jport, jlevel)] = self.exti.adc_lines();
+        let [previous, jprevious] = previous;
+        if jport == jprevious.0
+            && jlevel != jprevious.1
+            && self.adc.exti15(
+                mimop_stm32_common::ip::tim::trgo::pad_edge(jprevious.1, jlevel),
+                self.now,
+            )
+        {
+            self.invalidate_adc_deadline();
+        }
         if port == previous.0
             && self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
             && self.adc.external(
@@ -2558,7 +2580,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     |ch| volts.get(ch as usize).copied().unwrap_or(0),
                     |_| {},
                 );
-                let old = self.adc.trigger();
+                let old = [self.adc.trigger(), self.adc.injected_trigger()];
                 if let Some(reason) = self.adc.write_with_tim8(
                     offset & !3,
                     value,
@@ -2568,9 +2590,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 ) {
                     self.attention.set_unsupported(reason.into());
                 }
-                if old != self.adc.trigger() {
-                    for (i, _) in [old, self.adc.trigger()]
+                let new = [self.adc.trigger(), self.adc.injected_trigger()];
+                if old != new {
+                    for (i, _) in old
                         .into_iter()
+                        .chain(new)
                         .flatten()
                         .filter_map(|s| s.timer())
                     {
@@ -2657,7 +2681,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Tim(index, offset) => {
-                let before = self.adc_timer(index).map(|_| {
+                let before = self.adc_timers(index).next().map(|_| {
                     self.tim[index].sync(self.now);
                     self.tim[index].trigger_levels()
                 });

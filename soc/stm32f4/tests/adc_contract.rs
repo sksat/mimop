@@ -187,7 +187,7 @@ fn resolution_alignment_and_watchdog() {
     write(&mut bus, ADC + 4, (3 << 24) | (1 << 23) | (1 << 9) | 4);
     start(&mut bus, 1 | (1 << 11) | (1 << 30));
     bus.set_now(Tick(18));
-    assert_eq!(read(&mut bus, ADC + 0x4c), 0xfc00);
+    assert_eq!(read(&mut bus, ADC + 0x4c), 0xfc); // RM0383 figure 37, byte alignment at six bits.
     assert_ne!(read(&mut bus, ADC) & 1, 0);
     write(&mut bus, ADC, 0);
     assert_eq!(read(&mut bus, ADC) & 1, 0);
@@ -495,7 +495,7 @@ fn dma2_stream0_circular_and_dds() {
 }
 
 #[test]
-fn rcc_reset_and_unsupported_injected_mode() {
+fn rcc_reset_and_reserved_injected_trigger() {
     let mut bus = Stm32f411Bus::new(None);
     write(&mut bus, RCC + 0x44, 1 << 8);
     write(&mut bus, ADC + 0x24, 123);
@@ -503,7 +503,7 @@ fn rcc_reset_and_unsupported_injected_mode() {
     assert_eq!(read(&mut bus, ADC + 0x24), 0);
     write(&mut bus, RCC + 0x24, 0);
     assert_eq!(read(&mut bus, ADC + 0x24), 0xfff);
-    write(&mut bus, ADC + 8, 1 << 22);
+    write(&mut bus, ADC + 8, 1 << 20 | 12 << 16);
     assert!(bus.take_unsupported().unwrap().contains("injected"));
 }
 
@@ -625,12 +625,12 @@ fn pull_and_internal_channel_mapping() {
 #[test]
 fn unsupported_adc_modes_are_reported() {
     for (reg, bit) in [
-        (4, 1 << 10),
-        (4, 1 << 12),
-        (8, 1 << 22),
+        (4, 1 << 10 | 1 << 12),
+        (4, 1 << 11 | 1 << 12),
+        (8, 1 << 20 | 13 << 16),
         (8, 1 << 28 | 13 << 24),
         (8, 1 << 28 | 14 << 24),
-        (8, 1 << 20),
+        (8, 1 << 20 | 14 << 16),
     ] {
         let mut bus = Stm32f411Bus::new(None);
         write(&mut bus, RCC + 0x44, 1 << 8);
@@ -759,4 +759,109 @@ fn hardware_start_keeps_unserved_dma_request_until_overrun() {
         b.set_now(Tick(t));
     }
     assert_eq!(read(&mut b, ADC) & 32, 32);
+}
+
+// RM0383 §§11.3.9–10, 11.12.6 and RM0390 §§13.3.10–11.
+#[test]
+fn injected_scan_restarts_interrupted_regular_sample() {
+    let mut b = Stm32f411Bus::new(None);
+    write(&mut b, RCC + 0x44, 1 << 8);
+    b.set_analog_input(0, Some(0));
+    b.set_analog_input(1, Some(1650));
+    write(&mut b, ADC + 4, 1 << 8 | 1 << 7 | 1 << 22);
+    write(&mut b, ADC + 0x24, 2000);
+    write(&mut b, ADC + 0x38, 1 << 20 | 1 << 10);
+    write(&mut b, ADC + 0x14, 2050);
+    start(&mut b, 1);
+    b.set_now(Tick(10));
+    write(&mut b, ADC + 8, 1 | 1 << 22);
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(read(&mut b, ADC) & 24, 24);
+    b.set_now(Tick(40));
+    assert_eq!(read(&mut b, ADC + 60), 0xfffe);
+    assert_eq!(read(&mut b, ADC) & 7, 1);
+    b.set_now(Tick(70));
+    assert_eq!(read(&mut b, ADC) & 7, 5);
+    b.set_analog_input(0, Some(3300));
+    b.set_now(Tick(99));
+    assert_eq!(read(&mut b, ADC) & 2, 0);
+    b.set_now(Tick(100));
+    assert_eq!(read(&mut b, ADC + 76), 4095);
+    assert_eq!(b.next_event(), None);
+}
+
+// RM0383 §§11.3.9–10 and RM0390 §§13.3.10–11.
+#[test]
+fn automatic_and_discontinuous_injection_have_distinct_boundaries() {
+    for auto in [true, false] {
+        let mut b = Stm32f411Bus::new(None);
+        write(&mut b, RCC + 0x44, 1 << 8);
+        b.set_analog_input(0, Some(1650));
+        write(&mut b, ADC + 4, 256 | if auto { 1 << 10 } else { 1 << 12 });
+        write(&mut b, ADC + 56, 1 << 20);
+        write(&mut b, ADC + 8, 1);
+        write(&mut b, ADC + 8, 1 | if auto { 1 << 30 } else { 1 << 22 });
+        assert_eq!(b.take_unsupported(), None);
+        let t = if auto { 60 } else { 30 };
+        b.set_now(Tick(t));
+        assert_eq!(read(&mut b, ADC + 60), 2048);
+        assert_eq!(read(&mut b, ADC) & 6, if auto { 2 } else { 0 });
+        if !auto {
+            assert_eq!(b.next_event(), None);
+            write(&mut b, ADC + 8, 1 | 1 << 22);
+        }
+        b.set_now(Tick(t + 30));
+        assert_eq!(read(&mut b, ADC + 64), 2048);
+        assert_ne!(read(&mut b, ADC) & 4, 0);
+        assert_eq!(b.next_event(), None);
+    }
+}
+
+// RM0383 §11.12.3 and figures 35–37. RM0390 §13.3, injected trigger selection.
+#[test]
+fn tim2_trgo_injects_and_defers_regular_start() {
+    let mut b = Stm32f411Bus::new(None);
+    write(&mut b, RCC + 0x44, 256);
+    write(&mut b, RCC + 0x40, 1);
+    b.set_analog_input(0, Some(3300));
+    write(&mut b, ADC + 4, 3 << 24);
+    let cr = 1 | 1 << 11 | 3 << 16 | 1 << 20;
+    write(&mut b, ADC + 8, cr);
+    write(&mut b, m::TIM2_BASE + tim::EGR, 1);
+    assert_eq!(b.take_unsupported(), None);
+    b.set_now(Tick(5));
+    write(&mut b, ADC + 8, cr | 1 << 30);
+    b.set_now(Tick(18));
+    assert_eq!(read(&mut b, ADC + 60), 126);
+    assert_eq!(read(&mut b, ADC) & 6, 4);
+    b.set_now(Tick(36));
+    assert_eq!(read(&mut b, ADC + 76), 252);
+}
+
+// RM0383 §11.3.9. A preempted conversion resamples even after restore.
+#[test]
+fn injected_restore_matches_step_one() {
+    use mimop::state::SaveState;
+    let mut seed = 4723u32;
+    for _ in 0..8 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut s = Stm32f411System::new(None);
+        s.bus_mut().load_flash(0, &0x20020000u32.to_le_bytes());
+        s.bus_mut().load_flash(4, &0x08000009u32.to_le_bytes());
+        s.bus_mut().load_flash(8, &[0xfe, 0xe7]);
+        s.reset().unwrap();
+        s.cpu_write32(RCC + 0x44, 256).unwrap();
+        s.cpu_write32(ADC + 8, 1).unwrap();
+        s.cpu_write32(ADC + 8, 1 | 1 << 30).unwrap();
+        s.run_until(Tick(10));
+        s.cpu_write32(ADC + 8, 1 | 1 << 22).unwrap();
+        s.run_until(Tick(11 + u64::from(seed % 28)));
+        let mut slow = s.fork().unwrap();
+        s.run_until(Tick(70));
+        while slow.current_tick() < Tick(70) {
+            assert!(slow.step_one());
+        }
+        assert_eq!(s.bus().adc().peek(0) & 6, 6);
+        assert_eq!(s.save_state().unwrap(), slow.save_state().unwrap());
+    }
 }

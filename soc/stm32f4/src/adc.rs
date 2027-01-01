@@ -1,4 +1,4 @@
-//! STM32F411 ADC1 regular converter (RM0383 §11).
+//! STM32F411/F446 ADC1 (RM0383 §11, RM0390 §13).
 //! t_STAB is zero. Inputs are sampled at the end of SMP; floating pads resolve
 //! to zero in this deterministic model. Voltage codes use round(mV*4095/VDDA).
 use crate::merge;
@@ -41,6 +41,8 @@ pub mod bit {
     pub const AWD: u32 = 1;
     pub const EOC: u32 = 2;
     pub const JEOC: u32 = 4;
+    pub const JSTRT: u32 = 8;
+    pub const JSWSTART: u32 = 1 << 22;
     pub const STRT: u32 = 16;
     pub const OVR: u32 = 32;
     pub const ADON: u32 = 1;
@@ -93,6 +95,9 @@ pub struct Adc {
     position: u8,
     subgroup_remaining: u8,
     running: bool,
+    injected: bool,
+    injected_rank: u8,
+    resume_regular: bool,
     dma_pending: bool,
     dma_stopped: bool,
 }
@@ -120,6 +125,9 @@ impl Adc {
             position: 0,
             subgroup_remaining: 0,
             running: false,
+            injected: false,
+            injected_rank: 0,
+            resume_regular: false,
             dma_pending: false,
             dma_stopped: false,
         }
@@ -129,6 +137,9 @@ impl Adc {
             && self.clock_div > 0
             && self.phase < self.clock_div
             && self.position < 16
+            && self.injected_rank as u32 <= self.regs[14] >> 20
+            && (!self.injected || self.running)
+            && (!self.resume_regular || self.injected)
             && self.subgroup_remaining <= 8
             && self.active_channel < 32
             && matches!(self.active_bits, 6 | 8 | 10 | 12)
@@ -210,6 +221,11 @@ impl Adc {
         ))
     }
     fn selected_channel(&self) -> u8 {
+        if self.injected {
+            let jsqr = self.regs[14];
+            let slot = 3 - (jsqr >> 20) + u32::from(self.injected_rank);
+            return ((jsqr >> (slot * 5)) & 31) as u8;
+        }
         let p = self.position as u32;
         let (o, shift) = if p < 6 {
             (reg::SQR3, p * 5)
@@ -242,7 +258,7 @@ impl Adc {
         self.active_bits = [12, 10, 8, 6][((self.regs[1] >> 24) & 3) as usize];
         self.sample_remaining = self.sample_cycles();
         self.remaining = self.sample_remaining + self.active_bits as u64;
-        self.regs[0] |= bit::STRT;
+        self.regs[0] |= if self.injected { bit::JSTRT } else { bit::STRT };
         self.regs[2] &= !bit::SWSTART;
     }
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
@@ -290,11 +306,19 @@ impl Adc {
             return None;
         }
         let new = merge(self.regs[i], value, lanes, MASKS[i]) & MASKS[i];
-        if i == 1 && new & ((1 << 10) | (1 << 12)) != 0 {
-            return Some("unsupported: ADC injected automatic/discontinuous conversion");
+        if i == 1 && (new & (1 << 10 | 1 << 11 | 1 << 12)).count_ones() > 1 {
+            return Some("unsupported: ADC automatic injection or conflicting discontinuous modes");
         }
-        if i == 2 && (new & (1 << 22 | 3 << 20) != 0) {
-            return Some("unsupported: ADC injected trigger");
+        let cr1 = if i == 1 { new } else { self.regs[1] };
+        let cr2 = if i == 2 { new } else { self.regs[2] };
+        if cr1 & (1 << 10) != 0 && cr2 & (3 << 20 | bit::JSWSTART) != 0 {
+            return Some("unsupported: ADC automatic injection with injected trigger");
+        }
+        if i == 14 && self.injected && new != self.regs[14] {
+            return Some("unsupported: ADC injected sequence change during conversion");
+        }
+        if i == 2 && !has_tim8 && new & (3 << 20) != 0 && matches!(new >> 16 & 15, 12..=14) {
+            return Some("unsupported: ADC reserved injected trigger");
         }
         if i == 2 && new & (3 << 28) != 0 && !has_tim8 && matches!(new >> 24 & 15, 13 | 14) {
             return Some("unsupported: ADC TIM8 or reserved EXTSEL");
@@ -306,13 +330,16 @@ impl Adc {
         }
         if i == 2 {
             let old = self.regs[2];
-            self.regs[2] = new;
+            self.regs[2] = new & !bit::JSWSTART;
             if old & bit::DMA == 0 && new & bit::DMA != 0 {
                 self.dma_stopped = false;
             }
             if new & bit::ADON == 0 {
                 // Power-down abandons the partial regular sequence.
                 self.running = false;
+                self.injected = false;
+                self.resume_regular = false;
+                self.injected_rank = 0;
                 self.position = 0;
                 self.subgroup_remaining = 0;
                 self.remaining = 0;
@@ -325,7 +352,13 @@ impl Adc {
             } else {
                 self.regs[2] &= !bit::SWSTART;
             }
+            if new & old & bit::ADON != 0 && new & bit::JSWSTART != 0 {
+                self.start_injected(now);
+            }
         } else {
+            if i == 14 && self.regs[i] != new {
+                self.injected_rank = 0;
+            }
             self.regs[i] = new;
             if matches!(offset, reg::SQR1 | reg::SQR2 | reg::SQR3) {
                 // A rewritten sequence starts from its first rank.
@@ -342,14 +375,62 @@ impl Adc {
             None
         }
     }
+    pub(crate) fn injected_trigger(&self) -> Option<Source> {
+        use Source::*;
+        let cr = self.regs[2];
+        if !self.clock_enabled || cr & bit::ADON == 0 || cr & (3 << 20) == 0 {
+            return None;
+        }
+        // The EXTI15 edge is sampled directly by the GPIO path.
+        Some(match cr >> 16 & 15 {
+            0 => Cc(0, 3),
+            1 => Trgo(0),
+            2 => Cc(1, 0),
+            3 => Trgo(1),
+            4 => Cc(2, 1),
+            5 => Cc(2, 3),
+            n @ 6..=8 => Cc(3, n as usize - 6),
+            9 => Trgo(3),
+            10 => Cc(4, 3),
+            11 => Trgo(4),
+            n @ 12..=14 => Cc(crate::tim::TimId::Eight.index(), n as usize - 11),
+            _ => return None,
+        })
+    }
+    pub(crate) fn inject_edge(&mut self, edges: u32, now: Tick) -> bool {
+        if edges & (self.regs[2] >> 20 & 3) == 0 || self.injected {
+            return false;
+        }
+        self.start_injected(now);
+        true
+    }
+    pub(crate) fn exti15(&mut self, edges: u32, now: Tick) -> bool {
+        self.clock_enabled
+            && self.regs[2] & bit::ADON != 0
+            && self.regs[2] >> 16 & 15 == 15
+            && self.inject_edge(edges, now)
+    }
+    fn start_injected(&mut self, now: Tick) {
+        if self.injected {
+            return;
+        }
+        self.resume_regular = self.running;
+        self.injected = true;
+        self.last_tick = now;
+        self.phase = 0;
+        self.begin();
+    }
     pub(crate) fn external(&mut self, edges: u32, now: Tick) -> bool {
-        if self.running || edges & (self.regs[2] >> 28) == 0 {
+        if (self.running && !self.injected) || edges & (self.regs[2] >> 28) == 0 {
             return false;
         }
         self.start_regular(now);
         true
     }
     fn start_regular(&mut self, now: Tick) {
+        if self.injected && self.resume_regular {
+            return;
+        }
         if self.regs[1] & (1 << 11) == 0 {
             self.position = 0;
         }
@@ -358,6 +439,11 @@ impl Adc {
         } else {
             0
         };
+        if self.injected {
+            self.resume_regular = true;
+            self.regs[2] &= !bit::SWSTART;
+            return;
+        }
         self.phase = 0;
         self.last_tick = now;
         self.begin();
@@ -412,19 +498,42 @@ impl Adc {
         let cr2 = self.regs[2];
         let bits = self.active_bits as u32;
         let result = raw >> (12 - bits);
-        self.regs[19] = if cr2 & bit::ALIGN != 0 {
-            result << (16 - bits)
-        } else {
-            result
-        };
         // RM0383 §11.3.7 compares watchdog thresholds on the 12-bit scale.
-        if cr1 & (1 << 23) != 0
+        if cr1 & (if self.injected { 1 << 22 } else { 1 << 23 }) != 0
             && (cr1 & (1 << 9) == 0 || (cr1 & 31) == self.active_channel as u32)
             && ((result << (12 - bits)) < self.regs[reg::LTR as usize / 4]
                 || (result << (12 - bits)) > self.regs[reg::HTR as usize / 4])
         {
             self.regs[0] |= bit::AWD;
         }
+        // RM0383 figures 35–37 reserve the sign bit for injected results.
+        let width = if bits == 6 { 8 } else { 16 };
+        let shift = if cr2 & bit::ALIGN != 0 {
+            width - bits - u32::from(self.injected)
+        } else {
+            0
+        };
+        if self.injected {
+            let rank = usize::from(self.injected_rank);
+            self.regs[15 + rank] = (result.wrapping_sub(self.regs[5 + rank]) << shift) & 0xffff;
+            if u32::from(self.injected_rank) == self.regs[14] >> 20 || cr1 & 256 == 0 {
+                self.regs[0] |= bit::JEOC;
+                self.injected_rank = 0;
+            } else {
+                self.injected_rank += 1;
+                if cr1 & (1 << 12) == 0 {
+                    self.begin();
+                    return;
+                }
+            }
+            self.injected = false;
+            self.running = std::mem::take(&mut self.resume_regular);
+            if self.running {
+                self.begin();
+            }
+            return;
+        }
+        self.regs[19] = result << shift;
         let end = self.position as u32 >= (self.regs[reg::SQR1 as usize / 4] >> 20) & 15
             || cr1 & (1 << 8) == 0;
         let ovr = if cr2 & bit::DMA != 0 {
@@ -450,6 +559,11 @@ impl Adc {
         self.dma_pending = cr2 & bit::DMA != 0 && !self.dma_stopped;
         if end {
             self.position = 0;
+            if cr1 & (1 << 10) != 0 {
+                self.running = cr2 & bit::CONT != 0;
+                self.start_injected(self.last_tick);
+                return;
+            }
             if cr2 & bit::CONT == 0 {
                 self.running = false;
                 return;
