@@ -121,7 +121,7 @@ probe-rs reset --probe "$probe" --chip nRF52840_xxAA
 ```
 
 The RISC-V cores of the RP2350 and the CH32X035 need probe-rs 0.32. The RP2350 uses
-SWD. probe-rs has no flash algorithm for `RP235x_riscv`, so load the flash with GDB
+SWD. probe-rs 0.32.0 has no flash algorithm for `RP235x_riscv`, so load the flash with GDB
 there. The CH32X035 uses the JTAG adapter that `--bmp` opens; name the chip explicitly
 because mimop does not emulate a WCH-Link.
 
