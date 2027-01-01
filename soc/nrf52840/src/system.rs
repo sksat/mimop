@@ -174,7 +174,7 @@ impl System {
         let was_sleeping = self.sleep.kind.is_some();
         let awake = self.sleep.wake(&self.cpu, &self.scs);
         if awake && was_sleeping {
-            self.bus.watchdog_sleep(false);
+            self.bus.cpu_sleep(false);
         }
         let until = self
             .bus
@@ -309,7 +309,7 @@ impl System {
         }
         if self.sleep.kind.is_some() {
             self.bus.set_now(self.tick);
-            self.bus.watchdog_sleep(true);
+            self.bus.cpu_sleep(true);
         }
         Ok(())
     }
@@ -429,7 +429,7 @@ mod debug {
                 self.sync_mode(true)
             }
             if self.sleep.wake_for_debug() {
-                self.bus.watchdog_sleep(false)
+                self.bus.cpu_sleep(false)
             }
         }
         fn peek(&self, a: u32, w: usize) -> Option<u32> {

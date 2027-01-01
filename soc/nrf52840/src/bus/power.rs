@@ -15,6 +15,7 @@ pub(super) struct Power {
     ram: [u32; 9],
     pub(super) gated: u32,
     vbus_edge: bool,
+    sleeping: bool,
 }
 impl Default for Power {
     fn default() -> Self {
@@ -24,6 +25,7 @@ impl Default for Power {
             ram: [0xffff; 9],
             gated: 0,
             vbus_edge: false,
+            sleeping: false,
         }
     }
 }
@@ -102,6 +104,7 @@ impl Bus {
         let mut power = std::mem::take(&mut self.power);
         power.state = State::On;
         power.vbus_edge = false;
+        power.sleeping = false;
         let ports = gpio.then(|| std::mem::take(&mut self.ports));
         let source = self.clock.retained_source();
         self.reset();
@@ -191,8 +194,43 @@ impl Bus {
         }
         Some(self.pofcon)
     }
+    pub(crate) fn cpu_sleep(&mut self, sleep: bool) {
+        self.watchdog_sleep(sleep);
+        self.power.sleeping = sleep;
+        if !sleep {
+            self.check_supply();
+            self.propagate();
+        }
+    }
+    fn hf_requested(&self) -> bool {
+        !self.power.sleeping
+            || self.clock.active[0]
+            || self.clock.due[0].is_some()
+            || (self.clock.active[1] && self.clock.retained_source() & 3 == 2)
+            || self.serial_due.iter().any(Option::is_some)
+            || self
+                .timers
+                .iter()
+                .enumerate()
+                .any(|(i, t)| t.deadline(channels(i)).is_some())
+            || [
+                self.adc.signal.due,
+                self.radio.signal.due,
+                self.i2s.signal.due,
+                self.pdm.signal.due,
+                self.ecb.signal.due,
+                self.crypto.signal.due,
+                self.qspi.signal.due,
+                self.nvmc.due,
+                self.rng.signal.due,
+                self.temp.signal.due,
+            ]
+            .into_iter()
+            .any(|d| d.is_some())
+            || self.pwm.iter().any(|p| p.signal.due.is_some())
+    }
     fn check_supply(&mut self) {
-        if self.off_mode() || self.pofcon & 1 == 0 {
+        if self.off_mode() || self.pofcon & 1 == 0 || !self.hf_requested() {
             return;
         }
         let (vdd, high) = self.supply;

@@ -1119,7 +1119,7 @@ because the bootloader and UF2 files are not supported.
 | CryptoCell ENABLE and HOST_RGF | ✅ | Lifecycle, key selection, lock and key validity. Only the written-word mask is retained for KDR. |
 | Access control lists (ACL) | 🟡 | Eight write-once regions, two-cycle activation, flash access faults and debugger RAZ/WI. Overlap priority is unspecified. |
 | Memory watch unit (MWU) | 🟡 | CPU reads and writes, inclusive ranges, peripheral subregions, two-cycle events, PPI, IRQ and NMI. Debugger MMIO reads can trigger a watch. |
-| Power-fail comparator (POF) | 🟡 | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. HFCLK gating during sleep remains open. |
+| Power-fail comparator (POF) | 🟡 | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. CPU sleep gates sampling until wake unless HFXO, synthesized LFCLK or a timed HF peripheral requests the clock. Untimed peripheral requests remain open. |
 | Trace (ITM, ETM) | 🟡 | TRACECONFIG selects SWO or parallel pins and divided TRACECLK. PS §4.8.5 omits ITM and ETM packet formats and TPIU serialization. Data pins have no waveform. |
 | CryptoCell engines | 🟡 | CC_RNG accepts completed 192-bit samples via `bus.supply_cc310_entropy`, with EHR and host interrupts. nrf-pac 0.4.0 maps the engines. Noise acquisition, DMA, AES, HASH, ChaCha and PKA execution remain open. |
 

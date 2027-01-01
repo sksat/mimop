@@ -2331,3 +2331,15 @@ fn profile_loop_and_invalidate() {
     assert_eq!(s.bus.read32(&(), NVMC + 0x548).unwrap(), u32::MAX);
     assert_eq!(s.bus.read32(&(), NVMC + 0x54c).unwrap(), 2);
 }
+
+// PS §§5.3.1.6 and 5.4.1. Supply changes while HFCLK is off are sampled on wake.
+#[test]
+fn sleeping_power_fail() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x40000510, 0x1f).unwrap();
+    b.cpu_sleep(true);
+    b.set_supply_mv(2500, None);
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 0);
+    b.cpu_sleep(false);
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
+}
