@@ -96,6 +96,7 @@ pub struct Bus {
     pall: u8,
     forced: bool,
     sw_disabled: bool,
+    pub(crate) erase_due: Option<u64>,
     pub(crate) ctrl_reset: bool,
     reset_pin: bool,
     nvmc: nvmc::Nvmc,
@@ -168,6 +169,7 @@ impl Default for Bus {
             pall: 255,
             forced: false,
             sw_disabled: false,
+            erase_due: None,
             ctrl_reset: false,
             reset_pin: false,
             uicr: vec![!0; 194],
@@ -286,7 +288,9 @@ impl Bus {
         self.forced || !(self.pall == 255 || self.pall == 0x5a && self.sw_disabled)
     }
     pub fn reset_held(&self) -> bool {
-        self.ctrl_reset || self.reset_pin && self.drive & !self.level & (1 << 18) != 0
+        self.erase_due.is_some()
+            || self.ctrl_reset
+            || self.reset_pin && self.drive & !self.level & (1 << 18) != 0
     }
     /// Set the factory ID and device address in least-significant-octet order.
     pub fn set_identity(&mut self, id: u64, address: [u8; 6], random: bool) {
@@ -313,6 +317,7 @@ impl Bus {
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
         fresh.pall = fresh.uicr[0x208 / 4] as u8;
         fresh.ctrl_reset = self.ctrl_reset;
+        fresh.erase_due = self.erase_due;
         let pin = fresh.uicr[0x200 / 4];
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);

@@ -91,6 +91,11 @@ impl System {
         self.sync_mode(false)
     }
     fn sync_mode(&mut self, debug: bool) {
+        if self.bus.erase_due.is_some_and(|due| due <= self.tick.0) {
+            self.bus.erase_due = None;
+            self.bus.recover();
+            self.boot();
+        }
         if self.bus.power_transition(debug, self.tick.0) {
             self.boot();
         }
@@ -119,7 +124,12 @@ impl System {
     }
     pub fn idle_deadline(&self) -> Option<u64> {
         if self.bus.powered_down() || self.bus.reset_held() {
-            return Some(self.bus.analog_wake.unwrap_or(u64::MAX));
+            return Some(
+                self.bus
+                    .erase_due
+                    .or(self.bus.analog_wake)
+                    .unwrap_or(u64::MAX),
+            );
         }
         if self.sleep.clone().wake(&self.cpu, &self.scs) {
             return None;
@@ -135,7 +145,12 @@ impl System {
         if self.debug.halted() {
             self.bus.watchdog_halt(true);
             while self.tick < end && self.halt.is_none() {
-                self.tick = self.bus.next_event().unwrap_or(end).min(end);
+                self.tick = self
+                    .bus
+                    .next_event()
+                    .unwrap_or(end)
+                    .min(end)
+                    .min(Tick(self.bus.erase_due.unwrap_or(u64::MAX)));
                 self.sync_mode(true);
                 observe(self);
             }
@@ -154,7 +169,7 @@ impl System {
     #[cold]
     fn stay_off<const DEBUG: bool>(&mut self, end: Tick) -> bool {
         if self.bus.reset_held() {
-            self.tick = end;
+            self.tick = end.min(Tick(self.bus.erase_due.unwrap_or(u64::MAX)));
             return true;
         }
         if !self.bus.powered_down() {
@@ -549,7 +564,7 @@ impl bmp::Machine for System {
         self.cpu_write_sized(a, b).is_ok()
     }
     fn memory_accessible(&self, ap: u8) -> bool {
-        ap == 0 && !self.bus.protected()
+        ap == 0 && self.bus.erase_due.is_none() && !self.bus.protected()
     }
     fn ap(i: u8) -> Option<Ap> {
         match i {
@@ -582,13 +597,13 @@ impl bmp::Machine for System {
                 self.bus.ctrl_reset = v == 1;
                 Ok(0)
             }
-            (4, Some(1)) => {
-                self.bus.recover();
-                self.boot();
+            (4, Some(1)) if self.bus.erase_due.is_none() => {
+                self.bus.erase_due = Some(self.tick.0.saturating_add(169 * 64000));
                 self.halt = None;
                 Ok(0)
             }
-            (4, Some(0) | None) | (8, None) => Ok(0),
+            (4, Some(0) | None) => Ok(0),
+            (8, None) => Ok(self.bus.erase_due.is_some().into()),
             (12, None) => Ok(u32::from(!self.bus.protected())),
             _ => Err(()),
         })
@@ -618,6 +633,15 @@ fn recover_locked_device() {
     assert!(!t.read(0, 0, &mut bytes));
     assert!(!t.write(0, 0x20000000, &[1; 4]));
     assert_eq!(t.ap_register(1, 4, Some(1)), Some(Ok(0)));
+    assert_eq!(t.ap_register(1, 8, None), Some(Ok(1)));
+    let mut s = t.into_system();
+    s.run(Tick(169 * 64000 - 1), |_| {});
+    let mut t = Target::new(s);
+    assert_eq!(t.ap_register(1, 8, None), Some(Ok(1)));
+    assert_eq!(t.ap_register(1, 12, None), Some(Ok(0)));
+    let mut s = t.into_system();
+    s.run(Tick(169 * 64000), |_| {});
+    let mut t = Target::new(s);
     assert_eq!(t.ap_register(1, 8, None), Some(Ok(0)));
     assert_eq!(t.ap_register(1, 12, None), Some(Ok(1)));
     assert!(t.read(0, 0, &mut bytes));

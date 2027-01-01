@@ -644,6 +644,22 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS §§4.8.2.1.2–3, 4.5. Use tERASEALL as the CTRL-AP recovery time.
+        #[test]
+        fn ctrl_erase_replay(left in 1..500u64){
+            use mimop_cortex_m::bmp::Machine;
+            let mut a=Board::<TestBoard>::new();
+            a.system.ap_register(1,4,Some(1)).unwrap().unwrap();
+            let end=Tick(169*64000);
+            a.run_until(Tick(end.0-left));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<end {assert!(a.step_one())}
+            b.run_until(end);
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(b.system.ap_register(1,8,None),Some(Ok(0)));
+        }
         // PS v1.1 §6.35.7.3.
         #[test]
         fn usb_suspend_replay(cut in 2..490u64,wait in 50..200u64){

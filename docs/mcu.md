@@ -1163,7 +1163,7 @@ because the bootloader and UF2 files are not supported.
 | Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. `bus.set_vddh_mv` derives VDD from REGOUT0. `bus.regulators()` reports active converters. Analog load and ramp behavior are absent |
 | System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention | ✅ | Section power gates CPU and EasyDMA accesses. DMA to an inaccessible section halts the emulator. Retention preserves the bytes. |
 | GDB and LLDB | ✅ | Software watchpoints only. The shared DWT models CYCCNT but lacks address comparators. |
-| probe-rs | 🟡 | APPROTECT blocks MEM-AP. PALL 0x5A selects the hardware and software variant with DISABLE and FORCEPROTECT (nrf-pac SVD). CTRL-AP supports reset and synchronous ERASEALL. No busy interval or trace |
+| probe-rs | 🟡 | APPROTECT blocks MEM-AP. PALL 0x5A selects the hardware and software variant with DISABLE and FORCEPROTECT (nrf-pac SVD). CTRL-AP holds execution and blocks MEM-AP during ERASEALL. ERASEALLSTATUS uses the 169 ms NVMC interval because §4.8.2 specifies no separate duration. Trace support below |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
 | SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX | ✅ | |
 | SPIS0–2 with EasyDMA and semaphore | ✅ | |
