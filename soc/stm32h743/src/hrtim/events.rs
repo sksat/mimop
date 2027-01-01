@@ -123,7 +123,9 @@ const BLANK: [[(usize, usize); 8]; 5] = [
 
 impl Hrtim {
     pub(crate) fn events_used(&self) -> bool {
-        self.adc.iter().any(|v| v & 0x3e0 != 0)
+        self.bm.triggers & 0x78000000 != 0
+            || self.external.regs[1] != 0
+            || self.adc.iter().any(|v| v & 0x3e0 != 0)
             || self.units[1..].iter().any(|u| {
                 u.regs[15..19].iter().any(|v| v & 0x7fe00000 != 0)
                     || (u.regs[23] | u.regs[24]) & 0xffc != 0
@@ -211,7 +213,7 @@ impl Hrtim {
             }
             let r = &self.units[j + 1].regs;
             let out = (r[15] | r[16] | r[17] | r[18]) >> 21;
-            let used = (out | (r[23] | r[24]) >> 2) & 1023;
+            let used = (out | (r[23] | r[24]) >> 2) & 1023 | [64, 0, 0, 128, 0][j];
             for i in 0..10 {
                 let bit = 1 << i;
                 if used & bit == 0 {

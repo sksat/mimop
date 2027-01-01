@@ -487,3 +487,123 @@ fn synchronized_eev_survives_restore() {
         assert!(s.save_state().unwrap() == copy.save_state().unwrap());
     }
 }
+
+// RM0433 §37.3.13, §§37.5.47–50. Count CMP+1 idle and PER+1 total
+// clocks. A trigger during the run part of a single shot is discarded.
+#[test]
+fn burst_holds_a_in_reset_and_ignores_retrigger() {
+    let mut b = bus();
+    for (a, v) in [
+        (R + 0xf0, 1 << 29),
+        (A, 13),
+        (A + 0x64, 4),
+        (A + 0x3c, 1),
+        (H + 0x394, 1),
+        (H, 0x20005),
+        (H + 0x390, 1 << 17),
+        (H + 0x3ac, 7),
+        (H + 0x3a8, 2),
+        (H + 0x3a0, 0x20029),
+        (H + 0x3a4, 1),
+    ] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(r(&mut b, H + 0x3a0), 0x80020029);
+    assert_eq!(r(&mut b, H + 0x3a4), 0);
+    assert_eq!(r(&mut b, A + 4) & (1 << 18), 0);
+    b.sync(Tick(3));
+    assert_eq!(r(&mut b, A + 16), 0);
+    b.sync(Tick(5));
+    assert_eq!(r(&mut b, A + 16), 2);
+    w(&mut b, A + 0x3c, 1);
+    assert_ne!(r(&mut b, A + 4) & (1 << 18), 0);
+    w(&mut b, H + 0x3a4, 1);
+    b.sync(Tick(8));
+    assert_eq!(r(&mut b, A + 16), 5);
+    assert!(b.irq_line(109));
+    assert_eq!(r(&mut b, H + 0x3a0), 0x20029);
+    w(&mut b, H + 0x38c, 1 << 17);
+    assert!(!b.irq_line(109));
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 §§37.3.13, 37.5.48. Master compare starts a continuous burst.
+// The master period clocks it. A period write waits for a compare write.
+#[test]
+fn master_clocked_burst_preload() {
+    let mut b = bus();
+    for (a, v) in [
+        (R + 0xf0, 1 << 29),
+        (H + 20, 8),
+        (H + 28, 4),
+        (A, 13),
+        (H + 0x3a0, 0x20402),
+        (H + 0x3ac, 3),
+        (H + 0x3a8, 0),
+        (H + 0x3a4, 8),
+        (H, 0x3000d),
+        (H + 0x3a0, 0x20403),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(5));
+    assert_eq!(r(&mut b, A + 16), 0);
+    b.sync(Tick(10));
+    assert_eq!(r(&mut b, A + 16), 2);
+    w(&mut b, H + 0x3ac, 2);
+    b.sync(Tick(65));
+    assert_eq!(r(&mut b, A + 16), 0);
+    w(&mut b, H + 0x3a8, 0);
+    b.sync(Tick(121));
+    assert_eq!(r(&mut b, A + 16), 0);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 §37.3.13. EEV7 can trigger on the following A period, even
+// when the trigger is enabled after the edge. Preserve the pending event.
+#[test]
+fn burst_after_external_event_restores_mid_period() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut s = program(&[0xe7fe]);
+    s.bus_mut().gpio_mut(PortId::B).set_external(5, Some(false));
+    for (a, v) in [
+        (R + 0xe0, 2),
+        (0x58020400, 2 << 10),
+        (0x58020420, 3 << 20),
+        (R + 0xf0, 1 << 29),
+        (H + 0x3b4, 8 << 6),
+        (A, 13),
+        (A + 20, 16),
+        (H, 0x20005),
+        (H + 0x3ac, 9),
+        (H + 0x3a8, 3),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(3));
+    s.bus_mut().gpio_mut(PortId::B).set_external(5, Some(true));
+    s.cpu_write32(H + 0x3a4, 1 << 27).unwrap();
+    s.cpu_write32(H + 0x3a0, 0x20069).unwrap();
+    s.run_until(Tick(7));
+    let mut copy = program(&[0xe7fe]);
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 31u32;
+    let mut end = 7;
+    while end < 64 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        end += u64::from(seed % 5) + 1;
+        s.run_until(Tick(end));
+        while copy.current_tick() < s.current_tick() {
+            assert!(copy.step_one());
+        }
+        let t = s.current_tick().0;
+        for sys in [&mut s, &mut copy] {
+            assert_eq!(
+                sys.cpu_read32(H + 0x3a0).unwrap() >> 31,
+                u32::from((16..36).contains(&t))
+            );
+        }
+        assert_eq!(s.snapshot(), copy.snapshot());
+    }
+    assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+}

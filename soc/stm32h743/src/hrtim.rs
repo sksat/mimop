@@ -1,4 +1,5 @@
 //! RM0433 §37. A single deadline orders simultaneous matches across all six counters.
+mod burst;
 mod events;
 mod inputs;
 use mimop::time::Tick;
@@ -186,6 +187,7 @@ pub(crate) struct Hrtim {
     units: [Unit; 6],
     adc: [u32; 4],
     external: events::Events,
+    bm: burst::Burst,
     burst: [u32; 6],
     cursor: u8,
     outputs: u32,
@@ -211,13 +213,17 @@ impl Hrtim {
             for f in self.faults.iter_mut().chain(&mut self.external.filters) {
                 f.next = None;
             }
+            self.bm.phase = 0;
             self.clock = clock;
         }
     }
     pub(crate) fn deadline(&self) -> Option<Tick> {
         self.units
             .iter()
-            .filter_map(|u| u.deadline(self.clock))
+            .enumerate()
+            .filter(|(i, _)| !self.bm.held(*i))
+            .filter_map(|(_, u)| u.deadline(self.clock))
+            .chain(self.bm.deadline(self.clock))
             .min()
             .and_then(|n| self.anchor.checked_add(n))
             .into_iter()
@@ -263,6 +269,9 @@ impl Hrtim {
         if self.outputs & (1 << line) == 0 {
             return control & (8 << (16 * ch)) != 0;
         }
+        if self.bm.waiting & (1 << line) != 0 {
+            return (control >> (16 * ch) & 8 != 0) ^ (control >> (16 * ch) & 2 != 0);
+        }
         let active = if control & 256 == 0 {
             u.regs[1] & (1 << (20 + ch)) != 0
         } else if u.dead_until > self.anchor {
@@ -288,8 +297,12 @@ impl Hrtim {
             let dt = end.0 - self.anchor;
             self.anchor = end.0;
             self.sample_due();
+            self.bm.advance_clock(dt, self.clock);
             let mut events = [0; 6];
             for (i, (u, e)) in self.units.iter_mut().zip(&mut events).enumerate() {
+                if self.bm.held(i) {
+                    continue;
+                }
                 *e = u.advance(dt, self.clock);
                 let rep = if i == 0 { 1 << 29 } else { 1 << 17 };
                 if *e & 16 != 0 && u.regs[0] & rep != 0
@@ -305,6 +318,7 @@ impl Hrtim {
     }
     fn dispatch(&mut self, events: [u32; 6], edges: u32) {
         let (extra, local) = self.qualify(edges);
+        self.burst_events(events, local);
         self.units[0].regs[1] |= events[0] & 31;
         self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
         let master = (events[0] & 15) << 8 | (events[0] & 8192) >> 6;
@@ -321,6 +335,9 @@ impl Hrtim {
                     let set = u.regs[15 + ch * 2] & signals;
                     let reset = u.regs[16 + ch * 2] & signals;
                     if set | reset != 0 {
+                        if !self.bm.idle {
+                            self.bm.waiting &= !(1 << (2 * (i - 1) + ch));
+                        }
                         let high = u.regs[1] & (1 << (20 + ch)) != 0;
                         let active = reset & !set == 0 && (set & !reset != 0 || !high);
                         e |= u.output(ch, active, self.anchor, self.clock);
@@ -404,6 +421,9 @@ impl Hrtim {
     }
 
     pub(crate) fn read(&self, off: u32) -> u32 {
+        if (0x3a0..=0x3ac).contains(&off) {
+            return self.bm.read(off);
+        }
         if (0x3b0..=0x3b8).contains(&off) {
             return self.external.regs[((off - 0x3b0) / 4) as usize];
         }
@@ -442,6 +462,9 @@ impl Hrtim {
             .unwrap_or(0)
     }
     pub(crate) fn write(&mut self, off: u32, v: u32) -> Result<(), &'static str> {
+        if (0x3a0..=0x3ac).contains(&off) {
+            return self.write_burst_mode(off, v);
+        }
         let i = (off / 128) as usize;
         let w = (off % 128 / 4) as usize;
         if (0x3b0..=0x3b8).contains(&off) {
@@ -472,7 +495,7 @@ impl Hrtim {
             return Ok(());
         }
         if off == 0x390 {
-            if v & !63 != 0 {
+            if v & !0x2003f != 0 {
                 return Err("HRTIM common interrupt source");
             }
             self.ier = v;
@@ -607,7 +630,13 @@ impl Hrtim {
                 {
                     return Err("HRTIM live fault state change");
                 }
-                if v & !0x007a017a != 0 {
+                if self.bm.running && (u.regs[25] ^ v) & 0x40004 != 0 {
+                    return Err("HRTIM live burst idle mode");
+                }
+                if self.bm.read(0x3a0) & 1 != 0 && v & 256 != 0 && v & 0x40004 != 0 {
+                    return Err("HRTIM burst with complementary dead time");
+                }
+                if v & !0x007e017e != 0 {
                     return Err("HRTIM output control");
                 }
                 if (u.regs[25] ^ v) & 256 != 0 && enabled & (1 << i) != 0 {
@@ -628,6 +657,9 @@ impl Hrtim {
                 }
                 u.regs[w] = v & !1;
                 if v & 1 != 0 {
+                    if !self.bm.idle {
+                        self.bm.waiting &= !(1 << (2 * (i - 1) + (w - 15) / 2));
+                    }
                     let flag = u.output((w - 15) / 2, w % 2 != 0, self.anchor, self.clock);
                     u.regs[1] |= flag;
                 }
