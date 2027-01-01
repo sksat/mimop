@@ -80,8 +80,6 @@ fn memory_boundaries() {
 #[test]
 fn unmodelled_blocks_and_common_adc() {
     for (addr, name, reset) in [
-        (0x4001_2124, "ADC2", 0xfff),
-        (0x4001_2224, "ADC3", 0xfff),
         (0x4002_4000, "BKPSRAM", 0),
         (0xa000_1000, "QUADSPI", 0),
         (0x4004_0e00, "OTG_HS_PWRCLK", 0),
@@ -295,7 +293,7 @@ fn routes() {
                     );
                     assert_eq!(
                         Chip::dma_request_adc(controller, stream, channel, dir),
-                        matches!(key, (1, 0 | 4, 0, 0))
+                        matches!(key, (1, 0 | 4, 0, 0) | (1, 2 | 3, 1, 0) | (1, 0 | 1, 2, 0))
                     );
                 }
             }
@@ -596,4 +594,44 @@ fn timer_channels_match_st_pin_data() {
     }
     check::<mimop_stm32f4::f411::Stm32f411>();
     check::<Chip>();
+}
+
+#[test]
+fn additional_adc_dma_routes() {
+    // RM0390 Table 29 and §13. ADC2 and ADC3 share the prescaler and status.
+    for (unit, stream) in [(1, 2), (1, 3), (2, 0), (2, 1)] {
+        let mut s = boot(None, 0xe7fe);
+        let adc = 0x40012000 + 256 * unit;
+        let d = 0x40026410 + 24 * stream;
+        s.bus_mut().set_analog_input(0, Some(1650));
+        for (a, v) in [
+            (RCC + 0x30, 1 << 22),
+            (RCC + 0x44, 1 << (8 + unit)),
+            (0x40012304, 1 << 16),
+            (d + 4, 1),
+            (d + 8, adc + 76),
+            (d + 12, 0x20000000),
+            (d, unit << 25 | 0x2801),
+            (adc + 8, 0x101),
+            (adc + 8, 0x40000101),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(10));
+        let mut restored = boot(None, 0xe7fe);
+        restored.restore_state(&s.save_state().unwrap()).unwrap();
+        for _ in 0..100 {
+            s.step_one();
+        }
+        restored.run_until(s.current_tick());
+        for sys in [&mut s, &mut restored] {
+            assert_eq!(sys.cpu_read32(0x20000000), Ok(2048));
+            assert_eq!(sys.cpu_read32(d + 4), Ok(0));
+            assert_eq!(
+                sys.cpu_read32(0x40012300).unwrap() >> (8 * unit) & 63,
+                sys.cpu_read32(adc).unwrap()
+            );
+        }
+        assert_eq!(s.save_state().unwrap(), restored.save_state().unwrap());
+    }
 }

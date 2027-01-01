@@ -33,7 +33,7 @@ impl F4Chip for Stm32f411 {
     const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F411_STATE_SCHEMA_VERSION;
     const FLASH_SIZE: u32 = crate::memory_map::FLASH_SIZE;
     const SRAM_SIZE: u32 = crate::memory_map::SRAM_SIZE;
-    const ADC1_SIZE: u32 = 0x400;
+    type AdditionalAdcs = [crate::adc::Adc; 0];
     const RESET_VALUES: &'static [(u32, u32)] = lenient_reset_values::RESET_VALUES;
     fn unmodelled_silicon(address: u32) -> bool {
         silicon_map::unmodelled_silicon(address)

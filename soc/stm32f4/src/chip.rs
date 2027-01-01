@@ -22,8 +22,12 @@ pub trait F4Chip:
     const STATE_SCHEMA_VERSION: u32;
     const FLASH_SIZE: u32;
     const SRAM_SIZE: u32;
-    /// ADC1 window excluding any other ADCs. The common bank is decoded separately.
-    const ADC1_SIZE: u32;
+    type AdditionalAdcs: Default
+        + Clone
+        + AsRef<[crate::adc::Adc]>
+        + AsMut<[crate::adc::Adc]>
+        + serde::Serialize
+        + serde::de::DeserializeOwned;
     /// Sparse reset words for unmodelled MMIO.
     const RESET_VALUES: &'static [(u32, u32)];
     /// Strict halts also distinguish non-device silicon from bus holes.

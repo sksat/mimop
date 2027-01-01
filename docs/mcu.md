@@ -638,7 +638,7 @@ OTP can be read but not programmed. HSTX lacks TMDS encoding.
 ## STM32
 
 The H753 is an H743 with HASH and CRYP. The F446 also has USART3 and UART4/5.
-It also has TIM6–8 and TIM12–14. ADC2/3 are still missing.
+It also has TIM6–8 and TIM12–14. ADC2 and ADC3 share the ADC prescaler and IRQ with ADC1.
 
 Exceeding a clock or voltage limit prints a warning and continues. Pass
 `--op-limits strict` to halt on it.
@@ -765,7 +765,7 @@ H743ZI/H753ZI. HRTIM synchronization pins remain unsupported. Separate OCREF_CLR
 |---|---|
 | G071 RM0444 119, 123, 130, 138–139 | See §§21.4.23, 21.4.27–29, 22.4.22–30, 24.4.12, 25.5.20, 25.6.17–20 and 26.7.9. High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
 | F411 RM0383 49, 53, 56 | TIM2 ITR1 accepts USB FS SOF (§13.4.19). Ethernet and USB HS have no signal. TIM5 CH4 LSI, LSE and RTC wake-up and TIM11 CH1 HSE_RTC remain unsupported (§§13.4.20, 14.5.11). TIM4/5 ITR3 are reserved. |
-| F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). ADC2/3 and DAC have no model. |
+| F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). DAC has no model. |
 | L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete (§§30.4.23–24, 30.4.28–31, 31.4.22–25, 32.6.19–20, 32.7.17–20 and 34.7.9–10). TS is three bits. TIM15 takes OC1 from TIM16/17. |
 | H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF, Ethernet PPS (TIM2/3) and FDCAN1 SOC (TIM5) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete (§§38.4.26–31, 39.4.22–29, 40.4.15, 40.5.12–13, 41.5.20 and 41.6.17–20). LPTIM3–5 lack SAI1/2/4 frame sync (§43.7). |
 
@@ -1048,7 +1048,7 @@ The supply voltage is always sufficient, so the detectors never trigger.
 packing in both directions, double buffering and flushing on disable. Peripheral flow
 control starts at 65535 and can stop on disable or count exhaustion. SDIO cannot
 supply a last-transfer signal yet. The bus grants requests immediately, so contention
-errors and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3 are absent.
+errors and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3 can send independent requests to DMA2. Multimode is unavailable.
 
 **DMAMUX.** Synchronization and request generators count acknowledgements, chain
 events and report overruns. EXTI and low-power timers can drive requests. Some

@@ -47,7 +47,7 @@ impl F4Chip for Stm32f446 {
     // RM0390 §2.3, F446RE memory map. SRAM2 immediately follows SRAM1.
     const FLASH_SIZE: u32 = 512 * 1024;
     const SRAM_SIZE: u32 = (112 + 16) * 1024;
-    const ADC1_SIZE: u32 = 0x100;
+    type AdditionalAdcs = [crate::adc::Adc; 2];
     const RESET_VALUES: &'static [(u32, u32)] = crate::f446::lenient_reset_values::RESET_VALUES;
     fn unmodelled_silicon(address: u32) -> bool {
         crate::f446::silicon_map::unmodelled_silicon(address)
@@ -131,6 +131,10 @@ impl F4Chip for Stm32f446 {
     }
     fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool {
         dma_map::dma_request_adc(controller, stream, channel, direction)
+            || matches!(
+                (controller, stream, channel, direction),
+                (1, 2 | 3, 1, 0) | (1, 0 | 1, 2, 0)
+            )
     }
     fn dma_request_usart(
         controller: usize,
