@@ -11,7 +11,7 @@ fn fixture_payload_round_trips_and_continues() {
         mimop::state::peek_state_header(FIXTURE)
             .unwrap()
             .schema_version,
-        27
+        28
     );
     let mut board = Pico2::new();
     board.restore_state(FIXTURE).unwrap();
@@ -24,7 +24,7 @@ fn fixture_payload_round_trips_and_continues() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "8c49a67d2d2d4d7a8a3a6ac59905658c7914451f637e7ca9ce6eeec0e508f02c",
+        hash, "1ac95249e88c026fe42bfe4751c34a54d30cc9ee0ccb589ee8dea42d68c4806b",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
     );
     let limit = Tick(Board::current_tick(&board).0 + 100);
