@@ -386,15 +386,20 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     #[inline]
     fn status(&self) -> u32 {
-        let mut sr = self.flags | (u32::from(self.remaining) << SR_CTSIZE_SHIFT);
+        let sr = self.flags | (u32::from(self.remaining) << SR_CTSIZE_SHIFT);
         // While polling a single frame, neither FIFO needs packet or packing arithmetic.
         if self.cfg1 & CFG1_FTHLV_MASK == 0
             && self.cr2 as u16 == 0
-            && self.tx.is_empty()
-            && self.rx.is_empty()
+            && (self.tx.len() | self.rx.len()) == 0
         {
             return sr | SR_TXP | if self.active.is_none() { SR_TXC } else { 0 };
         }
+        self.buffered_status(sr)
+    }
+
+    // Keep packet accounting off the empty FIFO polling path.
+    #[inline(never)]
+    fn buffered_status(&self, mut sr: u32) -> u32 {
         let packet = self.packet();
         if (self.tx.len() + packet <= self.capacity()
             || self.remaining != 0 && self.tx_fits(packet))
