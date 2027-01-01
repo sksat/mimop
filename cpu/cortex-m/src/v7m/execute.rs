@@ -5477,22 +5477,18 @@ mod tests {
         assert_eq!(state.r[0], 0);
     }
 
-    // ----- Residual coprocessor stub (LDC/STC space) ----------------------
-    //
-    // MCR/MRC/MCRR/MRRC/CDP on the non-FP coprocessors are no longer the
-    // stub: they decode losslessly and run behind the CPACR gate (tests in
-    // the SoC coprocessor interface). LDC/STC stays a silent, ungated stub.
-
+    // RP2350 §3.7.4.8.1. A disabled port faults before STC writeback.
     #[test]
-    fn coproc_stc_executes_as_nop() {
-        // STC p4, c0, [r1, #16] — must not touch memory or registers
-        // (coproc=0100, non-FPU so it stays a stub).
+    fn coproc_stc_denied_before_writeback() {
         let (mut state, mut bus) = setup_stream(&[0xED81, 0x0404]);
         state.r[1] = BUS_BASE + 0x200;
         let r1_before = state.r[1];
-        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
         assert_eq!(state.r[1], r1_before, "STC must not writeback to Rn");
-        assert_eq!(state.pc(), BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE);
     }
 
     // ----- BASEPRI / FAULTMASK MRS / MSR / CPS (ARMv8-M B5.2) -------------
