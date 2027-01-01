@@ -35,6 +35,36 @@ fn flash_register(periph: &Peripherals, addr: u32) -> bool {
         && (periph.rom_flash || !(0x1400_0020..0x1400_4000).contains(&addr)))
         || (periph.rom_flash && (Syscfg::contains(addr) || Tbman::contains(addr)))
 }
+
+#[cold]
+#[inline(never)]
+fn read_gated_flash(periph: &mut Peripherals, bus: &mut ArbitratedBus, addr: u32) -> Option<u32> {
+    if periph.rom_flash && periph.qspi.readiness() != XipReadiness::Ready {
+        return None;
+    }
+    let offset = (addr & 0xffffff) % bus.flash().size() as u32;
+    if periph.qspi.exact() {
+        bus.mark_all_stale();
+        return periph
+            .qspi
+            .exact_word(addr >> 24, offset, bus.flash().as_slice());
+    }
+    if addr >> 24 <= 0x11
+        && let Some(word) = periph.qspi.cached_word(offset)
+    {
+        return Some(word);
+    }
+    if periph.qspi.fault().is_some() {
+        return None;
+    }
+    if addr >> 24 == 0x12 && periph.qspi.needs_lookup() {
+        periph.qspi.invalidate(0x10000000 + offset);
+        bus.mark_all_stale();
+        bus.set_xip_gate(!periph.qspi.needs_lookup());
+    }
+    bus.flash().read32(0x10000000 + offset)
+}
+
 pub(super) fn read_timed(
     periph: &mut Peripherals,
     bus: &mut ArbitratedBus,
@@ -53,30 +83,7 @@ pub(super) fn read_timed(
         ));
     }
     if (0x10..=0x13).contains(&(addr >> 24)) {
-        if periph.rom_flash && periph.qspi.readiness() != XipReadiness::Ready {
-            return None;
-        }
-        let offset = (addr & 0xffffff) % bus.flash().size() as u32;
-        if periph.qspi.exact() {
-            bus.mark_all_stale();
-            return periph
-                .qspi
-                .exact_word(addr >> 24, offset, bus.flash().as_slice());
-        }
-        if addr >> 24 <= 0x11
-            && let Some(word) = periph.qspi.cached_word(offset)
-        {
-            return Some(word);
-        }
-        if periph.qspi.fault().is_some() {
-            return None;
-        }
-        if addr >> 24 == 0x12 && periph.qspi.needs_lookup() {
-            periph.qspi.invalidate(0x10000000 + offset);
-            bus.mark_all_stale();
-            bus.set_xip_gate(!periph.qspi.needs_lookup());
-        }
-        return bus.flash().read32(0x10000000 + offset);
+        return read_gated_flash(periph, bus, addr);
     }
     if let Some(v) = periph.qspi.stream.read(addr, bus.flash()) {
         return Some(v);
