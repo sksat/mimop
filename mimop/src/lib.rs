@@ -38,6 +38,7 @@ pub mod bus;
 pub mod bus_component;
 pub mod debug;
 pub mod defmt_bridge;
+pub mod errata;
 pub mod ethernet;
 pub mod event;
 pub mod exec_observe;

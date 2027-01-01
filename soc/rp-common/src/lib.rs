@@ -7,7 +7,7 @@ pub mod bus;
 pub mod clock_gates;
 pub mod dma;
 pub mod elf;
-pub mod errata;
+pub use mimop::errata;
 pub mod gpio;
 pub mod io_bank;
 pub mod lenient_mmio;
