@@ -118,6 +118,8 @@ struct Component {
     pins: BTreeMap<String, String>,
     address: Option<u8>,
     bus: Option<u8>,
+    source: Option<u8>,
+    sai: Option<String>,
     active: Option<String>,
     width: Option<u16>,
     height: Option<u16>,
@@ -139,7 +141,15 @@ impl Component {
                 || value.contains(',')
                 || matches!(
                     key.as_str(),
-                    "name" | "active" | "width" | "height" | "spi" | "i2c" | "i2s"
+                    "name"
+                        | "active"
+                        | "width"
+                        | "height"
+                        | "spi"
+                        | "i2c"
+                        | "i2s"
+                        | "source"
+                        | "sai"
                 )
             {
                 return Err(format!("invalid pins.{key}"));
@@ -147,6 +157,8 @@ impl Component {
             spec.push_str(&format!(",{key}={value}"));
         }
         for (key, value) in [
+            ("source", self.source.map(|n| n.to_string())),
+            ("sai", self.sai.clone()),
             ("active", self.active.clone()),
             ("name", self.name.clone()),
             ("width", self.width.map(|n| n.to_string())),

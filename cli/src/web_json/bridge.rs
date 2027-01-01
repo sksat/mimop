@@ -1279,6 +1279,33 @@ mod tests {
     }
 
     #[test]
+    fn audio_extension_pair_and_sai_routes() {
+        for (board, spec) in [
+            (
+                "nucleo-f411re",
+                "audio,ck=PB13,ws=PB12,sdout=PB15,sdin=PB14,i2s=2",
+            ),
+            (
+                "nucleo-f446re",
+                "audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1\naudio,source=1,ck=PB13,ws=PB12,sdin=PB15,i2s=2",
+            ),
+            ("nucleo-l476rg", "audio,ck=PB3,ws=PA4,sdin=PB5,sai=1B"),
+            (
+                "nucleo-h743zi2",
+                "audio,ck=PD0,ws=PD4,sdout=PD1,mck=PD15,sai=3A",
+            ),
+        ] {
+            let mut web = Emulator::new(board).unwrap();
+            web.set_components(spec).unwrap();
+            let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
+            assert_eq!(
+                config["components"],
+                serde_json::json!(spec.lines().collect::<Vec<_>>())
+            );
+        }
+    }
+
+    #[test]
     fn uno_requires_twi_pins() {
         let mut web = Emulator::new("arduino-uno").unwrap();
         assert!(web.bus_component_support());

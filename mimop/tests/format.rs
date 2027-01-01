@@ -115,3 +115,27 @@ pins={{ck='PA5',ws='PA4',sdout='PA7',sdin='PA6',mck='PC4'}}",
             .unwrap()
     );
 }
+
+#[test]
+fn audio_clock_source_and_sai_block_are_component_fields() {
+    for (keys, flag) in [
+        ("source=1\nbus=2", "source=1,i2s=2"),
+        ("sai='1B'", "sai=1B"),
+    ] {
+        let text = format!(
+            "{BASE}[[components]]\nid='codec'\ntype='audio'\n{keys}\npins={{ck='PB13',ws='PB12',sdin='PB15'}}"
+        );
+        let p = parse::<_, String>(&text, |_, _| Ok(())).unwrap();
+        assert_eq!(
+            p.components[0].1,
+            format!("audio,ck=PB13,ws=PB12,sdin=PB15,{flag}")
+                .parse()
+                .unwrap()
+        );
+        let misplaced = text.replace(keys, "").replace(
+            "pins={",
+            &format!("pins={{{},", keys.lines().next().unwrap()),
+        );
+        assert!(parse::<_, String>(&misplaced, |_, _| Ok(())).is_err());
+    }
+}
