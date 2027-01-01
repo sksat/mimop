@@ -4977,7 +4977,7 @@ impl Rp2040System {
                 && self.current_tick < end,
         )
     }
-    /// Maximum ticks per CPU-only batch. Correctness does not depend on it
+    /// Initial tick limit before poll detection is armed. Correctness does not depend on it
     /// (the window already stops before every deadline); it only bounds
     /// how long the window's preconditions go unrechecked.
     const BATCH_CAP: u64 = 256;
@@ -5085,7 +5085,14 @@ impl Rp2040System {
             return None;
         }
         let now = self.current_tick.0;
-        let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
+        // Bound the wait for the first poll hint. Once armed, the loop
+        // checks hints itself and can amortize admission over longer runs.
+        let cap = if self.poll_ff_armed {
+            2 * Self::BATCH_CAP
+        } else {
+            Self::BATCH_CAP
+        };
+        let mut end = limit.0.min(now.saturating_add(cap));
         if off & gate::PWM == 0
             && self.periph.pwm.has_any_enabled()
             && let Some(steps) = self
