@@ -166,6 +166,10 @@ pub struct Tim<I> {
     ocref: [bool; 4],
     #[serde(skip)]
     stateful_ocref_mask: u8,
+    #[serde(skip)]
+    advanced: bool,
+    #[serde(skip)]
+    extra_channels: bool,
     /// Channels in output mode (CCxS=00); only these own a compare shadow.
     #[serde(skip)]
     compare_mask: u8,
@@ -209,6 +213,8 @@ impl<I: TimInstance> Tim<I> {
             repetition: 0,
             ocref: [false; 4],
             stateful_ocref_mask: 0,
+            advanced: id.capabilities().advanced,
+            extra_channels: id.capabilities().cr2 & (15 << 20) != 0,
             compare_mask: (1 << id.capabilities().channels as usize) - 1,
             input_mask: 0,
             ti_levels: [false; 4],
@@ -246,7 +252,7 @@ impl<I: TimInstance> Tim<I> {
                 if offset >= reg::CCR1 && (offset - reg::CCR1) / 4 >= caps.channels as u32 {
                     0
                 } else {
-                    self.id.capabilities().width()
+                    caps.width()
                 }
             }
             reg::PSC => caps.psc,
@@ -352,7 +358,7 @@ impl<I: TimInstance> Tim<I> {
         if self.get(reg::CR1) & 2 != 0 {
             return;
         }
-        if !software && self.id.capabilities().advanced && self.repetition > 0 {
+        if !software && self.advanced && self.repetition > 0 {
             self.repetition -= 1;
             return;
         }
@@ -372,8 +378,7 @@ impl<I: TimInstance> Tim<I> {
                 b.cleared = 0;
             }
         }
-        if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 && !self.broken()
-        {
+        if self.advanced && self.get(reg::BDTR) & (1 << 14) != 0 && !self.broken() {
             self.set(reg::BDTR, self.get(reg::BDTR) | (1 << 15));
         }
         if !software || self.get(reg::CR1) & 4 == 0 {
@@ -748,7 +753,7 @@ impl<I: TimInstance> Tim<I> {
             [false; 4]
         };
         match offset {
-            reg::BDTR if self.id.capabilities().advanced => {
+            reg::BDTR if self.advanced => {
                 self.bridge.get_or_insert_with(Default::default).written = true;
                 self.set(offset, n);
                 if n & 0xc000000 != 0 {
@@ -1073,7 +1078,7 @@ impl<I: TimInstance> Tim<I> {
 
     /// TIM1 AOE can enable a routed output at the next update.
     pub fn auto_enable_deadline(&self) -> Option<Tick> {
-        if self.id.capabilities().advanced
+        if self.advanced
             && self.enabled
             && self.get(reg::CR1) & 1 != 0
             && self.active_arr != 0
@@ -1168,6 +1173,9 @@ where
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        let caps = self.id.capabilities();
+        self.advanced = caps.advanced;
+        self.extra_channels = caps.cr2 & (15 << 20) != 0;
         self.rebuild_ocref_mask();
     }
 }

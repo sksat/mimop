@@ -64,7 +64,7 @@ impl<I: TimInstance> Tim<I> {
         None
     }
     pub(super) fn six_channels(&self) -> bool {
-        I::EXTENDED_OUTPUTS && self.id.capabilities().cr2 & (15 << 20) != 0
+        I::EXTENDED_OUTPUTS && self.extra_channels
     }
     pub(super) fn extra(&self) -> &Extended {
         self.bridge.as_ref().map_or(&RESET, |b| &b.extra)

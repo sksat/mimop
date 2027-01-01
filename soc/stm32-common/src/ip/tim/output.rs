@@ -164,7 +164,7 @@ impl<I: TimInstance> Tim<I> {
     /// Pad routes 0..4 select CH1–4 and 4..7 select CH1N–3N.
     pub fn output(&self, route: usize) -> Option<bool> {
         let ch = route % 4;
-        if route >= 7 || ch >= self.id.capabilities().channels as usize || !self.output_mode(ch) {
+        if route >= 7 || self.compare_mask & (1 << ch) == 0 {
             return None;
         }
         let n = route >= 4;
@@ -172,7 +172,7 @@ impl<I: TimInstance> Tim<I> {
         let shift = 2 * usize::from(n);
         let enabled = pair & (1 << shift) != 0;
         let polarity = pair & (2 << shift) != 0;
-        if !self.id.capabilities().advanced {
+        if !self.advanced {
             return (enabled && !n).then(|| self.reference(ch) ^ polarity);
         }
         let bdtr = self.get(reg::BDTR);
@@ -270,7 +270,7 @@ impl<I: TimInstance> Tim<I> {
                 {
                     continue;
                 }
-                if !matches!(self.channel_mode(i), 6 | 7) || self.id.capabilities().advanced {
+                if !matches!(self.channel_mode(i), 6 | 7) || self.advanced {
                     simple = false;
                     break;
                 }
@@ -356,9 +356,7 @@ impl<I: TimInstance> Tim<I> {
                 if !matches!(self.channel_mode(i), 6 | 7)
                     || c == 0
                     || c > arr
-                    || (!internal
-                        && self.id.capabilities().advanced
-                        && self.get(reg::BDTR) & (1 << 15) == 0)
+                    || (!internal && self.advanced && self.get(reg::BDTR) & (1 << 15) == 0)
                 {
                     all_simple = false;
                     break;
