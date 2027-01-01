@@ -81,7 +81,7 @@ fn option_reload_protects_only_selected_pages() {
     assert_ne!(s.cpu_read32(f + 16).unwrap() & 65536, 0);
 }
 
-// RM0444 §3.3.5 and RM0351 §3.3, fast programming sequence and MISSERR.
+// RM0444 §3.3.8 and RM0351 §3.3.7, fast programming sequence and MISSERR.
 #[test]
 fn row_requires_erase_and_64_ordered_stores() {
     let mut b = Bus::new(true);
@@ -102,6 +102,11 @@ fn row_requires_erase_and_64_ordered_stores() {
         b.write32(&(), a + i * 4, i).unwrap();
     }
     assert_ne!(b.read32(&(), f + 16).unwrap() & 65536, 0);
+    // DS12232 §5.3.10 and DS10198 §6.3.10, typical fast row time.
+    b.set_now(Tick(500000 + 15280 - 1));
+    assert_ne!(b.read32(&(), f + 16).unwrap() & 65536, 0);
+    b.set_now(Tick(500000 + 15280));
+    assert_eq!(b.read32(&(), f + 16).unwrap() & 65536, 0);
     b.set_now(Tick(540000));
     assert_eq!(b.read32(&(), a + 252), Ok(63));
     b.write32(&(), a + 256, 0).unwrap();

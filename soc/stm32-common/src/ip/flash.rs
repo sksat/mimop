@@ -107,6 +107,7 @@ pub struct DoubleWord {
     row: Vec<u32>,
     row_start: usize,
     fast_until: Tick,
+    row_due: Tick,
     first: Option<(usize, u32)>,
     pending: Option<Operation>,
     #[serde(skip)]
@@ -132,6 +133,7 @@ impl DoubleWord {
             row: Vec::new(),
             row_start: 0,
             fast_until: Tick(0),
+            row_due: Tick(0),
             pending: None,
             changed: false,
         }
@@ -157,8 +159,11 @@ impl DoubleWord {
         let bit = if self.dual { 12 } else { 13 };
         self.options() & (1 << (bit + mode.saturating_sub(2))) == 0
     }
+    pub fn code_only(&self, i: usize) -> bool {
+        self.active.code(self.dual, self.physical(i), 1)
+    }
     pub fn data_blocked(&mut self, i: usize) -> bool {
-        if self.active.code(self.dual, self.physical(i), 1) {
+        if self.code_only(i) {
             self.sr |= 1 << 14;
             true
         } else {
@@ -216,9 +221,6 @@ impl DoubleWord {
                 }
                 self.saved = self.staged;
                 self.cr &= !0x20000;
-                if self.saved.optr & 255 == 0xcc {
-                    self.cr |= 1 << 30;
-                }
             } else {
                 if op.data.is_none() && (!self.dual || op.len >= 0x80000) {
                     for p in (op.start..op.start + op.len).step_by(2048) {
@@ -273,7 +275,7 @@ impl DoubleWord {
                     _ => 2,
                 }
             }
-            12 if self.cr >> 31 == 0 && self.saved.optr & 255 != 0xcc => {
+            12 if self.cr >> 31 == 0 && self.active.optr & 255 != 0xcc => {
                 self.optkey = match (self.optkey, v, lanes) {
                     (0, 0x08192a3b, u32::MAX) if self.cr & (1 << 30) != 0 => 1,
                     (1, 0x4c5d6e7f, u32::MAX) => {
@@ -301,7 +303,7 @@ impl DoubleWord {
                         self.launch = true;
                         return None;
                     }
-                    if v & lanes & (1 << 17) != 0 {
+                    if v & lanes & (1 << 17) != 0 && self.saved.optr & 255 != 0xcc {
                         self.cr |= 1 << 17;
                         self.pending = Some(Operation::new(now, hz, 22082, 0, len, None));
                         self.sr |= 65536;
@@ -327,15 +329,16 @@ impl DoubleWord {
                 if v & lanes & 65536 != 0 {
                     let bank = if dual { 0x80000 } else { len };
                     let page = ((self.cr >> 3) & 255) as usize;
-                    let (i, n, us) = match self.cr & 0x8007 {
+                    let mass = if dual { 22130 } else { 22100 };
+                    let (i, n, us) = match self.cr & 0x48007 {
                         2 if page < bank / 2048 => (
                             page * 2048 + if self.cr & 2048 != 0 { bank } else { 0 },
                             2048,
-                            22000,
+                            if dual { 22020 } else { 22000 },
                         ),
-                        4 => (0, bank, 22000),
-                        0x8000 if dual => (bank, bank, 22000),
-                        0x8004 if dual => (0, len, 22000),
+                        4 => (0, bank, mass),
+                        0x8000 if dual => (bank, bank, mass),
+                        0x8004 if dual => (0, len, mass),
                         _ => {
                             self.sr |= 128;
                             return None;
@@ -355,7 +358,7 @@ impl DoubleWord {
                 let Some((reg, mask)) = self.staged.field(dual, o) else {
                     return Some("FLASH option or protection register");
                 };
-                if self.cr >> 30 == 0 {
+                if self.cr >> 30 == 0 && self.saved.optr & 255 != 0xcc {
                     *reg = crate::ip::merge(*reg, v, lanes, mask);
                 }
             }
@@ -374,6 +377,8 @@ impl DoubleWord {
         }
         if self.row.is_empty() {
             self.row_start = i;
+            self.row_due =
+                Operation::new(now, hz, if self.dual { 1910 } else { 1700 }, i, 256, None).due;
             let i = self.physical(i);
             if self.erased[i >> 17] & (1 << ((i >> 11) & 63)) == 0 || self.sr & 0x3fa != 0 {
                 self.sr |= 128;
@@ -396,6 +401,8 @@ impl DoubleWord {
                 let mut op = Operation::new(now, hz, 20, self.row_start, 256, None);
                 if self.row.len() < 64 {
                     op.due = op.due.min(self.fast_until);
+                } else {
+                    op.due = self.row_due;
                 }
                 self.pending = Some(op);
                 self.sr |= 65536;
@@ -409,7 +416,7 @@ impl DoubleWord {
             return;
         }
         let first = self.first.take();
-        if self.cr & 0x80000007 != 1 || self.pending.is_some() {
+        if self.cr & 0x80048007 != 1 || self.pending.is_some() || self.sr & 0x3fa != 0 {
             self.sr |= 128
         } else if self.active.blocked(self.dual, self.physical(i), n) {
             self.sr |= 16;
@@ -425,12 +432,55 @@ impl DoubleWord {
                 self.sr |= 8;
                 return;
             }
-            self.pending = Some(Operation::new(now, hz, 82, j, 8, Some(value)));
+            self.pending = Some(Operation::new(
+                now,
+                hz,
+                if self.dual { 82 } else { 85 },
+                j,
+                8,
+                Some(value),
+            ));
             self.sr |= 65536;
         } else if i & 7 != 0 {
             self.sr |= 32
         } else {
             self.first = Some((i, v))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // RM0351 §3.5.1 and RM0444 §3.5.1. Launch remains possible after programming RDP.
+    #[test]
+    fn level_two_can_be_loaded_but_never_reprogrammed() {
+        for dual in [false, true] {
+            let mut f = DoubleWord::new(dual);
+            let mut flash = vec![255; if dual { 0x100000 } else { 0x20000 }];
+            let options = f.options() & !255;
+            for rdp in [0xcc, 0xaa] {
+                for (reg, value) in [
+                    (8, 0x45670123),
+                    (8, 0xcdef89ab),
+                    (12, 0x08192a3b),
+                    (12, 0x4c5d6e7f),
+                    (32, options | rdp),
+                    (20, 1 << 17),
+                ] {
+                    assert_eq!(
+                        f.write(reg, value, !0, Tick(0), 16000000, flash.len()),
+                        None
+                    );
+                }
+                f.complete(Tick(500000), &mut flash);
+                f.write(20, 1 << 27, !0, Tick(500000), 16000000, flash.len());
+                if rdp == 0xcc {
+                    assert!(f.launch);
+                }
+                f = f.reset(f.launch);
+                assert_eq!(f.options() & 255, 0xcc);
+            }
         }
     }
 }
