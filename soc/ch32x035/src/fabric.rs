@@ -206,6 +206,9 @@ impl Fabric {
     pub(crate) fn peripheral_events(&mut self) -> Result<bool, String> {
         if self.pd.due() <= self.cycles {
             self.cache.disturbed = true;
+            if self.pd.sample_cc(self.cycles) {
+                self.exti.pd_resume();
+            }
             if self.pd.event(self.cycles, &mut self.ram) {
                 self.watch.cause |= 1 << 28;
                 return Ok(true);

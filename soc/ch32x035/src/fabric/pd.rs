@@ -6,6 +6,7 @@ pub(super) struct Pd {
     pub(super) mv: [u32; 2],
     pub(super) ports: [u8; 2],
     engine: Engine,
+    filter: [Option<(u64, u32)>; 2],
 }
 
 impl Pd {
@@ -48,7 +49,28 @@ impl crate::System {
     /// Supply the resolved CC1 or CC2 voltage at the comparator.
     pub fn set_cc_mv(&mut self, cc: u8, mv: u32) -> Result<(), String> {
         let i = usize::from(cc.wrapping_sub(1));
-        *self.bus.pd.mv.get_mut(i).ok_or("expected CC1 or CC2")? = mv;
+        if i >= 2 {
+            return Err("expected CC1 or CC2".into());
+        }
+        let p = &mut self.bus.pd;
+        if p.engine.config & 1 != 0 && self.bus.ahb & GATE != 0 {
+            let end = self.bus.cycles.saturating_add(2);
+            p.filter[i] = if p.mv[i] == mv { None } else { Some((end, mv)) };
+            self.bus.external_change(&mut self.hart.pfic);
+            return Ok(());
+        }
+        let old = p.port(i) & 1;
+        p.mv[i] = mv;
+        let cfg = p.engine.config;
+        if self.bus.ahb & GATE != 0
+            && cfg & 1024 != 0
+            && p.engine.cc() == i
+            && old != p.port(i) & 1
+            && p.port(i) & 1 == (cfg >> 5) & 1
+        {
+            self.bus.exti.pd_resume();
+            self.bus.external_change(&mut self.hart.pfic);
+        }
         Ok(())
     }
     /// Selected source current for an external Type-C termination model.
@@ -74,7 +96,8 @@ struct Engine {
     data: u8,
     count: u16,
     due: u64,
-    sop: bool,
+    rx_bit: u64,
+    start: u64,
     incoming: Option<(u8, Vec<u8>)>,
     outgoing: Vec<bool>,
     sent: [std::collections::VecDeque<Vec<bool>>; 2],
@@ -89,7 +112,8 @@ impl Default for Engine {
             data: 0,
             count: 0,
             due: u64::MAX,
-            sop: false,
+            rx_bit: 0,
+            start: 0,
             incoming: None,
             outgoing: vec![],
             sent: Default::default(),
@@ -98,17 +122,37 @@ impl Default for Engine {
 }
 impl Pd {
     pub(super) fn clear(&mut self) {
+        self.filter = [None; 2];
         self.ports = [0; 2];
         self.engine = Engine::default();
     }
     pub(super) fn due(&self) -> u64 {
-        self.engine.due
+        self.filter
+            .iter()
+            .flatten()
+            .fold(self.engine.due, |due, (t, _)| due.min(*t))
+    }
+    pub(super) fn sample_cc(&mut self, now: u64) -> bool {
+        let i = self.engine.cc();
+        let old = self.port(i) & 1;
+        for j in 0..2 {
+            if let Some((end, mv)) = self.filter[j]
+                && end <= now
+            {
+                self.mv[j] = mv;
+                self.filter[j] = None;
+            }
+        }
+        self.engine.config & 1024 != 0
+            && self.port(i) & 1 != old
+            && self.port(i) & 1 == (self.engine.config >> 5) & 1
     }
     pub(super) fn valid(&self) -> bool {
         let e = &self.engine;
         e.count <= 510
+            && e.rx_bit <= 5189
             && e.dma & 3 == 0
-            && e.config & !0x01fff81e == 0
+            && e.config & !0x01fffc3f == 0
             && e.incoming
                 .as_ref()
                 .is_none_or(|(_, bytes)| bytes.len() <= 510 && usize::from(e.count) <= bytes.len())
@@ -143,9 +187,26 @@ impl Pd {
             4 => {
                 e.control
                     | if !e.outgoing.is_empty() {
-                        64
-                    } else if e.incoming.is_some() {
-                        28
+                        let bit = cycles.saturating_sub(e.start) / (2 * e.period());
+                        64 | if bit >= 84 && (bit - 84) % 10 >= 5 {
+                            128
+                        } else {
+                            0
+                        }
+                    } else if let Some((sel, bytes)) = &e.incoming {
+                        let bit = e.rx_bit;
+                        if bit < 64 {
+                            0
+                        } else if bit < 84 {
+                            if sel & 1 != 0 { 8 } else { 4 }
+                        } else if bit == 84 {
+                            12
+                        } else if e.count as usize == bytes.len() {
+                            24
+                        } else {
+                            28 | if (bit - 84) % 10 >= 5 { 128 } else { 0 }
+                                | if e.count != 0 { 32 } else { 0 }
+                        }
                     } else {
                         0
                     }
@@ -158,9 +219,16 @@ impl Pd {
         };
         let value = (old & !mask) | (v << shift);
         match reg {
-            0 if value & !0x01fff81e == 0 => {
+            0 if value & !0x01fffc3f == 0 => {
                 if e.due != u64::MAX && (e.config ^ value) & 0xffff000c != 0 {
                     return Err("PD configuration changed during frame".into());
+                }
+                if value & 1 == 0 {
+                    for (mv, filter) in self.mv.iter_mut().zip(&mut self.filter) {
+                        if let Some((_, v)) = filter.take() {
+                            *mv = v;
+                        }
+                    }
                 }
                 e.config = value;
                 if value & 2 != 0 {
@@ -185,6 +253,7 @@ impl Pd {
                             return Err("PD packet exceeds 510 bytes".into());
                         }
                         if let Some(bytes) = ram.get(start..start + len) {
+                            e.start = cycles;
                             e.outgoing = bmc::encode((ctl >> 8) as u8, bytes)?;
                             e.due = cycles.saturating_add(e.outgoing.len() as u64 * e.period());
                         } else {
@@ -209,6 +278,15 @@ impl Pd {
         }
         e.due = u64::MAX;
         if let Some((sel, bytes)) = &e.incoming {
+            e.rx_bit += 1;
+            e.status |= 8;
+            if e.rx_bit < 84
+                || !(e.rx_bit - 84).is_multiple_of(10) && (e.count as usize) != bytes.len()
+                || e.rx_bit > 84 && e.count as usize == bytes.len() && (e.rx_bit - 84) % 10 < 5
+            {
+                e.due = e.start.saturating_add(e.rx_time(e.rx_bit + 1));
+                return false;
+            }
             let aux = match sel {
                 0 => 1,
                 0x50 | 0xa9 => 2,
@@ -222,10 +300,9 @@ impl Pd {
                 e.control &= !2;
                 return reset;
             }
-            if !e.sop {
-                e.sop = true;
+            if e.rx_bit == 84 {
                 e.status |= 24;
-                e.due = now.saturating_add(e.rx_time(10));
+                e.due = e.start.saturating_add(e.rx_time(e.rx_bit + 1));
                 return false;
             }
             if let Some(&byte) = bytes.get(e.count as usize) {
@@ -234,12 +311,7 @@ impl Pd {
                     e.data = byte;
                     e.count += 1;
                     e.status |= 24;
-                    let bits = if e.count as usize == bytes.len() {
-                        5
-                    } else {
-                        10
-                    };
-                    e.due = now.saturating_add(e.rx_time(bits));
+                    e.due = e.start.saturating_add(e.rx_time(e.rx_bit + 1));
                     return false;
                 }
                 e.status |= 4;
@@ -288,10 +360,32 @@ impl crate::System {
             return Err("USB PD receiver not listening on selected CC".into());
         }
         let frame = bmc::decode(levels)?;
-        e.due = self.bus.cycles.saturating_add(e.rx_time(84));
-        e.sop = false;
+        e.start = self.bus.cycles;
+        e.due = e.start.saturating_add(e.rx_time(1));
+        e.rx_bit = 0;
         e.incoming = Some(frame);
         self.bus.due = self.bus.due.min(e.due);
         Ok(())
     }
+}
+
+// RM §§21.2.1, 21.2.6 and 21.2.11. One encoded nibble precedes byte DMA.
+#[test]
+fn bmc_half_byte() {
+    let mut p = Pd::default();
+    let mut ram = [0u8; 8];
+    p.engine.config = 8 | (119 << 16);
+    p.engine.incoming = Some((0, vec![42]));
+    p.engine.due = 160;
+    for bit in 1..=94 {
+        assert_eq!(p.due(), bit * 160);
+        p.event(p.due(), &mut ram);
+        assert_ne!(p.engine.status & 8, 0);
+        p.engine.status &= !8;
+        if bit == 89 {
+            assert_eq!(ram[0], 0);
+            assert_ne!(p.access(4, 1, None, bit * 160, &ram).unwrap() & 128, 0);
+        }
+    }
+    assert_eq!(ram[0], 42);
 }

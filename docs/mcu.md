@@ -1055,7 +1055,7 @@ CPU cycle when the divider changes.
 | Programmable protocol I/O (PIOC) | 🟡 | Codec, Timer0 output and level interrupts, sleep, code reads, fast literal moves and watchdog. RM §22 omits opcode and flag semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
-| USB PD | 🟡 | Bit timing of status flags, input filter and wake-up |
+| USB PD | 🟡 | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
 three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and
@@ -1155,8 +1155,7 @@ divider (counter plus one) and RX DMA count (includes CRC). TX snapshots
 SRAM on start. RX validates the whole frame before scheduling SOP, byte
 and completion events on IRQ49. Hard and cable reset follow RM §3.1.
 RM §21 does not specify the filter width, when IF_RX_BIT reports one
-versus five bits, or wake input qualification. Bit flags are coalesced at
-SOP and byte boundaries. Intermediate half-byte and CRC status are incomplete.
+versus five bits, or wake input qualification. IF_RX_BIT is set on each decoded bit, including the preamble. RX_STATE and the nibble indicator follow symbol progress. PD_FILT_EN delays comparator updates by two stable HCLK cycles. IE_PD_IO routes a transition to WAKE_POLAR on the selected comparator to EXTI29. The BMC API takes decoded half-bit levels and cannot represent shorter glitches.
 
 USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
 full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the

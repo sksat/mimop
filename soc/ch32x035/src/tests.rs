@@ -2532,7 +2532,7 @@ fn pd_reset_frames() {
             reset
         );
         if !reset {
-            assert_eq!(s.bus.access(base + 9, 1, None).unwrap(), 67);
+            assert_eq!(s.bus.access(base + 9, 1, None).unwrap(), 75);
         }
     }
 }
@@ -2673,4 +2673,21 @@ fn spi_pad_clocks() {
             .collect();
         assert_eq!(ticks, (1..=16).map(|i| 2 * i).collect::<Vec<_>>());
     }
+}
+
+// RM §§7.4 and 21.2.1. Only the selected CC polarity wakes EXTI29.
+#[test]
+fn pd_wake() {
+    let mut s = System::default();
+    for (a, v) in [
+        (0x40010408, 1 << 29),
+        (0x4002700c, 0x400040),
+        (0x40027000, 0x420),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.set_cc_mv(2, 500).unwrap();
+    assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 0);
+    s.set_cc_mv(1, 500).unwrap();
+    assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 1 << 29);
 }
