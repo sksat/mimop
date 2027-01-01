@@ -607,6 +607,7 @@ fn project_matches_explicit_run_and_check() {
     let invoke = |cmd: &str, cwd: &Path, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_mimop"))
             .current_dir(cwd)
+            .env_remove("MIMOP_RP2040_BOOTROM")
             .args([cmd, "--verbose"])
             .args(args)
             .output()
@@ -667,7 +668,11 @@ fn project_matches_explicit_run_and_check() {
         .replace("press.ts", "bad.ts"),
     )
     .unwrap();
-    let boot = invoke("run", dir.path(), &["--scenario", "press.ts"]);
+    let boot = invoke(
+        "run",
+        dir.path(),
+        &["--scenario", "press.ts", "--revision", "B2"],
+    );
     assert!(
         String::from_utf8_lossy(&boot.stderr).contains("--bootrom"),
         "{boot:?}"
