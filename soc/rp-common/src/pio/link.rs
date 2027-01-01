@@ -176,7 +176,7 @@ pub fn write_linked(
     }
     if is_sm_instr(offset) {
         sample_neighbours(&mut blocks, index);
-        let pending = blocks[index].force(((offset - SM0_BASE) / SM_STRIDE) as usize, value);
+        let pending = blocks[index].force(((offset - SM0_BASE) / SM_STRIDE) as usize, value, tick);
         if pending != 0 {
             let mut effects = [0; 3];
             effects[index] = pending;

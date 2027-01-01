@@ -475,6 +475,8 @@ impl<V: PioVersion> PioCore<V> {
                 if self.sm_enabled(sm_idx) {
                     let period = self.clkdiv[sm_idx].period_ticks();
                     self.reschedule_sm(sm_idx, _current_tick, period);
+                    self.schedule_forced(sm_idx, _current_tick);
+                    self.refresh_next_due();
                 }
             }
             SM_EXECCTRL => {
@@ -496,7 +498,7 @@ impl<V: PioVersion> PioCore<V> {
             SM_ADDR => {} // Read-only (PC)
             SM_INSTR => {
                 debug_assert_eq!(self.cycle, V::Cycle::default());
-                let effects = self.force(sm_idx, value);
+                let effects = self.force(sm_idx, value, _current_tick);
                 V::commit(&mut self.irq_flags, effects);
             }
             SM_PINCTRL => {
@@ -511,7 +513,8 @@ impl<V: PioVersion> PioCore<V> {
         }
     }
 
-    pub(super) fn force(&mut self, sm_idx: usize, value: u32) -> V::IrqOut {
+    pub(super) fn force(&mut self, sm_idx: usize, value: u32, now: Tick) -> V::IrqOut {
+        self.resume_program(sm_idx, now);
         if let Some(ext) = V::extension(&self.ext) {
             V::port(&mut self.irq_flags, &mut self.cycle).configure(ext.sm[sm_idx]);
         }
@@ -569,6 +572,11 @@ impl<V: PioVersion> PioCore<V> {
                 };
                 self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecStall(raw));
             }
+        }
+        if V::Port::V1 {
+            self.schedule_forced(sm_idx, now);
+            self.refresh_sticky();
+            self.refresh_next_due();
         }
         V::effects(std::mem::take(&mut self.cycle))
     }

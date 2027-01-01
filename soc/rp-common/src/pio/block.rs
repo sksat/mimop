@@ -283,7 +283,6 @@ impl<V: PioVersion> PioCore<V> {
         for i in 0..4 {
             self.sm[i].enabled = self.sm_enabled(i);
         }
-        self.active_sm_count = (self.ctrl & 15).count_ones() as u8;
         self.refresh_sticky();
         self.refresh_next_due();
         self.refresh_irq_cache();
@@ -404,6 +403,9 @@ impl<V: PioVersion> PioCore<V> {
     /// SM state (PC, stall, shift registers, FIFO). Use `sm_restart()` for
     /// that (corresponds to CTRL `bits[7:4]` SM_RESTART).
     pub fn set_ctrl(&mut self, value: u32, current_tick: Tick) {
+        for i in 0..4 {
+            self.resume_program(i, current_tick);
+        }
         let old_enable = self.ctrl & 0xF;
         let new_enable = value & 0xF;
 
@@ -454,7 +456,6 @@ impl<V: PioVersion> PioCore<V> {
                 } else {
                     self.clkdiv[i].resume(edge, current_tick.0)
                 };
-                self.active_sm_count += 1;
             } else if !is_enabled && was_enabled {
                 // SM just disabled: stop scheduling but preserve state
                 if let Some(ext) = V::extension_mut(&mut self.ext)
@@ -464,11 +465,35 @@ impl<V: PioVersion> PioCore<V> {
                 }
                 self.sm[i].enabled = false;
                 self.sm_next_due[i] = u64::MAX;
-                self.active_sm_count -= 1;
             }
+            self.schedule_forced(i, current_tick);
         }
-        self.single_fast = self.active_sm_count == 1 && !self.sticky_enabled;
+        self.refresh_sticky();
         self.refresh_next_due();
+    }
+
+    // §11.5.7. While INSTR owns the execution latch the divider keeps running.
+    pub(super) fn resume_program(&mut self, i: usize, now: Tick) {
+        if let Some(e) = V::extension_mut(&mut self.ext)
+            && e.forced[i]
+        {
+            self.sm_next_due[i] = if self.sm[i].enabled {
+                self.clkdiv[i].resume(std::mem::take(&mut e.parked_edge[i]), now.0)
+            } else {
+                u64::MAX
+            };
+        }
+    }
+
+    pub(super) fn schedule_forced(&mut self, i: usize, now: Tick) {
+        if let Some(e) = V::extension_mut(&mut self.ext)
+            && e.forced[i]
+        {
+            if self.sm[i].enabled {
+                e.parked_edge[i] = self.sm_next_due[i];
+            }
+            self.sm_next_due[i] = now.0.saturating_add(1);
+        }
     }
 
     /// Restart a state machine (CTRL SM_RESTART).
@@ -542,7 +567,7 @@ impl<V: PioVersion> PioCore<V> {
     /// reassert TXSTALL and side-set. Stop before any other SM runs,
     /// including a tie where pin priority could change the result.
     pub fn next_before_pio_write(&self) -> u64 {
-        if self.sticky_enabled {
+        if self.sticky_enabled || self.active_sm_count > self.ctrl.count_ones() as u8 {
             return self.next_due_cached;
         }
         let due = self.next_due_cached;
@@ -642,7 +667,7 @@ impl<V: PioVersion> PioCore<V> {
 
     /// Earliest instruction attempt (including stall retries), or MAX if idle.
     pub fn next_non_delay_or_max(&self) -> u64 {
-        if self.sticky_enabled {
+        if self.sticky_enabled || self.active_sm_count > self.ctrl.count_ones() as u8 {
             return self.next_due_cached;
         }
         let mut next = u64::MAX;
@@ -693,7 +718,7 @@ impl<V: PioVersion> PioCore<V> {
         self.active_sm_count != 0 && self.next_due_cached == tick.0
     }
 
-    fn refresh_next_due(&mut self) {
+    pub(super) fn refresh_next_due(&mut self) {
         self.next_due_cached = self.sm_next_due[0]
             .min(self.sm_next_due[1])
             .min(self.sm_next_due[2])
@@ -785,7 +810,11 @@ impl<V: PioVersion> PioCore<V> {
             | (((self.sm_next_due[1] == due) as u32) << 1)
             | (((self.sm_next_due[2] == due) as u32) << 2)
             | (((self.sm_next_due[3] == due) as u32) << 3);
-        mask & self.ctrl & 0xf
+        if due == u64::MAX {
+            mask & self.ctrl
+        } else {
+            mask
+        }
     }
 
     /// Run one enabled SM through the inclusive deadline, stopping before
@@ -934,6 +963,9 @@ impl<V: PioVersion> PioCore<V> {
         }
         let sm = &mut self.sm[i];
         if sm.delay_remaining != 0 {
+            if V::extension(&self.ext).is_some_and(|e| e.forced[i]) {
+                return false;
+            }
             sm.delay_remaining -= 1;
             return true;
         }
@@ -1110,14 +1142,27 @@ impl<V: PioVersion> PioCore<V> {
         V::effects(std::mem::take(&mut self.cycle))
     }
 
-    fn complete_latch(&mut self, i: usize, raw: u16) {
-        if let Some(ext) = V::extension_mut(&mut self.ext)
-            && !std::mem::take(&mut ext.forced[i])
+    fn schedule_latch(&mut self, i: usize, raw: u16, done: bool) {
+        if V::extension(&self.ext).is_some_and(|e| e.forced[i]) {
+            let now = Tick(self.sm_next_due[i]);
+            if done {
+                self.resume_program(i, now);
+                V::extension_mut(&mut self.ext).unwrap().forced[i] = false;
+                self.refresh_sticky();
+            } else {
+                self.sm_next_due[i] = now.0.saturating_add(1);
+            }
+            self.refresh_next_due();
+            return;
+        }
+        if V::Port::V1
+            && done
             && self.sm[i].stall.is_none()
             && let Some(d) = super::instruction::decode_v1(raw, self.sm_config[i].side_set)
         {
             self.sm[i].delay_remaining = d.delay;
         }
+        self.schedule_next(i);
     }
 
     /// Step a single state machine for one SM-clock cycle.
@@ -1146,7 +1191,9 @@ impl<V: PioVersion> PioCore<V> {
                 &mut self.fifo[sm_idx],
             );
         }
-        if self.sm[sm_idx].delay_remaining > 0 {
+        if self.sm[sm_idx].delay_remaining > 0
+            && !V::extension(&self.ext).is_some_and(|e| e.forced[sm_idx])
+        {
             self.sm[sm_idx].delay_remaining -= 1;
             self.schedule_next(sm_idx);
             return;
@@ -1169,18 +1216,15 @@ impl<V: PioVersion> PioCore<V> {
                         gpio_in,
                         sm_idx as u8,
                     );
-                    if !matches!(result, ExecResult::Stall(_)) {
-                        self.complete_latch(sm_idx, raw);
-                    }
                     match result {
                         ExecResult::Ok => {
                             // ExecStall resolved: this cycle is consumed
-                            self.schedule_next(sm_idx);
+                            self.schedule_latch(sm_idx, raw, true);
                             return;
                         }
                         ExecResult::OkRxDrop => {
                             self.fdebug |= 1 << sm_idx; // RXSTALL
-                            self.schedule_next(sm_idx);
+                            self.schedule_latch(sm_idx, raw, true);
                             return;
                         }
                         ExecResult::Stall(ref reason) => {
@@ -1202,9 +1246,17 @@ impl<V: PioVersion> PioCore<V> {
                                     irq_num: *irq_num,
                                 });
                             } else {
+                                let raw = if V::Port::V1
+                                    && raw >> 13 == 2
+                                    && matches!(reason, StallReason::PushFull)
+                                {
+                                    0x8020 | (raw & 0x1f00)
+                                } else {
+                                    raw
+                                };
                                 self.sm[sm_idx].stall = Some(StallReason::ExecStall(raw));
                             }
-                            self.schedule_next(sm_idx);
+                            self.schedule_latch(sm_idx, raw, false);
                             return;
                         }
                     }
@@ -1237,12 +1289,10 @@ impl<V: PioVersion> PioCore<V> {
                     if !V::port(&mut self.irq_flags, &mut self.cycle).raised(irq_num) {
                         // Flag cleared — forced IRQ WAIT resolved.
                         self.sm[sm_idx].stall = None;
-                        self.complete_latch(sm_idx, raw);
-                        self.schedule_next(sm_idx);
+                        self.schedule_latch(sm_idx, raw, true);
                         return;
                     } else {
-                        // Still waiting — consume cycle, keep stall
-                        self.schedule_next(sm_idx);
+                        self.schedule_latch(sm_idx, raw, false);
                         return;
                     }
                 }
@@ -1343,7 +1393,8 @@ impl<V: PioVersion> PioCore<V> {
     /// Commit accumulated GPIO changes to the block's output state.
     pub(super) fn refresh_sticky(&mut self) {
         self.sticky_enabled = self.sm.iter().any(|sm| sm.output_control() & 1 != 0);
-        self.single_fast = self.active_sm_count == 1 && !self.sticky_enabled;
+        self.active_sm_count = self.sm_next_due.iter().filter(|&&d| d != u64::MAX).count() as u8;
+        self.single_fast = self.ctrl != 0 && self.active_sm_count == 1 && !self.sticky_enabled;
     }
     pub(super) fn commit_forced(&mut self, i: usize, write: &GpioPending) {
         if !self.sticky_enabled {

@@ -449,3 +449,22 @@ fn v1_reset_registers() {
         }
     }
 }
+
+// RP2350 §11.5.7. INSTR retries independently of SM_ENABLE and CLKDIV.
+#[test]
+fn forced_pull_retries_on_sys_clock_without_consuming_program_cycles() {
+    for enable in [0, 1] {
+        let mut p = Block::new();
+        write(&mut p, 0xc8, 8 << 16);
+        write(&mut p, 0, enable);
+        write(&mut p, 0xd8, 0x80a0);
+        assert_eq!(p.next_due(), Some(Tick(1)));
+        p.step(Tick(1), 0);
+        assert_ne!(p.read_reg(0xcc) >> 31, 0);
+        write(&mut p, 0x10, 123);
+        p.step(Tick(2), 0);
+        assert_eq!(p.sm[0].osr, 123);
+        assert_eq!(p.read_reg(0xcc) >> 31, 0);
+        assert_eq!(p.next_due(), (enable != 0).then_some(Tick(8)));
+    }
+}
