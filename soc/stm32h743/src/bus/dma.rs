@@ -432,6 +432,7 @@ impl DmaPort for Stm32h743Bus {
         self.lines_dirty = true
     }
     fn transfer_complete(&mut self, c: usize, s: usize) {
+        self.mdma_request((8 * c + s) as u8);
         let stream = &self.dma[c].streams[s];
         if stream.direction() == 0
             && stream.cr & (bit::CR_CIRC | bit::CR_DBM) == 0
