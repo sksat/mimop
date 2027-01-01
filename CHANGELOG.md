@@ -16,6 +16,11 @@ All crates in the workspace share one version and are released together.
   firmware from a coding agent.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).
+- The browser client draws both wires of a button, a joystick and an LED: one to the pin and one to
+  GND, or to the supply for the other active level. Components lie level with their pins, on the side
+  of the board where the pins are. After an update of mimop.dev, a page that is still open offers to reload.
+- The **Press a button** sample reports each press and release, and the EEPROM sample counts presses of
+  the USER button across resets.
 - CH32X035 uses the XIAO board definition for its digital pin names. It adds one-pulse, encoder, external clock and complementary PWM modes,
   dead time, synchronized and circular triggers, divided ETR gating, CSS break,
   commutation, timer DMA bursts and memory copies. ADC scans support hardware
