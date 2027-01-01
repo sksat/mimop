@@ -25,6 +25,7 @@ pub(crate) struct Adc {
     regular: [u32; 3],
     injected: u32,
     offset: [u32; 4],
+    windows: [u32; 3],
     high: u32,
     low: u32,
     pub(super) clock: u32,
@@ -48,6 +49,7 @@ impl Default for Adc {
             regular: [0; 3],
             injected: 0,
             offset: [0; 4],
+            windows: [0xfff0000; 3],
             high: 4095,
             low: 0,
             clock: 3,
@@ -125,7 +127,8 @@ impl Adc {
             && self.status & !31 == 0
             && self.ctl & !(TKEY | 0xc0ffef) == 0
             && self.config & !0x1ef903 == 0
-            && self.clock & !0x111ff == 0
+            && self.windows.iter().all(|w| w & !0x0fff0fff == 0)
+            && self.clock & !0xff3ff == 0
             && self.high <= 4095
             && self.low <= 4095
             && self.offset.iter().all(|&v| v <= 4095)
@@ -244,12 +247,22 @@ impl Fabric {
         let g = a.group;
         if a.ctl & (0x800000 >> g) != 0
             && (a.ctl & 512 == 0 || a.channel() == (a.ctl & 15) as usize)
-            && !(a.low..=a.high).contains(&value)
         {
-            a.status |= 1;
-            a.clock |= 1 << 16;
-            if a.clock & 4096 != 0 {
-                return true;
+            let index = if a.clock & 512 != 0 { a.channel() } else { 0 };
+            let window = match index {
+                0 => a.low..=a.high,
+                1..=3 => {
+                    let thresholds = a.windows[index - 1];
+                    (thresholds & 4095)..=(thresholds >> 16)
+                }
+                _ => 0..=4095,
+            };
+            if !window.contains(&value) {
+                a.status |= 1;
+                a.clock |= 1 << (16 + index);
+                if a.clock & (4096 << index) != 0 {
+                    return true;
+                }
             }
         }
         if g == 0 {
@@ -402,9 +415,10 @@ impl Fabric {
             }
             60 | 64 | 68 | 72 if w.is_none() => return Ok(adc.data[((a - 60) / 4) as usize]),
             76 if w.is_none() => return Ok(adc.read_data()),
-            80 if v & !0x111ff == 0 && (v & 511 == 3 || DIVIDERS.contains(&(v & 511))) => {
+            84 | 88 | 92 if v & !0x0fff0fff == 0 => &mut adc.windows[((a - 84) / 4) as usize],
+            80 if v & !0xff3ff == 0 && (v & 511 == 3 || DIVIDERS.contains(&(v & 511))) => {
                 if w.is_some() {
-                    adc.clock = v & 0x11ff | adc.clock & v & 0x10000;
+                    adc.clock = v & 0xf3ff | adc.clock & v & 0xf0000;
                 }
                 return Ok(adc.clock);
             }

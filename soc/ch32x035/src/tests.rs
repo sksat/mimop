@@ -2522,3 +2522,42 @@ fn flash_sleep_and_awu_restart() {
     }
     assert_eq!(s, r);
 }
+
+// RM §§10.3.15–18. Each watchdog has independent sticky status and reset enable.
+#[test]
+fn watchdog_windows() {
+    let mut seed = 42u32;
+    for i in 1..4 {
+        for reset in [false, true] {
+            let mut s = System::default();
+            s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+            s.set_adc_mv(i as u8, 3300).unwrap();
+            for (a, v) in [
+                (0x40021018, 512),
+                (0x40012404, 0x800000),
+                (0x40012434, i),
+                (0x40012450 + i * 4, 3000 << 16),
+                (0x40012450, 0x213 | (u32::from(reset) << (12 + i))),
+                (0x40012408, 0x5e0001),
+            ] {
+                s.bus.access(a, 4, Some(v)).unwrap();
+            }
+            s.step_one().unwrap();
+            let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                for _ in 0..(8 + seed % 11) {
+                    s.step_one().unwrap();
+                }
+                r.run_until(s.now).unwrap();
+                assert_eq!(s, r);
+            }
+            assert_eq!(s.bus.access(0x40021018, 4, None).unwrap() & 512 == 0, reset);
+            if !reset {
+                assert_eq!(s.bus.access(0x40012450, 4, None).unwrap() >> 16, 1 << i);
+                s.bus.access(0x40012450, 4, Some(0x213)).unwrap();
+                assert_eq!(s.bus.access(0x40012450, 4, None).unwrap() >> 16, 0);
+            }
+        }
+    }
+}

@@ -15,7 +15,7 @@ All crates in the workspace share one version and are released together.
   firmware selected (`BoardSignals::pin_functions`).
 - CH32X035 adds one-pulse, encoder, external clock and complementary PWM modes,
   dead time, CSS break, commutation, timer DMA bursts and memory copies. ADC scans support hardware
-  triggers and the analog watchdog. Touch sampling, PGA and comparator routing,
+  triggers and four analog watchdog windows. Touch sampling, PGA and comparator routing,
   PVD, Stop, Standby and software flash sleep with wake interrupts are available. SPI supports single-wire slave transfers
   and CRC. Other additions include I2C slave mode and byte arbitration, a PIOC
   instruction subset with pin I/O, flash sector, first 32 KiB and mass erase,

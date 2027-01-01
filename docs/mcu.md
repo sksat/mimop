@@ -1046,7 +1046,7 @@ CPU cycle when the divider changes.
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
 | I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
-| ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
+| ADC1 | 🟡 | RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3 |
 | DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
@@ -1111,11 +1111,11 @@ two-byte PEC receive.
 
 ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
 discontinuous and automatic injected conversions, timer and EXTI triggers, signed
-offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
+offsets, four watchdog windows with a shared interrupt and independent resets, and regular DMA. VREFINT uses the typical
 1.2 V value. The register encoding for DISCNUM takes precedence over the conflicting
 examples in RM §10.2.4. RM §§10.3.15–18 define three more window registers
 but do not say how AWD_SCAN associates them with ADC channels or sequence
-ranks. The emulator rejects scan mode and watchdogs 1–3.
+ranks. With AWD_SCAN set, input numbers 0–3 select their matching windows. Higher inputs are unmonitored. With scanning off, window 0 applies to all selected inputs.
 
 OPA1 and OPA2 support internal PGA gains of 4, 8, 16 and 32 with ideal
 clipping at the ADC reference. Read `opa_output_mv` or sample the selected
