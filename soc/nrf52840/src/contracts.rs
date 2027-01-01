@@ -2955,3 +2955,17 @@ fn i2s_audio_samples() {
         })
     );
 }
+
+// nRF52840 PS v1.1 §6.11. CONFIG.RXEN, TXEN and MCKEN are independent one-bit registers.
+#[test]
+fn i2s_enable_registers() {
+    let mut b = Bus::default();
+    for (a, reset) in [(0x40025508, 0), (0x4002550c, 1), (0x40025510, 1)] {
+        assert_eq!(b.read32(&(), a).unwrap(), reset);
+        b.write32(&(), a, 1 - reset).unwrap();
+        assert_eq!(b.read32(&(), a).unwrap(), 1 - reset);
+        b.write32(&(), a, 0x100).ok();
+        assert!(b.failure.take().is_some());
+        assert_eq!(b.read32(&(), a).unwrap(), 1 - reset);
+    }
+}
