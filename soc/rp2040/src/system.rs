@@ -9229,6 +9229,45 @@ mod tests {
         assert_eq!(sys.periph.watchdog.read(8, 125), 1);
     }
 
+    // RP2040 §2.1.1, SRAM arbitration.
+    #[test]
+    fn sram_windows_across_sleep_and_restore() {
+        let make = || {
+            // Store and reload between wakeups. Keep each stretch long enough for a block.
+            let mut code = [0x3001, 0x6008, 0x680a].repeat(32);
+            code.extend([0xbf20, 0xe79d]);
+            let mut sys = hardfault_system(&code, &[0xe7fe]);
+            sys.core0.cpu.r[1] = 0x2000_0400;
+            sys
+        };
+        let mut a = make();
+        let mut b = make();
+        let mut seed = 37u32;
+        let mut wakes = 0;
+        for _ in 0..64 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end = Tick(a.current_tick.0 + 1 + u64::from(seed % 93));
+            while a.current_tick < end {
+                assert!(a.step_one().is_some());
+            }
+            b.run_until(end);
+            assert_eq!(b.current_tick, end);
+            assert_eq!(a.bus.sram().as_slice(), b.bus.sram().as_slice());
+            assert_eq!(a.core0.cpu.r, b.core0.cpu.r);
+            assert_eq!(a.core0.cpu.pc, b.core0.cpu.pc);
+            if a.core0.is_wfe_sleeping() {
+                wakes += 1;
+                for sys in [&mut a, &mut b] {
+                    sys.handle_fifo_event(0);
+                }
+                if wakes == 1 {
+                    b = b.fork().unwrap();
+                }
+            }
+        }
+        assert!(wakes > 4);
+    }
+
     // RP2040 §2.1.1.2, PERFSEL0. Stores change counting for the following transfers.
     #[test]
     fn busctrl_switches_inside_windows_across_restore() {
