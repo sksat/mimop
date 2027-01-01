@@ -304,9 +304,8 @@ impl Port {
             && d.cable
             && d.clock
             && d.registers[MAIN_CTRL] & MAIN_CTRL_PHY_ISO == 0
-            && d.registers[USB_MUXING]
-                & (USB_MUXING_TO_PHY | USB_MUXING_USBPHY_AS_GPIO | USB_MUXING_SWAP_DPDM)
-                == 1
+            && d.registers[USB_MUXING] & (USB_MUXING_TO_PHY | USB_MUXING_USBPHY_AS_GPIO)
+                == USB_MUXING_TO_PHY
             && sie & SIE_CTRL_DIRECT_EN == 0
             && !d.signal(
                 USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,
@@ -324,7 +323,15 @@ impl Port {
         {
             target(&mut self.peer, &mut self.board)
                 .filter(|p| p.pull_up())
-                .map_or(0, |p| if p.speed() == Speed::Low { 256 } else { 512 })
+                .map_or(0, |p| {
+                    let swapped = d.registers[USB_MUXING] & USB_MUXING_SWAP_DPDM != 0;
+                    let low = (p.speed() == Speed::Low) ^ swapped;
+                    match d.sample_lines(if low { 256 } else { 512 }) & 6 {
+                        2 => 512,
+                        4 => 256,
+                        _ => 0,
+                    }
+                })
         } else {
             0
         };
@@ -409,12 +416,12 @@ impl Port {
             if !std::mem::take(&mut r.lose_status) {
                 d.edges |= INTR_HOST_SOF;
             }
-            if p.speed() != Speed::Low {
+            if d.registers[SIE_STATUS] & SPEED == 512 && p.speed() != Speed::Low {
                 p.sof(at, n as u16);
             }
             // Reserve SOF or low-speed keep-alive and the minimum interpacket gap.
             r.free = at
-                + if p.speed() == Speed::Low {
+                + if d.registers[SIE_STATUS] & SPEED == 256 {
                     5 * 8
                 } else {
                     35 + 2
@@ -645,7 +652,7 @@ impl Run {
         } else {
             addr & ADDR_ENDP1_INTEP_PREAMBLE != 0
         };
-        let root_low = p.speed() == Speed::Low;
+        let root_low = d.registers[SIE_STATUS] & SPEED == 256;
         let low = root_low || pre;
         let speed = if low { Speed::Low } else { Speed::Full };
         if offset + len > 4096
@@ -681,6 +688,7 @@ impl Run {
             };
             let n = p
                 .destination(address)
+                .filter(|target| target.speed() == Speed::Full)
                 .and_then(|target| target.iso(at, address, ep | if input { 128 } else { 0 }, data));
             if input && n.is_none() {
                 iso_data.clear();

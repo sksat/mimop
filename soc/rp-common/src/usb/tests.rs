@@ -1082,6 +1082,7 @@ fn host_iso_short_and_unanswered() {
     assert_eq!(l.due - start, 104 * 150 / 12);
     let mut copy: Link<150> = restore(&l);
     copy.validate_restored().unwrap();
+    copy.schedule(start, true, None);
     event(&mut l);
     event(&mut copy);
     assert_eq!(l, copy);
@@ -1128,4 +1129,16 @@ fn host_bitstuff_recovery() {
         event(&mut l);
         assert_ne!(l.read(REGS.start + 80, 0) & (1 << 25), 0);
     }
+}
+
+// RP2350 Tables 1322, 1324–25. The polarity switch precedes speed detection.
+#[test]
+fn host_swapped_lines_and_override() {
+    let mut l = host::<150>("cdc");
+    l.write(REGS.start + 116, 0x80000001, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.read(REGS.start + 80, 0) & 780, 256 | 8);
+    l.write(REGS.start + 128, 3 << 17, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.read(REGS.start + 80, 0) & 780, 0);
 }

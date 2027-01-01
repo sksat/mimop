@@ -52,6 +52,9 @@ impl Controller {
             )
     }
     pub(super) fn rx(&self) -> u32 {
+        self.sample_lines(self.registers[SIE_STATUS] & SPEED)
+    }
+    pub(super) fn sample_lines(&self, speed: u32) -> u32 {
         let sie = self.registers[SIE_CTRL];
         let direct = sie & SIE_CTRL_DIRECT_EN != 0;
         let pd = sie & SIE_CTRL_TRANSCEIVER_PD != 0;
@@ -80,8 +83,8 @@ impl Controller {
             self.signal(
                 USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN,
                 USBPHY_DIRECT_DP_PULLUP_EN,
-                sie & SIE_CTRL_PULLUP_EN != 0 || self.registers[SIE_STATUS] & SPEED == 512,
-            )
+                sie & SIE_CTRL_PULLUP_EN != 0,
+            ) || speed == 512
         };
         let dm = if diff && tx && dp_oe {
             !dp
@@ -102,8 +105,8 @@ impl Controller {
             self.signal(
                 USBPHY_DIRECT_OVERRIDE_DM_PULLUP_OVERRIDE_EN,
                 USBPHY_DIRECT_DM_PULLUP_EN,
-                self.registers[SIE_STATUS] & SPEED == 256,
-            )
+                false,
+            ) || speed == 256
         };
         let rx = !self.signal(
             USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,
