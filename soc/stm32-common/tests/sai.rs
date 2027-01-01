@@ -124,3 +124,77 @@ fn pdm_instances() {
         }
     }
 }
+
+// RM0433 §51.4, Fig. 663, RM0390 §28 and RM0351 §43. G.711 endpoint codes.
+#[test]
+fn companding_forces_eight_wire_bits() {
+    for (comp, linear, encoded, expanded) in [
+        (2, 0, 0xff, 0),
+        (2, 8191, 0x80, 8031),
+        (2, 8192, 0, 16384 - 8031),
+        (3, 0, 0xd5, 1),
+        (3, 4095, 0xaa, 4032),
+        (3, 4096, 0x2a, 8192 - 4032),
+    ] {
+        let mut s = Sai::default();
+        for base in [4, 36] {
+            s.write(base + 4, comp << 14 | 8192, !0).unwrap();
+            s.write(base + 12, 65536, !0).unwrap();
+            s.write(base, 0x100e0 | u32::from(base == 36), !0).unwrap();
+            assert_eq!(s.read(base) & 224, 64);
+        }
+        s.write(32, linear, !0).unwrap();
+        let mut code = 0;
+        for t in 0..8 {
+            let bit = s.clock(0, false, Tick(t)).sd;
+            code = code * 2 + u32::from(bit);
+            s.clock(1, bit, Tick(t));
+        }
+        assert_eq!(code, encoded);
+        assert_eq!(s.read(64), expanded);
+    }
+}
+
+// RM0433 §51.4, mute mode and Fig. 664. MUTE is latched at a frame boundary.
+#[test]
+fn mute_repeats_each_slot_and_interrupts_once() {
+    let mut s = Sai::default();
+    for base in [4, 36] {
+        s.write(base + 8, 15, !0).unwrap();
+        s.write(base + 12, 0x30100, !0).unwrap();
+        s.write(base, 0x10040 | u32::from(base == 36), !0).unwrap();
+    }
+    for value in [2, 3, 4, 5] {
+        s.write(32, value, !0).unwrap();
+    }
+    s.write(40, 2 << 7, !0).unwrap();
+    s.write(52, 2, !0).unwrap();
+    let mut out = 0u32;
+    for t in 0..48 {
+        if t == 4 {
+            s.write(8, 96, !0).unwrap();
+        }
+        if t < 32 {
+            out = (out << 1) | u32::from(s.clock(0, false, Tick(t)).sd);
+        }
+        s.clock(1, false, Tick(t));
+        assert_eq!(s.irq(), t == 31);
+        if t == 31 {
+            s.write(60, 2, !0).unwrap();
+        }
+    }
+    assert_eq!(out, 0x02030203);
+    assert_eq!(s.read(24) >> 16, 0);
+}
+
+#[test]
+fn release_inactive_slot() {
+    let mut s = Sai::default();
+    s.write(8, 16, !0).unwrap();
+    s.write(12, 31, !0).unwrap();
+    s.write(16, 0x10140, !0).unwrap();
+    s.write(4, 0x10040, !0).unwrap();
+    for t in 0..32 {
+        assert_eq!(s.clock(0, false, Tick(t)).released, t >= 8);
+    }
+}

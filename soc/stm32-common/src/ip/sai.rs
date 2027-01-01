@@ -1,4 +1,5 @@
 //! SAI serial blocks. The caller supplies bit strobes or biphase unit intervals.
+mod compand;
 use mimop::{
     components::audio::{AudioPort, AudioSample},
     time::Tick,
@@ -17,6 +18,7 @@ pub struct Sai {
 pub struct Pins {
     pub fs: bool,
     pub sd: bool,
+    pub released: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Block {
@@ -31,6 +33,10 @@ struct Block {
     stop: bool,
     not_ready: bool,
     queued: bool,
+    muted: bool,
+    history: [u32; 2],
+    nonzero: bool,
+    silent: u8,
 }
 impl Default for Block {
     fn default() -> Self {
@@ -46,6 +52,10 @@ impl Default for Block {
             stop: false,
             not_ready: false,
             queued: false,
+            muted: false,
+            history: [0; 2],
+            nonzero: false,
+            silent: 0,
         }
     }
 }
@@ -78,8 +88,8 @@ impl Block {
         if self.cfg[1] & 7 > 4 || self.cfg[0] >> 10 & 3 == 3 {
             return Err("reserved SAI threshold or synchronization");
         }
-        if self.cfg[1] & 0xc000 != 0 {
-            return Err("SAI companding");
+        if self.protocol() == 0 && self.cfg[1] & 0xc000 == 0x4000 {
+            return Err("reserved SAI companding");
         }
         match self.protocol() {
             0 => {
@@ -136,6 +146,12 @@ impl Block {
                 }
                 self.cfg[i] = self.cfg[i] & !mask | v & mask;
                 self.cfg[1] &= !8;
+                if self.cfg[0] & EN == 0 {
+                    self.silent = 0;
+                    self.nonzero = false;
+                } else if self.protocol() == 0 && self.cfg[1] & 0x8000 != 0 {
+                    self.cfg[0] = self.cfg[0] & !224 | 64;
+                }
                 if self.cfg[0] & EN != 0
                     && let Err(e) = self.check()
                 {
@@ -154,13 +170,7 @@ impl Block {
             self.flags |= 1;
             return 0;
         };
-        if self.cfg[1] & 32 == 0 {
-            v
-        } else if self.cfg[1] & 64 != 0 {
-            self.word
-        } else {
-            0
-        }
+        v
     }
     fn spdif(&mut self) {
         let bit = self.bit % 64;
@@ -184,6 +194,9 @@ impl Block {
         }
     }
     fn shift(&mut self, sd: bool, now: Tick) {
+        if self.bit == 0 {
+            self.muted = self.cfg[1] & 32 != 0;
+        }
         let ac = self.protocol() == 2;
         let (slot, pos, end, width, offset) = if ac {
             self.pins.fs = self.bit < 16;
@@ -210,8 +223,10 @@ impl Block {
                 (self.cfg[3] & 31) as u16,
             )
         };
+        self.pins.released = false;
         if (!ac || slot != 0) && (self.cfg[3] & (1 << (16 + slot)) == 0 || ac && self.not_ready) {
             self.pins.sd = false;
+            self.pins.released = self.cfg[1] & 16 != 0;
             return;
         }
         let mono = self.cfg[0] & 4096 != 0 && slot == 1;
@@ -224,7 +239,20 @@ impl Block {
                 self.queued = input.is_some();
                 self.word = input.unwrap_or_default() as u32;
             } else if !mono {
-                self.word = self.transmit();
+                let v = self.transmit();
+                self.word = if self.muted {
+                    if !ac && (self.cfg[3] >> 8 & 15) < 2 && self.cfg[1] & 64 != 0 {
+                        self.history[slot as usize]
+                    } else {
+                        0
+                    }
+                } else {
+                    let word = self.compress(v);
+                    if slot < 2 {
+                        self.history[slot as usize] = word;
+                    }
+                    word
+                };
             }
         }
         self.pins.sd = false;
@@ -242,11 +270,20 @@ impl Block {
                 self.pins.sd = self.word & (1 << i) != 0;
             }
         }
+        if pos >= offset + width && self.cfg[1] & 16 != 0 {
+            let next = if self.bit - pos + end == self.length() {
+                0
+            } else {
+                slot + 1
+            };
+            self.pins.released = self.cfg[3] & (1 << (16 + next)) == 0;
+        }
         if pos + 1 != end {
             return;
         }
         let value = self.word & (u32::MAX >> (32 - width));
         if self.rx() {
+            self.nonzero |= value != 0;
             if ac && slot == 0 {
                 self.not_ready = value & 0x8000 == 0;
                 if self.not_ready {
@@ -257,7 +294,7 @@ impl Block {
                 if self.fifo.len() == 8 {
                     self.flags |= 1;
                 } else {
-                    self.fifo.push_back(value);
+                    self.fifo.push_back(self.expand(value));
                 }
             }
         } else if let Some(p) = &mut self.port {
@@ -379,9 +416,22 @@ impl Sai {
         if b.bit == b.length() {
             b.bit = 0;
             b.frame = (b.frame + 1) % 192;
+            if b.rx() {
+                let limit = (b.cfg[1] >> 7 & 63) as u8;
+                if b.nonzero {
+                    b.silent = 0;
+                } else if b.silent < limit {
+                    b.silent += 1;
+                    if b.silent == limit {
+                        b.flags |= 2;
+                    }
+                }
+                b.nonzero = false;
+            }
             if b.stop {
                 b.cfg[0] &= !EN;
                 b.stop = false;
+                b.silent = 0;
             }
         }
         b.pins
