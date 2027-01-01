@@ -341,3 +341,37 @@ fn enumerate_hub_and_keyboard() {
     assert_eq!(transaction(&mut s, 0x90), 0x4b);
     assert_eq!(&s.bus.ram[256..258], &[18, 1]);
 }
+
+// RM §§18.2.2–3. One owner clocks both harts and both USB DMA engines.
+#[test]
+fn second_board() {
+    let mut h = connected(Peer::cdc());
+    let mut d = System::default();
+    d.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    d.bus.access(0x40021004, 4, Some(0)).unwrap();
+    d.bus.access(0x40021018, 4, Some(17)).unwrap();
+    d.bus.access(0x40010018, 4, Some(132)).unwrap();
+    write(&mut d, 0, 0x21);
+    write(&mut d, 1, 1);
+    h.set_usb_board(d).unwrap();
+    write(&mut h, 1, 1);
+    h.bus.ram[512..520].copy_from_slice(&[128, 6, 0, 1, 0, 0, 8, 0]);
+    write(&mut h, 0x2c, 8);
+    write(&mut h, 0x28, 0xd0);
+    h.run_until(h.now + 100).unwrap();
+    let mut fast = System::from_state(&h.save_state().unwrap()).unwrap();
+    let mut seed = 17u32;
+    for _ in 0..60 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 37 {
+            h.step_one().unwrap()
+        }
+        fast.run_until(h.now).unwrap();
+        assert_eq!(fast, h)
+    }
+    assert_eq!(
+        &h.usb_board().unwrap().bus.ram[..8],
+        &[128, 6, 0, 1, 0, 0, 8, 0]
+    );
+    assert_eq!(read(&mut h, 7), 2);
+}

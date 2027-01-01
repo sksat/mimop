@@ -1,4 +1,5 @@
 //! CH32X035 x0fs layout. Each direction has its own response and toggle in a shared byte.
+mod companion;
 mod host;
 #[cfg(test)]
 mod tests_host;
@@ -22,6 +23,7 @@ const RX: u8 = 0x80;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     host: host::Host,
+    external: bool,
     connected: bool,
     base: u8,
     port: u8,
@@ -318,7 +320,11 @@ impl Controller for Fabric {
             && self.afio_ctl & 12 != 0
             && self.gpio[2].input(16)
             && self.gpio[2].input(17);
-        self.usb.schedule(Tick(self.cycles), 48_000_000);
+        if !self.usb.device.external {
+            self.usb.schedule(Tick(self.cycles), 48_000_000);
+        } else {
+            self.usb.due = None;
+        }
         self.usb_due = self.usb.due.map_or(u64::MAX, |t| t.0);
         if self.usb.device.hosting() && self.ahb & GATE != 0 {
             self.usb_due = self.usb.device.host.due();

@@ -69,6 +69,9 @@ impl System {
         self.now = self.next_cpu;
         self.bus.now = self.now;
         self.bus.fallback.pc = self.hart.pc;
+        if self.usb_board().is_some() {
+            self.clock_usb_board()?
+        }
         if self.hart.deep_sleeping() && self.bus.deep_until() != 0 {
             if self.bus.reset_on_sleep() {
                 self.hart.pfic.reset_requested = true;
@@ -163,6 +166,13 @@ impl System {
     pub fn run_until(&mut self, end: u64) -> Result<(), String> {
         if end < self.now {
             return Err("time reversal".into());
+        }
+        if self.usb_board().is_some() {
+            while self.next_cpu < end {
+                self.step_one()?
+            }
+            self.now = end;
+            return Ok(());
         }
         let mut repeat = RepeatDetector::default();
         while self.next_cpu < end {

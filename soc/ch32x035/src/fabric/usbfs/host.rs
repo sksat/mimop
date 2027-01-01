@@ -20,6 +20,7 @@ struct Flight {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Host {
+    pub(super) board: Option<Box<crate::System>>,
     peer: Option<Peer>,
     attached: bool,
     hub: bool,
@@ -40,6 +41,7 @@ impl Host {
         if reset {
             *self = Self {
                 peer: self.peer.take(),
+                board: self.board.take(),
                 hub: self.hub,
                 ..Self::default()
             };
@@ -49,6 +51,9 @@ impl Host {
         }
     }
     fn target(&mut self, address: u8) -> Option<&mut dyn UsbDevicePort> {
+        if let Some(board) = self.board.as_deref_mut() {
+            return Some(board);
+        }
         Some(self.peer.as_mut()?.destination(address)?)
     }
     fn low(&self) -> bool {
@@ -76,9 +81,11 @@ impl Host {
         .unwrap_or(u64::MAX)
     }
     pub(super) fn valid(&self) -> bool {
-        self.peer
-            .as_ref()
-            .is_none_or(|p| p.valid_port() && p.speed() != Speed::High)
+        (self.board.is_none() || self.peer.is_none())
+            && self
+                .peer
+                .as_ref()
+                .is_none_or(|p| p.valid_port() && p.speed() != Speed::High)
             && (!self.hub || self.low())
             && self.frame < 2048
             && self.len <= 64
@@ -101,6 +108,8 @@ impl Host {
 }
 impl Device {
     pub(crate) fn inherit_peer(&mut self, old: &mut Self) {
+        self.external = old.external;
+        self.host.board = old.host.board.take();
         self.host.peer = old.host.peer.take();
         self.host.hub = old.host.hub;
     }
@@ -165,6 +174,9 @@ impl Device {
             }
             1 if v & !0xb7 == 0 => {
                 if v & 2 != 0 && !reset {
+                    if let Some(b) = h.board.as_mut() {
+                        b.bus_reset(now / 4)
+                    }
                     if let Some(peer) = &mut h.peer {
                         peer.bus_reset(now / 4);
                     }
@@ -346,7 +358,8 @@ impl Device {
         ram: &[u8],
     ) -> Result<(), String> {
         let h = &mut self.host;
-        let attached = connected && h.peer.is_some();
+        let attached =
+            connected && (h.peer.is_some() || h.board.as_ref().is_some_and(|b| b.pull_up()));
         if attached != h.attached {
             h.attached = attached;
             self.flags |= RESET;
@@ -437,6 +450,9 @@ impl Device {
             {
                 peer.sof(now / 4, h.frame);
             }
+            if let Some(b) = &mut h.board {
+                b.sof(now / 4, h.frame)
+            }
             h.frame = (h.frame + 1) & 2047;
         }
         if h.next.is_some_and(|at| at <= now) {
@@ -479,6 +495,7 @@ impl crate::System {
         self.bus.now = self.now;
         self.bus.sync();
         let d = &mut self.bus.usb.device;
+        d.host.board = None;
         if d.host.attached {
             d.host.peer = None;
             d.host_update(self.bus.cycles, false, &self.bus.ram)?;
