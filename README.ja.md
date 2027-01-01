@@ -120,6 +120,9 @@ Hello from mimop!
 
 CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。
 
+STM32 のブレーク入力と USB フレーム信号の接続、未対応の経路は
+[タイマごとの対応状況](docs/mcu.md#timer-gaps-by-instance)にまとめています。
+
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載

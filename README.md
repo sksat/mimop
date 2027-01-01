@@ -130,6 +130,9 @@ For pinouts, LEDs, buttons and serial ports, see
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].
 
+On STM32, [timer coverage by instance][mcu-timer-gaps] lists
+the connected break and USB frame sources and the remaining routing gaps.
+
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
@@ -505,5 +508,6 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-rp2040-and-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2040-and-rp2350
 [mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
 [mcu-timers]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs
+[mcu-timer-gaps]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timer-gaps-by-instance
 [mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
 [mcu-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes

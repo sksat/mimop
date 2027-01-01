@@ -108,12 +108,17 @@ All crates in the workspace share one version and are released together.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
-  G071 adds bidirectional break, timer input selection, UIFREMAP and TIM1 grouped PWM with TRGO2.
-  F411 and F446 capture internal triggers and route cyclic timer links. F446 adds
+  G071 adds bidirectional break, timer input selection, UIFREMAP, TIM1 grouped PWM with TRGO2
+  and system breaks on core lockup and flash double errors.
+  F411 and F446 capture internal triggers, route cyclic timer links and accept USB FS SOF
+  on TIM2. TIM11 distinguishes GPIO aliases from F446 SPDIFRX. F446 adds PB8 TIM2_ETR,
   TIM6–8 and TIM12–14 with interrupts, DMA where available, pins and debug freeze.
-  L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
+  L476 adds TIM1/8 grouped PWM, TRGO2, break input selection, LPTIM remapping,
+  TIM2 USB FS SOF and system breaks on core lockup and flash double errors.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
-  capture, complementary outputs, interrupts and DMA requests.
+  capture, complementary outputs, interrupts, burst DMA, filtered fault pins and the
+  initial chopper pulse at zero carrier duty. TIM and HRTIM accept system breaks from
+  core lockup and RAM and flash double errors. TIM2 and TIM5 accept OTG2 FS SOF.
   F103 adds option halfword programming, write protection and readout regression.
   F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
   G071 adds option loading, page protection, fast rows and ECC interrupts.

@@ -622,26 +622,39 @@ divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves t
 rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
 timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
 compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity
-and complementary dead time. Synchronization and update events cannot drive the crossbar. The model lacks
-preload and update gating, chopper, burst mode, external events, fault
-handling, and burst DMA.
+and complementary dead time. Synchronization and update events cannot drive the crossbar. Burst DMA walks the selected register bits in order and saves the cursor
+between writes (RM0433 §37.3.21, figure 334). FLT1–4 sample PA15, PC11, PD4
+and PB3 on AF2. A qualified fault can disable selected outputs until software
+rearms them. The model aligns samples to the clock grid and omits sub-clock
+delays. FLT5 has no pad route here (§§37.5.58–59).
+
+The chopper times the initial pulse at zero carrier duty. The phase of the
+carrier after synchronization is unclear in figure 324. Nonzero duty and
+chopping with dead time are unsupported. Remaining HRTIM gaps include burst
+mode and its triggers, external events including blanking and windowing,
+external ADC triggers, preload and update gating (RM0433 §§37.3.13–15,
+37.5.38 and 37.5.51–57).
 
 #### Timer gaps by instance
 
 Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
-BRK2 has a separate flag and shares the break interrupt. Internal break
-paths from comparators, PVD, CSS, lockup, SRAM parity and DFSDM are
-incomplete. G071 supports active-low bidirectional break on open-drain
+BRK2 has a separate flag and shares the break interrupt. SYSCFG locks route core lockup and flash double errors to system
+break on G071, L476 and H7. H7 also routes selected RAM double errors and
+drives HRTIM SYSFLT (RM0444 §8.1.2, RM0351 §9.2.8, RM0433 §12.3.6).
+An active source holds MOE clear. TIM1/8 report SBIF. The smaller timers
+report BIF where present. For G071 TIM15 the model follows the status
+register in RM0444 §25.4.13 despite the SBIF label in figure 261.
+Comparator, PVD, CSS, SRAM parity and DFSDM paths remain incomplete. G071 supports active-low bidirectional break on open-drain
 pads and software disarming. The complete set of alternate pad
 routes has not been verified. Separate OCREF_CLR sources are incomplete.
 
 | Manual and connection tables | Instance-specific limits |
 |---|---|
 | G071 RM0444 119, 123, 130, 138–139 | High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
-| F411 RM0383 49, 53, 56 | TIM2 ITR1 remap and TIM5 CH4 and TIM11 CH1 source selection are incomplete. TIM4/5 ITR3 are reserved. |
-| F446 RM0390 108, 112, 115 | TIM8 feeds TIM2 ITR1 and TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. Alternate input remaps remain incomplete. ADC2/3 and DAC have no model. |
-| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 USB SOF and OR input remaps remain incomplete. TS is three bits. TIM15 takes OC1 from TIM16/17. |
-| H743/H753 RM0433 336, 341, 344, 349, 358–362 | Extended ITRs for Ethernet PPS (TIM2/3), USB SOF (TIM2/5) and FDCAN1 SOC (TIM5) can be selected but receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete. LPTIM3–5 lack SAI1/2/4 frame sync. |
+| F411 RM0383 49, 53, 56 | TIM2 ITR1 accepts USB FS SOF (§13.4.19). Ethernet and USB HS have no signal. TIM5 CH4 LSI, LSE and RTC wake-up and TIM11 CH1 HSE_RTC remain unsupported (§§13.4.20, 14.5.11). TIM4/5 ITR3 are reserved. |
+| F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). ADC2/3 and DAC have no model. |
+| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete. TS is three bits. TIM15 takes OC1 from TIM16/17. |
+| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF, Ethernet PPS (TIM2/3) and FDCAN1 SOC (TIM5) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete. LPTIM3–5 lack SAI1/2/4 frame sync. |
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
