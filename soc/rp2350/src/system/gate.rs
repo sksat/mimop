@@ -137,18 +137,20 @@ pub fn endpoint(address: u32) -> u64 {
 impl Peripherals {
     fn defer_gates(&mut self, now: u64, ticks: u64) {
         let off = self.sysctrl.clocks.off;
+        let clock = &self.sysctrl.sys_clock;
+        let (start, time) = (clock.time(now), clock.span(now, ticks));
         gate::SERIAL.defer(
             off,
             ticks,
-            ticks,
+            time,
             self.sysctrl.xosc.stable_at(),
             [&mut self.spi0, &mut self.spi1],
             &mut self.spi_bus,
             &mut self.i2c_bus,
-            |time| time,
+            |time| clock.tick(time),
         );
         if off & ADC != 0 {
-            self.adc.defer(ticks);
+            self.adc.defer(time);
         }
         if off & PIO0 != 0 {
             self.pio0.defer(ticks);
@@ -160,10 +162,10 @@ impl Peripherals {
             self.pio2.defer(ticks);
         }
         if off & UART0 != 0 {
-            self.uart0.defer(now, ticks);
+            self.uart0.defer(start, time);
         }
         if off & UART1 != 0 {
-            self.uart1.defer(now, ticks);
+            self.uart1.defer(start, time);
         }
         if off & (TIMER0 | REF_TICKS) != 0 {
             self.timer0
@@ -174,10 +176,12 @@ impl Peripherals {
                 .defer(now - 1, ticks, off & TIMER1 != 0, off & REF_TICKS != 0);
         }
         if off & REF_TICKS != 0 {
-            self.sysctrl.ticks.defer(ticks);
+            self.sysctrl.ticks.defer(now - 1, ticks);
         }
         if off & (REF_TICKS | WATCHDOG) != 0 {
-            self.sysctrl.watchdog.defer(ticks);
+            self.sysctrl
+                .watchdog
+                .defer(now - 1, ticks, off & WATCHDOG != 0, off & REF_TICKS != 0);
         }
         if off & SHA != 0 {
             self.sysctrl.rom.sha.defer(ticks);
@@ -186,7 +190,7 @@ impl Peripherals {
             self.sysctrl.rom.trng.defer(ticks);
         }
         if off & REF_POWMAN != 0 {
-            self.sysctrl.rom.powman.defer(ticks);
+            self.sysctrl.rom.powman.defer(time);
         }
         if off & (POWMAN | USB) != 0 {
             self.refresh_irq_poll();
@@ -224,9 +228,10 @@ impl Rp2350System {
         // Include arrivals on the final tick, as in finish_tick.
         self.periph.defer_gates(self.current_tick.0 - n + 1, n);
         if self.periph.sysctrl.clocks.off & REF_TICKS != 0 {
-            self.scs0.systick.defer_reference(n);
-            self.scs1.systick.defer_reference(n);
-            self.periph.sio.interrupts.defer_reference(n);
+            let start = self.current_tick.0 - n;
+            self.scs0.systick.defer_reference(start, n);
+            self.scs1.systick.defer_reference(start, n);
+            self.periph.sio.interrupts.defer_reference(start, n);
             self.periph.refresh_irq_poll();
         }
     }

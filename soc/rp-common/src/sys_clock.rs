@@ -5,8 +5,9 @@
 //! the same until the firmware selects another frequency.
 use mimop::derived_clock::DerivedClock;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SysClock<const NOMINAL: u64> {
+/// `RESET` is the frequency that the clock registers select after a reset.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SysClock<const NOMINAL: u64, const RESET: u64> {
     time: DerivedClock,
     hz: u64,
     /// Frequency that the clock registers selected when they were last looked at.
@@ -18,17 +19,23 @@ pub struct SysClock<const NOMINAL: u64> {
     fixed: bool,
 }
 
-impl<const NOMINAL: u64> SysClock<NOMINAL> {
-    /// `selected` is the frequency that the clock registers select after a reset.
-    pub fn new(selected: u64) -> Self {
+impl<const NOMINAL: u64, const RESET: u64> Default for SysClock<NOMINAL, RESET> {
+    fn default() -> Self {
         Self {
             time: DerivedClock::new(1, 1),
             hz: NOMINAL,
-            selected,
+            selected: RESET,
             follows: false,
             boot_rom: false,
             fixed: false,
         }
+    }
+}
+
+impl<const NOMINAL: u64, const RESET: u64> SysClock<NOMINAL, RESET> {
+    /// Counts time in ticks.
+    pub fn timebase(&self) -> &DerivedClock {
+        &self.time
     }
 
     /// Time at a tick.
@@ -58,9 +65,9 @@ impl<const NOMINAL: u64> SysClock<NOMINAL> {
         self.follows = true;
     }
 
-    /// The clock registers return to their reset values, which select `selected`.
-    pub fn reset(&mut self, selected: u64) {
-        self.selected = selected;
+    /// The clock registers return to their reset values.
+    pub fn reset(&mut self) {
+        self.selected = RESET;
         self.follows = self.boot_rom;
     }
 
@@ -108,11 +115,11 @@ impl<const NOMINAL: u64> SysClock<NOMINAL> {
 mod tests {
     use super::*;
 
-    type Clock = SysClock<125_000_000>;
+    type Clock = SysClock<125_000_000, 6_000_000>;
 
     #[test]
     fn a_direct_boot_follows_the_registers_after_their_first_change() {
-        let mut c = Clock::new(6_000_000);
+        let mut c = Clock::default();
         assert!(!c.select(10, Some(6_000_000)));
         assert_eq!(
             (c.hz(), c.time(1000), c.tick(1000)),
@@ -129,14 +136,14 @@ mod tests {
             (c.time(1100), c.time(1102), c.tick(2001)),
             (2000, 2001, 1102)
         );
-        c.reset(6_000_000);
+        c.reset();
         assert!(c.select(1200, Some(6_000_000)));
         assert_eq!(c.hz(), 125_000_000);
     }
 
     #[test]
     fn the_boot_rom_starts_from_the_ring_oscillator() {
-        let mut c = Clock::new(6_000_000);
+        let mut c = Clock::default();
         c.start_from_reset();
         assert!(c.select(0, Some(6_000_000)));
         assert_eq!(c.time(6), 125);

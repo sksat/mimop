@@ -12,6 +12,7 @@ pub struct PendingRomAction {
     pub proc1_release: bool,
     pub sysresetreq: bool,
     pub glitch_reset: bool,
+    pub systick_sync: bool,
     pub halt_reason: Option<&'static str>,
 }
 
@@ -72,6 +73,15 @@ impl RomMmio {
 
     pub fn schedule_sysresetreq(&mut self) {
         self.pending_action.sysresetreq = true;
+    }
+
+    /// The tick generators of SysTick changed.
+    pub(crate) fn schedule_systick_sync(&mut self) {
+        self.pending_action.systick_sync = true;
+    }
+
+    pub(crate) fn systick_synced(&mut self) {
+        self.pending_action.systick_sync = false;
     }
 
     pub fn take_pending_action(&mut self) -> PendingRomAction {

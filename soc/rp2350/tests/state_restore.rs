@@ -376,6 +376,10 @@ fn pio2_and_hstx_run_across_restore() {
 fn watchdog_deadline_and_mpu_cache_rebuilt() {
     use mimop_rp_common::write_kind::WriteKind;
     let mut sys = loop_firmware();
+    // A tick in each 11 cycles of the ring oscillator.
+    for (addr, value) in [(0x4010_8034, 11), (0x4010_8030, 1)] {
+        mimop_rp2350::sysctrl::write(&mut sys.periph, addr, value, WriteKind::Normal, 0);
+    }
     sys.periph
         .sysctrl
         .watchdog
@@ -384,10 +388,6 @@ fn watchdog_deadline_and_mpu_cache_rebuilt() {
         .sysctrl
         .watchdog
         .write(0, 1 << 30, WriteKind::Set, 0);
-    sys.periph
-        .sysctrl
-        .watchdog
-        .set_watchdog_tick_running(true, 0);
     sys.mpu0.write(0x08, 0); // RNR
     sys.mpu0.write(0x0c, 0x2004_0000); // RBAR
     sys.mpu0.write(0x10, 0x2004_1fe1); // RLAR enabled

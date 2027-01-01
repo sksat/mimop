@@ -49,7 +49,8 @@ use crate::uart::{UART_SIZE, UART0_BASE, UART1_BASE, Uart};
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
 /// Converts between clk_sys cycles and time.
-pub(crate) type SysClock = mimop_rp_common::sys_clock::SysClock<{ crate::timer::SYS_CLK_HZ }>;
+pub(crate) type SysClock =
+    mimop_rp_common::sys_clock::SysClock<{ crate::timer::SYS_CLK_HZ }, { crate::clocks::ROSC_HZ }>;
 use crate::{psm::Psm, resets::Resets, vreg::Vreg};
 
 /// Boot parameters saved from `load_elf()` for debugger reset.
@@ -107,9 +108,6 @@ pub struct Peripherals {
     pub pll_usb: Pll,
     usb: usb::Link,
     pub(crate) sys_clock: SysClock,
-    /// A tick has another length since the run loop converted its limit.
-    #[serde(skip)]
-    pub(crate) sys_clock_retimed: bool,
     pub watchdog: Watchdog,
     pub leniency: LeniencyBits,
     pub psm: Psm,
@@ -186,7 +184,6 @@ impl mimop::state::RestoreState for Peripherals {
             pll_usb,
             usb,
             sys_clock: _,
-            sys_clock_retimed: _,
             watchdog,
             leniency,
             psm,
@@ -248,7 +245,6 @@ impl mimop::state::RestoreState for Peripherals {
             pll_usb,
             usb,
             sys_clock: _,
-            sys_clock_retimed: _,
             watchdog,
             leniency,
             psm,
@@ -377,8 +373,13 @@ impl Peripherals {
         self.refresh_sys_clock(now);
     }
 
+    fn fix_sys_clock(&mut self, now: u64, fixed: bool) {
+        self.sys_clock.set_fixed(now, fixed);
+        self.sys_clock_changed(now);
+        self.refresh_sys_clock(now);
+    }
+
     fn sys_clock_changed(&mut self, now: u64) {
-        self.sys_clock_retimed = true;
         self.clocks.sys_hz = self.sys_clock.hz();
         self.update_uart_clock(now);
     }
@@ -3216,8 +3217,7 @@ impl Rp2040System {
                     errata.has(crate::errata::RP2040_E5),
                 ),
                 pll_usb: Pll::new(0x4002_c000),
-                sys_clock: SysClock::new(crate::clocks::ROSC_HZ),
-                sys_clock_retimed: false,
+                sys_clock: SysClock::default(),
                 watchdog,
                 leniency: LeniencyBits::default(),
                 psm: Psm::new(),
@@ -4091,7 +4091,6 @@ impl Rp2040System {
             }
             return;
         }
-        self.periph.sys_clock_retimed = false;
         // After a refused window, take `step_one` for a growing number of
         // ticks before asking again. Repeated short DMA escapes use the same
         // backoff; a UART/SPI DR transfer can otherwise reopen a window on
@@ -4111,9 +4110,10 @@ impl Rp2040System {
             0
         };
         let mut short_streak = 0u32;
+        let mut hz = self.periph.sys_clock.hz();
         while self.current_tick < limit && !self.halted {
-            if self.periph.sys_clock_retimed {
-                self.periph.sys_clock_retimed = false;
+            if self.periph.sys_clock.hz() != hz {
+                hz = self.periph.sys_clock.hz();
                 limit = limit_at(self);
                 continue;
             }
@@ -4122,7 +4122,7 @@ impl Rp2040System {
             let stopped = self.is_dormant() | (self.periph.clocks.off != 0);
             if stopped
                 && self.is_dormant()
-                && (self.wait_dormant(limit) || self.periph.sys_clock_retimed)
+                && (self.wait_dormant(limit) || self.periph.sys_clock.hz() != hz)
             {
                 continue;
             }
@@ -5632,6 +5632,13 @@ impl Rp2040System {
         };
         debug_assert!(!accessed || !self.bus.was_stalled(&master_id));
         result
+    }
+
+    /// Keeps clk_sys at its nominal frequency whatever the firmware selects. The setting
+    /// survives resets and [`Self::reset_for_load`].
+    pub fn fix_sys_clock(&mut self, fixed: bool) {
+        self.periph.fix_sys_clock(self.current_tick.0, fixed);
+        self.refresh_system_deadline();
     }
 
     pub fn configure_xip_cache(&mut self, exact: bool, strict: bool) {

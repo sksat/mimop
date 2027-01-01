@@ -165,6 +165,19 @@ impl<R: Reference> SysTick<R> {
         self.base = self.base.saturating_add(n);
         self.recompute_next_fire();
     }
+    /// Only the reference clock stands still for `n` ticks from `start` on.
+    pub fn defer_reference(&mut self, start: u64, n: u64) {
+        self.reference.defer(start, n);
+        self.recompute_next_fire();
+    }
+    /// Deadline while the reference clock may stand still.
+    pub fn running_due(&self, reference_stopped: bool) -> u64 {
+        if reference_stopped && !self.clksource {
+            NEVER
+        } else {
+            self.next_fire
+        }
+    }
     /// Reject malformed persisted counter geometry before deadline arithmetic.
     pub fn valid_saved_state(&self, now: u64) -> bool {
         self.reference.valid()
@@ -380,5 +393,31 @@ mod saved_state_tests {
         assert!(systick.valid_saved_state(0));
         systick.reference = Divided(0);
         assert!(!systick.valid_saved_state(0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_after_matches_a_step_by_step_model() {
+        for rvr in [0u32, 1, 2, 5] {
+            for v0 in [0u32, 1, 3, 7] {
+                let (mut v, mut ev) = (v0, 0u64);
+                for k in 1..40u64 {
+                    // one edge of the reference model
+                    if v == 0 {
+                        v = rvr;
+                    } else {
+                        v -= 1;
+                        if v == 0 {
+                            ev += 1;
+                        }
+                    }
+                    assert_eq!(value_after(v0, rvr, k), (v, ev), "v0={v0} rvr={rvr} k={k}");
+                }
+            }
+        }
     }
 }

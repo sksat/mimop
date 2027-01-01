@@ -6133,6 +6133,7 @@ fn watchdog_expiry_bounds_quiet_windows() {
     let arm = |sys: &mut Rp2350System| {
         use mimop_rp2350::sysctrl;
         sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
+        sysctrl::write(&mut sys.periph, 0x4010_8034, 11, WriteKind::Normal, 0);
         sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
         sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
     };
@@ -6176,6 +6177,7 @@ fn watchdog_reset_restarts_core1_identically_in_batch() {
             use mimop_rp2350::sysctrl;
             sysctrl::write(&mut sys.periph, 0x4001_8008, 1 << 24, WriteKind::Normal, 0);
             sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
+            sysctrl::write(&mut sys.periph, 0x4010_8034, 11, WriteKind::Normal, 0);
             sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
             sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
         })
@@ -10356,13 +10358,14 @@ fn rosc_dormant_replay_after_gpio() {
     assert!(s.is_dormant(), "{:?}", s.halt_reason());
     let mut slow = s.fork().unwrap();
     let mut fast = s.fork().unwrap();
-    for t in [1000, 1024, 1025, 1026, 1100] {
+    for t in [1000, 1013, 1014, 1015, 1100] {
         while slow.current_tick() < Tick(t) {
             assert!(slow.step_one());
         }
         fast.run_until(Tick(t));
         assert_same(&slow, &fast, "ROSC");
-        assert_eq!(fast.is_dormant(), t < 1025);
+        // One cycle of 11 MHz.
+        assert_eq!(fast.is_dormant(), t < 1014);
         if t == 1000 {
             slow.set_gpio_drive(4, 4);
             fast.set_gpio_drive(4, 4);

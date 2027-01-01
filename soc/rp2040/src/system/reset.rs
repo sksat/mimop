@@ -90,7 +90,7 @@ impl Rp2040System {
             p.clocks = Clocks::new();
             p.clocks.gpin = external;
             p.uart_clock_refresh_at = None;
-            p.sys_clock.reset(crate::clocks::ROSC_HZ);
+            p.sys_clock.reset();
         }
         if domains & (1 << 3) != 0 {
             p.resets = Resets::new();

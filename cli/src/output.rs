@@ -26,11 +26,7 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
 pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
     let CpuCore::Arm(core) = &sys.core0 else {
         let snapshot = sys.cpu_registers();
-        eprint!(
-            "[{:>8}] PC=0x{:08X}",
-            sys.current_tick().0,
-            snapshot.pc_byte_addr()
-        );
+        eprint!("[{:>8}] PC=0x{:08X}", sys.time().0, snapshot.pc_byte_addr());
         if regs {
             for r in snapshot.iter_entries() {
                 eprint!(" {}={:08X}", r.name, r.value.as_u64())
@@ -40,13 +36,13 @@ pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
         return;
     };
     if regs {
-        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, core.pc());
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.time().0, core.pc());
         for (i, r) in core.reg.r[..13].iter().enumerate() {
             eprint!("r{i}={r:08X} ");
         }
         eprintln!("SP={:08X} LR={:08X}", core.reg.sp_main(), core.reg.lr());
     } else {
-        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, core.pc());
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.time().0, core.pc());
     }
 }
 

@@ -221,9 +221,9 @@ impl<W: Wiring> BoardTrait for Board<W> {
 
     fn run_until(&mut self, limit: Tick) {
         if self.companion.is_none() {
-            self.system.run_until(limit);
+            self.system.run_until_time(limit);
         } else {
-            while self.system.current_tick < limit && self.step_one() {}
+            while self.system.time() < limit && self.step_one() {}
         }
     }
 
@@ -270,7 +270,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 
     fn current_tick(&self) -> Tick {
-        self.system.current_tick()
+        self.system.time()
     }
 
     fn sys_clk_hz(&self) -> u64 {
@@ -361,7 +361,8 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         x: mimop::board_io::SpiTransfer,
     ) -> Result<(), mimop::board_io::InputError> {
         let p = &mut self.system.periph;
-        p.spi_bus.input(self.system.current_tick.0, x)?;
+        p.spi_bus
+            .input(p.sysctrl.sys_clock.time(self.system.current_tick.0), x)?;
         p.mark_apb_active();
         p.refresh_spi_due();
         Ok(())
@@ -374,7 +375,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         &mut self,
         x: mimop::board_io::I2cTransfer,
     ) -> Result<(), mimop::board_io::InputError> {
-        let hz = mimop::board::Board::sys_clk_hz(self) as u32;
+        let hz = self.system.periph.sysctrl.sys_clock.hz() as u32;
         self.system
             .periph
             .i2c_bus
@@ -697,7 +698,7 @@ impl<W: Wiring> mimop_rp_common::usb::Participant<150> for Board<W> {
         self.system.schedule_link();
     }
     fn time(&self) -> u64 {
-        self.system.current_tick.0
+        self.system.time().0
     }
     fn cycles(&self) -> u64 {
         self.system.current_tick.0

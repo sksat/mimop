@@ -51,6 +51,7 @@ impl Rp2350System {
         let cursors = [cursor(&self.core0), cursor(&self.core1)];
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
+        let time = self.time().0;
         let reset_due = self.periph.sysctrl.watchdog.watchdog_deadline() <= tick;
         let reset_domains = if reset_due {
             self.periph.sysctrl.psm.watchdog_reset_domains()
@@ -58,6 +59,7 @@ impl Rp2350System {
             0
         };
         let result = self.step_one();
+        let end = self.time().0;
         let after = [self.observe_before(0), self.observe_before(1)];
         for id in 0..2 {
             let old = before[id];
@@ -93,15 +95,15 @@ impl Rp2350System {
                 })
             };
             if retired && (!self.halted || reset_due || new.pc != old.pc) {
-                obs.retired(id as u8, old.pc, tick, 1);
+                obs.retired(id as u8, old.pc, time, 1);
             }
             // The reset event discards the old stack and its transitions.
             if !reset_selected && let Some(record) = record {
-                emit_transitions(obs, id as u8, cursors[id], record, tick + 1);
+                emit_transitions(obs, id as u8, cursors[id], record, end);
             }
             let launched = !before[id].running && after[id].running;
             if reset_selected || launched {
-                obs.core_reset(id as u8, after[id].pc, tick);
+                obs.core_reset(id as u8, after[id].pc, time);
             }
         }
         result

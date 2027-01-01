@@ -629,7 +629,7 @@ impl SnapshotRecorder {
 
         self.snapshots.push(Snapshot {
             label: label.to_string(),
-            tick: sys.current_tick(),
+            tick: sys.time(),
             dormant: sys.periph.sysctrl.xosc.power,
             variant: sys.variant(),
             errata: *sys.errata(),

@@ -12,6 +12,7 @@ impl Peripherals {
     pub(crate) fn schedule_usb(&mut self, now: u64) {
         self.sample_usb_power();
         let s = &mut self.sysctrl;
+        let now = s.sys_clock.time(now);
         let clock = s.usb.cable
             && s.clocks.off & super::gate::USB == 0
             && s.resets.reset & sysctrl::RESET_USBCTRL == 0
@@ -23,12 +24,12 @@ impl Peripherals {
     }
     pub(crate) fn refresh_irq_poll(&mut self) {
         let s = &self.sysctrl;
-        self.window_due = s
+        let time = s
             .usb
             .due
             .min(s.rom.powman.due())
-            .min(self.sio.interrupts.due())
             .min(s.clocks.resus.due.unwrap_or(u64::MAX));
+        self.window_due = s.sys_clock.tick(time).min(self.sio.interrupts.due());
         if s.clocks.off & super::gate::TRNG == 0 {
             self.window_due = self.window_due.min(s.rom.trng.due());
         }
@@ -72,8 +73,9 @@ impl Rp2350System {
 
     pub(crate) fn settle_usb(&mut self) {
         let now = self.current_tick.0;
-        if self.periph.sysctrl.usb.due <= now {
-            self.periph.sysctrl.usb.step(now);
+        let time = self.time().0;
+        if self.periph.sysctrl.usb.due <= time {
+            self.periph.sysctrl.usb.step(time);
             self.periph.schedule_usb(now);
         }
     }
@@ -105,10 +107,10 @@ impl Rp2350System {
 }
 impl UsbHost for Rp2350System {
     fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
-        self.periph
-            .sysctrl
-            .usb
-            .bus_event(self.current_tick.0, event)?;
+        self.periph.sysctrl.usb.bus_event(
+            self.periph.sysctrl.sys_clock.time(self.current_tick.0),
+            event,
+        )?;
         self.periph.schedule_usb(self.current_tick.0);
         Ok(())
     }
@@ -161,7 +163,7 @@ impl mimop_rp_common::usb::Participant<150> for Rp2350System {
         self.periph.schedule_usb(self.current_tick.0);
     }
     fn time(&self) -> u64 {
-        self.current_tick.0
+        Rp2350System::time(self).0
     }
     fn cycles(&self) -> u64 {
         self.current_tick.0

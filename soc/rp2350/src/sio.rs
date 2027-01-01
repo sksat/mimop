@@ -58,6 +58,7 @@
 #[cfg(test)]
 mod interp_tests;
 use crate::tmds::{SioTmds, TMDS_CTRL, TMDS_POP_DOUBLE_L2};
+use mimop::derived_clock::DerivedClock;
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::interp::{Interp, Shift};
 
@@ -260,6 +261,12 @@ pub(crate) struct Interrupts {
     pub time: u64,
     pub compare: [u64; 2],
     tick: u64,
+    /// Ticks of the generator in the TICKS block (§8.5), counted up to `seen`.
+    reference: DerivedClock,
+    seen: u64,
+    /// Tick of the next count, or 0 when it has to be computed.
+    #[serde(skip)]
+    next: u64,
 }
 
 impl Default for Interrupts {
@@ -273,41 +280,53 @@ impl Default for Interrupts {
             time: 0,
             compare: [u64::MAX; 2],
             tick: 0,
+            reference: DerivedClock::new(crate::timer::SYS_CLK_HZ / 1_000_000, 1),
+            seen: 0,
+            next: 0,
         }
     }
 }
 
 impl Interrupts {
-    const PERIOD: u64 = crate::timer::SYS_CLK_HZ / 1_000_000;
     pub fn valid(&self, now: u64) -> bool {
         self.tick <= now
             && self.set_tick <= self.tick
             && self.soft <= 3
             && self.last_set <= 3
             && self.ctrl <= 15
+            && self.reference.valid()
     }
     pub fn reset_at(&mut self, now: u64) {
         self.tick = now;
     }
-    pub fn defer_reference(&mut self, n: u64) {
-        if self.ctrl & 3 == 1 {
-            self.tick += n;
-        }
+    pub fn defer_reference(&mut self, start: u64, n: u64) {
+        self.reference.defer(start, n);
+        self.next = 0;
+    }
+    /// The tick generator changed its rate or phase.
+    pub fn set_reference(&mut self, now: u64, reference: &DerivedClock) {
+        self.advance(now.max(self.tick));
+        self.reference.clone_from(reference);
+        self.seen = self.reference.at(now);
+        self.next = 0;
     }
     pub fn advance(&mut self, now: u64) {
-        // Reference pulses retain their phase across enable and rate changes.
-        let delta = match self.ctrl & 3 {
-            3 => now - self.tick,
-            1 => now / Self::PERIOD - self.tick / Self::PERIOD,
-            _ => 0,
-        };
-        self.time = self.time.wrapping_add(delta);
+        match self.ctrl & 3 {
+            3 => self.time = self.time.wrapping_add(now - self.tick),
+            1 if now >= self.next => {
+                let count = self.reference.at(now);
+                self.time = self.time.wrapping_add(count.wrapping_sub(self.seen));
+                self.seen = count;
+                self.next = self.reference.next_change(now);
+            }
+            _ => {}
+        }
         self.tick = now;
     }
     pub fn next_increment(&self, now: u64) -> Option<u64> {
         match self.ctrl & 3 {
             3 => None,
-            1 => Some((now / Self::PERIOD + 1).saturating_mul(Self::PERIOD)),
+            1 => Some(self.reference.next_change(now)),
             _ => Some(u64::MAX),
         }
     }
@@ -322,9 +341,7 @@ impl Interrupts {
         let delta = threshold - self.time;
         match self.ctrl & 3 {
             3 => self.tick.saturating_add(delta),
-            1 if !reference_stopped => (self.tick / Self::PERIOD)
-                .saturating_add(delta)
-                .saturating_mul(Self::PERIOD),
+            1 if !reference_stopped => self.reference.tick_of(self.seen.saturating_add(delta)),
             _ => u64::MAX,
         }
     }
@@ -355,7 +372,11 @@ impl Interrupts {
                 self.last_set |= v & 3;
                 self.soft = (self.soft & !(v >> 8)) | self.last_set;
             }
-            0x1a4 => self.ctrl = v & 15,
+            0x1a4 => {
+                self.ctrl = v & 15;
+                self.seen = self.reference.at(self.tick);
+                self.next = 0;
+            }
             0x1b0 | 0x1b4 | 0x1b8 | 0x1bc => {
                 let word = if off & 8 == 0 {
                     &mut self.time

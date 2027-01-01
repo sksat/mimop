@@ -32,7 +32,7 @@ fn read(sys: &mut Rp2350System, addr: u32) -> u32 {
 }
 
 fn half_speed_clk_ref(sys: &mut Rp2350System, now: u64) {
-    sysctrl::write(&mut sys.periph, 0x4001_0030, 2, WriteKind::Normal, now);
+    sysctrl::write(&mut sys.periph, 0x4001_0030, 0, WriteKind::Normal, now);
     sysctrl::write(
         &mut sys.periph,
         0x4001_0034,
@@ -56,7 +56,7 @@ fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
     sysctrl::write(
         &mut sys.periph,
         0x4010_8034,
-        12,
+        11,
         WriteKind::Normal,
         armed_at,
     );
@@ -79,7 +79,6 @@ fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
         sys.periph.sysctrl.watchdog.watchdog_deadline(),
         armed_at + 3000
     );
-    assert!(!sys.leniencies().contains(&Leniency::TickRateFixed));
     sys.run_until(Tick(armed_at + 3000));
     assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
     assert_eq!(sys.periph.sysctrl.watchdog.read(8, armed_at + 3000), 0);
@@ -87,21 +86,6 @@ fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
     assert_eq!(sys.current_tick, Tick(armed_at + 3001));
     assert!(!sys.is_halted());
     assert_eq!(sys.periph.sysctrl.watchdog.read(8, armed_at + 3001), 1);
-}
-
-#[test]
-fn tick_rate_leniency_tracks_timer_generator_rate() {
-    let mut slow = Rp2350System::new();
-    half_speed_clk_ref(&mut slow, 0);
-    sysctrl::write(&mut slow.periph, 0x4010_801c, 12, WriteKind::Normal, 0);
-    sysctrl::write(&mut slow.periph, 0x4010_8018, 1, WriteKind::Normal, 0);
-    assert!(slow.leniencies().contains(&Leniency::TickRateFixed));
-
-    let mut nominal = Rp2350System::new();
-    half_speed_clk_ref(&mut nominal, 0);
-    sysctrl::write(&mut nominal.periph, 0x4010_801c, 6, WriteKind::Normal, 0);
-    sysctrl::write(&mut nominal.periph, 0x4010_8018, 1, WriteKind::Normal, 0);
-    assert!(!nominal.leniencies().contains(&Leniency::TickRateFixed));
 }
 
 #[test]
