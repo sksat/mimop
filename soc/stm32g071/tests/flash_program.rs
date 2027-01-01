@@ -175,3 +175,35 @@ fn code_only_region() {
     assert_eq!(s.cpu_read32(8), Ok(0));
     assert_ne!(s.cpu_read32(f + 16).unwrap() & (1 << 14), 0);
 }
+
+// RM0444 §2.5 boot configuration table and §3.7.8. A pin reset keeps the loaded selection.
+#[test]
+fn launch_selects_sram_vectors() {
+    use mimop_stm32g071::system::Stm32g071System;
+    let mut s = Stm32g071System::new(None);
+    s.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    s.reset().unwrap();
+    s.bus_mut()
+        .load_sram(0, &[0, 16, 0, 32, 9, 0, 0, 32, 254, 231]);
+    let f = 0x40022000;
+    for (reg, key) in [
+        (8, 0x45670123),
+        (8, 0xcdef89ab),
+        (12, 0x08192a3b),
+        (12, 0x4c5d6e7f),
+    ] {
+        s.cpu_write32(f + reg, key).unwrap();
+    }
+    let optr = s.cpu_read32(f + 32).unwrap();
+    s.cpu_write32(f + 32, (optr & !(7 << 24)) | (1 << 24))
+        .unwrap();
+    s.cpu_write32(f + 20, 1 << 17).unwrap();
+    s.run_until(Tick(500000));
+    assert_eq!(s.cpu().pc, 0x08000008);
+    s.cpu_write32(f + 20, 1 << 27).unwrap();
+    s.run_until(Tick(500010));
+    assert_eq!(s.cpu().pc, 0x20000008);
+    s.reset().unwrap();
+    assert_eq!(s.cpu().pc, 0x20000008);
+}

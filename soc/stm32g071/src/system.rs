@@ -917,11 +917,9 @@ impl Stm32g071System {
             _ => self.bus.last_watchdog_reset,
         };
         self.debug.clear_skip();
-        let optr = self
-            .bus
-            .programmer
-            .reset(self.bus.programmer.launch)
-            .options();
+        self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick, cause);
+        self.bus.last_watchdog_reset = event;
+        let optr = self.bus.programmer.options();
         let boot = if optr & (5 << 24) == 1 << 24 && optr & 255 != 0xcc {
             if optr & (1 << 25) != 0 {
                 return Err("unsupported FLASH_OPTR system ROM boot".into());
@@ -941,8 +939,6 @@ impl Stm32g071System {
         if pc & 1 == 0 {
             return Err(format!("reset vector {pc:#010x} lacks Thumb bit"));
         }
-        self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick, cause);
-        self.bus.last_watchdog_reset = event;
         self.cpu = CpuState::default();
         self.last_instruction_ok = false;
         self.cpu.sp_main = sp;
