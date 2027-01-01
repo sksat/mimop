@@ -105,6 +105,7 @@ enum Target {
     Rcc(u32),
     FlashIf(u32),
     Gpio(usize, u32),
+    Sai(usize, u32),
     Spdif(u32),
     I2sExt(usize, u32),
     Spi(usize, u32),
@@ -2343,6 +2344,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Rcc(offset) => self.rcc.read(offset & !3),
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
+            Target::Sai(i, o) => self.sai_access(i, o, lanes, None),
             Target::Spdif(o) => self.spdif_access(o, lanes, None),
             Target::I2sExt(..) | Target::Spi(..) | Target::I2c(..) => {
                 self.port_access(target, lanes, None)
@@ -2527,6 +2529,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 self.record_pad_edges(index, old_output, self.now);
                 self.sample_capture_port(index);
+            }
+            Target::Sai(i, o) => {
+                self.sai_access(i, o, lanes, Some(value));
             }
             Target::Spdif(o) => {
                 self.spdif_access(o, lanes, Some(value));

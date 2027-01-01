@@ -5,6 +5,7 @@ use mimop_stm32_common::ip::spdifrx::Receiver;
 struct Audio {
     pair: Option<(SpiId, SpiId)>,
     rx: Option<Receiver>,
+    sai: mimop_stm32_common::ip::sai::Fabric,
 }
 
 use crate::{
@@ -25,7 +26,7 @@ pub(super) struct SerialPorts {
     #[serde(skip)]
     dma_enabled: u8,
     #[serde(skip)]
-    pub(super) deadlines: Deadlines<8>,
+    pub(super) deadlines: Deadlines<9>,
     #[serde(skip)]
     levels: u16,
     #[serde(skip)]
@@ -84,6 +85,7 @@ impl SerialPorts {
         self.audio = old.audio.take();
         if let Some(a) = &mut self.audio {
             a.rx = None;
+            a.sai = Default::default();
         }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
@@ -126,9 +128,24 @@ impl SerialPorts {
         self.deadlines.update(index, due);
     }
 
+    fn update_sai(&mut self) {
+        if let Some(a) = &self.audio {
+            self.deadlines.update(8, a.sai.next_event());
+            let old = self.levels;
+            self.levels =
+                old & !(3 << 12) | u16::from(a.sai.irq(0)) << 12 | u16::from(a.sai.irq(1)) << 13;
+            self.changed |= self.levels ^ old;
+        }
+    }
     pub(super) fn sync(&mut self, now: Tick, gates: u64) -> bool {
         if self.deadlines.next().is_none_or(|d| d > now) {
             return false;
+        }
+        if self.deadlines.at(8).is_some_and(|t| t <= now)
+            && let Some(a) = &mut self.audio
+        {
+            a.sai.sync(now);
+            self.update_sai();
         }
         for i in 0..self.spi.len() + self.i2c.len() {
             if self.deadlines.at(i).is_some_and(|d| d <= now) {
@@ -188,6 +205,9 @@ impl SerialPorts {
 }
 impl RestoreState for SerialPorts {
     fn validate_restored(&self) -> Result<(), StateError> {
+        if self.audio.as_ref().is_some_and(|a| !a.sai.valid(2)) {
+            return Err(StateError::InvalidState("SAI".into()));
+        }
         for spi in self
             .spi
             .iter()
@@ -530,6 +550,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(super) fn decode_ports(address: u32) -> Option<Target> {
         let base = address & !0x3ff;
         let off = address & 0x3ff;
+        if C::SPI.len() == 4 && matches!(base, 0x40015800 | 0x40015c00) {
+            return Some(Target::Sai(usize::from(base == 0x40015c00), off));
+        }
         if C::SPI.len() == 4 && base == 0x40004000 {
             return Some(Target::Spdif(off));
         }
@@ -546,6 +569,69 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     .find(|id| id.base() == base)
                     .map(|id| Target::I2c(id.index(), off))
             })
+    }
+    pub fn sai_port(
+        &mut self,
+        i: usize,
+        j: usize,
+    ) -> Option<&mut mimop::components::audio::AudioPort> {
+        if C::SPI.len() != 4 || i >= 2 || j >= 2 {
+            return None;
+        }
+        Some(
+            self.ports
+                .audio
+                .get_or_insert_with(Default::default)
+                .sai
+                .port(i, j),
+        )
+    }
+    fn bind_sai(&mut self) {
+        let Some(a) = &mut self.ports.audio else {
+            return;
+        };
+        for i in 0..2 {
+            let bit = 1 << (22 + i);
+            if self.rcc.read(36) & bit != 0 {
+                a.sai.reset(i);
+                continue;
+            }
+            let enabled = self.rcc.read(68) & bit != 0;
+            a.sai.gate(i, enabled);
+            if enabled {
+                let ratio = self.rcc.sai_ratio(i).unwrap_or_default();
+                for j in 0..2 {
+                    a.sai.kernel(i, j, ratio, false, self.now);
+                }
+            }
+        }
+    }
+    pub(super) fn sai_access(&mut self, i: usize, o: u32, lanes: u32, v: Option<u32>) -> u32 {
+        self.ports.audio.get_or_insert_with(Default::default);
+        self.bind_sai();
+        let sai = &mut self.ports.audio.as_mut().unwrap().sai;
+        let o = o & !3;
+        let result = if let Some(v) = v {
+            let error = if matches!(o, 4 | 36)
+                && v & lanes & 65536 != 0
+                && self.rcc.sai_ratio(i).is_err()
+            {
+                Some("SAI external kernel clock")
+            } else {
+                sai.write(i, o, v, lanes, self.now).err()
+            };
+            if let Some(e) = error {
+                self.attention.set_unsupported(format!("unsupported: {e}"));
+            }
+            0
+        } else {
+            sai.read(i, o)
+        };
+        self.ports.update_sai();
+        self.invalidate_ports();
+        self.bump_boundary_generation();
+        self.service_dma();
+        result
     }
     fn spdif_enabled(&self) -> bool {
         C::SPI.len() == 4 && self.rcc.read(0x40) & !self.rcc.read(0x20) & (1 << 16) != 0
@@ -643,8 +729,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.ports.changed = 0;
         self.ports.deadlines = Default::default();
         self.ports.levels = 0;
-        if C::SPI.len()==4 {
-            self.ports.changed|=1<<11;
+        if C::SPI.len() == 4 {
+            self.ports.changed |= 1 << 11;
             self.spdif_irq();
         }
         for &id in C::SPI {
@@ -671,7 +757,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         while changed != 0 {
             let bit = changed.trailing_zeros() as usize;
             changed &= changed - 1;
-            let irq = if bit == 11 {
+            let irq = if bit >= 12 {
+                [87, 91][bit - 12]
+            } else if bit == 11 {
                 94
             } else if bit < 5 {
                 SpiId::ALL[bit].irq()
@@ -773,6 +861,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     pub(super) fn port_request(&self, request: SerialRequest, dir: u32) -> bool {
         match request {
+            SerialRequest::Sai(i, j) => self
+                .ports
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.sai.dma(i, j, dir == 1)),
             SerialRequest::Spdif(control) => {
                 self.spdif_enabled()
                     && self.spdif_rx().is_some_and(|r| {

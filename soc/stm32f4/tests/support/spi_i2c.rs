@@ -148,6 +148,19 @@ fn dma_routes() {
         for s in 0..8 {
             for h in 0..8 {
                 for d in 0..3 {
+                    if SPI_COUNT == 4 && c == 1 && d < 2 {
+                        let addr = match (s, h) {
+                            (1 | 3, 0) => Some(0x40015820),
+                            (5, 0) | (4, 1) => Some(0x40015840),
+                            (4, 3) => Some(0x40015c20),
+                            (7, 0) | (6, 3) => Some(0x40015c40),
+                            _ => None,
+                        };
+                        if addr.is_some() {
+                            assert_eq!(Chip::dma_request_spi_i2c(c, s, h, d).map(|x| x.dr()), addr);
+                            continue;
+                        }
+                    }
                     if SPI_COUNT == 4 && c == 0 && h == 0 && d == 0 && matches!(s, 1 | 6) {
                         assert_eq!(
                             Chip::dma_request_spi_i2c(c, s, h, d).map(|x| x.dr()),
@@ -710,4 +723,27 @@ fn receiver_gate_and_lock() {
     w(&mut b, RCC + 32, 1 << 16);
     w(&mut b, RCC + 32, 0);
     assert_eq!(r(&mut b, a), 0);
+}
+
+// RM0390 §28.5, RCC_DCKCFGR.SAI2SRC and Table 29.
+#[test]
+fn sai2_hsi_stereo() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    let a = 0x40015c00;
+    w(&mut b, RCC + 68, 1 << 23);
+    w(&mut b, RCC + 0x8c, 3 << 22);
+    assert_eq!(r(&mut b, a + 4), 64);
+    w(&mut b, a + 12, 31);
+    w(&mut b, a + 16, 0x30100);
+    w(&mut b, a + 32, 0x4321);
+    w(&mut b, a + 32, 0x3456);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(1, 0).unwrap();
+    b.set_now(Tick(32));
+    let port = b.sai_port(1, 0).unwrap();
+    assert_eq!(port.take().unwrap().value, 0x4321);
+    assert_eq!(port.take().unwrap().value, 0x3456);
 }

@@ -25,6 +25,7 @@ pub fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction
 #[derive(Clone, Copy)]
 pub enum SerialRequest {
     Spi(SpiId),
+    Sai(usize, usize),
     Spdif(bool),
     I2sExt(SpiId),
     I2c(I2cId),
@@ -32,6 +33,7 @@ pub enum SerialRequest {
 impl SerialRequest {
     pub fn dr(self) -> u32 {
         match self {
+            Self::Sai(i, j) => 0x40015820 + 1024 * i as u32 + 32 * j as u32,
             Self::Spdif(control) => 0x40004010 + 4 * u32::from(control),
             Self::I2sExt(id) => {
                 if matches!(id, SpiId::Two) {
@@ -64,6 +66,10 @@ pub fn dma_request_spi_i2c(
         (0, 5, 6, 1) if f411 => I2c(I2cId::Three),
         (1, 0 | 2, 3, 0) | (1, 3 | 5, 3, 1) => Spi(SpiId::One),
         (1, 2, 2, 1) if f411 => Spi(SpiId::One),
+        (1, 1 | 3, 0, 0 | 1) if !f411 => Sai(0, 0),
+        (1, 5, 0, 0 | 1) | (1, 4, 1, 0 | 1) if !f411 => Sai(0, 1),
+        (1, 4, 3, 0 | 1) if !f411 => Sai(1, 0),
+        (1, 7, 0, 0 | 1) | (1, 6, 3, 0 | 1) if !f411 => Sai(1, 1),
         (0, 1 | 6, 0, 0) if !f411 => Spdif(stream == 6),
         (0, 3, 3, 0) | (0, 4, 2, 1) if f411 => I2sExt(SpiId::Two),
         (0, 0, 3, 0) | (0, 2, 2, 0) | (0, 5, 2, 1) if f411 => I2sExt(SpiId::Three),
