@@ -138,7 +138,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | MCU | 対応する errata |
 |---|---|
 | ATmega328P | 32 kHz 発振器、TWI、ACME |
-| RP2040 | watchdog、USB デバイス |
+| RP2040 | watchdog、USB デバイス、発振器の警告 |
 | RP2350 | SIO、PADS、DMA、Hazard3、OTP、再起動 |
 
 `mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で再現済みの項目を個別に有効または無効にできます。`needs --boot rom-flash` の項目は ROM に依存するため変更できません。

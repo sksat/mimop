@@ -150,7 +150,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.2.1",
         fixed_by: "Not fixed, do not use. These registers are not used by the C SDK.",
-        model: ModelStatus::NotModelled("ROSC/XOSC COUNT has no documented wrong value"),
+        model: ModelStatus::Partial("ROSC/XOSC COUNT has no documented wrong value"),
     },
     ErratumInfo {
         id: "RP2040-E8",
@@ -188,7 +188,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.2.2",
         fixed_by: "Not fixed, do not use. This field is not used by the C SDK.",
-        model: ModelStatus::NotModelled("ROSC STATUS.BADWRITE has no documented wrong value"),
+        model: ModelStatus::Partial("ROSC STATUS.BADWRITE has no documented wrong value"),
     },
     ErratumInfo {
         id: "RP2040-E11",

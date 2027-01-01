@@ -55,6 +55,16 @@ pub(super) fn read_timed(
     if super::usb::REGS.contains(&addr) {
         return Some(periph.usb.read(addr, now));
     }
+    match addr {
+        0x4002_401c | 0x4006_0020 if periph.warn_count => {
+            periph.leniency.record(Leniency::UnreliableCount)
+        }
+        0x4006_0018 if periph.warn_badwrite => periph.leniency.record(Leniency::UnreliableBadwrite),
+        _ => {}
+    }
+    if matches!(addr, 0x4006_0018 | 0x4006_0020) {
+        periph.leniency.record(Leniency::RoscStub);
+    }
     read(periph, addr, now)
 }
 
@@ -331,4 +341,46 @@ pub(super) fn write(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod oscillator_tests {
+    use super::*;
+    use crate::{errata::*, system::Rp2040System};
+
+    // B.2.1 and B.2.2 give no erroneous value. Tables 264 and 274 define COUNT.
+    #[test]
+    fn unreliable_oscillator_reads() {
+        for revision in REGISTRY.revisions {
+            for affected in [true, false] {
+                let mut c = ErrataConfig::new(REGISTRY.variant(revision, "QFN56").unwrap());
+                if !affected {
+                    for id in ["RP2040-E7", "RP2040-E10"] {
+                        c = c.with_override(id, Override::ForceOff);
+                    }
+                }
+                let mut s = Rp2040System::with_errata(c).unwrap();
+                s.periph.xosc.write(0, 0xfab_aa0, WriteKind::Normal, 0);
+                s.periph.xosc.write(0x1c, 24, WriteKind::Normal, 1000000);
+                assert_eq!(
+                    read_timed(&mut s.periph, &mut s.bus, 0x4002401c, 1000125),
+                    Some(12)
+                );
+                let mut s = s.fork().unwrap();
+                assert_eq!(
+                    read_timed(&mut s.periph, &mut s.bus, 0x4002401c, 1000250),
+                    Some(0)
+                );
+                for address in [0x40060018, 0x40060020] {
+                    read_timed(&mut s.periph, &mut s.bus, address, 1000250);
+                }
+                assert_eq!(s.periph.leniency.has(Leniency::UnreliableCount), affected);
+                assert_eq!(
+                    s.periph.leniency.has(Leniency::UnreliableBadwrite),
+                    affected
+                );
+                assert!(s.periph.leniency.has(Leniency::RoscStub));
+            }
+        }
+    }
 }

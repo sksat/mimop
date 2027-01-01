@@ -78,6 +78,10 @@ pub struct Peripherals {
     pub(crate) bootsel: bool,
     pub(crate) rom_flash: bool,
     sysinfo_variant: crate::errata::Stepping,
+    #[serde(skip)]
+    warn_count: bool,
+    #[serde(skip)]
+    warn_badwrite: bool,
     pub sio: Sio,
     pub timer: Timer,
     pub adc: Adc,
@@ -150,6 +154,8 @@ impl mimop::state::RestoreState for Peripherals {
             bootsel: _,   // board input is serialized and checked by the board
             rom_flash: _, // validated against the system boot tag
             sysinfo_variant: _,
+            warn_count: _,
+            warn_badwrite: _,
             sio,
             timer,
             adc,
@@ -201,6 +207,8 @@ impl mimop::state::RestoreState for Peripherals {
             bootsel,
             rom_flash: _, // checked against the system boot tag
             sysinfo_variant: _,
+            warn_count: _,
+            warn_badwrite: _,
             sio,
             timer,
             adc,
@@ -2921,6 +2929,15 @@ impl Rp2040System {
         system.core_debug = state.core_debug;
         system.fpb = state.fpb;
         system.boot_params = state.boot_params;
+        if crate::errata::REGISTRY
+            .resolve(&state.errata.config(state.variant, ERRATA))
+            .ok()
+            != Some(state.errata)
+        {
+            return Err(StateError::InvalidState("invalid RP2040 errata".into()));
+        }
+        system.periph.warn_count = state.errata.has(crate::errata::RP2040_E7);
+        system.periph.warn_badwrite = state.errata.has(crate::errata::RP2040_E10);
         system.errata = state.errata;
         system.variant = state.variant;
         let map = crate::bus::RP2040_MEMORY_MAP;
@@ -3032,6 +3049,8 @@ impl Rp2040System {
                 bootsel: false,
                 rom_flash: false,
                 sysinfo_variant: variant.into(),
+                warn_count: errata.has(crate::errata::RP2040_E7),
+                warn_badwrite: errata.has(crate::errata::RP2040_E10),
                 sio: Sio::new(),
                 timer: Timer::new(),
                 adc: Adc::new(),

@@ -61,6 +61,7 @@ uses one of the missing features.
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
+| RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
@@ -77,6 +78,8 @@ uses one of the missing features.
 ## RP2040 and RP2350
 
 Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
+
+RP2040 E7 and E10 record a model warning on register reads. No error value is specified. XOSC COUNT uses the nominal 12 MHz rate from the write, without modelling interruptions to the clock. ROSC remains register storage only, even with overrides.
 
 RP2040 E6, E9 and E14 and RP2350 E10, E13–E15, E18, E22, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
 

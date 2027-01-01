@@ -151,7 +151,7 @@ Use `mimop errata --board pico2` to list the revisions and packages available on
 | MCU | Errata coverage |
 |---|---|
 | ATmega328P | 32 kHz oscillator, TWI, ACME |
-| RP2040 | Watchdog, USB device |
+| RP2040 | Watchdog, USB device, oscillator warnings |
 | RP2350 | SIO, PADS, DMA, Hazard3, OTP, reboot |
 
 `mimop errata` lists all errata of the chip and says what is missing. `--errata` turns

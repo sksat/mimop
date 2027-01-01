@@ -11,6 +11,7 @@ pub struct Xosc {
     dormant: u32,
     startup: u32,
     count: u32,
+    count_start: u64,
     enabled_at: Option<u64>,
     pub(crate) power: Dormant,
 }
@@ -22,6 +23,7 @@ impl Default for Xosc {
             dormant: 0,
             startup: 0xc4,
             count: 0,
+            count_start: 0,
             enabled_at: None,
             power: Dormant::Running,
         }
@@ -56,7 +58,11 @@ impl Xosc {
             }
             8 => self.dormant,
             12 => self.startup,
-            16 => self.count,
+            0x1c => {
+                let elapsed = now.saturating_sub(self.count_start);
+                let cycles = elapsed.saturating_mul(XOSC_HZ) / SYS_CLK_HZ;
+                self.count.saturating_sub(cycles.min(255) as u32)
+            }
             _ => 0,
         }
     }
@@ -89,7 +95,10 @@ impl Xosc {
                 }
             }
             12 => self.startup = kind.apply(self.startup, value) & 0x0010_3fff,
-            16 => self.count = kind.apply(self.count, value) & 0xff,
+            0x1c => {
+                self.count = kind.apply(self.read(offset, now), value) & 0xff;
+                self.count_start = now;
+            }
             _ => {}
         }
     }

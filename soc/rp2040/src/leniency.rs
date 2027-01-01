@@ -11,6 +11,9 @@ pub enum Leniency {
     HostDrainBypassedWire,
     PsmProc0ResetIgnored,
     ResetsAccessUngated,
+    UnreliableBadwrite,
+    UnreliableCount,
+    RoscStub,
 }
 
 impl Leniency {
@@ -33,6 +36,13 @@ impl Leniency {
                 "host drain returned pending UART bytes without wire timing"
             }
             Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
+            Self::RoscStub => "ROSC COUNT and STATUS use register storage only",
+            Self::UnreliableCount => {
+                "RP2040-E7: OSC COUNT is unreliable on hardware, no error magnitude specified"
+            }
+            Self::UnreliableBadwrite => {
+                "RP2040-E10: ROSC STATUS.BADWRITE is unreliable on hardware"
+            }
             Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
         }
     }
@@ -55,6 +65,9 @@ impl LeniencyBits {
             Leniency::HostDrainBypassedWire,
             Leniency::PsmProc0ResetIgnored,
             Leniency::ResetsAccessUngated,
+            Leniency::UnreliableBadwrite,
+            Leniency::UnreliableCount,
+            Leniency::RoscStub,
             Leniency::ClockGate,
             Leniency::MissingGpin,
         ]
