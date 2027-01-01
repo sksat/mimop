@@ -658,18 +658,18 @@ edges within a frame. See [UART flow control](connecting.md#uart-flow-control).
 
 External GPIO changes on the selected STM32 RX pin feed the start-bit detector,
 data and stop-bit samples and LIN break timer. In synchronous master mode the
-selected CK edges sample RX. G071 also routes slave CK and NSS. IrDA input uses
+selected CK edges sample RX. G071 and H7 also route slave CK and NSS. IrDA input uses
 active-low pulses. The receiver accepts pulses that last two PSC cycles and
 rejects shorter ones. The manuals allow either result between one and two cycles.
 
 | Instances | Remaining limitations | Reference |
 |---|---|---|
-| F103 USART1–3 | Shared-line collisions, physical smartcard NACK and CK / TX observation | RM0008 §27 |
+| F103 USART1–3 | Shared-line wiring, NACK output and CK / TX observation | RM0008 §27 |
 | F411 / F446 USART1, 2, 6 | Same as F103 | RM0383 §19, RM0390 table 148 |
-| G071 USART1, 2 | Shared-line collisions, smartcard NACK, slave TX and auto baud checks | RM0444 tables 183–184 |
-| G071 USART3, 4 | Shared-line collisions and slave TX | RM0444 tables 183–184 |
+| G071 USART1, 2 | Smartcard timing, slave TX and auto baud checks | RM0444 tables 183–184 |
+| G071 USART3, 4 | Slave TX and CK observation | RM0444 tables 183–184 |
 | L476 USART1–3 | Same as F103 plus DE observation and auto baud checks | RM0351 table 251 |
-| H743 / H753 USART1–3, 6 | Shared-line collisions, slave pads, smartcard NACK and auto baud checks | RM0433 table 402 |
+| H743 / H753 USART1–3, 6 | Shared-line wiring, slave TX, NACK output and auto baud checks | RM0433 table 402 |
 | H743 / H753 UART4, 5, 7, 8 | Shared-line collisions and auto baud checks | RM0433 table 402 |
 | G071, L476, H743 / H753 LPUART1 | Shared-line collisions and low-rate sampling precision | Same tables as the corresponding USARTs |
 
@@ -679,11 +679,11 @@ UART4 and UART5 lack synchronous and smartcard modes on these chips.
 | Mode | Support |
 |---|---|
 | RS-485 driver enable, receiver timeout, auto baud rate | On equipped v2 instances. RX edge measurements support all four patterns. Intermediate transition tolerance is not checked |
-| Half-duplex | 🟡 Open-drain overlap at data sample points for equal bit periods. No analog bus model |
-| Synchronous mode | Master CK samples RX. H7 slaves still require `slave_edge` for CK, NSS and RX |
-| Smartcard | 🟡 Guard time, observed CK edges and injected NACK. Automatic retries on v2 only |
+| Half-duplex | 🟡 A resolved external line supports unequal rates. The decoded frame API models equal-period overlap only |
+| Synchronous mode | Master CK samples RX. G071 and H7 slave input uses CK and NSS pads. Slave output still uses `slave_edge` |
+| Smartcard | 🟡 Guard time, observed CK edges and NACK sampling on TX. Automatic retries on v2 only. G071 exposes the parity rejection pulse on TX |
 | IrDA | TX pulse timing on the observed wire. RX accepts SIR pulses or decoded frames |
-| Sampling | 🟡 `push_timed_rx` samples a sender with a different bit period. No analog noise or clock jitter |
+| Sampling | 🟡 `push_timed_rx` samples a sender with a different bit period. GPIO events can cause noise and framing errors. No analog noise or clock jitter |
 
 Some instances lack modes, as on the chip: LPUART has no receiver timeout, auto baud
 rate, LIN, synchronous mode, IrDA or smartcard mode, and UART4, UART5, UART7 and UART8 of
