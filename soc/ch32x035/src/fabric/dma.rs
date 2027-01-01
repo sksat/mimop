@@ -101,11 +101,8 @@ impl Channel {
         if self.gpio_endpoint() {
             return self.cfg & PSIZE == 512 && self.peripheral & 3 == 0;
         }
-        if self.cfg & PINC != 0 {
-            return false;
-        }
         if self.peripheral == ADC_DR {
-            return i == 0 && self.cfg & (DIR | PSIZE) == 256;
+            return i == 0 && self.cfg & DIR == 0;
         }
         if self.peripheral == I2C_DR && self.cfg & PSIZE != 0 {
             return false;
@@ -334,10 +331,16 @@ impl Fabric {
                             self.tim[t].access(t, offset, w)?
                         }
                         ADC_DR => self.adc.read_data(),
+                        0x4001244d..=0x4001244f if c.peripheral == ADC_DR => {
+                            self.adc.read_data() >> (8 * (peripheral - ADC_DR))
+                        }
+                        0x40012450..=0x40012453 if c.peripheral == ADC_DR => {
+                            self.adc.clock >> (8 * (peripheral & 3))
+                        }
                         SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
                         I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
-                        a if a == usart::BASE[uart] + usart::DATAR => {
-                            self.serial[uart].access(self.cycles, usart::DATAR, w)?
+                        a if c.peripheral == usart::BASE[uart] + usart::DATAR && a & 3 == 0 => {
+                            self.serial[uart].access(self.cycles, a - usart::BASE[uart], w)?
                         }
                         _ => return Err(format!("unsupported DMA endpoint {peripheral:#x}")),
                     };

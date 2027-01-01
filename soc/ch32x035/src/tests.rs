@@ -2085,3 +2085,31 @@ fn timer_dma_burst() {
         );
     }
 }
+
+// RM §9.2.2, table 9-1 and §§10.3.14–15. PINC advances by PSIZE, not MSIZE.
+#[test]
+fn adc_increment_to_ctlr3() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(0, 1650).unwrap();
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x40021018, 512),
+        (0x4002000c, 2),
+        (0x40020010, 0x4001244c),
+        (0x40020014, elf::SRAM),
+        (0x40020008, 0x6c1),
+        (0x40012408, 0x5e0103),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.run_until(420).unwrap();
+    assert_eq!(s.peek(elf::SRAM, 2), Some(2048));
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    while s.now < 1000 {
+        s.step_one().unwrap();
+    }
+    r.run_until(s.now).unwrap();
+    assert_eq!(s, r);
+    assert_eq!(s.peek(elf::SRAM + 2, 2), Some(3));
+}

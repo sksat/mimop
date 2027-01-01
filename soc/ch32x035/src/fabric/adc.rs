@@ -24,7 +24,7 @@ pub(crate) struct Adc {
     offset: [u32; 4],
     high: u32,
     low: u32,
-    clock: u32,
+    pub(super) clock: u32,
     result: u32,
     data: [u32; 4],
     rank: [usize; 2],

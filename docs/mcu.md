@@ -1009,7 +1009,7 @@ CPU cycle when the divider changes.
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
-| DMA1 | 🟡 | Address increments on serial and ADC data registers |
+| DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
