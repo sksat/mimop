@@ -172,3 +172,28 @@ fn busy_and_fifo_error() {
     assert!(s.bus.access(BASE + 0x26, 1, Some(128)).is_err());
     assert!(s.bus.access(BASE + 0x2a, 1, Some(4)).is_err());
 }
+
+// RM §§18.2.1.5–7, 18.2.3.6–9. EP0 switches direction after the data stage.
+#[test]
+fn class_requests_and_irq45() {
+    let mut s = connected(Peer::cdc());
+    configure(&mut s);
+    setup(&mut s, [33, 32, 0, 0, 0, 0, 7, 0]);
+    let coding = [0x80, 0x25, 0, 0, 0, 0, 8];
+    s.bus.ram[512..519].copy_from_slice(&coding);
+    write(&mut s, 0x2c, 7);
+    assert_eq!(transaction(&mut s, 0x10), 2);
+    assert_eq!(transaction(&mut s, 0x90), 0x4b);
+    setup(&mut s, [161, 33, 0, 0, 0, 0, 7, 0]);
+    assert_eq!(transaction(&mut s, 0x90), 0x4b);
+    assert_eq!(&s.bus.ram[256..263], &coding);
+    assert_ne!(s.hart.pfic.access(0x24, 4, None).unwrap() & (1 << 13), 0);
+    let mut s = connected(Peer::keyboard());
+    configure(&mut s);
+    setup(&mut s, [129, 6, 0, 34, 0, 0, 16, 0]);
+    assert_eq!(transaction(&mut s, 0x90), 0x4b);
+    assert_eq!(&s.bus.ram[256..260], &[5, 1, 9, 6]);
+    assert_eq!(transaction(&mut s, 0x90), 0x43);
+    assert_eq!(read(&mut s, 8), 8);
+    assert_eq!(transaction(&mut s, 0x11), 14);
+}

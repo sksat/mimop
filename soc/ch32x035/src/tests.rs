@@ -2893,3 +2893,20 @@ fn pioc_host_word_and_pull_up() {
     s.bus.access(base + 29, 1, Some(0)).unwrap();
     assert_eq!(s.bus.access(base + 28, 1, None).unwrap(), 5);
 }
+
+// RM §22.1 and PIOC §3.2 identify a single program image. No mapping
+// is given for alternate spaces or the generic RISC8B watchdog.
+#[test]
+fn pioc_unspecified_operations_report_the_instruction() {
+    for op in [8u8, 9, 10, 11, 0x19, 0x1a, 0x1b] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.bus.ram[0x4002] = op;
+        s.bus.access(0x40026c1c, 1, Some(1)).unwrap();
+        let err = s.run_until(24).unwrap_err();
+        assert!(
+            err.contains(if op < 12 { "CLRWDT" } else { "RCODE" }),
+            "{err}"
+        );
+    }
+}
