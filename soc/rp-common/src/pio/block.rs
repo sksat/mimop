@@ -961,7 +961,9 @@ impl<V: PioVersion> PioCore<V> {
         let mut pending = GpioPending::new();
         super::execute::shift_out(sm, cfg, &mut pending, destination, bit_count);
         super::execute::apply_side_set(cfg, &instr, &mut pending);
-        sm.delay_remaining = instr.delay;
+        if !V::Port::V1 || sm.stall.is_none() {
+            sm.delay_remaining = instr.delay;
+        }
         self.commit_gpio(&pending);
         true
     }

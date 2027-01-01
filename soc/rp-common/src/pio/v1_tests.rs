@@ -255,3 +255,19 @@ fn forced_branch_to_fallthrough() {
     write(&mut p, 0xd8, 0x21);
     assert_eq!(p.sm[0].pc, 0);
 }
+
+// §11.4.5. Cached OUT EXEC discards its delay too.
+#[test]
+fn repeated_out_exec() {
+    let mut p = Block::new();
+    p.instr_mem[0] = 0x65e0;
+    p.sm_config[0].wrap_top = 0;
+    p.set_ctrl(1, Tick(0));
+    for t in [1, 3] {
+        p.sm[0].osr = 0xe020 + t as u32;
+        p.step(Tick(t), 0);
+        assert_eq!(p.sm[0].delay_remaining, 0);
+        p.step(Tick(t + 1), 0);
+        assert_eq!(p.sm[0].x, t as u32);
+    }
+}
