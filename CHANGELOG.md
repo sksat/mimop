@@ -33,7 +33,7 @@ All crates in the workspace share one version and are released together.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI routing,
   GPIO sensing and flash erase now take the documented time. Added System OFF with RAM
   retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB, CCM and
-  AAR, BLE including coded PHY, Nordic 1M/2M and IEEE 802.15.4 packet exchange, QSPI
+  AAR, BLE including coded PHY, Nordic 1M/2M and IEEE 802.15.4 packet exchange with mid-scan CCA updates, QSPI
   with XIP, PDM, NFC-A tag, CryptoCell host registers and multiword PKA shifts, configurable TEMP, I2S, input
   bias and timed oversampling of the SAADC, and USB isochronous transfers and remote
   wakeup. Added per-device identity, supply monitoring, RAM power control, ACL and MWU,

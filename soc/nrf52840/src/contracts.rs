@@ -2769,3 +2769,38 @@ fn radio_preview_requires_power() {
     assert!(b.take_transmissions().packets.is_empty());
     assert!(b.failure.is_some());
 }
+
+// PS §§6.20.12.4 and 6.20.14.73. A frame can arrive after CCASTART.
+#[test]
+fn cca_mid_scan() {
+    const R: u32 = 0x40001000;
+    for mode in 0..5 {
+        let mut b = Bus::default();
+        writes(
+            &mut b,
+            R,
+            &[(0x508, 5), (0x510, 15), (0x66c, mode | 9 << 8), (4, 1)],
+        );
+        next(&mut b);
+        writes(&mut b, R, &[(44, 1)]);
+        b.inject_air(mimop::air::Medium {
+            packets: vec![mimop::air::Packet {
+                frequency: 2405,
+                mode: 3,
+                start: 9000,
+                duration: 4000,
+                bytes: vec![],
+                level: -52,
+            }],
+        });
+        assert_eq!(
+            b.next_event(),
+            Some(Tick(if mode == 4 { 9001 } else { 8320 + 8192 }))
+        );
+        next(&mut b);
+        assert_eq!(
+            b.read32(&(), R + 0x148).unwrap(),
+            u32::from(matches!(mode, 0 | 3 | 4))
+        );
+    }
+}

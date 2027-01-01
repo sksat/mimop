@@ -16,6 +16,14 @@ impl Bus {
     /// Route a batch before the corresponding preambles reach this receiver.
     pub fn inject_air(&mut self, air: Medium) {
         self.radio.input.packets.extend(air.packets);
+        if let Some(&(end, _)) = self.radio.pending.iter().find(|e| e.1 == 17) {
+            let deadline = self.radio.cca_deadline(self.now, end);
+            if deadline < end {
+                self.radio.cancel(17);
+                self.radio.queue(deadline, 17);
+                self.schedule();
+            }
+        }
         if self.radio.state == 3 && self.radio.waiting && !self.radio.receiving(self.now) {
             self.radio.listen(self.now);
             self.schedule();
@@ -182,25 +190,27 @@ impl Radio {
         } else {
             self.peaks = 0;
             self.scan_start = now;
-            for p in &self.input.packets {
-                if p.frequency != self.frequency() || p.start.saturating_add(p.duration) <= now {
-                    continue;
-                }
-                if self.cca & 7 == 4
-                    && (i32::from(p.level) + 92).max(0) as u32 / 4 > self.cca >> 8 & 255
-                {
-                    end = end.min(p.start.max(now) + 1);
-                }
-                if matches!(self.cca & 7, 1 | 3)
-                    && p.mode == 15
-                    && p.bytes.starts_with(&self.prefix(0))
-                {
-                    end = end.min(p.start.saturating_add(10240).max(now + 1));
-                }
-            }
+            end = self.cca_deadline(now, end);
         }
         self.queue(end, event);
         Some(())
+    }
+    fn cca_deadline(&self, now: u64, mut end: u64) -> u64 {
+        for p in &self.input.packets {
+            if p.frequency != self.frequency() || p.start.saturating_add(p.duration) <= now {
+                continue;
+            }
+            if self.cca & 7 == 4
+                && (i32::from(p.level) + 92).max(0) as u32 / 4 > self.cca >> 8 & 255
+            {
+                end = end.min(p.start.max(now) + 1);
+            }
+            if matches!(self.cca & 7, 1 | 3) && p.mode == 15 && p.bytes.starts_with(&self.prefix(0))
+            {
+                end = end.min(p.start.saturating_add(10240).max(now + 1));
+            }
+        }
+        end
     }
     fn scan_done(&mut self, now: u64, event: u32) {
         let start = if event == 15 {
@@ -635,7 +645,9 @@ impl Radio {
             (0x664, _) => return register(&mut self.edcnt, w, 0x1fffff),
             (0x668, None) => return Some(self.ed),
             (0x66c, Some(v)) if v & 0xf8 != 0 || v & 7 > 4 => return None,
-            (0x66c, _) => return register(&mut self.cca, w, !0),
+            (0x66c, _) if w.is_none_or(|v| v & 7 <= 4) => {
+                return register(&mut self.cca, w, 0xffffff07);
+            }
             (0x410, None) => return Some(self.dai),
             (0x600..=0x640, _) => {
                 return register(
