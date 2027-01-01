@@ -610,7 +610,7 @@ fn check_part(part: Part) {
     let ramecc_registers = 3 + 12 * 5 + 2;
     let dac_registers = 20;
     let comp_registers = 5;
-    let opamp_registers = 7;
+    let opamp_registers = 6;
     let vref_registers = 2;
     let rtc_registers = 19 + 32;
     let crc_registers = 5;
