@@ -1628,3 +1628,39 @@ fn narrow_spi_dma_reports_invalid_beat() {
         );
     }
 }
+
+// RM0433 §50.11.1. A repeated CSTART during a word leaves its phase and pending CSUSP intact.
+#[test]
+fn repeated_start_preserves_active_spi() {
+    use mimop_stm32h743::spi::bit::*;
+    for observed in [false, true] {
+        let mut b = bus();
+        let a = SPI6_BASE;
+        if observed {
+            w(&mut b, R + 0xe0, 1 << 6);
+            w(&mut b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+            w(&mut b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+        }
+        w(&mut b, R + 244, 1 << 5);
+        b.attach_spi_component(SpiId::Spi6, SpiComponent::Loopback, None);
+        w(&mut b, a + 12, CFG2_MASTER | CFG2_SSM);
+        w(&mut b, a, CR1_SPE | CR1_SSI);
+        w(&mut b, a + 32, 0x1234);
+        let go = CR1_SPE | CR1_SSI | CR1_CSTART;
+        w(&mut b, a, go);
+        if observed {
+            assert_eq!(b.observe_spi_transfer(SpiId::Spi6), Some(Tick(1)));
+        }
+        b.sync(Tick(7));
+        let deadline = b.next_event();
+        w(&mut b, a, go);
+        assert_eq!(b.next_event(), deadline);
+        w(&mut b, a, go | CR1_CSUSP);
+        w(&mut b, a, go);
+        b.sync(Tick(16));
+        assert_eq!(r(&mut b, a + 48), 0x34);
+        assert_eq!(r(&mut b, a + 20) & SR_SUSP, SR_SUSP);
+        assert_eq!(b.next_event(), None);
+        assert_eq!(b.take_unsupported(), None);
+    }
+}

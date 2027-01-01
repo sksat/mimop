@@ -1201,6 +1201,18 @@ impl Stm32h743Bus {
         if value.is_none() && off != crate::spi::reg::RXDR {
             return self.links.spi[id.index()].peek(off).unwrap_or(0);
         }
+        // HAL sends CSTART with each word. Reasserting it during an active
+        // transfer leaves the shifter, pads and deadline unchanged.
+        if off == crate::spi::reg::CR1
+            && lanes == u32::MAX
+            && let Some(v) = value
+            && v & crate::spi::bit::CR1_CSTART != 0
+        {
+            let spi = &self.links.spi[id.index()];
+            if spi.peek(off) == Some(v) && !spi.is_audio() && spi.next_event().is_some() {
+                return 0;
+            }
+        }
         if lanes != u32::MAX
             && matches!(
                 (off, value),
@@ -1251,7 +1263,9 @@ impl Stm32h743Bus {
                 }
             }
             spi.write(off, v, lanes, now);
-            if let Some(reason) = spi.unsupported() {
+            if off != crate::spi::reg::TXDR
+                && let Some(reason) = spi.unsupported()
+            {
                 self.attention
                     .set_unsupported(format!("unsupported STM32H743 {} {reason}", id.name()));
             }
