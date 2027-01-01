@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "nrf52840-dk",
     state_id: "nrf52840-dk",
     mcu: "nrf52840",
+    package: None,
     names: &[
         ("P0.00", 0),
         ("P0.01", 1),

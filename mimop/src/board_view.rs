@@ -163,7 +163,13 @@ pub fn validate(
         )?;
         match p.kind.as_str() {
             "gpio" => {
-                check(p.gpio.is_some_and(|g| caps.can_drive(g)), "pins", i, "gpio")?;
+                check(
+                    p.gpio
+                        .is_some_and(|g| caps.can_drive(g) || !board.pin_functions(g).is_empty()),
+                    "pins",
+                    i,
+                    "gpio",
+                )?;
                 check(
                     p.gpio.is_some_and(|g| {
                         board.pin_label(g) == p.name

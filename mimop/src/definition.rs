@@ -21,6 +21,7 @@ record!(Definition {
     layout: Option<String>,
     configurations: Option<Configurations>,
     identity: Identity,
+    #[serde(skip)] package: Option<&'static str>,
     electrical: Option<Electrical>,
     #[serde(default)] connectors: Vec<Header>,
     look: Option<Look>,
@@ -115,6 +116,8 @@ record!(Sense {
 record!(Look {
     art: Option<String>, size: Option<Size>, background: Option<Background>,
     first: Option<f64>, pitch: Option<f64>,
+    /// How far a connector stands over the top edge, in millimetres.
+    overhang: Option<f64>,
     #[serde(default)] leds: Vec<Led>,
     #[serde(default)] buttons: Vec<Button>,
     #[serde(default)] connectors: Vec<Connector>,
@@ -163,17 +166,26 @@ impl Definition {
             .mcu
             .as_deref()
             .ok_or("identity.mcu: missing")?;
-        let chip = chips.iter().find(|c| c.mcu == mcu).ok_or_else(|| {
-            let known = chips.iter().map(|c| c.mcu).collect::<Vec<_>>().join(", ");
-            format!("identity.mcu: unknown {mcu}, known chips: {known}")
-        })?;
-        if let Some(package) = &self.identity.package
-            && !chip
-                .package
-                .is_some_and(|p| package.eq_ignore_ascii_case(p))
-        {
-            return Err(format!("identity.package: unsupported {package} for {mcu}"));
+        // The first entry of a chip is its usual package.
+        let mut packages = chips.iter().filter(|c| c.mcu == mcu).peekable();
+        if packages.peek().is_none() {
+            let mut known = chips.iter().map(|c| c.mcu).collect::<Vec<_>>();
+            known.dedup();
+            let known = known.join(", ");
+            return Err(format!("identity.mcu: unknown {mcu}, known chips: {known}"));
         }
+        let package = self.identity.package.as_deref();
+        let chip = packages
+            .find(|c| {
+                package.is_none_or(|p| c.package.is_some_and(|name| p.eq_ignore_ascii_case(name)))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "identity.package: unsupported {} for {mcu}",
+                    package.unwrap_or_default()
+                )
+            })?;
+        self.package = package.and(chip.package);
         let mut names = HashMap::new();
         if let Some(e) = &mut self.electrical {
             let mut available: HashSet<_> = chip.pads.iter().map(|&(name, _)| name).collect();
@@ -559,6 +571,8 @@ pub struct BoardConfig<N = Vec<(String, u8)>, S = String> {
     pub id: &'static str,
     pub state_id: &'static str,
     pub mcu: &'static str,
+    /// The package, when the definition names one.
+    pub package: Option<&'static str>,
     pub names: N,
     pub leds: [Option<(u8, bool)>; 4],
     pub buttons: [Option<ButtonConfig<S>>; 4],

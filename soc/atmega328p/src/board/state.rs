@@ -1,4 +1,4 @@
-//! Version 8 Arduino UNO board state.
+//! Version 9 Arduino UNO board state.
 #[cfg(test)]
 use super::ArduinoUno;
 use super::{Board, Wiring};
@@ -9,14 +9,14 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArduinoUnoState {
     soc: Atmega328pState,
     host_drive_mask: u64,
     host_drive_level: u64,
-    host_adc: [Option<u32>; 6],
+    host_adc: [Option<u32>; 8],
 }
 
 impl<W: Wiring> SaveState for Board<W> {
@@ -111,7 +111,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
         let bytes = ArduinoUno::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -119,7 +119,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "0ab4d299d3945ff5637e59303a80430537f9d4d102949c8d917149dfc6cb28f4",
+            hash, "23bd1453b2e7d28b1af0b2ddf722a4275baa529e1a84ad680e56561cc4c4ede1",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

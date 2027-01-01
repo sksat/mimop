@@ -5,7 +5,9 @@ use mimop::board_io::PinFunction;
 
 /// Functions of PB0-PB7, PC0-PC6 and PD0-PD7, without the GPIO function.
 /// The pin change interrupts are left out: every pin has one.
-static FUNCTIONS: [&[&str]; 23] = [
+/// Pads 23 and 24, ADC6 and ADC7, have no port.
+const PORTS: u8 = 23;
+static FUNCTIONS: [&[&str]; 25] = [
     &["ICP1", "CLKO"],
     &["OC1A"],
     &["OC1B", "SS"],
@@ -29,13 +31,17 @@ static FUNCTIONS: [&[&str]; 23] = [
     &["OC0B", "T1"],
     &["OC0A", "AIN0"],
     &["AIN1"],
+    &["ADC6"],
+    &["ADC7"],
 ];
 
 pub(crate) fn functions(pin: u8) -> Vec<PinFunction> {
     let Some(names) = FUNCTIONS.get(usize::from(pin)) else {
         return Vec::new();
     };
-    std::iter::once(&"GPIO")
+    (pin < PORTS)
+        .then_some(&"GPIO")
+        .into_iter()
         .chain(names.iter())
         .map(|name| PinFunction::new(name.split(" / ")))
         .collect()
@@ -48,6 +54,9 @@ pub(crate) fn selected(system: &Atmega328pSystem, pin: u8) -> u32 {
     let Some(names) = FUNCTIONS.get(usize::from(pin)) else {
         return 0;
     };
+    if pin >= PORTS {
+        return active(system, names[0]).into();
+    }
     let mut mask = 0;
     let mut gpio = true;
     for (index, name) in names.iter().enumerate() {
@@ -131,8 +140,19 @@ mod tests {
             };
             assert_eq!(names(&system, pin), [expected], "pin {pin}");
         }
+        assert_eq!(selected(&system, 25), 0);
+        assert!(functions(25).is_empty());
+    }
+
+    #[test]
+    fn analog_only_pads_have_no_gpio_function() {
+        let mut system = Atmega328pSystem::new();
+        assert_eq!(functions(23).len(), 1);
+        assert_eq!(selected(&system, 24), 0);
+        system.adc.io_write(0x7C, 7);
+        system.adc.io_write(0x7A, 1 << 7);
+        assert_eq!(names(&system, 24), ["ADC7"]);
         assert_eq!(selected(&system, 23), 0);
-        assert!(functions(23).is_empty());
     }
 
     #[test]

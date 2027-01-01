@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "pico2",
     state_id: "rp-pico2",
     mcu: "rp2350",
+    package: None,
     names: &[
         ("GP0", 0),
         ("GP1", 1),

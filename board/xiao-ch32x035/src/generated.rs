@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "xiao-ch32x035",
     state_id: "xiao-ch32x035",
     mcu: "ch32x035",
+    package: None,
     names: &[
         ("D0", 0),
         ("PA0", 0),

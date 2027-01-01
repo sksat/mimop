@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "blue-pill",
     state_id: "blue-pill",
     mcu: "stm32f103c8",
+    package: None,
     names: &[
         ("PA0", 0),
         ("A0", 0),

@@ -28,7 +28,8 @@ pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
     const SIGNALS: &'static [(&'static str, u8)] = &[];
-    const SCHEMA_VERSION: u32 = 8;
+    const SCHEMA_VERSION: u32 = 9;
+    const VARIANT: mimop::errata::ChipVariant = DEFAULT_VARIANT;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -49,13 +50,20 @@ pub struct Board<W> {
     config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Atmega328pSystem,
     host_drive: mimop::board_io::GpioDrive,
-    host_adc: [Option<u32>; 6],
+    host_adc: [Option<u32>; 8],
     firmware_fingerprint: Option<[u8; 32]>,
     mmio_policy: MmioPolicy,
 }
 
 impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
+        if let Some(package) = config.package
+            && crate::errata::REGISTRY.packages.contains(&package)
+        {
+            let mut silicon = mimop::errata::ErrataConfig::new(self.system.variant());
+            silicon.variant.package = package;
+            self = Self::with_errata(silicon).expect("registered package");
+        }
         self.config = Some(config);
         self
     }
@@ -71,7 +79,7 @@ impl<W: Wiring> Board<W> {
     }
 
     pub fn new() -> Self {
-        Self::with_errata(mimop::errata::ErrataConfig::new(DEFAULT_VARIANT)).expect("UNO default")
+        Self::with_errata(mimop::errata::ErrataConfig::new(W::VARIANT)).expect("valid default")
     }
     pub fn with_errata(
         config: mimop::errata::ErrataConfig,
@@ -86,7 +94,7 @@ impl<W: Wiring> Board<W> {
             config: None,
             system: Atmega328pSystem::with_resolved(resolved)?,
             host_drive: mimop::board_io::GpioDrive::default(),
-            host_adc: [None; 6],
+            host_adc: [None; 8],
             firmware_fingerprint: None,
             mmio_policy: MmioPolicy::Strict,
         };
@@ -183,6 +191,15 @@ impl<W: Wiring> Board<W> {
         gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.read_pin() & (1 << W::LED_PIN) != 0
     }
 
+    /// ADC6 and ADC7 have pins on the 32-lead packages only.
+    fn adc_channels(&self) -> u8 {
+        if self.system.variant().package.ends_with("32") {
+            0xff
+        } else {
+            0x3f
+        }
+    }
+
     /// Read-only access to the underlying SoC system.
     pub fn soc(&self) -> &Atmega328pSystem {
         &self.system
@@ -211,7 +228,7 @@ impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
 impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.fresh_system();
-        self.host_adc = [None; 6];
+        self.host_adc = [None; 8];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
         self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
@@ -287,7 +304,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         if data.first() == Some(&b':') {
             self.fresh_system();
-            self.host_adc = [None; 6];
+            self.host_adc = [None; 8];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
             self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
@@ -661,7 +678,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             gpio_drive_mask: (1u64 << 23) - 1,
             gpio_drive_upper: 0,
             buttons: self.config.iter().flat_map(|c| c.button_names()).collect(),
-            adc_channels: 0b11_1111,
+            adc_channels: self.adc_channels().into(),
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
@@ -716,7 +733,12 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         channel: u8,
         volts: f64,
     ) -> Result<(), mimop::board_io::InputError> {
-        if channel > 5 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+        if channel > 7
+            || self.adc_channels() >> channel & 1 == 0
+            || !volts.is_finite()
+            || volts < 0.0
+            || volts > u32::MAX as f64 / 1000.0
+        {
             return Err(mimop::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
@@ -750,6 +772,9 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         LedStates::Single { on: self.led_on() }
     }
     fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
+        if pin >= 23 && self.adc_channels() == 0x3f {
+            return Vec::new();
+        }
         crate::pin_functions::functions(pin)
     }
     fn selected_pin_functions(&self, pin: u8) -> u32 {

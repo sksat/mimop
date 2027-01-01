@@ -1,4 +1,5 @@
-//! ATmega328P ADC (10-bit, 6 channels ADC0-ADC5 = A0-A5).
+//! ATmega328P ADC (10-bit). ADC0-ADC5 are A0-A5. The 32-lead packages add
+//! ADC6 and ADC7, which are analog only.
 //!
 //! Register addresses (data memory):
 //!   ADCL   = 0x78 (result low byte)
@@ -67,9 +68,9 @@ pub struct AvrAdc {
     didr0: u8,
     /// Latched 10-bit conversion result (right-justified, 0..=1023).
     result: u16,
-    /// Injected per-channel input samples (raw 10-bit, 0..=1023) for ADC0-ADC5.
-    channel_inputs: [u16; 6],
-    /// Injected per-channel input voltages in millivolts for ADC0-ADC5.
+    /// Injected per-channel input samples (raw 10-bit, 0..=1023) for ADC0-ADC7.
+    channel_inputs: [u16; 8],
+    /// Injected per-channel input voltages in millivolts for ADC0-ADC7.
     /// Tracked separately from `channel_inputs` so the Analog Comparator's
     /// ACME → ADC-mux negative-input routing (which is analog, not the digital
     /// 10-bit conversion result) can observe the same physical voltage that the
@@ -77,7 +78,7 @@ pub struct AvrAdc {
     /// it. `set_channel_voltage_mv` keeps the two views consistent; tests that
     /// only exercise the AC's ACME path may use `inject_channel_mv` to set the
     /// mV without forcing a particular reference voltage.
-    channel_inputs_mv: [u32; 6],
+    channel_inputs_mv: [u32; 8],
     /// Channels whose `channel_inputs` code is derived from
     /// `channel_inputs_mv` and the ADMUX reference (host voltage input).
     /// The code is recomputed when the voltage or REFS changes, so the
@@ -173,8 +174,8 @@ impl AvrAdc {
             adcsrb: 0,
             didr0: 0,
             result: 0,
-            channel_inputs: [0; 6],
-            channel_inputs_mv: [0; 6],
+            channel_inputs: [0; 8],
+            channel_inputs_mv: [0; 8],
             voltage_channels: 0,
             convert_countdown: 0,
             first_done: false,
@@ -185,10 +186,10 @@ impl AvrAdc {
         }
     }
 
-    /// Inject a raw 10-bit (0..=1023) sample for a channel (ADC0-ADC5).
-    /// Values above 1023 are saturated. Channels >= 6 are ignored.
+    /// Inject a raw 10-bit (0..=1023) sample for a channel (ADC0-ADC7).
+    /// Values above 1023 are saturated. Channels >= 8 are ignored.
     pub fn set_channel_raw(&mut self, channel: usize, raw: u16) {
-        if channel < 6 {
+        if channel < 8 {
             self.channel_inputs[channel] = raw.min(1023);
             self.voltage_channels &= !(1 << channel);
         }
@@ -207,7 +208,7 @@ impl AvrAdc {
         }
         let code = (vin_mv as u64 * 1024 / vref_mv as u64).min(1023) as u16;
         self.set_channel_raw(channel, code);
-        if channel < 6 {
+        if channel < 8 {
             self.channel_inputs_mv[channel] = vin_mv;
         }
     }
@@ -215,19 +216,19 @@ impl AvrAdc {
     /// Inject only the physical input voltage (mV) for a channel without
     /// touching the digital 10-bit code. Used when the Analog Comparator's ACME
     /// negative-input routing is under test and no specific ADC reference is in
-    /// play. Channels >= 6 are ignored.
+    /// play. Channels >= 8 are ignored.
     pub fn inject_channel_mv(&mut self, channel: usize, mv: u32) {
-        if channel < 6 {
+        if channel < 8 {
             self.channel_inputs_mv[channel] = mv;
         }
     }
 
     /// Drive a channel with a voltage (mV) whose conversion follows the
     /// firmware-selected reference: internal 1.1 V when REFS = 0b11,
-    /// otherwise 5 V (AVcc; AREF is modelled as 5 V). Channels >= 6 are
+    /// otherwise 5 V (AVcc; AREF is modelled as 5 V). Channels >= 8 are
     /// ignored.
     pub fn set_channel_input_mv(&mut self, channel: usize, mv: u32) {
-        if channel < 6 {
+        if channel < 8 {
             self.channel_inputs_mv[channel] = mv;
             self.voltage_channels |= 1 << channel;
             self.refresh_voltage_codes();
@@ -240,7 +241,7 @@ impl AvrAdc {
         } else {
             5000
         };
-        for ch in 0..6 {
+        for ch in 0..8 {
             if self.voltage_channels & (1 << ch) != 0 {
                 self.channel_inputs[ch] =
                     (u64::from(self.channel_inputs_mv[ch]) * 1024 / reference).min(1023) as u16;
@@ -254,7 +255,7 @@ impl AvrAdc {
     }
 
     /// Physical input voltage (mV) currently selected by `ADMUX.MUX[3:0]`. For
-    /// ADC0-ADC5 the value comes from the injected per-channel mV. The internal
+    /// ADC0-ADC7 the value comes from the injected per-channel mV. The internal
     /// 1.1V bandgap (0b1110) and GND (0b1111) sources resolve to fixed values.
     /// Other reserved encodings (e.g. the temperature sensor 0b1000) currently
     /// return `None` — the Analog Comparator routes AIN1 in that case.
@@ -264,7 +265,7 @@ impl AvrAdc {
         }
         let mux = self.admux & MUX_MASK;
         match mux {
-            0..=5 => Some(self.channel_inputs_mv[mux as usize]),
+            0..=7 => Some(self.channel_inputs_mv[mux as usize]),
             0b1110 => Some(crate::analog_comparator::BANDGAP_MV),
             0b1111 => Some(0),
             _ => None,
@@ -287,7 +288,7 @@ impl AvrAdc {
     /// non-pin sources (temperature 0b1000, 1.1V bandgap 0b1110, GND 0b1111).
     pub fn selected_channel(&self) -> Option<usize> {
         let mux = (self.admux & MUX_MASK) as usize;
-        if mux < 6 { Some(mux) } else { None }
+        if mux < 8 { Some(mux) } else { None }
     }
 
     /// Compute the raw 10-bit sample for the selected source.
@@ -297,7 +298,7 @@ impl AvrAdc {
         }
         let mux = self.admux & MUX_MASK;
         match mux {
-            0..=5 => self.channel_inputs[mux as usize],
+            0..=7 => self.channel_inputs[mux as usize],
             // 0b1000: temperature sensor (~25°C → ~0.314V at 1.1V ref ≈ 292)
             0b1000 => 292,
             // 0b1110: 1.1V bandgap. With AVcc(5V) ref → 1.1/5*1024 ≈ 225

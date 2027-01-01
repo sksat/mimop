@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "xiao-rp2040",
     state_id: "xiao-rp2040",
     mcu: "rp2040",
+    package: None,
     names: &[
         ("D6", 0),
         ("GP0", 0),

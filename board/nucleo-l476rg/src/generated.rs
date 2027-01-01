@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "nucleo-l476rg",
     state_id: "nucleo-l476rg",
     mcu: "stm32l476rg",
+    package: None,
     names: &[
         ("PA0", 0),
         ("A0", 0),

@@ -3,6 +3,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     id: "arduino-uno",
     state_id: "arduino-uno",
     mcu: "atmega328p",
+    package: None,
     names: &[
         ("D8", 0),
         ("PB0", 0),
