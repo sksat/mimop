@@ -290,7 +290,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     dma_servicing: bool,
     #[serde(skip)]
-    dma_active: bool,
+    dma_order: [u32; 2],
     #[serde(skip)]
     dma_irq_dirty: u16,
     #[serde(skip)]
@@ -818,7 +818,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             next_adc_event: std::cell::Cell::new(None),
             adc_deadline_dirty: std::cell::Cell::new(true),
             dma_servicing: false,
-            dma_active: false,
+            dma_order: [0; 2],
             dma_irq_dirty: u16::MAX,
             dma_irq_active: 0,
             request_event: Default::default(),
@@ -2275,17 +2275,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn refresh_dma_active(&mut self) {
-        self.dma_active = self
-            .dma
-            .iter()
-            .any(|d| d.streams.iter().any(|s| s.enabled()));
+        self.dma_order = self.dma.each_ref().map(dma::service_order);
     }
 
     fn service_dma(&mut self) {
         if self.dma_servicing {
             return;
         }
-        if !self.dma_active || self.attention.has_unsupported() {
+        if self.dma_order == [0; 2] || self.attention.has_unsupported() {
             self.clear_timer_requests();
             return;
         }
@@ -2293,7 +2290,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         dma::service(self);
         self.dma_servicing = false;
         self.refresh_i2c_dma();
-        self.refresh_dma_active();
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -2737,6 +2733,9 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         self.flash_if.deadline().is_some() && (a & !0x08000000) < self.flash.len() as u32
     }
 
+    fn service_order(&self, controller: usize) -> u32 {
+        self.dma_order[controller]
+    }
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
         let (id, mask) =
             crate::dma_map::timer(C::TIMER_COUNT > 8, c, s, self.dma[c].streams[s].channel())?;
@@ -2869,6 +2868,9 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     }
 
     fn dma_irq_dirty(&mut self, controller: usize, stream: usize) {
+        if !self.dma[controller].streams[stream].enabled() {
+            self.dma_order[controller] = dma::service_order(&self.dma[controller]);
+        }
         self.dma_irq_dirty |= 1 << (controller * 8 + stream);
         self.irq_sample_mask |= IRQ_DMA;
     }
@@ -3004,7 +3006,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             timer_requests: _,
             dma,
             dma_servicing: _,
-            dma_active: _,
+            dma_order: _,
             dma_irq_dirty: _,
             dma_irq_active: _,
             request_event: _,
@@ -3080,7 +3082,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             timer_requests: _,
             dma,
             dma_servicing: _,
-            dma_active: _,
+            dma_order: _,
             dma_irq_dirty: _,
             dma_irq_active: _,
             request_event: _,

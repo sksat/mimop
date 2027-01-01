@@ -28,6 +28,9 @@ pub trait DmaPort {
     fn dma_mut(&mut self, controller: usize) -> &mut Dma;
     /// Report whether the indexed controller may service requests.
     fn controller_clocked(&self, controller: usize) -> bool;
+    fn service_order(&self, controller: usize) -> u32 {
+        service_order(self.dma(controller))
+    }
     /// Timer lines are pulses and do not constrain the peripheral address.
     fn timer_request(&self, controller: usize, stream: usize) -> Option<bool>;
     /// First register and number of beats addressed through TIMx_DMAR.
@@ -282,6 +285,18 @@ fn fifo_item(
     }
 }
 
+/// Encode PL first and stream index second so trailing_zeros selects the winner.
+pub fn service_order(dma: &Dma) -> u32 {
+    let mut order = 0u32;
+    let streams = &dma.streams;
+    for (i, s) in streams.iter().enumerate() {
+        if s.enabled() {
+            order |= 1 << (i + 8 * (3 - ((s.cr >> 16) & 3) as usize));
+        }
+    }
+    order
+}
+
 /// SoC integration: service active requests until no stream progresses; the caller prevents reentry.
 pub fn service(port: &mut impl DmaPort) {
     // Timer pulses expire after the first pass. One pass can expose a new TXE request when DR starts shifting.
@@ -292,13 +307,7 @@ pub fn service(port: &mut impl DmaPort) {
             if !port.controller_clocked(controller) {
                 continue;
             }
-            let mut order = 0u32;
-            let streams = &port.dma(controller).streams;
-            for (i, s) in streams.iter().enumerate() {
-                if s.enabled() {
-                    order |= 1 << (i + 8 * (3 - ((s.cr >> 16) & 3) as usize));
-                }
-            }
+            let mut order = port.service_order(controller);
             while order != 0 {
                 let stream = order.trailing_zeros() as usize & 7;
                 order &= order - 1;
