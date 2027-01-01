@@ -89,7 +89,7 @@ Hello from mimop!
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | ✅ |
 | I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ✅ |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | [✅](docs/mcu.md#atmega328p) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#ch32x035) | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | [✅](docs/mcu.md#timers-and-watchdogs) | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | [✅](docs/mcu.md#timers-and-watchdogs) | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [✅](docs/mcu.md#nrf52840) |
 | ADC | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#ch32x035) | ✅ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#adc-and-dac) | · | · |
 | コンパレータ、オペアンプ | ✅ | · | · | ❌ | · | · | ❌ | ❌ | ❌ | ✅ |
@@ -105,7 +105,7 @@ Hello from mimop!
 | SD カード (SDIO、SDMMC) | · | · | · | · | · | ❌ | ❌ | ❌ | · | · |
 | カメラとディスプレイ (DCMI、LTDC、LCD) | · | · | · | · | · | · / ❌ | ❌ | ❌ | · | · |
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡](docs/mcu.md#nrf52840) |
-| Flash controller | [✅](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| Flash controller | [✅](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#ch32x035) | [✅](docs/mcu.md#nrf52840) |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | [🟡](docs/mcu.md#ch32x035) | [✅](docs/mcu.md#nrf52840) |
 | USB device | · | [🟡](docs/mcu.md#usb-device) | [🟡](docs/mcu.md#usb-device) | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | ✅ |
@@ -126,7 +126,7 @@ STM32 の RX に設定したピンを外部から駆動すると、非同期デ�
 
 probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 
-nRF52840 では APPROTECT がプローブからのメモリアクセスを遮断します。CTRL-AP の ERASEALL でフラッシュ、UICR、RAM を消去するとアクセスが復旧します。
+nRF52840 では APPROTECT がプローブからのメモリアクセスを遮断します。CTRL-AP の ERASEALL は仮想時間で 169 ms 後にフラッシュ、UICR、RAM を消去してアクセスを復旧します。GDB とファームウェアは DWT の比較器 4 個を共有します。P1.00 の NRZ SWO は `--vcd` で記録できます。
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の SLEEP や DORMANT など)。
 両 RP の SLEEP では、ほかの周辺回路を止めたまま、タイマや UART の割り込みでコアを起こせます。

@@ -700,7 +700,7 @@ dual-core は GDB の thread/inferior model で表現する。
 
 **firmware の BKPT**。GDB で continue / step した場合、または BMP で DHCSR.C_DEBUGEN が 1 の場合は、BKPT の番地に PC を残して debug halt する (DDI 0403E C1.6、B1.5.15)。GDB には停止した thread と SIGTRAP を返す。GDB は自分が breakpoint を置いていない番地での `swbreak` 通知を無視して再開するため、`swbreak` は GDB が登録した breakpoint にだけ付ける。BMP では DHCSR.S_HALT と DFSR.BKPT を立てる。同じ PC から再開すると再び止まる。例えば probe-rs は AXI SRAM に置いた flash loader の戻り先を BKPT にし、停止のたびに PC を次の関数の先頭に書き換える。STM32 では命令の実行結果を処理する箇所で判定し、BKPT を実行命令数にも経過 tick にも加えない。halting debug が無効な場合、STM32 の ARMv7-M 系では従来どおり emulator が停止する。RP2040 の BMP は SWD の TARGETSEL の instance で CoreDebug と DFSR を選ぶ。core ごとに C_DEBUGEN を参照し、片方が停止しても他の core や周辺の時間は進む。
 
-**未対応の debug 機能**: hardware watchpoint (Z2 / Z3 / Z4) は全 board で拒否する。GDB は `watch` を "Hardware watchpoint" と表示し continue で失敗するので、`set can-use-hw-watchpoints 0` で GDB の software watchpoint (1 命令ずつの step と値の比較) を使う。DWT の comparator は BMP 側でも停止条件に繋がない。H743 BMP の DEMCR.VC_CORERESET は debugger からの AIRCR.SYSRESETREQ にだけ効き、firmware 自身の reset では halt せず DEMCR も reset 後に引き継がない。L476 で Stop 0/1/2 中に debug halt すると Stop を抜ける経路 (SysTick の再開、bus の wake、clock の再計算) を通るので、firmware からは Stop の wakeup に見える。実機の DBGMCU_CR.DBG_STOP の挙動とは異なる。RTT の down channel への入力は全 board で未対応で、`--rtt` は up channel だけを読む。Hubris の humility 確認は `MIMOP_HUMILITY` を与えたときだけ動く opt-in で、README の 1 行 patch を当てた humility が要り、CI では走らない。
+nRF52840 の GDB Z2 / Z3 / Z4 と MEM-AP は CPU と同じ DWT 比較器を使う。H743 BMP の DEMCR.VC_CORERESET は debugger からの AIRCR.SYSRESETREQ にだけ効き、firmware 自身の reset では halt せず DEMCR も reset 後に引き継がない。L476 で Stop 0/1/2 中に debug halt すると Stop を抜ける経路 (SysTick の再開、bus の wake、clock の再計算) を通るので、firmware からは Stop の wakeup に見える。実機の DBGMCU_CR.DBG_STOP の挙動とは異なる。RTT の down channel への入力は全 board で未対応で、`--rtt` は up channel だけを読む。Hubris の humility 確認は `MIMOP_HUMILITY` を与えたときだけ動く opt-in で、README の 1 行 patch を当てた humility が要り、CI では走らない。
 
 性能 (Callgrind の Ir / tick、pinned container `mimop-bb-icount`。MPU-off の性能回復を含む main 3fed3a29 を同じ環境・同じ手順で build して比較): 全 99 workload が ±0.5% 以内に収まった。H743 は全 workload が main と一致する (busy_loop `run_until` 91.47、`step_one` 227.82、mem_loop `step_one` 284.19、mpu_loop `step_one` 489.76)。debug hook のために `step_one` を境界処理と残りに分けると `execute` の呼び出し元が 2 つになって `step_one` に inline されなくなり、H743 の `step_one` が +3 Ir / tick 増えたので、H743 の hook は境界を処理してから `step_one` を呼ぶ形にした (同じ tick の 2 度目の境界処理は何もしない。sleep 中の経路はもともと各 tick を 2 度処理している)。RP2040 / RP2350 / AVR は 0.1% 以内である。増えたのは F411 / F446 の sleep が大半を占める freertos (8.41 → 8.45、+0.48%、F446 8.50 → 8.54、+0.47%) と F411 i2c_loop 767.78 → 769.12 (+0.17%)、spi_loop 113.80 → 113.95 (+0.13%) で、hot path の code は変えておらず、system struct に debug 状態の field が増えたことによる配置の差と見ている。G071 は i2c_loop 611.11 → 605.45 (−0.93%)、spi_loop 668.44 → 662.82 (−0.84%) と減った。
 
@@ -747,7 +747,7 @@ CoreDebug の共通レジスタは `mimop/src/arm/` にある。RP2040 と STM32
 - CoreDebug: DHCSR（halt/run/step 制御、0xA05F キー検証）、DCRSR（レジスタ選択、ARMv6-M は 5bit REGSEL）、DCRDR（レジスタデータ）、DEMCR（debug event 制御）
 - FPB/BPU: 4 comparator（Cortex-M0+）、BP_MATCH による halfword 粒度ブレークポイント
 - Cortex-M7 (H743): FPB rev 2 (FP_CTRL.REV = 1、命令 comparator 8 個、FP_COMP は BPADDR[31:1] と BE、DDI0403E C1.11)。DCRSR は FP を含む 7 bit の REGSEL で、0x14 は CONTROL / FAULTMASK / BASEPRI / PRIMASK をまとめて読み書きする。
-- DWT: register の読み書きと CYCCNT だけ。comparator による watchpoint は後回し
+- DWT の比較器は nRF52840 で有効にする。ほかのコアは従来の CYCCNT を使う。
 
 ARM Cortex-M 限定。AVR は対象外（CoreSight を持たない）。
 
@@ -2363,15 +2363,17 @@ L476 と H743 は embassy-usb 0.6.0 を使う。ホストモード、ULPI、高�
 
 ### 10.21 nRF52840、nRF52840 DK と XIAO nRF52840
 
-CryptoCell は §6.6 の公開レジスタだけを扱う。KDR は各ワードの書き込み有無だけを保存し、全ワードが揃うと有効とする。
+CPU と EasyDMA はアクセス時に RAM の区画電源を確認する。CTRL-AP の一括消去は NVMC と同じ 169 ms とする。ITM と DWT のパケットは TPIU の分周に従って P1.00 に出す。
 
-NFCT はリーダーから CRC を含むフレームをビット長付きで受け取る。System OFF への移行時に SENSE を保持し、磁界による復帰時は NFCT を初期化する。
+CryptoCell は nrf-pac 0.4.0 の SVD に従い、AES、SHA、ChaCha と PKA を同期実行する。KDR は各ワードの書き込み有無だけを保存し、全ワードが揃うと有効とする。
 
-PDM はフィルタ出力相当の 16 ビット値をクロックの両エッジに対応させる。入力がないときは無音とし、STOP は処理中のフレームを書いた後に反映する。
+NFCT はリーダーから CRC を含むフレームをビット長付きで受け取る。図 65 に従って最終ビットで応答窓の基準を変える。System OFF への移行時に SENSE を保持し、磁界による復帰時は NFCT を初期化する。
 
-QSPI は基板の SPI NOR をリセット後も保持し、書き込み時に領域を確保する。XIP は XIPOFFSET を加えて同じ領域を参照する。§6.19 には暗号化レジスタの記載がない。
+PDM は生の DIN に利用者指定の FIR と 5 ms の起動遅延を適用する。既定ではフィルタ出力相当の 16 ビット値をクロックの両エッジに対応させる。入力がないときは無音とし、STOP は処理中のフレームを書いた後に反映する。
 
-RADIO の送信開始時に空中パケットを確定する。CCM の出力を送る場合は READY から PPI で鍵生成が始まるため、ADDRESS で暗号文を組み立てる。呼び出し側が受信先ごとにパケットを渡す。受信待ちには一致するパケットが届くまで期限を置かない。同一周波数で重なる送信は CRC エラーとして扱う。 IEEE 802.15.4 の ED と CCA は 128 µs 単位で、区間内の最大受信電力を使う。 BLE Coded は Bluetooth Core Vol 6 Part B §3.3 の畳み込み符号を使い、PDU と CRC をビタビ復号する。
+QSPI は基板の SPI NOR をリセット後も保持し、書き込み時に領域を確保する。XIP は XIPOFFSET を加え、シリアル転送中は CPU を待たせる。§6.19 には暗号化レジスタの記載がない。
+
+RADIO は送信開始時にヘッダを読み、各バイトの先頭で送信データを読む。CCM の出力を送る場合は READY から PPI で鍵生成が始まるため、ADDRESS で暗号文を組み立てる。呼び出し側が受信先ごとにパケットを渡す。受信待ちには一致するパケットが届くまで期限を置かない。同一周波数で重なる送信は CRC エラーとして扱う。 IEEE 802.15.4 の ED と CCA は 128 µs 単位で、区間内の最大受信電力を使う。 BLE Coded は Bluetooth Core Vol 6 Part B §3.3 の畳み込み符号を使い、PDU と CRC をビタビ復号する。
 
 BCMATCH で受信済みのバイトを RAM に反映してから PPI 経由で AAR を起動する。受信時の CRYPT は鍵生成と PAYLOAD の完了を待つ。CCM と AAR は ENABLE で切り替え、IRQ 15 と ECB の AES 処理を共有する。AAR は ADDRPTR の 3 バイト後からアドレスを読み、1 + 6 × 試行数 µs 後に結果を通知する。CCM の鍵生成は 50 µs、CRYPT の所要時間は仕様に明記がないためヘッダと平文の転送時間で近似する。
 

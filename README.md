@@ -99,7 +99,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | [SPI][connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ✅ |
 | [I2C][connecting-spi-and-i2c-components] | [✅][mcu-atmega328p] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-ch32x035] | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | [✅][mcu-timers] | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | [✅][mcu-timers] | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [✅][mcu-nrf52840] |
 | ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | ✅ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
 | Comparator, op-amp | ✅ | · | · | ❌ | · | · | ❌ | ❌ | ❌ | ✅ |
@@ -115,7 +115,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | SD card (SDIO, SDMMC) | · | · | · | · | · | ❌ | ❌ | ❌ | · | · |
 | Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | · / ❌ | ❌ | ❌ | · | · |
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][mcu-nrf52840] |
-| Flash controller | [✅][mcu-atmega328p] | ✅ | ✅ | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Flash controller | [✅][mcu-atmega328p] | ✅ | ✅ | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [✅][mcu-nrf52840] |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | [✅][mcu-nrf52840] |
 | USB device | · | [🟡][mcu-usb-device] | [🟡][mcu-usb-device] | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
@@ -136,7 +136,7 @@ External GPIO transitions on a configured STM32 RX pin can also supply asynchron
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
-On nRF52840, APPROTECT blocks probe memory access. CTRL-AP ERASEALL clears flash, UICR and RAM to restore access.
+On nRF52840, APPROTECT blocks probe memory access. CTRL-AP ERASEALL restores access after 169 ms of virtual time by clearing flash, UICR and RAM. GDB and firmware share four DWT comparators. Capture NRZ SWO on P1.00 with `--vcd`.
 
 Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
 the STM32, and SLEEP and DORMANT on the RP2040 and RP2350. In SLEEP, both RP chips

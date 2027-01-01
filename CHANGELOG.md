@@ -40,6 +40,9 @@ All crates in the workspace share one version and are released together.
   CTRL-AP recovery, trace pin selection, SAADC scan averaging, CCA peak input, NFC-A
   prefix selection, QSPI erase polling, partial radio headers, RX byte timing,
   configurable cache profiling and CryptoCell entropy input and AES-128 DMA.
+  Added RAM power checks for EasyDMA, timed CTRL-AP erase, DWT watchpoints,
+  NRZ SWO, timed TX DMA, QSPI pins and XIP waits, NFC frame timing, PDM filtering
+  and CryptoCell AES modes, SHA, ChaCha20 and PKA arithmetic.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
