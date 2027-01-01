@@ -389,7 +389,9 @@ impl Stm32l476Bus {
                 }
             }
         }
-        if matches!(target, Target::Usart(_)) {
+        if let Target::Usart(id) = target
+            && (off == crate::usart::reg::CR3 || self.usart(id).modem_enabled())
+        {
             self.serial_flow(false);
         }
         if matches!(target, Target::Rcc | Target::Pwr | Target::Gpio(_)) {

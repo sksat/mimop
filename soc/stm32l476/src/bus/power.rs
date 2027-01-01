@@ -115,12 +115,16 @@ impl Stm32l476Bus {
         (kernel, kernel != 0)
     }
     pub(super) fn bind_serial_clocks(&mut self, refresh: bool) {
-        self.usart_rtc_events.invalidate_all();
         let hclk = self.rcc.hclk_hz();
         for id in UsartId::ALL {
             let (kernel, enabled) = self.serial_clock(id);
             let listening = self.power.stopped() && enabled;
             let u = &mut self.usart[id.index()];
+            if refresh && !enabled && !u.clock_enabled() {
+                continue;
+            }
+            self.usart_rtc_events.invalidate(1 << id.index());
+            self.dirty.usart(id);
             u.set_stop_mode(listening);
             u.set_kernel_ratio(hclk, kernel);
             if refresh {
@@ -146,7 +150,6 @@ impl Stm32l476Bus {
     pub(super) fn advance_stop(&mut self, now: Tick) -> bool {
         let due = self.next_event().is_some_and(|t| t <= now);
         if due {
-            self.dirty.all_usarts();
             self.dirty.rcc = true;
         }
         let crystal_ready = self.rcc.stop_deadline().is_some_and(|t| t <= now);
@@ -180,6 +183,7 @@ impl Stm32l476Bus {
         }
         for id in UsartId::ALL {
             if self.usart[id.index()].stop_mode() {
+                self.dirty.usart(id);
                 self.usart[id.index()].sync(now);
             } else {
                 self.usart[id.index()].skip_gated_interval(now);

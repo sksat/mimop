@@ -132,12 +132,15 @@ impl Drop for GpioMut<'_> {
         }
         // A new AF may expose an output whose transitions were previously unobserved.
         self.bus.sync_timers();
-        if self.mux != gpio_mux(self) {
+        let reroute = self.mux != gpio_mux(self);
+        if reroute {
             self.bus.reroute_ports();
             self.bus.rebuild_timer_routes();
         }
         self.bus.route_timers();
-        self.bus.serial_flow(false);
+        if reroute || levels != self.before || self.bus.usart.iter().any(Usart::modem_enabled) {
+            self.bus.serial_flow(false);
+        }
         if self.bus.rtc.rtc.watching_pins() {
             self.bus.sample_rtc();
         }
@@ -385,6 +388,7 @@ impl Stm32l476Bus {
     pub fn set_now(&mut self, now: Tick) {
         self.advance_to(now);
     }
+    #[inline(always)]
     pub(crate) fn advance_to(&mut self, now: Tick) -> bool {
         if now < self.now {
             return false;
@@ -497,7 +501,6 @@ impl Stm32l476Bus {
         self.dirty.exti |= pending != self.exti.read(crate::exti::reg::PR1);
     }
     fn refresh_serial(&mut self) {
-        self.dirty.all_usarts();
         self.bind_serial_clocks(true);
         self.bind_links();
     }
@@ -786,6 +789,8 @@ impl Stm32l476Bus {
         for u in &mut self.usart {
             let (en, bit) = u.id().gate();
             if off + (AHB1ENR - AHB1RSTR) == en && reset & (1 << bit) != 0 {
+                self.dirty.usart(u.id());
+                self.usart_rtc_events.invalidate(1 << u.id().index());
                 u.reset();
             }
         }

@@ -831,6 +831,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.start(now);
         self.start_rx(now)
     }
+    pub fn clock_enabled(&self) -> bool {
+        self.clock_enabled
+    }
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
         self.sync(now);
         if !enabled && !self.clock_enabled {
