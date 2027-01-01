@@ -785,7 +785,7 @@ fn unsupported_modes_and_narrow_dma_registers_halt() {
     for (controller, cr, reason) in [
         (0, 2 << 6, "unsupported: DMA1 memory-to-memory"),
         (1, 3 << 6, "unsupported: DMA reserved direction"),
-        (1, (1 << 5) | (1 << 8), "unsupported: circular DMA PFCTRL"),
+        (1, (1 << 5) | (1 << 18), "unsupported: circular DMA PFCTRL"),
     ] {
         let base = if controller == 0 {
             m::DMA1_BASE

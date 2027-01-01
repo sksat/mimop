@@ -199,6 +199,9 @@ impl Stm32h743Bus {
             }
             if stream.enabled() && lanes & 1 != 0 && value & 1 == 0 {
                 dma::suspend(self, c, i);
+                self.dma[c].write(offset, value, lanes);
+                self.mdma_request((8 * c + i) as u8);
+                return;
             }
         }
         if let Some(s) = self.dma[c].write(offset, value, lanes) {

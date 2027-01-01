@@ -419,3 +419,30 @@ fn hardware_mask_fault_reports_temd() {
     assert_eq!(r(&mut b, C + 8), 1 << 9);
     assert!(b.irq_line(122));
 }
+
+#[test]
+fn software_disable_signals_mdma_after_flush() {
+    // RM0433 §15.3.16 and Table 106. A partial FIFO reaches SRAM before TCIF.
+    let mut b = bus();
+    setup(&mut b, C, (WORD | BLOCK) & !(1 << 30), 4, A + 4, D, 2);
+    for (a, v) in [
+        (C + 12, 1),
+        (R + 0xd8, 1),
+        (R + 0xe8, 1),
+        (0x40020800, 22),
+        (0x4000000c, 256),
+        (A, 0x55),
+        (0x40020014, 4),
+        (0x40020018, A),
+        (0x4002001c, A + 4),
+        (0x40020024, 7),
+        (0x40020010, 0x4001),
+        (0x40000014, 1),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(1));
+    assert_eq!(r(&mut b, D), 0);
+    w(&mut b, 0x40020010, 0);
+    assert_eq!(r(&mut b, D), 0x55);
+}

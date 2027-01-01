@@ -127,3 +127,20 @@ fn ahb_boundary_is_diagnostic() {
     common::halt(s.bus_mut(), "1 KiB");
     assert_eq!(s.cpu_read32(S - 16).unwrap() & 9, 0);
 }
+
+#[test]
+fn hardware_overrides_on_enable() {
+    // RM0433 §15.5.5. Check the register image after EN latches.
+    for (cr, fcr, mask, expected) in [
+        (0x8200, 0, 0x8000, 0),
+        (0x208200, 7, 0x8000, 0),
+        (0x40000, 0, 256, 256),
+        (0x120, 0, 256, 0),
+    ] {
+        let mut s = start(cr, fcr, 8);
+        assert_eq!(s.cpu_read32(S).unwrap() & mask, expected);
+        if cr & 32 != 0 {
+            assert_eq!(s.cpu_read32(S + 4), Ok(65535));
+        }
+    }
+}

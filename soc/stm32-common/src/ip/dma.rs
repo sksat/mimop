@@ -102,6 +102,14 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
         // RM0383 §9.5.5: direct mode derives memory size and disables bursts.
         s.cr = (s.cr & !(3 << 13 | bit::CR_PBURST | bit::CR_MBURST)) | (((s.cr >> 11) & 3) << 13);
     }
+    if s.fcr & FCR_DMDIS == 0 || s.cr & CR_PBURST != 0 {
+        s.cr &= !CR_PINCOS;
+    }
+    if s.cr & CR_DBM != 0 {
+        s.cr |= CR_CIRC;
+    } else if s.cr & CR_PFCTRL != 0 {
+        s.cr &= !CR_CIRC;
+    }
     let dma = port.dma(controller);
     let s = &dma.streams[stream];
     let cr = s.cr;
