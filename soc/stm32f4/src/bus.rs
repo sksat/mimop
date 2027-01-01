@@ -356,6 +356,7 @@ impl<C: F4Chip> GpioMut<'_, C> {
         let changed = pin < 16 && self.bus.gpio[self.index].external_inputs()[pin] != level;
         self.bus.gpio[self.index].set_external(pin, level);
         if changed {
+            self.bus.spdif_pad(self.index, pin);
             self.bus.spi_external(self.index * 16 + pin);
         }
         if changed && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin) {

@@ -570,6 +570,22 @@ impl<C: F4Chip> F4Rcc<C> {
             && u64::from(self.source_hz()) * u64::from(n) == 48_000_000 * u64::from(m * div)
     }
     // RM0383 RCC_CFGR.I2SSRC and RM0390 RCC_DCKCFGR.I2SxSRC.
+    pub(crate) fn spdif_ratio(&self) -> (u64, u64) {
+        let (cfg, out, ready) = if self.read(0x94) & (1 << 29) != 0 {
+            let cfg = self.read(reg::PLLI2SCFGR);
+            (cfg, 2 * ((cfg >> 16 & 3) + 1), bit::CR_PLLI2SRDY)
+        } else {
+            let cfg = self.read(reg::PLLCFGR);
+            (cfg, cfg >> 28 & 7, bit::CR_PLLRDY)
+        };
+        if self.read(reg::CR) & ready == 0 || out < 2 {
+            return (0, 0);
+        }
+        (
+            u64::from(self.clocks().hclk_hz) * u64::from((cfg & 63) * out),
+            u64::from(self.source_hz()) * u64::from(cfg >> 6 & 511),
+        )
+    }
     pub(crate) fn sai_ratio(&self, i: usize) -> Result<(u64, u64), &'static str> {
         let mux = self.read(reg::DCKCFGR);
         let sel = mux >> (20 + 2 * i) & 3;

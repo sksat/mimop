@@ -133,7 +133,14 @@ impl SerialPorts {
 
     fn update_sai(&mut self) {
         if let Some(a) = &self.audio {
-            self.deadlines.update(8, a.sai.next_event());
+            self.deadlines.update(
+                8,
+                a.sai
+                    .next_event()
+                    .into_iter()
+                    .chain(a.rx.as_ref().and_then(Receiver::next_event))
+                    .min(),
+            );
             let old = self.levels;
             self.levels =
                 old & !(3 << 12) | u16::from(a.sai.irq(0)) << 12 | u16::from(a.sai.irq(1)) << 13;
@@ -148,6 +155,15 @@ impl SerialPorts {
             && let Some(a) = &mut self.audio
         {
             a.sai.sync(now);
+            if let Some(rx) = &mut a.rx
+                && rx.next_event().is_some_and(|t| t <= now)
+            {
+                rx.sync(now);
+                if rx.irq() {
+                    self.levels |= 1 << 11;
+                    self.changed |= 1 << 11;
+                }
+            }
             self.update_sai();
         }
         for i in 0..self.spi.len() + self.i2c.len() {
@@ -688,6 +704,28 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.ports.changed |= old ^ self.ports.levels;
         self.invalidate_ports();
     }
+    pub(super) fn spdif_pad(&mut self, port: usize, pin: usize) {
+        let (input, af) = match (port, pin) {
+            (1, 7) => (0, 8),
+            (2, 7) => (1, 7),
+            (2, 4) => (2, 8),
+            (2, 5) => (3, 8),
+            _ => return,
+        };
+        if C::SPI.len() != 4 || Self::pad_af(&self.gpio[port], pin) != Some(af) {
+            return;
+        }
+        if let Some(rx) = self.ports.audio.as_mut().and_then(|a| a.rx.as_mut()) {
+            rx.transition(
+                input,
+                self.gpio[port].pad_levels() & (1 << pin) != 0,
+                self.now,
+            );
+            self.ports.update_sai();
+            self.spdif_irq();
+            self.service_dma();
+        }
+    }
     /// One recovered unit interval, with duration in SPDIFRX kernel cycles.
     pub fn spdif_symbol(&mut self, input: u8, level: bool, clocks: u16) {
         if !self.spdif_enabled() {
@@ -725,6 +763,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         } else {
             rx.read(o & !3)
         };
+        rx.kernel(self.now, self.rcc.spdif_ratio());
+        self.ports.update_sai();
         self.spdif_irq();
         self.bump_boundary_generation();
         self.service_dma();
@@ -771,6 +811,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.ports.deadlines = Default::default();
         self.ports.levels = 0;
         if C::SPI.len() == 4 {
+            let enabled = self.spdif_enabled();
+            if let Some(rx) = self.ports.audio.as_mut().and_then(|a| a.rx.as_mut()) {
+                rx.kernel(
+                    self.now,
+                    if enabled {
+                        self.rcc.spdif_ratio()
+                    } else {
+                        (0, 0)
+                    },
+                );
+            }
+            self.ports.update_sai();
             self.ports.changed |= 1 << 11;
             self.spdif_irq();
         }

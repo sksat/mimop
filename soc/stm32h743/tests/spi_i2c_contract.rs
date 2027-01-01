@@ -964,3 +964,41 @@ fn sai_master_clocks() {
         assert_eq!(b.sai_port(i, 0).unwrap().take().unwrap().value, 0x1234);
     }
 }
+
+// RM0433 §52.3.9. HSI kernel and CPU clocks are equal after reset.
+#[test]
+fn spdif_timeout() {
+    let mut b = bus();
+    let a = 0x40004000;
+    w(&mut b, R + 0xe8, 1 << 16);
+    w(&mut b, R + 0x50, 3 << 20);
+    w(&mut b, a + 4, 64);
+    w(&mut b, a, 1);
+    b.sync(Tick(8191));
+    assert!(!b.irq_line(97));
+    b.sync(Tick(8192));
+    assert!(b.irq_line(97));
+    assert_eq!(r(&mut b, a + 8) & 256, 256);
+}
+
+// RM0433 §52.3.5 and DS12110 AF9. PC4 drives input 2. The other input cannot arm WFA.
+#[test]
+fn spdif_pad_activity() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    let a = 0x40004000;
+    w(&mut b, R + 0xe8, 1 << 16);
+    w(&mut b, R + 0x50, 3 << 20);
+    w(&mut b, R + 0xe0, 4);
+    w(&mut b, 0x58020800, 2 << 8);
+    w(&mut b, 0x58020820, 9 << 16);
+    w(&mut b, a, 0x24001);
+    for n in 1..=4 {
+        b.sync(Tick(10000 * n));
+        b.gpio_mut(PortId::C).set_external(4, Some(n % 2 == 1));
+    }
+    b.sync(Tick(48191));
+    assert_eq!(r(&mut b, a + 8) & 256, 0);
+    b.sync(Tick(48192));
+    assert_eq!(r(&mut b, a + 8) & 256, 256);
+}

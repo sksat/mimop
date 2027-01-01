@@ -184,6 +184,12 @@ impl Stm32h743Bus {
                 .into_iter()
                 .chain(self.qspi.due)
                 .chain(self.links.audio.as_ref().and_then(|a| a.sai.next_event()))
+                .chain(
+                    self.links
+                        .audio
+                        .as_ref()
+                        .and_then(|a| a.rx.as_ref()?.next_event()),
+                )
                 .min(),
         );
     }
@@ -659,6 +665,9 @@ impl Stm32h743Bus {
         }
         if let Some(a) = &mut self.links.audio {
             a.sai.sync(now);
+            if let Some(rx) = &mut a.rx {
+                rx.sync(now);
+            }
         }
         let mut sample_nss = false;
         for i in 0..self.links.spi.len() {
@@ -796,15 +805,41 @@ impl Stm32h743Bus {
                 self.attention
                     .set_unsupported_if_absent(|| format!("unsupported STM32H743 {e}"));
             }
+            rx.kernel(self.now, self.rcc.spdif_ratio());
+            self.refresh_link_deadline();
+            self.deadline.set(None);
             0
         } else {
             rx.read(o)
         }
     }
+    pub(super) fn spdif_pad(&mut self, port: usize, pin: usize) {
+        use crate::gpio::reg::{AFRH, AFRL, MODER};
+        let input = match (port, pin) {
+            (3, 7) => 0,
+            (3, 8) => 1,
+            (2, 4) => 2,
+            (2, 5) => 3,
+            _ => return,
+        };
+        let gpio = &self.gpio[port];
+        if gpio.config(MODER) >> (2 * pin) & 3 != 2
+            || gpio.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 != 9
+        {
+            return;
+        }
+        if let Some(rx) = self.links.audio.as_mut().and_then(|a| a.rx.as_mut()) {
+            rx.transition(input, gpio.pad_levels() & (1 << pin) != 0, self.now);
+            self.links_dirty = true;
+            self.refresh_link_deadline();
+            self.deadline.set(None);
+            self.service_dma();
+        }
+    }
     /// Feed a recovered unit interval measured in SPDIFRX kernel clocks.
     pub fn spdif_symbol(&mut self, input: u8, level: bool, clocks: u16) {
         if self.rcc.link_enabled(SPDIF_GATE)
-            && self.rcc.spdif_clocked()
+            && self.rcc.spdif_ratio().1 != 0
             && let Some(rx) = self.links.audio.as_mut().and_then(|a| a.rx.as_mut())
         {
             rx.symbol(input, level, clocks);
@@ -816,6 +851,15 @@ impl Stm32h743Bus {
         if let Some(audio) = &mut self.links.audio {
             if self.rcc.link_reset(SPDIF_GATE) {
                 audio.rx = None;
+            } else if let Some(rx) = &mut audio.rx {
+                rx.kernel(
+                    self.now,
+                    if self.rcc.link_enabled(SPDIF_GATE) {
+                        self.rcc.spdif_ratio()
+                    } else {
+                        (0, 0)
+                    },
+                );
             }
             self.bind_sai();
         }

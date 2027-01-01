@@ -832,3 +832,22 @@ fn master_spi_gpio() {
         assert_eq!(r(&mut b, SPI + 12), 0x56);
     }
 }
+
+// RM0390 §27.3, RCC_DCKCFGR2.SPDIFRXSEL. PLLI2S_P at 100 MHz, HCLK at 16 MHz.
+#[test]
+fn spdif_timeout() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    let a = 0x40004000;
+    w(&mut b, RCC + 64, 1 << 16);
+    w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+    w(&mut b, RCC + 0x94, 1 << 29);
+    w(&mut b, RCC, 0x04000083);
+    w(&mut b, a, 1);
+    b.set_now(Tick(1310));
+    assert_eq!(r(&mut b, a + 8) & 256, 0);
+    b.set_now(Tick(1311));
+    assert_eq!(r(&mut b, a + 8) & 256, 256);
+}
