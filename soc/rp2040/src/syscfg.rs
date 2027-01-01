@@ -20,6 +20,28 @@ impl Default for Syscfg {
 }
 
 impl Syscfg {
+    pub fn targetsel(&self, core: usize) -> u32 {
+        assert!(core < 2);
+        0x01002927 | (self.registers[2] << (4 - 4 * core) & 0xf0000000)
+    }
+    pub fn swd_inputs(&self, core: usize, swclk: bool, swdi: bool) -> (bool, bool) {
+        assert!(core < 2);
+        let d = self.registers[5] >> (core * 4);
+        if d & 8 != 0 {
+            (d & 4 != 0, d & 2 != 0)
+        } else {
+            (swclk, swdi)
+        }
+    }
+    pub fn set_swdo(&mut self, core: usize, level: bool) {
+        assert!(core < 2);
+        let bit = 1 << (core * 4);
+        self.registers[5] = (self.registers[5] & !bit) | if level { bit } else { 0 };
+    }
+    pub(crate) fn halted(&mut self, h: [bool; 2]) {
+        self.registers[2] = (self.registers[2] & !3) | h[0] as u32 | ((h[1] as u32) << 1);
+    }
+
     pub fn contains(addr: u32) -> bool {
         (0x4000_4000..0x4000_8000).contains(&addr)
     }
@@ -44,7 +66,23 @@ impl Syscfg {
         if offset < 0x20 {
             let index = (offset / 4) as usize;
             let mask = [u32::MAX, u32::MAX, 0xff000000, 0x3fffffff, 63, 0xee, 255, 0][index];
-            self.registers[index] = kind.apply(self.registers[index], value) & mask;
+            self.registers[index] =
+                (self.registers[index] & !mask) | (kind.apply(self.registers[index], value) & mask);
         }
     }
+}
+
+#[test]
+fn debug_drive_is_independent_per_dap() {
+    // RP2040 §§2.3.4, 2.21, Table 367.
+    let mut c = Syscfg::default();
+    assert_eq!(c.targetsel(1), 0x11002927);
+    c.write(8, 0x30000000, WriteKind::Normal);
+    assert_eq!(c.targetsel(1), 0x31002927);
+    c.write(20, 0xa0, WriteKind::Normal);
+    assert_eq!(c.swd_inputs(0, true, false), (true, false));
+    assert_eq!(c.swd_inputs(1, true, false), (false, true));
+    c.set_swdo(1, true);
+    c.write(20, 0, WriteKind::Normal);
+    assert_eq!(c.read(20), 16);
 }

@@ -29,9 +29,7 @@ impl Leniency {
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
-            Self::DebugPins => {
-                "SYSCFG debug pin drive is latched. SWD wire transfers and SWDO are unavailable"
-            }
+            Self::DebugPins => "DBGFORCE needs a host SW-DP for bit-level SWD transfers",
             Self::BusTiming => {
                 "BUSCTRL samples bus transactions. Fetch cache hits, downstream waits and grant timing are not modelled"
             }

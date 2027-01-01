@@ -609,9 +609,10 @@ RESUS can latch on timeout or FORCE and route the clocks interrupt. CPU time
 still uses the nominal system rate, including during clock loss.
 
 External GPIO edges reach SIO two cycles later unless bypassed. Internal
-loopback and dedicated QSPI and USB pads lack this delay. DBGFORCE stores
-the drive bits and warns on attach. SWD transfers, SWDO and DAP instance
-selection are missing. Powered-down memory retains its contents. Access
+loopback and dedicated QSPI and USB pads lack this delay. DBGFORCE selects the external or software drive through
+`swd_inputs`. A host can supply SWDO via `set_swdo`. RP2040 `targetsel` includes
+each programmed DAP instance ID. The datasheets refer SWD transactions to
+Arm ADI. No built-in wire protocol engine drives SWDO. Powered-down memory retains its contents. Access
 is blocked through the 20 ns restoration interval. The datasheets warn
 of possible corruption without specifying the resulting data.
 

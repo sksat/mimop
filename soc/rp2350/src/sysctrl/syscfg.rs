@@ -22,6 +22,21 @@ impl Default for Syscfg {
 }
 
 impl Syscfg {
+    pub fn swd_inputs(&self, swclk: bool, swdi: bool) -> (bool, bool) {
+        let d = self.regs[3];
+        if d & 8 != 0 {
+            (d & 4 != 0, d & 2 != 0)
+        } else {
+            (swclk, swdi)
+        }
+    }
+    pub fn set_swdo(&mut self, level: bool) {
+        self.regs[3] = self.regs[3] & !1 | level as u32;
+    }
+    pub(crate) fn halted(&mut self, core: usize, halted: bool) {
+        self.regs[0] = self.regs[0] & !(1 << core) | ((halted as u32) << core);
+    }
+
     pub fn read(&self, off: u32) -> u32 {
         self.regs.get((off / 4) as usize).copied().unwrap_or(0)
     }
@@ -33,4 +48,16 @@ impl Syscfg {
             *r = (*r & !mask) | (kind.apply(*r, val) & mask);
         }
     }
+}
+
+#[test]
+fn debug_attach_selects_internal_drive() {
+    // RP2350 §§3.5.5, 12.15.2.
+    let mut c = Syscfg::default();
+    assert_eq!(c.swd_inputs(false, false), (false, false));
+    c.write(12, 12, WriteKind::Normal);
+    assert_eq!(c.swd_inputs(false, true), (true, false));
+    c.set_swdo(true);
+    c.write(12, 0, WriteKind::Normal);
+    assert_eq!(c.read(12), 1);
 }

@@ -53,7 +53,9 @@ impl Target {
 }
 impl DapTarget for Target {
     fn select_dp(&mut self, instance: u8) {
-        self.selected = usize::from(instance == 1);
+        self.selected = (0..2)
+            .find(|&i| self.sys.periph.syscfg.targetsel(i) >> 28 == u32::from(instance))
+            .unwrap_or(2);
     }
 
     const DPIDR: u32 = DP_DPIDR;
@@ -72,6 +74,9 @@ impl DapTarget for Target {
         self.running = false;
     }
     fn read(&mut self, _: u8, a: u32, b: &mut [u8]) -> bool {
+        if self.selected >= 2 || self.sys.periph.syscfg.read(20) & (8 << (self.selected * 4)) != 0 {
+            return false;
+        }
         if a == 0xd0000000 && b.len() == 4 {
             b.copy_from_slice(&(self.selected as u32).to_le_bytes())
         } else if b.len() == 4 && self.is_debug_reg(a) {
@@ -82,6 +87,9 @@ impl DapTarget for Target {
         true
     }
     fn write(&mut self, _: u8, a: u32, b: &[u8]) -> bool {
+        if self.selected >= 2 || self.sys.periph.syscfg.read(20) & (8 << (self.selected * 4)) != 0 {
+            return false;
+        }
         if b.len() == 4 && self.is_debug_reg(a) {
             self.write_debug_reg(a, u32::from_le_bytes(b.try_into().unwrap()))
         } else {

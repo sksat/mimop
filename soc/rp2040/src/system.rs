@@ -3358,6 +3358,7 @@ impl Rp2040System {
     }
 
     fn refresh_watchdog_debug_pause(&mut self) {
+        self.periph.syscfg.halted(self.debug_halted);
         self.periph
             .watchdog
             .set_debug_halted(self.debug_halted, self.current_tick.0);

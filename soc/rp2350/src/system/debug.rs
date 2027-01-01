@@ -44,6 +44,7 @@ impl Target {
         let c = &mut self.cores[i];
         let entering = !c.halted;
         c.halted = true;
+        self.sys.periph.sysctrl.syscfg.halted(i, true);
         c.dfsr |= cause;
         if c.regs.debug_enabled() {
             c.regs.write_dhcsr(DHCSR_DBGKEY | 3);
@@ -194,10 +195,12 @@ impl DebugTarget for Target {
         }
     }
     fn resume(&mut self, c: u8) {
-        if let Some(c) = self.cores.get_mut(c as usize)
+        let i = c as usize;
+        if let Some(c) = self.cores.get_mut(i)
             && !c.cti.requesting()
         {
             c.halted = false;
+            self.sys.periph.sysctrl.syscfg.halted(i, false);
         }
     }
     fn is_halted(&self, c: u8) -> bool {
@@ -383,7 +386,7 @@ impl DapTarget for Target {
         self.halt(0)
     }
     fn read(&mut self, i: u8, a: u32, b: &mut [u8]) -> bool {
-        if i >= 2 || self.rescue >> 31 != 0 {
+        if i >= 2 || self.rescue >> 31 != 0 || self.sys.periph.sysctrl.syscfg.read(12) & 8 != 0 {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
@@ -394,7 +397,7 @@ impl DapTarget for Target {
         }
     }
     fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
-        if i >= 2 || self.rescue >> 31 != 0 {
+        if i >= 2 || self.rescue >> 31 != 0 || self.sys.periph.sysctrl.syscfg.read(12) & 8 != 0 {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
@@ -982,4 +985,14 @@ mod tests {
         assert!(t.is_halted(1));
         assert_eq!(t.word(1, DFSR_ADDR), DFSR_VCATCH);
     }
+}
+
+#[test]
+fn dbgforce_disconnects_external_debug() {
+    // RP2350 §3.5.5.
+    let mut t = Target::new(Rp2350System::new(), u64::MAX);
+    let mut word = [0; 4];
+    assert!(DapTarget::read(&mut t, 0, 0xd0000000, &mut word));
+    t.sys.periph.sysctrl.syscfg.write(12, 8, WriteKind::Set);
+    assert!(!DapTarget::read(&mut t, 0, 0xd0000000, &mut word));
 }

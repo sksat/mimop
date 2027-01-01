@@ -262,3 +262,19 @@ fn probe_sio_write() {
         b"05000000"
     );
 }
+
+#[test]
+fn dbgforce_disconnects_only_the_selected_dap() {
+    // RP2040 §§2.3.4, 2.21.
+    use crate::bus::WriteKind;
+    let mut t = Target::new(Rp2040System::new(), false, u64::MAX);
+    t.sys.periph.syscfg.write(8, 0x30000000, WriteKind::Normal);
+    let mut word = [0; 4];
+    t.select_dp(3);
+    assert!(t.read(0, 0xd0000000, &mut word));
+    assert_eq!(word[0], 1);
+    t.sys.periph.syscfg.write(20, 0x80, WriteKind::Normal);
+    assert!(!t.read(0, 0xd0000000, &mut word));
+    t.select_dp(0);
+    assert!(t.read(0, 0xd0000000, &mut word));
+}
