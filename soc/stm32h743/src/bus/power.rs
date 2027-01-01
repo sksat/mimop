@@ -31,6 +31,7 @@ impl Stm32h743Bus {
         self.sync_watchdogs(self.now);
         self.refresh_security();
         self.refresh_qspi();
+        self.refresh_fdcan();
         self.refresh_adc();
         self.bind_stop_usarts();
         self.deadline.set(None);

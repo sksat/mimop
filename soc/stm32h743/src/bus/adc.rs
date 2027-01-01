@@ -137,6 +137,7 @@ impl Stm32h743Bus {
         self.adc.pads = self.adc.model.watches_pads();
         let mask = self.adc.model.watch_mask()
             | self.adc.dac_mask
+            | self.can.watched
             | if self.mux.listens(Some(7), Some(7)) {
                 1 << TimId::Tim12 as usize
             } else {
@@ -178,6 +179,10 @@ impl Stm32h743Bus {
                     .dac()
                     .timers()
                     .filter(|_| self.adc.dac_mask != 0)
+                    .filter_map(|i| self.tim[i].trigger_deadline(None)),
+            )
+            .chain(
+                mimop_stm32_common::boundary::indices(self.can.watched.into())
                     .filter_map(|i| self.tim[i].trigger_deadline(None)),
             )
             .min()

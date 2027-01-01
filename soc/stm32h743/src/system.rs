@@ -591,6 +591,7 @@ impl Stm32h743System {
             self.bus.refresh_eth();
             self.bus.refresh_security();
             self.bus.refresh_qspi();
+            self.bus.refresh_fdcan();
             self.bus.refresh_adc();
         } else if self.bus.pwr().deep_mode().is_ok_and(|m| {
             self.bus.flash_if.options() & (64 << u32::from(m == PowerState::Standby)) == 0
@@ -633,6 +634,7 @@ impl Stm32h743System {
             self.bus.refresh_eth();
             self.bus.refresh_security();
             self.bus.refresh_qspi();
+            self.bus.refresh_fdcan();
             self.bus.refresh_adc();
             if self.bus.adc_changes_in_sleep() {
                 self.bus.service_dma();

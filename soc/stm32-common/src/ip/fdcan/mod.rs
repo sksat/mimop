@@ -1,7 +1,7 @@
 //! FDCAN controllers that share one message RAM and one clock calibration unit.
 //! RM0433 chapter 56.
 //!
-//! Time inside the block counts cycles of the kernel clock `fdcan_ker_ck`. [`Clock`] converts
+//! Time inside the block counts cycles of the kernel clock `fdcan_ker_ck`. `Clock` converts
 //! it to CPU ticks.
 mod ccu;
 mod cell;
@@ -123,6 +123,26 @@ impl Fdcan {
             && self.clock.ratio.is_none_or(|(n, d)| n > 0 && d > 0)
     }
 
+    /// Whether the block has a register at this offset. Block 2 is the calibration unit.
+    pub fn implemented(block: usize, o: u32) -> bool {
+        match block {
+            0 => o <= 0xf8 || (0x100..=0x140).contains(&o) || o == 0x300,
+            1 => o <= 0xf8,
+            _ => o <= 0x14,
+        }
+    }
+    /// Whether a controller takes its time stamps from [`Supply::stamp`].
+    pub fn stamps_externally(&self) -> bool {
+        self.cells.iter().any(Cell::stamps_externally)
+    }
+    /// The trigger inputs that the time-triggered part listens to, one bit for each.
+    pub fn trigger_inputs(&self) -> u8 {
+        self.cells[0]
+            .tt
+            .as_ref()
+            .map_or(0, |tt| tt.trigger_inputs())
+    }
+
     pub fn supply(&mut self, now: u64, s: Supply) {
         self.cache.set(None);
         self.advance(now);
@@ -139,6 +159,16 @@ impl Fdcan {
             }
             self.ccu = Ccu::default();
         }
+    }
+
+    /// The cables and the other nodes on them outlive the controllers that `old` describes.
+    pub fn inherit(&mut self, old: &mut Self) {
+        for (c, old) in self.cells.iter_mut().zip(&mut old.cells) {
+            c.external = old.external;
+            c.host_ack = old.host_ack;
+            c.log = std::mem::take(&mut old.log);
+        }
+        self.cache.set(None);
     }
 
     fn advance(&mut self, now: u64) -> u64 {
@@ -221,10 +251,12 @@ impl Fdcan {
         }
         let due = self.enabled.then(|| {
             let cycle = self.clock.cycle(self.now);
+            let pulses = self.cells[0].tt.as_ref().is_some_and(|tt| tt.pulses != 0);
             self.cells
                 .iter()
                 .filter_map(|c| c.due(cycle, &self.ram))
                 .chain(self.ccu.due())
+                .chain(pulses.then_some(cycle))
                 .min()
         });
         let due = due
@@ -273,6 +305,7 @@ impl Fdcan {
     }
     /// Pulses of the time-triggered part since the last call.
     pub fn take_pulses(&mut self) -> u8 {
+        self.cache.set(None);
         (self.cells[0].tt.as_mut()).map_or(0, |tt| std::mem::take(&mut tt.pulses))
     }
 

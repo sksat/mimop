@@ -67,6 +67,7 @@ struct Board {
     c: Fdcan,
     /// Ticks in a kernel cycle.
     cycle: u64,
+    pulses: u8,
 }
 impl Board {
     fn new(cycle: u64) -> Self {
@@ -82,7 +83,11 @@ impl Board {
             },
         );
         c.connect(0).unwrap();
-        Self { c, cycle }
+        Self {
+            c,
+            cycle,
+            pulses: 0,
+        }
     }
     fn wr(&mut self, o: u32, v: u32) {
         self.c.access(0, o, Some(v)).unwrap();
@@ -98,6 +103,9 @@ impl Board {
         let v = self.rd(TTIR);
         self.wr(TTIR, v);
         v
+    }
+    fn take_pulses(&mut self) -> u8 {
+        std::mem::take(&mut self.pulses)
     }
     /// SYS, MS and EL.
     fn state(&mut self) -> (u32, u32, u32) {
@@ -184,7 +192,8 @@ impl Net {
             last = Some(at);
             self.now = at;
             for n in &mut self.nodes {
-                n.c.service(at)
+                n.c.service(at);
+                n.pulses |= n.c.take_pulses();
             }
             if at >= self.bus.idle_at() {
                 for (n, &id) in self.nodes.iter_mut().zip(&self.ids) {
@@ -755,18 +764,18 @@ fn time_marks_and_pulses() {
     net.cycles(1);
     let a = &mut net.nodes[0];
     // The cycle count starts at 63, so the register mark has already matched once.
-    assert_eq!(a.c.take_pulses(), PULSE_CYCLE | PULSE_MARK);
+    assert_eq!(a.take_pulses(), PULSE_CYCLE | PULSE_MARK);
     a.flags();
     // Synchronizing, cycle 0.
     net.wait(450);
     let a = &mut net.nodes[0];
-    assert_eq!((a.flags() & (RTMI | TTMI), a.c.take_pulses()), (0, 0));
+    assert_eq!((a.flags() & (RTMI | TTMI), a.take_pulses()), (0, 0));
     net.cycles(1);
     net.nodes[0].flags();
     net.wait(450);
     let a = &mut net.nodes[0];
     assert_eq!(a.flags() & (RTMI | TTMI), RTMI | TTMI);
-    assert_eq!(a.c.take_pulses(), PULSE_MARK | PULSE_TRIGGER);
+    assert_eq!(a.take_pulses(), PULSE_MARK | PULSE_TRIGGER);
 
     // The local time meets the mark once in 65536 NTUs.
     let time = a.rd(LGT) & 0xffff;
@@ -1107,7 +1116,11 @@ fn saved_state_continues_the_schedule() {
         let bytes = serde_json::to_vec(&n.c).unwrap();
         let c: Fdcan = serde_json::from_slice(&bytes).unwrap();
         assert!(c.valid());
-        copy.nodes.push(Board { c, cycle: n.cycle });
+        copy.nodes.push(Board {
+            c,
+            cycle: n.cycle,
+            pulses: n.pulses,
+        });
     }
     assert_eq!(net.cycles(5), copy.cycles(5));
     for (a, b) in net.nodes.iter_mut().zip(&mut copy.nodes) {

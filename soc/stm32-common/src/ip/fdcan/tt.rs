@@ -1176,6 +1176,11 @@ impl Tt {
     fn stop_level(&self) -> bool {
         (self.stops >> (self.select & 3) & 1 != 0) != (self.ocn & on::SWP != 0)
     }
+    pub fn trigger_inputs(&self) -> u8 {
+        let event = self.ocn & (on::GCS | on::ESCN) != 0;
+        let stop = self.ocn >> 3 & 3 != 0;
+        u8::from(event) << (self.select >> 4 & 3) | u8::from(stop) << (self.select & 3)
+    }
     /// New levels of the event trigger and stop watch trigger inputs, one bit for each.
     pub fn trigger(&mut self, now: u64, events: u8, stops: u8, bus: Bus) {
         let before = (self.events_level(), self.stop_level());

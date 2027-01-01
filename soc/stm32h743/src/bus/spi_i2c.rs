@@ -178,6 +178,7 @@ impl Stm32h743Bus {
         self.eth.reset(self.now, self.rcc.clocks().cpu_hz.into());
         old.qspi.reset();
         std::mem::swap(&mut self.qspi, &mut old.qspi);
+        self.inherit_fdcan(old);
         self.links.inherit_ports(&mut old.links);
         self.reroute_ports();
         self.dirty_ports = 0x7ff;
@@ -477,6 +478,11 @@ impl Stm32h743Bus {
         }
         if std::mem::take(&mut self.qspi.lines_dirty) {
             nvic.set_line(92, self.qspi.line());
+        }
+        if std::mem::take(&mut self.can.lines_dirty) {
+            for irq in fdcan::IRQS {
+                nvic.set_line(irq, self.can.line(irq));
+            }
         }
         let dirty = std::mem::take(&mut self.links.dirty);
         for i in mimop_stm32_common::boundary::indices(dirty.into()) {

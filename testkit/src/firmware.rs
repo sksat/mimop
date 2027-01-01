@@ -2437,6 +2437,7 @@ pub fn build_h743_embassy_eth(manifest_dir: &str) -> Option<Vec<u8>> {
 }
 
 pub struct H743EmbassyElfs {
+    pub can_fd: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub adc: Vec<u8>,
     pub blinky: Vec<u8>,
@@ -2450,6 +2451,7 @@ pub struct H743EmbassyElfs {
 pub fn build_h743_embassy(manifest_dir: &str) -> Option<H743EmbassyElfs> {
     let bin = build_h743_bins(manifest_dir, "firmware-embassy")?;
     Some(H743EmbassyElfs {
+        can_fd: read_elf(&bin.join("can_fd")),
         spi_slave: read_elf(&bin.join("spi_slave")),
         adc: read_elf(&bin.join("adc")),
         blinky: read_elf(&bin.join("blinky")),

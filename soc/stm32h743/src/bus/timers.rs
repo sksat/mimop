@@ -326,6 +326,7 @@ impl Stm32h743Bus {
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
         let mut dac = 0u16;
+        let mut can = [0u8; 14];
         for (i, t) in self.tim.iter_mut().enumerate() {
             let changed = if self.adc.watched & (1 << i) != 0 {
                 let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
@@ -340,6 +341,7 @@ impl Stm32h743Bus {
                 if edges.trgo() & 1 != 0 {
                     dac |= self.adc.dac_mask & (1 << i);
                 }
+                can[i] = (edges.trgo() & 3) as u8;
                 changed
             } else {
                 self.timer_requests.sync(i, t, now)
@@ -355,6 +357,9 @@ impl Stm32h743Bus {
         while dac != 0 {
             self.dac_edge(crate::dac::Trigger::Tim(dac.trailing_zeros() as usize), now);
             dac &= dac - 1;
+        }
+        for i in mimop_stm32_common::boundary::indices(self.can.watched.into()) {
+            self.fdcan_timer(i, can[i]);
         }
         if self.timer_requests.propagate(&mut self.tim, now) {
             self.invalidate_linked_timers();
@@ -404,6 +409,26 @@ impl Stm32h743Bus {
                 self.adc.model.hrtim_edges(pulses, self.now);
                 self.update_adc_deadlines(self.now);
             }
+        }
+        self.deadline.set(None);
+        self.lines_dirty = true;
+        self.drive_hrtim();
+    }
+    /// Pulses on the internal signals that `source` selects, one for each external event.
+    pub(super) fn hrtim_events(&mut self, source: u32, pulses: [bool; 10]) {
+        if !self.rcc.link_enabled(crate::hrtim::GATE) {
+            return;
+        }
+        let now = self.now;
+        let Some(h) = self.hrtim.as_mut().filter(|h| h.events_used()) else {
+            return;
+        };
+        h.sync(now);
+        h.internal_events(source, pulses);
+        let pulses = std::mem::take(&mut h.pulses);
+        if pulses != 0 {
+            self.adc.model.hrtim_edges(pulses, now);
+            self.update_adc_deadlines(now);
         }
         self.deadline.set(None);
         self.lines_dirty = true;
@@ -610,6 +635,7 @@ impl Stm32h743Bus {
             if self.adc.dac_mask & (1 << i) != 0 && e.trgo() & 1 != 0 {
                 self.dac_edge(crate::dac::Trigger::Tim(i), self.now);
             }
+            self.fdcan_timer(i, (e.trgo() & 3) as u8);
             self.adc_changed();
         }
         self.drive_timers();

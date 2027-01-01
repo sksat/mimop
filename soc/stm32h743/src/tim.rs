@@ -95,6 +95,13 @@ impl TimInstance for TimId {
     fn usb_sof(self, ts: u32, _options: u32) -> bool {
         matches!((self, ts), (Self::Tim2, 10) | (Self::Tim5, 12))
     }
+    fn can_cycle(self, ts: u32) -> bool {
+        (self, ts) == (Self::Tim5, 10)
+    }
+    fn internal_input(self, channel: usize, select: u32) -> bool {
+        // RM0433 TIM5_TISEL: fdcan1_tmp and fdcan1_rtp.
+        self == Self::Tim5 && channel == 0 && select <= 2
+    }
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
         let row = match self {
             Self::Tim1 => [
@@ -150,10 +157,10 @@ impl TimInstance for TimId {
         row[ts]
     }
     fn dormant_trigger(self, ts: u32) -> bool {
-        // RM0433 table 341. PPS, USB1 SOF and FDCAN SOC have no producer yet.
+        // RM0433 table 341. PPS and USB1 SOF have no producer yet.
         matches!(
             (self, ts),
-            (Self::Tim2, 8..=9) | (Self::Tim3, 8) | (Self::Tim5, 10..=11)
+            (Self::Tim2, 8..=9) | (Self::Tim3, 8) | (Self::Tim5, 11)
         )
     }
     fn dma_supported(self) -> bool {

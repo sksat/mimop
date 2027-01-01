@@ -579,6 +579,9 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         Some(self.system.bus_mut())
     }
@@ -626,7 +629,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
             paced_uart_ports: 1,
             ethernet: self.system.bus().ethernet_pads().is_some(),
             usb: true,
-            can: 0,
+            can: 2,
             reset: true,
         }
     }

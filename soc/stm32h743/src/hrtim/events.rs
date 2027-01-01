@@ -25,21 +25,33 @@ impl Events {
         if index < 2 {
             for i in 0..5 {
                 let src = v >> (6 * i) & 3;
-                if src == 2 || src == 3 && (index == 0 || i == 0) || src == 1 && i == 3 {
+                // Table 313 connects the time-triggered FDCAN1 to events 8 to 10.
+                let can = src == 2 && index == 1 && i >= 2;
+                if src == 2 && !can || src == 3 && (index == 0 || i == 0) || src == 1 && i == 3 {
                     return Err("HRTIM internal event source");
                 }
+            }
+        }
+        for i in 0..5 {
+            if (self.regs[index] ^ v) >> (6 * i) & 3 != 0 && index < 2 {
+                self.filters[5 * index + i] = Default::default();
             }
         }
         self.regs[index] = v;
         Ok(())
     }
     pub(super) fn sample(&mut self, i: usize, at: u64, clock: u64, pad: Option<bool>) -> u32 {
-        let cfg = self.cfg(i);
-        let f = &mut self.filters[i];
-        let Some(raw) = pad.filter(|_| cfg & 3 == 0) else {
-            *f = Default::default();
+        let Some(raw) = pad.filter(|_| self.cfg(i) & 3 == 0) else {
+            if self.cfg(i) & 3 == 0 {
+                self.filters[i] = Default::default();
+            }
             return 0;
         };
+        self.edge(i, at, clock, raw)
+    }
+    fn edge(&mut self, i: usize, at: u64, clock: u64, raw: bool) -> u32 {
+        let cfg = self.cfg(i);
+        let f = &mut self.filters[i];
         let code = if i < 5 {
             0
         } else {
@@ -60,7 +72,7 @@ impl Events {
         let mut edges = 0;
         for i in 5..10 {
             if self.filters[i].next == Some(at) {
-                edges |= self.sample(i, at, clock, Some(self.filters[i].raw));
+                edges |= self.edge(i, at, clock, self.filters[i].raw);
             }
         }
         edges
@@ -139,6 +151,21 @@ impl Hrtim {
         }
         if edges != 0 {
             self.dispatch([0; 6], edges);
+        }
+    }
+
+    /// A pulse on the input that `source` selects.
+    pub(crate) fn internal_events(&mut self, source: u32, pulses: [bool; 10]) {
+        for (i, _) in pulses.into_iter().enumerate().filter(|p| p.1) {
+            if self.external.cfg(i) & 3 != source {
+                continue;
+            }
+            for level in [true, false] {
+                let edges = self.external.edge(i, self.anchor, self.clock, level);
+                if edges != 0 {
+                    self.dispatch([0; 6], edges);
+                }
+            }
         }
     }
 

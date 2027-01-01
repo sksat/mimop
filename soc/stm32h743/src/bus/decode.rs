@@ -2,6 +2,9 @@
 //! can depend on device state and must be checked on each access.
 use super::*;
 use mimop::bus::width_bytes;
+use mimop_stm32_common::ip::fdcan::Fdcan;
+
+pub(super) const FDCAN_RAM: u32 = 0x4000_ac00;
 
 #[derive(Clone, Copy)]
 pub(super) enum Block {
@@ -41,6 +44,8 @@ pub(super) enum Block {
     Iwdg,
     Lptim(usize),
     Usb(usize),
+    Fdcan(usize),
+    FdcanRam,
 }
 
 impl Block {
@@ -99,6 +104,8 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4400 => Tim(TimId::Tim16),
             0x4001_4800 => Tim(TimId::Tim17),
             0x4000_7400 => Dac,
+            0x4000_a000 | 0x4000_a400 | 0x4000_a800 => Fdcan(((base - 0x4000_a000) >> 10) as usize),
+            FDCAN_RAM..0x4000_d400 => FdcanRam,
             0x4001_7400 => Hrtim,
             0x5802_4c00 => Crc,
             0x4000_2400 => Lptim(0),
@@ -175,6 +182,8 @@ impl Stm32h743Bus {
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {
             Block::Usb(i) => Target::Usb(i, address & 65535),
+            Block::Fdcan(i) if Fdcan::implemented(i, offset) => Target::Fdcan(i),
+            Block::FdcanRam => Target::FdcanRam,
             Block::Wwdg if offset < 12 => Target::Wwdg,
             Block::Lptim(i) if offset < 32 || (36..40).contains(&offset) => Target::Lptim(i),
             Block::Iwdg if offset < 20 => Target::Iwdg,
@@ -317,7 +326,7 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            4641008065016826179,
+            720117894381937827,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,

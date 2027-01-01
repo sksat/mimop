@@ -65,6 +65,7 @@ impl Stm32h743Bus {
         self.adc_changes_in_sleep()
             || self.rcc.eth_changes_in_sleep()
             || self.rcc.qspi_changes_in_sleep()
+            || self.rcc.link_enabled(fdcan::GATE) && !self.rcc.sleep_gate(fdcan::GATE)
             || self.security.is_some()
                 && [HASH, CRYP]
                     .into_iter()

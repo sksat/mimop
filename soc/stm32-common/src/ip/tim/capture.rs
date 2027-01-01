@@ -106,17 +106,27 @@ impl<I: TimInstance> Tim<I> {
             && self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8) & 3 == 3
     }
     pub(super) fn uses_sof(&self) -> bool {
-        self.id.usb_sof(self.ts(), self.get(reg::OR))
-            && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch)))
+        self.id.usb_sof(self.ts(), self.get(reg::OR)) && self.uses_trigger()
+    }
+    pub(super) fn uses_can_cycle(&self) -> bool {
+        self.id.can_cycle(self.ts()) && self.uses_trigger()
+    }
+    fn uses_trigger(&self) -> bool {
+        self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))
+    }
+    /// The TISEL field of a channel.
+    pub fn input_route(&self, channel: usize) -> u32 {
+        self.route_register(0x68) >> (8 * channel) & 15
     }
     pub(super) fn external_itr(&self) -> bool {
         self.id.dormant_trigger(self.ts())
             || self.id.usb_sof(self.ts(), self.get(reg::OR))
+            || self.id.can_cycle(self.ts())
             || self.id.unconnected_itr(self.ts(), self.get(reg::OR))
     }
     pub(super) fn itr(&self) -> Option<(usize, bool)> {
         let ts = self.ts() as usize;
-        if ts < 4 && !self.external_itr() && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))) {
+        if ts < 4 && !self.external_itr() && self.uses_trigger() {
             self.id.itr(ts)
         } else {
             None

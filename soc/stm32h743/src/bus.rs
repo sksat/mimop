@@ -19,6 +19,7 @@ mod lifecycle;
 use crate::flash_interface::Write as FlashWrite;
 mod power;
 use crate::sleep::PowerState;
+mod fdcan;
 mod mainline;
 pub mod quadspi;
 pub use quadspi::QspiWiring;
@@ -41,6 +42,7 @@ use crate::{
     usart::{self, Usart, UsartId},
 };
 use crate::{i2c::I2cId, spi::SpiId};
+use decode::FDCAN_RAM;
 use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -100,6 +102,8 @@ enum Target {
     I2c(I2cId),
     Usart(UsartId),
     Crc,
+    Fdcan(usize),
+    FdcanRam,
 }
 use mimop_stm32_common::bus::Register;
 impl Target {
@@ -115,7 +119,8 @@ impl Target {
             Spi(_) if matches!(off, 0x20 | 0x30) => Native,
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Hrtim | Syscfg | Lptim(_) => Apb,
+            I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Hrtim | Syscfg | Lptim(_) | Fdcan(_)
+            | FdcanRam => Apb,
             _ => Native,
         }
     }
@@ -145,6 +150,7 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 pub struct Stm32h743Bus {
     adc: Box<adc::Port>,
     qspi: Box<quadspi::Port>,
+    can: Box<fdcan::Port>,
     // The Option tag is the part discriminator (H743=0, H753=1).
     security: Option<Box<Security>>,
     package: crate::Package,
@@ -344,6 +350,7 @@ impl Stm32h743Bus {
             package,
             adc: Box::default(),
             qspi: Box::default(),
+            can: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             hrtim: None,
@@ -560,6 +567,9 @@ impl Stm32h743Bus {
             if dma && let Some(t) = self.links.deadline() {
                 due = due.min(t);
             }
+            if let Some(t) = self.can.due() {
+                due = due.min(t);
+            }
             if let Some(t) = self.timer_requests.deadline(self.now) {
                 due = due.min(t);
             }
@@ -635,6 +645,9 @@ impl Stm32h743Bus {
         }
         self.sync_due_links();
         self.sync_timers(at);
+        if self.can.due().is_some_and(|due| due <= at) {
+            self.sync_fdcan();
+        }
         if serial {
             for (i, u) in self.usart.iter_mut().enumerate() {
                 if u.sync_with_events(at) || self.usart_events.at(i).is_some_and(|due| due <= at) {
@@ -682,6 +695,9 @@ impl Stm32h743Bus {
     }
 
     fn hrtim_dac(&mut self, mask: u8, at: Tick) {
+        if mask & 1 != 0 {
+            self.fdcan_hrtim();
+        }
         if self.rcc.link_enabled(crate::dac::GATE) {
             for line in 0..2 {
                 if mask & (1 << line) != 0 {
@@ -714,6 +730,7 @@ impl Stm32h743Bus {
             || (matches!(irq, 79 | 80) && self.security_line(irq))
             || (irq == 90 && self.dma2d_irq())
             || (irq == 92 && self.qspi.line())
+            || self.can.line(irq)
             || (irq == 61 && self.eth_line())
             || (irq == 77 && self.usb_irq(0))
             || (irq == 101 && self.usb_irq(1))
@@ -1102,6 +1119,12 @@ impl Stm32h743Bus {
             Target::QuadSpi if self.rcc.link_enabled(quadspi::GATE) => {
                 self.access_qspi(offset, n, lanes, None)
             }
+            Target::Fdcan(i) if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan(i, offset, None)
+            }
+            Target::FdcanRam if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan_ram(address - FDCAN_RAM, None)
+            }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
@@ -1311,6 +1334,14 @@ impl Stm32h743Bus {
             }
             Target::QuadSpi if self.rcc.link_enabled(quadspi::GATE) => {
                 self.access_qspi(offset, n, lanes, Some(shifted));
+                Ok(())
+            }
+            Target::Fdcan(i) if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan(i, offset, Some(shifted));
+                Ok(())
+            }
+            Target::FdcanRam if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan_ram(address - FDCAN_RAM, Some((shifted, lanes)));
                 Ok(())
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
@@ -1589,6 +1620,7 @@ impl Stm32h743Bus {
         self.schedule_usb();
         self.refresh_security();
         self.refresh_qspi();
+        self.refresh_fdcan();
         self.refresh_adc();
         self.bind_links();
         // RCC can change peripheral outputs, but only GPIO reset changes the mux.

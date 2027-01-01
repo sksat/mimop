@@ -693,6 +693,16 @@ impl Rcc {
         };
         Ok(rate.map(|r| self.kernel_ratio(r)))
     }
+    /// The ratio to the CPU clock and the rate of `fdcan_ker_ck`.
+    pub(crate) fn fdcan_clock(&self) -> Option<((u64, u64), u64)> {
+        let (n, d) = match self.reg(D2CCIP1R) >> 28 & 3 {
+            0 => self.oscillator(5),
+            1 => self.pll_output(1, Output::Q),
+            2 => self.pll_output(2, Output::Q),
+            _ => None,
+        }?;
+        Some((self.kernel_ratio((n, d)), n / d))
+    }
     pub fn spi_ratio(&self, id: SpiId) -> Result<Option<(u64, u64)>, &'static str> {
         if !self.link_enabled(id.gate()) {
             return Ok(None);

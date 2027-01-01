@@ -254,6 +254,7 @@ impl Cell {
                 count: 0,
             },
             tt: self.tt.as_ref().map(|_| Box::default()),
+            log: std::mem::take(&mut self.log),
             ..Self::default()
         };
         let now = self.now;
@@ -262,6 +263,9 @@ impl Cell {
         }
     }
 
+    pub fn stamps_externally(&self) -> bool {
+        self.tscc & 3 == 2
+    }
     pub fn configurable(&self) -> bool {
         self.cccr & (cc::INIT | cc::CCE) == cc::INIT | cc::CCE
     }

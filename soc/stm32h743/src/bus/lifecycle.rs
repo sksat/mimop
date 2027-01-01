@@ -31,6 +31,7 @@ impl Stm32h743Bus {
         self.iwdg = mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7);
         self.wwdg = mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7);
         self.qspi.reset();
+        self.reset_fdcan();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         let swapped = self.flash_if.swapped();
         self.flash_if.reset();
@@ -170,6 +171,7 @@ impl Stm32h743Bus {
             .chain(self.hrtim.as_ref().and_then(|h| h.deadline()))
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
+            .chain(self.can.due())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.lptim.deadline())
             .chain(self.rtc.next)
@@ -201,6 +203,7 @@ impl Stm32h743Bus {
             || !self.valid_rtc()
             || self.now != tick
             || !self.valid_qspi(tick)
+            || !self.can.valid()
             || !self.eth.valid(tick)
             || self.ramecc_irq != self.ramecc.iter().any(ramecc::Ramecc::irq)
             || self

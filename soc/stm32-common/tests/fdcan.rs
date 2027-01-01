@@ -740,7 +740,7 @@ struct Net {
 impl Net {
     fn new(d: Dut, bit: u64) -> Self {
         let mut bus = CanBus::default();
-        let quartz = bus.source(bit, bit, 0);
+        let quartz = bus.source(Timing::new(bit), Timing::new(bit), 0);
         let nodes = [(); 2].map(|()| bus.attach(Timing::new(1), true));
         let mut net = Self {
             d,

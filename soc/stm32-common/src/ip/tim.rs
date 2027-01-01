@@ -133,6 +133,14 @@ pub trait TimInstance:
     fn usb_sof(self, _ts: u32, _options: u32) -> bool {
         false
     }
+    /// Whether `ts` selects the start of cycle of a time-triggered CAN controller.
+    fn can_cycle(self, _ts: u32) -> bool {
+        false
+    }
+    /// Whether the SoC drives this selection of TISEL other than the pad.
+    fn internal_input(self, _channel: usize, _select: u32) -> bool {
+        false
+    }
     /// An option register can disconnect a timer master even without a replacement signal.
     fn unconnected_itr(self, _ts: u32, _options: u32) -> bool {
         false
