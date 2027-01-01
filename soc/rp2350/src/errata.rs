@@ -5,6 +5,7 @@ pub use mimop_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, Errata
 pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> mimop_riscv::hazard3::Hazard3Config {
     let mut config = mimop_riscv::hazard3::Hazard3Config::rp2350(hartid);
     config.pmp_standard_permissions = !errata.has(RP2350_E6);
+    config.popret_final_fault = errata.has(RP2350_E31);
     config.user_requires_mie = errata.has(RP2350_E7);
     config
 }
@@ -470,7 +471,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.5",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("D.6.5 does not specify the erroneous mepc value"),
+        model: ModelStatus::Partial(
+            "halt on final cm.popret bus fault, no guest exception triggers or invented mepc",
+        ),
     },
 ];
 

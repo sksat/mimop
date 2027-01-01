@@ -139,7 +139,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 |---|---|
 | ATmega328P | OSC32K, TWI-SETUP, ACME-MUX |
 | RP2040 | E1, E2, E5–E7, E10, E15 |
-| RP2350 | E1–E3, E5–E9, E13, E17, E19, E22, E28, E29 |
+| RP2350 | E1–E3, E5–E9, E13, E17, E19, E22, E28, E29, E31 |
 
 `mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で再現済みの項目を個別に有効または無効にできます。`needs --boot rom-flash` の項目は ROM に依存するため変更できません。
 

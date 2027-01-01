@@ -187,6 +187,13 @@ impl Rp2350System {
         if let Some((addr, reason)) = bus.unsupported.get() {
             return self.halt_riscv(id, pc, format_args!("unsupported {reason} at {addr:#010x}"));
         }
+        if outcome == StepOutcome::UnrecoverablePopret {
+            return self.halt_riscv(
+                id,
+                pc,
+                "RP2350-E31: unrecoverable cm.popret bus fault, mepc is unspecified",
+            );
+        }
         if let StepOutcome::UnsupportedTriggerCsr { addr } = outcome {
             return self.halt_riscv(id, pc, format_args!("unsupported trigger CSR {addr:#x}"));
         }

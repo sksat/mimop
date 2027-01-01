@@ -228,6 +228,7 @@ fn fixtures() {
                     StepOutcome::Retired => "retired",
                     StepOutcome::Trap { .. } => "trap",
                     StepOutcome::AmoRetry => "amo_retry",
+                    StepOutcome::UnrecoverablePopret => "unrecoverable_popret",
                     StepOutcome::UnsupportedTriggerCsr { .. } => "unsupported_trigger_csr",
                     StepOutcome::Sleeping => "sleeping",
                 };

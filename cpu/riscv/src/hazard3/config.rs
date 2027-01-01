@@ -19,6 +19,8 @@ pub struct Hazard3Config {
     pub pmp_standard_permissions: bool,
     /// RP2350-E7 gates machine interrupts in U-mode too.
     pub user_requires_mie: bool,
+    /// RP2350-E31 makes some cm.popret bus faults unrecoverable.
+    pub popret_final_fault: bool,
     /// Static PMP entries; `None` selects a dynamically configurable entry.
     pub pmp_hardwired: [Option<PmpHardwiredRegion>; 16],
 }
@@ -44,6 +46,7 @@ impl Default for Hazard3Config {
             pmp_grain: 3,
             pmp_standard_permissions: false,
             user_requires_mie: true,
+            popret_final_fault: false,
             pmp_hardwired: [None; 16],
         }
     }

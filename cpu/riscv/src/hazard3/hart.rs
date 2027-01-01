@@ -29,6 +29,7 @@ pub enum StepOutcome {
     UnsupportedTriggerCsr {
         addr: u16,
     },
+    UnrecoverablePopret,
     AmoRetry,
     Sleeping,
 }
@@ -55,6 +56,7 @@ pub enum Priv {
 enum Fault {
     Trap(u32),
     UnsupportedTriggerCsr(u16),
+    UnrecoverablePopret,
     AmoRetry,
 }
 
@@ -150,7 +152,13 @@ impl Hart {
                 bus.write32(ctx, addr, self.reg(r as usize))
                     .map_err(|_| Fault::Trap(7))?;
             } else {
-                let value = bus.read32(ctx, addr).map_err(|_| Fault::Trap(5))?;
+                let value = bus.read32(ctx, addr).map_err(|_| {
+                    if mode == 3 && n > 1 && i + 1 == n && self.cfg.popret_final_fault {
+                        Fault::UnrecoverablePopret
+                    } else {
+                        Fault::Trap(5)
+                    }
+                })?;
                 self.set_reg(r as usize, value);
             }
         }
@@ -904,6 +912,10 @@ impl Hart {
             Err(Fault::UnsupportedTriggerCsr(addr)) => {
                 self.cycle();
                 StepOutcome::UnsupportedTriggerCsr { addr }
+            }
+            Err(Fault::UnrecoverablePopret) => {
+                self.cycle();
+                StepOutcome::UnrecoverablePopret
             }
             Err(Fault::AmoRetry) => {
                 self.cycle();

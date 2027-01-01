@@ -319,3 +319,35 @@ fn breakpoint_csr_write() {
     assert_eq!(h.reg(11), 42);
     assert_eq!(h.pc(), 0);
 }
+
+// RP2350 D.6.5. Only cm.popret with multiple registers and a final bus fault.
+#[test]
+fn e31_unrecoverable_return() {
+    for on in [false, true] {
+        for (op, fault, affected) in [
+            (0xbe52, 0x10c, true),
+            (0xbe52, 0x108, false),
+            (0xbe42, 0x10c, false),
+            (0xbc52, 0x10c, false),
+        ] {
+            let mut h = Hart::new(Hazard3Config {
+                popret_final_fault: on,
+                ..Default::default()
+            });
+            let mut b = Ram::new();
+            h.set_reg(2, 0x100);
+            h.set_pc(0x40);
+            code(&mut b, 0x40, op);
+            code(&mut b, 0x108, 1);
+            code(&mut b, 0x10c, 2);
+            b.fault_read32 = Some(fault);
+            if on && affected {
+                assert_eq!(run(&mut h, &mut b), StepOutcome::UnrecoverablePopret);
+                assert_eq!(h.pc(), 0x40);
+            } else {
+                assert_eq!(run(&mut h, &mut b), StepOutcome::Trap { mcause: 5 });
+                assert_eq!(h.csr_read_debug(0x341), Some(0x40));
+            }
+        }
+    }
+}
