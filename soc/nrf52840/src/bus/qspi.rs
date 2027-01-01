@@ -164,11 +164,7 @@ impl Qspi {
                 40 * frames + 8 * n / lanes
             }
             12 if self.erase[0] & 3 == 0 && (self.erase[0] as usize) < f.chip.capacity => {
-                if self.erase[1] == 2 {
-                    16
-                } else {
-                    40
-                }
+                if self.erase[1] == 2 { 16 } else { 40 }
             }
             16 => 1,
             0x600 => {

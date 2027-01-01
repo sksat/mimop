@@ -708,6 +708,21 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS v1.1 §6.15.
+        fn pdm_replay(cut in 1..7800u64,key in any::<u32>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.push_pdm_frame(key as i16,(key>>16)as i16);bus.load_flash(0,&[0x30,0xbf]);
+            for (r,v) in [(RAM,key),(0x4001d500,1),(0x4001d560,RAM),(0x4001d564,4),(0x4001d000,1)]{bus.write32(&(),r,v).unwrap()}
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(10000) {assert!(a.step_one())}
+            b.run_until(Tick(10000));
+            prop_assert!(save(&a)==save(&b));
+        }
+        #[test]
         // PS v1.1 §6.20.
         fn radio_replay(cut in 1..2550u64,key in any::<u32>()){
             let mut a=Board::<TestBoard>::new();

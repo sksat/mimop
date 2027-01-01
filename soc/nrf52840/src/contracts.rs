@@ -1469,3 +1469,50 @@ fn qspi_xip() {
     next(&mut s.bus);
     assert_eq!(s.bus.read32(&(), 0x12000000).unwrap(), !0);
 }
+
+// PS v1.1 §§6.15.2–4, 6.15.7–8. Inject samples referenced to the default gain.
+#[test]
+fn microphone_frames() {
+    const P: u32 = 0x4001d000;
+    for mono in [0, 1] {
+        let mut b = Bus::default();
+        b.push_pdm_frame(123, -200);
+        b.push_pdm_frame(456, 200);
+        writes(
+            &mut b,
+            P,
+            &[
+                (0x500, 1),
+                (0x504, 0xa000000),
+                (0x508, mono),
+                (0x520, 1),
+                (0x51c, 80),
+                (0x560, 0x20000000),
+                (0x564, 2),
+                (0, 1),
+            ],
+        );
+        assert_eq!(b.read32(&(), P + 0x100).unwrap(), 1);
+        b.write32(&(), P + 0x560, 0x20000010).unwrap();
+        assert_eq!(b.next_event(), Some(Tick(4000)));
+        next(&mut b);
+        if mono == 1 {
+            next(&mut b)
+        }
+        assert_eq!(b.read32(&(), P + 0x108).unwrap(), 1);
+        assert_eq!(b.read16(&(), 0x20000000).unwrap(), 123);
+        assert_eq!(
+            b.read16(&(), 0x20000002).unwrap() as i16,
+            if mono == 1 { 456 } else { -2000 }
+        );
+        b.push_pdm_frame(900, 100);
+        b.write32(&(), P + 4, 1).unwrap();
+        next(&mut b);
+        assert_eq!(b.read32(&(), P + 0x104).unwrap(), 1);
+        assert_eq!(b.next_event(), None);
+        assert_eq!(
+            b.read16(&(), 0x20000010).unwrap(),
+            if mono == 1 { 900 } else { 456 }
+        );
+    }
+}

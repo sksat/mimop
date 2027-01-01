@@ -44,6 +44,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
         I2S => Some((26, 3, 38)),
+        PDM => Some((30, 3, 7)),
         QSPI => Some((29, 31, 1)),
         RADIO => Some((28, 0x1fff, radio::MASK)),
         CRYPTO => Some((27, 15, 7)),
@@ -81,6 +82,7 @@ impl Bus {
             27 => &mut self.crypto.signal,
             28 => &mut self.radio.signal,
             29 => &mut self.qspi.signal,
+            30 => &mut self.pdm.signal,
             _ => unreachable!(),
         }
     }
@@ -127,6 +129,7 @@ impl Bus {
                     }
                     result
                 }
+                PDM => self.pdm.access(self.now, o, w),
                 QSPI => self.qspi.access(self.now, o, w),
                 RADIO => self.radio.access(self.now, &self.ram, o, w),
                 CRYPTO => self.crypto.access(self.now, &self.ram, o, w),
@@ -177,6 +180,12 @@ impl Bus {
             }
             self.resolve();
             self.finish_device(26, I2S);
+        }
+        if self.pdm.signal.due == Some(now) {
+            if self.pdm.advance(now, &mut self.ram).is_none() {
+                self.failure = Some("PDM invalid sample buffer".into());
+            }
+            self.finish_device(30, PDM);
         }
         if self.qspi.signal.due == Some(now) {
             if self.qspi.finish(&mut self.ram).is_none() {
