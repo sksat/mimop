@@ -134,3 +134,8 @@ fn embassy() {
         echo(&fw.usb_serial, false)
     }
 }
+
+type System = Rp2040System;
+const BOARD: &str = "pico";
+#[path = "firmware-usb/contract.rs"]
+mod contract;

@@ -342,6 +342,12 @@ pub fn build_rp2350_usb(manifest_dir: &str) -> Option<UsbElfs> {
     build_usb(manifest_dir, "pico2")
 }
 
+pub fn build_usb_fixture(manifest_dir: &str, board: &str, name: &str) -> Option<Vec<u8>> {
+    build_sdk_targets(manifest_dir, "firmware-usb", board, &[name], |out| {
+        read_elf(&out.join(format!("{name}.elf")))
+    })
+}
+
 fn build_usb(manifest_dir: &str, board: &str) -> Option<UsbElfs> {
     build_sdk_targets(manifest_dir, "firmware-usb", board, &[], |out| UsbElfs {
         hello: read_elf(&out.join("hello_usb.elf")),
@@ -370,6 +376,7 @@ fn build_sdk_targets<T>(
     let examples = workspace.join("third_party/pico-examples");
     let sdk = require_pico_sdk(&sdk)?;
     if project == "firmware-usb"
+        && targets != ["dev_lowlevel"]
         && !sdk
             .join("lib/tinyusb/examples/device/cdc_dual_ports/src/main.c")
             .exists()

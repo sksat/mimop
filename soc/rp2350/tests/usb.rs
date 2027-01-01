@@ -146,3 +146,8 @@ fn embassy() {
         echo(&fw, false)
     }
 }
+
+type System = Rp2350System;
+const BOARD: &str = "pico2";
+#[path = "../../rp2040/tests/firmware-usb/contract.rs"]
+mod contract;
