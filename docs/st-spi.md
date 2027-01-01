@@ -55,7 +55,8 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   DSIZE, CRCSIZE, CRCPOLY and UDRDR.
 - H7 slaves shift on external SCK even with the kernel stopped (RM0433
   §50.6). Paired half-duplex controllers use only master MOSI and slave
-  MISO, switching direction with SPE cleared (Fig. 613). The model checks
+  MISO, switching direction with SPE cleared (Fig. 613). The H7 bus
+  diagnoses HDDIR changes with SPE held high in half-duplex mode. The model checks
   polynomial degree against DSIZE. A suspend before the CRC preserves the
   pending checksum and the zero transfer count. In-flight TXCRC and RXCRC
   reads show the last completed word. RM0433 §§50.11.11–12 warn that these
@@ -97,18 +98,29 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
 - SAI models A/B FIFOs, free and masked TDM slots, synchronization, AC'97
   slots, SPDIF output, clock gates, IRQ and DMA. F446 SAI1 and H7 use
   I2S_CKIN. F446 SAI2 selects HSI/HSE instead (RM0390 RCC_DCKCFGR).
-  L476 uses SAI1_EXTCLK and SAI2_EXTCLK. The RM0351 restriction on
-  switching away from an absent external clock is not enforced.
+  L476 uses SAI1_EXTCLK and SAI2_EXTCLK. When no driver is
+  connected to the selected AF, switching away from EXTCLK leaves that
+  selector unchanged and raises a diagnostic. Other fields still update.
+  RM0351 §6.4.28 gives no absence timeout. Either driven level counts as a
+  connected source, so a paused driver is indistinguishable from a live one.
   H7 samples PDM through Rust or GPIO, drives CK1/2 and applies live delays
   after two frames. Discard both startup frames as required in RM0433 §51.4.10.
   The block models companding, mute detection and inactive-slot release.
   Configured AF pins carry SCK, FS, SD and MCLK. External slave clocks can
-  start reception on FS. Live AF changes, malformed sync, precise release
-  timing and codec handshakes remain incomplete. The first two invalid
+  start reception on FS. Early and missing FS edges raise AFSDET and
+  LFSDET without moving the word boundary. AC’97 drives FS even with
+  external SCK and forces tag bit 2 low. SPDIF forces master transmit mode,
+  rejects synchronous operation and restarts with B after underrun recovery.
+  Live AF changes, precise release timing and codec handshakes remain incomplete. The first two invalid
   PDM words and sub-tick microphone setup and hold times are unspecified here.
 - SPDIFRX accepts raw GPIO transitions or recovered unit intervals through
   `spdif_symbol`. It models clock acquisition, retries, timeouts, preambles,
-  parity, data and status. Jitter tolerance and exact buffer timing still
+  parity, data and status. After lock, a B preamble signals block start and
+  latches whether to receive that block. Live mask changes preserve data in
+  DR. Both DMA enables are writable while active (RM0390 Table 172 and
+  RM0433 Table 446). Packed data uses the upper halfword for the earlier
+  sample. An overrun drops the incoming subframe and, in stereo, its partner
+  (RM0433 Figs. 681–682). Jitter tolerance and exact buffer timing still
   need validation. Some unmodeled options lack an explicit diagnostic.
 
 ## Board links

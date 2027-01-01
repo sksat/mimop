@@ -137,6 +137,7 @@ All crates in the workspace share one version and are released together.
   G071 adds SPI1 I2S slave transfers and master clocks from SYSCLK, PLLP, HSI16 or I2S_CKIN.
   G071 and L476 report a split SPI CRC16 mismatch after the second byte and release NSS after the last word in pulse mode.
   L476 adds both SAI instances, with PLL P clocks, external clock inputs and DMA channel selection.
+  L476 prevents switching away from a disconnected SAI external clock.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
@@ -145,6 +146,7 @@ All crates in the workspace share one version and are released together.
   SPI and I2S fit five 24-bit samples in a 16-byte FIFO. SPI DMA accepts short final packets.
   SPI masters can extend transfers through TSER and signal each reload with TSERF.
   SPI slaves follow external SCK with the kernel clock stopped. Half-duplex pairs share one data wire.
+  Changing half-duplex direction while SPI stays enabled raises a diagnostic.
   Suspending before the CRC preserves the checksum and transfer count.
   Active NSS inputs trigger a mode fault in multimaster SPI. An overrun blocks
   further reception until firmware clears OVR. SPI slaves can shift Motorola
@@ -158,6 +160,9 @@ All crates in the workspace share one version and are released together.
   SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
   SAI1 and SAI4 sample up to three PDM microphone pairs through GPIO or the Rust input API.
   F446, L476 and H7 SAI support GPIO clocks, companding, mute and slot release.
+  SAI flags misplaced slave frame sync and drives AC’97 sync with an external bit clock.
+  F446 and H7 SPDIFRX accept live metadata masks and DMA enables, signal block start
+  at the B preamble and preserve stereo alignment after packed-data overrun.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 
