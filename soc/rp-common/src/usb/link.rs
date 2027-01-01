@@ -152,6 +152,9 @@ impl<const MHZ: u64> Link<MHZ> {
         let mut result = self
             .device
             .read((addr - REGS.start) as usize, Self::first_bit(now));
+        if addr == REGS.start + 4 * SOF_TIMESTAMP_RAW as u32 && self.device.is_rp2350() {
+            result = (u128::from(now) * 48 / u128::from(MHZ)) as u32 & TIMESTAMP_MASK;
+        }
         if self.device.hosting() && self.device.is_rp2350() {
             result = self
                 .port
@@ -189,7 +192,9 @@ impl<const MHZ: u64> Link<MHZ> {
         use mimop::usb::BusEvent::*;
         let at = Self::first_bit(now.saturating_sub(self.stopped));
         if self.device.hosting() {
-            return self.port.inject(event);
+            return self
+                .port
+                .inject(event, self.device.registers[LINESTATE_TUNING]);
         }
         if !self.device.pull_up() {
             return Err("USB link detached");

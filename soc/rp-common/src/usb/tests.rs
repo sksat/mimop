@@ -1095,3 +1095,37 @@ fn host_iso_short_and_unanswered() {
     assert_eq!(l.word(DPRAM.start + 128), Some(0x4004));
     assert_eq!(l.read(REGS.start + 80, 0) & (1 << 27), 0);
 }
+
+// RP2350 Tables 1332–33. RAW runs at 48 MHz even between FS bit boundaries.
+#[test]
+fn phy_counter_resolution() {
+    let mut l = host::<150>("cdc");
+    for tick in [4, 7, 10, 150000, 7_000_000] {
+        assert_eq!(
+            l.read(REGS.start + 256, tick),
+            (tick * 48 / 150) as u32 & 0x1fffff
+        );
+    }
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 260, 150000), 0);
+}
+
+// RP2350 Table 1327 and §12.7.2.2.4. An EOP can end error recovery early.
+#[test]
+fn host_bitstuff_recovery() {
+    for fix in [false, true] {
+        let mut l = host::<150>("cdc");
+        if !fix {
+            l.write(REGS.start + 0x88, 32, WriteKind::Clr).unwrap();
+        }
+        l.write(REGS.start + 76, 0x8e03, Normal).unwrap();
+        l.schedule(0, true, None);
+        event(&mut l);
+        let end = l.due;
+        l.bus_event(end - 1, BusEvent::BitStuff).unwrap();
+        l.schedule(end - 1, true, None);
+        assert_eq!(l.due - end, if fix { 0 } else { 100 });
+        event(&mut l);
+        assert_ne!(l.read(REGS.start + 80, 0) & (1 << 25), 0);
+    }
+}

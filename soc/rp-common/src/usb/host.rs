@@ -212,7 +212,7 @@ impl Port {
         }
         self.run = Run::default();
     }
-    pub(super) fn inject(&mut self, event: BusEvent) -> Result<(), &'static str> {
+    pub(super) fn inject(&mut self, event: BusEvent, tuning: u32) -> Result<(), &'static str> {
         if event == BusEvent::Reset {
             self.command(SIE_CTRL_RESET_BUS);
             return Ok(());
@@ -226,7 +226,14 @@ impl Port {
             BusEvent::Timeout => SIE_STATUS_RX_TIMEOUT,
             BusEvent::Sequence => SIE_STATUS_DATA_SEQ_ERROR,
             BusEvent::Crc => SIE_STATUS_CRC_ERROR,
-            BusEvent::BitStuff => SIE_STATUS_BIT_STUFF_ERROR,
+            BusEvent::BitStuff => {
+                if f.error != SIE_STATUS_BIT_STUFF_ERROR
+                    && tuning & LINESTATE_TUNING_SIE_RX_CHATTER_SE0_FIX == 0
+                {
+                    f.end += 8;
+                }
+                SIE_STATUS_BIT_STUFF_ERROR
+            }
             _ => return Err("use host SIE controls"),
         };
         Ok(())
