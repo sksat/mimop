@@ -1,3 +1,4 @@
+import { isKnownBoard } from "../boards";
 import { nativeReady, selectSharedBoard } from "../nativeBoard";
 import { nativeToken } from "../session/websocket";
 import { useCallback, useEffect, useState } from "react";
@@ -11,9 +12,14 @@ interface Incoming {
 }
 
 export function useIncomingShare(board: Board, onReady?: (board: Board) => void) {
-  const [incoming, setIncoming] = useState<Incoming>(() =>
-    isShareFragment(location.hash) ? { status: "pending" } : { status: "none" },
-  );
+  const [incoming, setIncoming] = useState<Incoming>(() => {
+    if (isShareFragment(location.hash)) return { status: "pending" };
+    const id = new URLSearchParams(location.search).get("board");
+    if (!nativeToken && id && !isKnownBoard(id)) {
+      return { status: "error", error: `Unknown board ${id}. Connect its native runner.` };
+    }
+    return { status: "none" };
+  });
   const [consumed, setConsumed] = useState(false);
   const [dismissedError, setDismissedError] = useState(false);
   const dismissError = useCallback(() => setDismissedError(true), []);
