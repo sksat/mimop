@@ -264,6 +264,9 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
     fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
         self.inner.read_sysreg32(ctx, address)
     }
+    fn coprocessor_tick(&self) -> Option<u64> {
+        self.inner.coprocessor_tick()
+    }
     fn core_id(&self, ctx: &()) -> Option<usize> {
         self.inner.core_id(ctx)
     }
