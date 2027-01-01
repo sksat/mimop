@@ -48,7 +48,7 @@ impl Fabric {
                     self.usb_reset = v & usbfs::GATE != 0;
                     self.pioc.reset = v & 8192 != 0;
                     if self.pioc.reset {
-                        self.pioc = Default::default();
+                        self.pioc.system_reset();
                         self.pioc.reset = true;
                         self.resolve()?;
                     }

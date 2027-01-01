@@ -151,6 +151,8 @@ impl Fabric {
     }
     pub fn reset(&mut self) -> Result<(), String> {
         let mut fresh = Self::default();
+        fresh.pioc = self.pioc.clone();
+        fresh.pioc.system_reset();
         fresh.program.reload(&self.program);
         if !matches!(fresh.program.obr & 0x60, 0 | 0x60) {
             return Err("reserved FLASH RST_MODE".into());
@@ -542,6 +544,9 @@ impl Bus for Fabric {
         let i = a.wrapping_sub(SRAM) as usize;
         let mut data = [0; 4];
         if let Some(bytes) = self.ram.get_mut(i..i.checked_add(n)?) {
+            if i + n > 0x4000 && self.pioc.owns_rom() {
+                return None;
+            }
             if let Some(v) = w {
                 let new = &v.to_le_bytes()[..n];
                 self.cache.disturbed |= bytes != new;
@@ -569,6 +574,9 @@ impl Bus for Fabric {
             self.flash.get(i..i + n)
         } else if (SRAM..SRAM + 20480).contains(&a) {
             let i = (a - SRAM) as usize;
+            if i + n > 0x4000 && self.pioc.owns_rom() {
+                return Err("SRAM assigned to PIOC program ROM".into());
+            }
             if let Some(v) = w {
                 let old = self.ram.get_mut(i..i + n).ok_or("SRAM overflow")?;
                 let new = &v.to_le_bytes()[..n];

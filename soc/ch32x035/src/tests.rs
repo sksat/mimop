@@ -2357,7 +2357,7 @@ fn i2c_arbitration() {
     }
 }
 
-// RM §§22.1, 8.3 (PIOC_RM), ch32-hal pioc host protocol and pioc-core 0.1.1 encodings.
+// RM §§22.1, 8.3 (PIOC_RM), PIOC §§5.12–14 and CHRISC8B §2.
 #[test]
 fn pioc_program_and_pins() {
     for remap in [false, true] {
@@ -2371,7 +2371,8 @@ fn pioc_program_and_pins() {
         s.bus.access(base + 28, 1, Some(2)).unwrap();
         // Drive IO0 high, complement the command in a subroutine and report completion.
         for (i, word) in [
-            0x2801u16, 0x100a, 0x100b, 0x021e, 0x7008, 0x101d, 0x6007, 0x2bff, 0x1020, 0x0030,
+            0x2801u16, 0x100a, 0x100b, 0x021e, 0x7009, 0x101d, 0x4f1c, 0x6008, 0x2bff, 0x1020,
+            0x0030,
         ]
         .into_iter()
         .enumerate()
@@ -2605,7 +2606,7 @@ fn watchdog_windows() {
     }
 }
 
-// RM §22.1, ch32-data pioc_x0 TMR0_FREQ and pioc-core 0.1.1.
+// RM §22.1, PIOC §5.11 and CHRISC8B §2.
 #[test]
 fn pioc_timer_indirect_and_alu() {
     let mut s = System::default();
@@ -2740,14 +2741,14 @@ fn comparator_hysteresis() {
     }
 }
 
-// RM §22.1 and pioc-core 0.1.1 BitIo. Indirection also reaches special registers.
+// RM §22.1 and PIOC §3.6. BP1F and BG1F operate on INDIR_ADDR.
 #[test]
 fn pioc_bit_transfers() {
     let mut s = System::default();
     s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
     let base = 0x40026c00;
     for (i, word) in [
-        0x221fu16, 0x2780, 0x0087, 0x2220, 0x00c6, 0x0096, 0x221f, 0x0200, 0x1021, 0x0014,
+        0x2280u16, 0x0087, 0x2200, 0x00c6, 0x0096, 0x0204, 0x1020, 0x2280, 0x0204, 0x1021, 0x0014,
     ]
     .into_iter()
     .enumerate()
@@ -2888,8 +2889,8 @@ fn pioc_host_word_and_pull_up() {
     s.bus.access(base + 28, 4, Some(0x415a0005)).unwrap();
     s.run_until(50).unwrap();
     assert!(s.pad(PortId::C, 18).unwrap().high);
-    assert_eq!(s.bus.access(base + 28, 4, None).unwrap(), 0x415a5ac5);
-    assert_eq!(s.bus.access(base + 28, 1, None).unwrap(), 0x85);
+    assert_eq!(s.bus.access(base + 28, 4, None).unwrap(), 0x415a5a45);
+    assert_eq!(s.bus.access(base + 28, 1, None).unwrap(), 5);
     s.bus.access(base + 29, 1, Some(0)).unwrap();
     assert_eq!(s.bus.access(base + 28, 1, None).unwrap(), 5);
 }

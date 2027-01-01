@@ -1,5 +1,4 @@
-//! Shared SRAM and host handshake follow ch32-hal's pioc driver.
-//! Instruction fields follow pioc-core 0.1.1. RM §22 supplies the clock and stack depth.
+//! WCH PIOC §§3–5 and CHRISC8B §§2–4.2. The PIOC specializations take precedence.
 use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -30,11 +29,18 @@ impl Pioc {
     pub(super) fn irq(&self) -> bool {
         self.sfr[28] & 128 != 0
     }
+    pub(super) fn system_reset(&mut self) {
+        self.reset_core();
+        self.sfr[28] = 0;
+    }
+    pub(super) fn owns_rom(&self) -> bool {
+        self.sfr[28] & 1 != 0
+    }
     fn reset_core(&mut self) {
         let mut fresh = Self::default();
         fresh.sfr[3] = self.sfr[3] & 10;
         fresh.sfr[28] = self.sfr[28] & 31;
-        fresh.data = self.data;
+        fresh.sfr[4] = self.sfr[4];
         *self = fresh;
     }
     fn address(&self, r: u8) -> Result<u8, String> {
@@ -51,7 +57,7 @@ impl Pioc {
         let reg = self.address(reg)?;
         Ok(match reg {
             2 => self.pc as u8,
-            3 => self.sfr[3] | (u8::from(!self.stack.is_empty()) << 5),
+            3 => self.sfr[3] | (u8::from(!self.stack.is_empty()) << 4),
             12 => self.sfr[12] | (self.codec_phase >> 3) | (u8::from(self.tail()) << 4),
             4..=10 | 28..=31 => self.sfr[reg as usize],
             11 => {
@@ -65,10 +71,17 @@ impl Pioc {
             _ => return Err(format!("unsupported PIOC read {reg:#x}")),
         })
     }
+    fn operand(&mut self, reg: u8, input: u8) -> Result<u8, String> {
+        let value = self.read(reg, input)?;
+        if self.address(reg)? == 30 {
+            self.sfr[28] &= !32;
+        }
+        Ok(value)
+    }
     fn write(&mut self, reg: u8, v: u8) -> Result<(), String> {
         let reg = self.address(reg)?;
         match reg {
-            3 if v & !63 == 0 => self.sfr[3] = v & 31,
+            3 if v & !63 == 0 => self.sfr[3] = v & 0x2f,
             2 => self.pc_write = Some(v),
             4 | 5 | 7 | 9 => self.sfr[reg as usize] = v,
             6 => {
@@ -85,11 +98,11 @@ impl Pioc {
             }
             12 => self.sfr[12] = v & 0xe0,
             10 => self.sfr[10] = v,
-            11 if v & !3 == 0 => self.sfr[reg as usize] = v,
-            28 if (v ^ self.sfr[28]) & 127 == 0 => self.sfr[28] = v,
+            11 => self.sfr[11] = v & 3,
+            28 => self.sfr[28] = (self.sfr[28] & 127) | (v & 128),
             29 => {
                 self.sfr[29] = v;
-                self.sfr[28] |= 0xc0;
+                self.sfr[28] |= 0x40;
             }
             31 => self.sfr[31] = v,
             r @ 32..=63 => self.data[usize::from(r - 32)] = v,
@@ -198,11 +211,11 @@ impl Pioc {
                 self.acc = 0;
                 self.flags(0, None);
             }
-            8..=11 => return Err("PIOC CLRWDT: watchdog clock and expiry unspecified".into()),
+            8..=11 => return Err("PIOC CLRWDT: no separate PIOC watchdog".into()),
             12..=15 => self.sleeping = true,
             0x19..=0x1b => {
                 return Err(format!(
-                    "PIOC RCODE space {} has no documented mapping",
+                    "PIOC RCODE selector {} unsupported on single-ROM PIOC",
                     op & 3
                 ));
             }
@@ -238,12 +251,12 @@ impl Pioc {
                     0x16 => (self.sfr[11] ^ input) & 1 == 0,
                     _ => (self.sfr[11] ^ input) & 1 != 0,
                 };
-                let watchdog = self.sfr[3] & 16 != 0 && self.sfr[6] & 32 == 0;
-                if ready && watchdog {
+                let timeout = self.sfr[3] & 32 != 0 && self.sfr[6] & 32 == 0;
+                if ready && timeout {
                     self.sfr[5] = self.sfr[7];
                     self.prescaler = 0;
                 } else if !ready {
-                    if watchdog && self.timer(true) {
+                    if timeout && self.timer(true) {
                         self.reset_core();
                         self.pc = 1;
                         return Ok(());
@@ -256,10 +269,11 @@ impl Pioc {
                     return Err("PIOC six-level stack full".into());
                 }
                 let value = match op {
-                    0x20..=0x23 => u16::from_le_bytes([self.acc, self.sfr[3]]),
+                    0x20..=0x23 => u16::from_le_bytes([self.acc, self.sfr[3] & 5]),
                     0x28..=0x2b => u16::from(self.sfr[9]),
                     _ => {
-                        let ret = next;
+                        let ret = next & 0x7ff;
+                        self.stall = true;
                         next = op & 0x7ff;
                         ret
                     }
@@ -271,10 +285,11 @@ impl Pioc {
                 match op {
                     0x24..=0x27 => {
                         self.acc = value as u8;
-                        self.sfr[3] = (value >> 8) as u8 & 31;
+                        self.sfr[3] = (self.sfr[3] & !5) | (value >> 8) as u8 & 5;
                     }
                     0x2c..=0x2f => self.sfr[9] = value as u8,
                     _ => {
+                        self.stall = true;
                         next = value;
                         if op >= 0x2000 {
                             self.acc = r;
@@ -290,7 +305,7 @@ impl Pioc {
             }
             0x80..=0xff => {
                 let port = r >> 3 & 3;
-                let addr = if r & 32 == 0 { self.address(0)? } else { 31 };
+                let addr = if r & 32 == 0 { 4 } else { 31 };
                 let mask = 1 << (r & 7);
                 let value = self.read(addr, input)?;
 
@@ -300,10 +315,10 @@ impl Pioc {
                         1 => (8, 128),
                         _ => (11, port - 1),
                     };
-                    self.sfr[dest] = (self.sfr[dest] & !b) | if value & mask != 0 { b } else { 0 };
-                    if addr == 30 {
-                        self.sfr[28] &= !32;
-                    }
+                    self.write(
+                        dest,
+                        (self.sfr[dest as usize] & !b) | if value & mask != 0 { b } else { 0 },
+                    )?;
                 } else {
                     let high = if port == 0 {
                         self.sfr[3] & 1 != 0
@@ -312,8 +327,8 @@ impl Pioc {
                     } else {
                         input & (port - 1) != 0
                     };
-                    let old = if addr == 11 { value & 3 } else { value };
-                    self.write(addr, (old & !mask) | if high { mask } else { 0 })?;
+
+                    self.write(addr, (value & !mask) | if high { mask } else { 0 })?;
                 }
             }
             0x100..=0x1ff => {
@@ -321,20 +336,25 @@ impl Pioc {
                 self.flags(0, None);
             }
             0x200..=0x2ff | 0x1200..=0x12ff => {
-                let value = self.read(r, input)?;
+                let value = self.operand(r, input)?;
                 if op & 4096 == 0 {
                     self.acc = value;
                 } else {
                     self.write(r, value)?;
                 }
                 self.flags(value, None);
-                if self.address(r)? == 30 {
-                    self.sfr[28] &= !32;
+                if op == 0x201 {
+                    self.sfr[9] = self.sfr[9].wrapping_add(1);
                 }
             }
-            0x1000..=0x10ff => self.write(r, self.acc)?,
+            0x1000..=0x10ff => {
+                self.write(r, self.acc)?;
+                if r == 1 {
+                    self.sfr[9] = self.sfr[9].wrapping_add(1);
+                }
+            }
             0x0400..=0x0fff | 0x1400..=0x1fff => {
-                let x = self.read(r, input)?;
+                let x = self.operand(r, input)?;
                 let f = op >> 8 & 15;
                 let carry = self.sfr[3] & 1;
                 let (value, c) = match f {
@@ -352,17 +372,17 @@ impl Pioc {
                     14 => (x << 1 | carry, Some(x & 128 != 0)),
                     _ => (x >> 1 | carry << 7, Some(x & 1 != 0)),
                 };
+                if op & 4096 != 0 {
+                    self.write(r, value)?;
+                } else {
+                    self.acc = value;
+                }
                 if matches!(f, 6 | 7) {
                     next += u16::from(value == 0);
                 } else if f >= 14 {
                     self.sfr[3] = (self.sfr[3] & !1) | u8::from(c.unwrap());
                 } else if f != 8 {
                     self.flags(value, c);
-                }
-                if op & 4096 != 0 {
-                    self.write(r, value)?;
-                } else {
-                    self.acc = value;
                 }
             }
             0x2200..=0x22ff => self.sfr[4] = r,
@@ -385,7 +405,8 @@ impl Pioc {
             0x3000..=0x3fff => {
                 let flag = if op & 2048 != 0 { 1 } else { 4 };
                 if (self.sfr[3] & flag != 0) == (op & 1024 != 0) {
-                    next = op & 1023;
+                    self.stall = true;
+                    next = (self.pc & 0x400) | (op & 1023);
                 }
             }
             0x2800..=0x28ff => self.acc = r,
@@ -398,18 +419,22 @@ impl Pioc {
                 self.sfr[3] = (self.sfr[3] & !4) | (u8::from(self.acc == 0) << 2);
             }
             0x4000..=0x5fff => {
-                let value = self.read(r, input)?;
+                let value = self.operand(r, input)?;
                 match op >> 11 {
-                    8 => self.write(r, (value & if r == 11 { 3 } else { 255 }) & !bit)?,
-                    9 => self.write(r, (value & if r == 11 { 3 } else { 255 }) | bit)?,
+                    8 => self.write(r, value & !bit)?,
+                    9 => self.write(r, value | bit)?,
                     10 => next += u16::from(value & bit == 0),
                     _ => next += u16::from(value & bit != 0),
                 }
             }
-            0x6000..=0x67ff => next = op & 0x7ff,
+            0x6000..=0x67ff => {
+                self.stall = true;
+                next = op & 0x7ff;
+            }
             0x8000..=0xffff => {
                 if self.acc == ((op >> 8) as u8 & 127) {
-                    next = u16::from(r);
+                    self.stall = true;
+                    next = (self.pc & 0x700) | u16::from(r);
                 }
             }
             _ => {
@@ -420,6 +445,7 @@ impl Pioc {
             }
         }
         if let Some(low) = self.pc_write.take() {
+            self.stall = true;
             next = self.pc & 0x700 | u16::from(low);
         }
         self.stall |= next != self.pc + 1 && !(0x10..=0x17).contains(&op);
@@ -499,13 +525,28 @@ impl Fabric {
                     p.sfr[28] |= 32;
                 }
                 8 | 12 | 31..=63 => p.write(r, v)?,
+                0..=7 | 9..=11 | 13..=15 => {}
                 _ => return Err(format!("unsupported PIOC host write {r:#x}")),
             }
         }
         if r == 29 && w.is_none() {
             self.pioc.sfr[28] &= !64;
         }
-        Ok(self.pioc.read(r, self.pioc_input())?.into())
+        let p = &self.pioc;
+        Ok(match r {
+            0..=3 | 13..=15 => 0,
+            // §5 defines the exchanged bits by name in TIMER_CTRL.
+            6 => (p.sfr[6] & !48) | (p.sfr[3] & 2) << 3 | (p.sfr[3] & 8) << 2,
+            _ => p.read(
+                r,
+                if p.sfr[12] & 32 != 0 {
+                    p.previous
+                } else {
+                    self.pioc_input()
+                },
+            )?,
+        }
+        .into())
     }
 }
 
@@ -519,7 +560,7 @@ mod tests {
         let mut ram = vec![0; 20480];
         ram[0x4002..0x4006].copy_from_slice(&[0, 0, 0x14, 0]);
         let mut p = Pioc::default();
-        for (r, v) in [(3, 16), (5, 254), (6, 7), (7, 250), (28, 0)] {
+        for (r, v) in [(3, 32), (5, 254), (6, 7), (7, 250), (28, 0)] {
             p.write(r, v).unwrap();
         }
         p.step(&ram, 0).unwrap();
@@ -592,5 +633,110 @@ mod tests {
                 assert_eq!((rx.sfr[3] & 1, rx.sfr[31]), (bit >> 7, bit >> 4));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod contracts {
+    use super::*;
+    fn issue(p: &mut Pioc, op: u16, pins: u8) -> Result<(), String> {
+        let mut ram = [0; 20480];
+        let i = 0x4000 + 2 * p.pc.max(1) as usize;
+        ram[i..i + 2].copy_from_slice(&op.to_le_bytes());
+        p.step(&ram, pins)
+    }
+
+    // CHRISC8B §§2–3, PIOC §§3.1–3.3, 5.6. A taken transfer always flushes the pipeline.
+    #[test]
+    fn pages_and_cycles() {
+        for (pc, op, target) in [
+            (1, 0x6002, 2),
+            (1, 0x7002, 2),
+            (0x401, 0x3002, 0x402),
+            (0x501, 0x8002, 0x502),
+            (1, 0x1002, 2),
+            (1, 0x18, 2),
+            (1, 0x5020, 3),
+        ] {
+            let mut p = Pioc {
+                pc,
+                ..Default::default()
+            };
+            if op == 0x1002 {
+                p.acc = 2;
+            }
+            issue(&mut p, op, 0).unwrap();
+            assert_eq!((p.pc, p.stall), (target, true), "{op:x}");
+            issue(&mut p, 4, 0).unwrap();
+            assert_eq!((p.pc, p.stall), (target, false));
+        }
+    }
+
+    // PIOC §§3.3, 5.5 and CHRISC8B §2. POPAS restores only A, C and Z.
+    #[test]
+    fn stack_status() {
+        let mut p = Pioc::default();
+        for i in 0..6 {
+            p.acc = i;
+            p.write(3, 5).unwrap();
+            issue(&mut p, 0x20, 0).unwrap();
+            assert_eq!(p.read(3, 0).unwrap(), 21);
+        }
+        assert!(issue(&mut p, 0x20, 0).is_err());
+        p.write(3, 42).unwrap();
+        for i in (0..6).rev() {
+            issue(&mut p, 0x24, 0).unwrap();
+            assert_eq!((p.acc, p.sfr[3]), (i, 47));
+        }
+        assert_eq!(p.read(3, 0).unwrap(), 47);
+        assert!(issue(&mut p, 0x24, 0).is_err());
+    }
+
+    // PIOC §§3.5, 5.4, 5.8, 5.14–16.
+    #[test]
+    fn sampling_and_latches() {
+        let mut p = Pioc::default();
+        p.write(12, 32).unwrap();
+        issue(&mut p, 0x1e, 1).unwrap();
+        assert_eq!(p.sfr[3], 0);
+        issue(&mut p, 0x1e, 0).unwrap();
+        assert_eq!(p.sfr[3], 1);
+        for op in [0x13, 0x12, 0x12] {
+            issue(&mut p, op, 0).unwrap();
+        }
+        assert_eq!(p.pc, 5);
+        issue(&mut p, 0x1008, 1).unwrap();
+        assert_eq!(p.edges, 0);
+        p.sfr[9] = 30;
+        p.sfr[28] = 32;
+        issue(&mut p, 0x201, 1).unwrap();
+        assert_eq!((p.sfr[9], p.sfr[28]), (31, 0));
+        p.sfr[28] = 32;
+        issue(&mut p, 0x581e, 1).unwrap();
+        assert_eq!(p.sfr[28], 0);
+    }
+
+    // PIOC §§4–5, 5.11–17. The hart writes after the eMCU on the same clock.
+    #[test]
+    fn host_view() {
+        let mut f = Fabric::default();
+        f.pioc.sfr[3] = 47;
+        f.pioc.sfr[6] = 48;
+        assert_eq!(f.pioc_access(0, 4, None).unwrap(), 0);
+        assert_eq!(f.pioc_access(6, 1, None).unwrap(), 48);
+        f.pioc.sfr[3] = 2;
+        assert_eq!(f.pioc_access(6, 1, None).unwrap(), 16);
+        f.pioc_access(8, 4, Some(0xff)).unwrap();
+        f.pioc_access(12, 4, Some(0xe0)).unwrap();
+        f.pioc.acc = 45;
+        f.ram[0x4002..0x4004].copy_from_slice(&0x1020u16.to_le_bytes());
+        f.pioc_event().unwrap();
+        f.pioc_access(32, 1, Some(77)).unwrap();
+        assert_eq!(f.pioc.data[0], 77);
+        f.pioc_access(28, 1, Some(2)).unwrap();
+        assert_eq!(
+            (f.pioc.data[0], f.pioc.sfr[3], f.pioc.read(12, 0).unwrap()),
+            (0, 2, 16)
+        );
     }
 }
