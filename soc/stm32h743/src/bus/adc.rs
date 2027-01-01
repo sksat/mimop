@@ -83,7 +83,7 @@ impl Stm32h743Bus {
     }
     pub(super) fn valid_adc(&self, t: Tick) -> bool {
         self.adc.model.dfsdm_enabled == self.rcc.dfsdm_enabled()
-            && self.adc.model.dfsdm.valid()
+            && self.adc.model.dfsdm.valid_at(t, self.rcc.dfsdm_enabled())
             && self.adc.comp.valid()
             && self.adc.model.valid(t, BANKS.map(|b| self.adc_clocks(b)))
             && self.adc.model.next_event().is_none_or(|next| next > t)
@@ -163,6 +163,15 @@ impl Stm32h743Bus {
             .model
             .next_event()
             .into_iter()
+            .chain(
+                if self.adc.model.dfsdm_enabled
+                    && matches!(self.power, PowerState::Run | PowerState::Sleep)
+                {
+                    self.adc.model.dfsdm.deadline()
+                } else {
+                    None
+                },
+            )
             .chain(dac.deadline())
             .min();
         self.adc.pads = self.adc.model.watches_pads() || enabled && dac.watches_exti9();
@@ -206,6 +215,11 @@ impl Stm32h743Bus {
     pub(super) fn advance_adc(&mut self, at: Tick) {
         if self.adc.next == Some(at) {
             self.adc.model.dac_mut(at).complete(at);
+            if self.adc.model.dfsdm_enabled
+                && matches!(self.power, PowerState::Run | PowerState::Sleep)
+            {
+                self.adc.model.dfsdm.sync(at);
+            }
             // A conversion can rearm a timer. Ignore edges during the SAR phase
             // but retain an edge simultaneous with completion for sync_timers.
             self.update_adc_deadlines(Tick(at.0.saturating_sub(1)));

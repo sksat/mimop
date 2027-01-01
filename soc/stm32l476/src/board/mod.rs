@@ -34,7 +34,7 @@ const HSE_HZ: u32 = 8_000_000;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 19;
+    const SCHEMA_VERSION: u32 = 20;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -59,6 +59,11 @@ impl<W: Wiring> Board<W> {
     pub fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
         self.system.bus_mut().dfsdm_serial(ch, samples)
     }
+    /// Drive CKIN and DATIN at the current tick. Use this instead of decoded samples for wire timing.
+    pub fn dfsdm_pins(&mut self, ch: u8, clock: bool, data: bool) -> Result<(), &'static str> {
+        self.system.bus_mut().dfsdm_pins(ch, clock, data)
+    }
+
     fn bonded(pin: u8) -> bool {
         pin < 64 && PADS & (1 << pin) != 0
     }

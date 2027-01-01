@@ -170,13 +170,37 @@ impl Stm32l476Bus {
         }
         Ok(())
     }
+    pub(crate) fn dfsdm_pins(
+        &mut self,
+        ch: u8,
+        clock: bool,
+        data: bool,
+    ) -> Result<(), &'static str> {
+        if ch >= 8 {
+            return Err("invalid DFSDM channel");
+        }
+        if self.rcc.gate(0x60, 24) {
+            let divider = u64::from(self.rcc.sysclk_hz() / self.rcc.hclk_hz().max(1));
+            self.dfsdm.pins(ch as usize, clock, data, self.now, divider);
+            self.service_dma();
+            self.analog_breaks();
+            self.deadline.set(None);
+            self.dirty.adc = true;
+        }
+        Ok(())
+    }
     pub(crate) fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
         if ch >= 8 {
             return Err("invalid DFSDM channel");
         }
         if self.rcc.gate(0x60, 24) {
             for &x in samples {
-                self.dfsdm.serial(ch as usize, x);
+                self.dfsdm.serial_at(
+                    ch as usize,
+                    x,
+                    self.now,
+                    u64::from(self.rcc.sysclk_hz() / self.rcc.hclk_hz().max(1)),
+                );
                 self.service_dma();
                 self.analog_breaks();
                 self.deadline.set(None);
@@ -479,6 +503,11 @@ impl Stm32l476Bus {
             } else {
                 None
             })
+            .chain(if self.rcc.gate(0x60, 24) {
+                self.dfsdm.deadline()
+            } else {
+                None
+            })
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
@@ -534,6 +563,12 @@ impl Stm32l476Bus {
                 self.dac.sync(t);
                 self.adc.connect_dac(&self.dac);
                 self.update_comp();
+            }
+            if self.rcc.gate(0x60, 24) && self.dfsdm.deadline() == Some(t) {
+                self.dfsdm.sync(t);
+                self.analog_breaks();
+                self.dirty.adc = true;
+                self.service_dma();
             }
             if self.adc.next_event() == Some(t) {
                 self.adc.sync(t);
@@ -862,6 +897,7 @@ impl Stm32l476Bus {
             *self.dfsdm = Default::default();
         }
         if matches!(off, APB2ENR | APB2RSTR) {
+            self.dfsdm.gate(self.rcc.gate(0x60, 24), self.now);
             self.refresh_filter_sources();
             self.dirty.adc = true;
         }
@@ -990,7 +1026,7 @@ impl RestoreState for Stm32l476Bus {
             || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize
             || !self.rcc.valid(self.now)
-            || !self.dfsdm.valid()
+            || !self.dfsdm.valid_at(self.now, self.rcc.gate(0x60, 24))
             || !self.comp.valid()
             || !self.dac.valid(self.now, dac_trigger)
             || !self.adc.valid(self.now, self.adc_enabled())

@@ -1,4 +1,5 @@
 //! Clocked samples at the channel boundary (RM0351 §24, RM0433 §30).
+use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -54,7 +55,19 @@ impl Cic {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Wire {
+    clock: bool,
+    data: bool,
+    synced: bool,
+    edge: Option<Tick>,
+    mid: Option<Tick>,
+    due: Option<Tick>,
+    period: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Channel {
+    wire: Wire,
     r: [u32; 5],
     last: bool,
     same: u16,
@@ -175,6 +188,7 @@ impl Filter {
 /// The board supplies one decoded serial clock edge or signed parallel sample per call.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Dfsdm {
+    paused: Option<Tick>,
     channels: [Channel; 8],
     filters: [Filter; 4],
 }
@@ -194,6 +208,29 @@ impl Dfsdm {
             }
         }
     }
+    pub fn gate(&mut self, enabled: bool, now: Tick) {
+        if enabled {
+            if let Some(t) = self.paused.take() {
+                self.freeze(now.0.saturating_sub(t.0));
+            }
+        } else if self.paused.is_none() && self.deadline().is_some() {
+            self.paused = Some(now);
+        }
+    }
+    pub fn valid_at(&self, now: Tick, enabled: bool) -> bool {
+        let at = self.paused.unwrap_or(now);
+        at <= now
+            && (!enabled || self.paused.is_none())
+            && self.valid()
+            && self.channels.iter().enumerate().all(|(i, c)| {
+                c.wire.period <= 512
+                    && c.wire.edge.is_none_or(|t| t <= at)
+                    && c.wire.mid.is_none_or(|t| t <= at)
+                    && c.wire.due.is_none_or(|t| {
+                        t > at && self.enabled(i, 0) && (enabled || self.paused.is_some())
+                    })
+            })
+    }
     pub fn valid(&self) -> bool {
         self.filters
             .iter()
@@ -205,7 +242,15 @@ impl Dfsdm {
     }
     pub fn irq(&self, i: usize) -> bool {
         let r = &self.filters[i].r;
-        r[1] & r[2] & 31 != 0 || (r[1] & 32 != 0 && r[2] >> 24 != 0)
+        r[1] & r[2] & 31 != 0
+            || i == 0
+                && (r[1] & 32 != 0 && r[2] >> 24 != 0
+                    || r[1] & 64 != 0
+                        && self
+                            .channels
+                            .iter()
+                            .enumerate()
+                            .any(|(ch, c)| c.r[0] & 64 != 0 && r[2] & (1 << (16 + ch)) != 0))
     }
     pub fn dma(&self, i: usize, regular: bool) -> bool {
         let r = &self.filters[i].r;
@@ -234,39 +279,155 @@ impl Dfsdm {
             && self.channels[0].r[0] >> 31 != 0
             && self.channels[ch].r[0] & 0x3080 == mux << 12 | 128
     }
-    pub fn serial(&mut self, pin: usize, bit: bool) {
+    fn selected(&self, pin: usize, ch: usize) -> bool {
+        self.enabled(ch, 0) && (ch + (self.channels[ch].r[0] >> 8 & 1) as usize) % 8 == pin
+    }
+    pub fn deadline(&self) -> Option<Tick> {
+        self.channels.iter().filter_map(|c| c.wire.due).min()
+    }
+    pub fn freeze(&mut self, dt: u64) {
+        for c in &mut self.channels {
+            for t in [&mut c.wire.due, &mut c.wire.edge, &mut c.wire.mid]
+                .into_iter()
+                .flatten()
+            {
+                t.0 = t.0.saturating_add(dt);
+            }
+        }
+    }
+    pub fn sync(&mut self, now: Tick) {
+        for ch in 0..8 {
+            let c = &mut self.channels[ch];
+            if let Some(t) = c.wire.due
+                && t <= now
+            {
+                if c.wire.period != 0 {
+                    c.wire.due = t.0.checked_add(c.wire.period).map(Tick);
+                    let data = c.wire.data;
+                    self.sample(ch, data);
+                } else {
+                    c.wire = Wire {
+                        clock: c.wire.clock,
+                        data: c.wire.data,
+                        ..Wire::default()
+                    };
+                    self.filters[0].r[2] |= 1 << (16 + ch);
+                }
+            }
+        }
+    }
+    /// Input transition at the current board tick. The divider converts SYSCLK periods to CPU ticks.
+    pub fn pins(&mut self, pin: usize, clock: bool, data: bool, now: Tick, divider: u64) {
         if pin >= 8 {
             return;
         }
+        let div = u64::from(self.channels[0].r[0] >> 16 & 255) + 1;
+        let ticks = |n: u64| n.div_ceil(divider.max(1));
         for ch in [pin, (pin + 7) % 8] {
-            if !self.enabled(ch, 0) {
+            if !self.selected(pin, ch) {
                 continue;
             }
             let c = &mut self.channels[ch];
-            if (ch + ((c.r[0] >> 8 & 1) as usize)) % 8 != pin {
+            let cr = c.r[0];
+            let mode = cr & 3;
+            let source = cr >> 2 & 3;
+            let w = &mut c.wire;
+            let prev_clock = std::mem::replace(&mut w.clock, clock);
+            let prev_data = std::mem::replace(&mut w.data, data);
+            if mode < 2 && source != 0 {
+                if div > 1 && w.period == 0 {
+                    let cycles = if source == 1 { div } else { 2 * div };
+                    let falling = source == 2 || source == 1 && mode == 1;
+                    w.period = ticks(cycles);
+                    let first = if falling { cycles - div / 2 } else { cycles };
+                    w.due = now.0.checked_add(ticks(first)).map(Tick);
+                    w.synced = true;
+                }
                 continue;
             }
-            c.same = if bit == c.last {
-                c.same.saturating_add(1)
+            let bit = if mode < 2 {
+                if prev_clock == clock {
+                    continue;
+                }
+                w.synced = true;
+                if cr & 64 != 0 && div > 1 {
+                    w.due = now.0.checked_add(ticks(8 * div)).map(Tick);
+                }
+                if clock != (mode == 0) {
+                    continue;
+                }
+                data
             } else {
-                1
+                if prev_data == data || div == 1 {
+                    continue;
+                }
+                let old = w.edge.replace(now);
+                w.due = now.0.checked_add(ticks(2 * div)).map(Tick);
+                // A long interval identifies a mid-bit edge. Ignore half-bit boundary transitions.
+                let Some(prev) = w.mid.or(old) else { continue };
+                let delta = now.0.saturating_sub(prev.0).saturating_mul(divider);
+                if delta <= div {
+                    continue;
+                }
+                if delta >= 2 * (div - 1) {
+                    w.mid = None;
+                    w.synced = false;
+                    self.filters[0].r[2] |= 1 << (16 + ch);
+                    continue;
+                }
+                w.mid = Some(now);
+                w.synced = true;
+                data == (mode == 3)
             };
-            c.last = bit;
-            if c.r[0] & 32 != 0 && u32::from(c.same) >= c.r[2] & 255 {
-                self.filters[0].r[2] |= 1 << (24 + ch);
+            self.sample(ch, bit);
+        }
+    }
+    pub fn serial(&mut self, pin: usize, bit: bool) {
+        self.serial_at(pin, bit, Tick(0), 1);
+    }
+    pub fn serial_at(&mut self, pin: usize, bit: bool, now: Tick, divider: u64) {
+        if pin >= 8 {
+            return;
+        }
+        let div = u64::from(self.channels[0].r[0] >> 16 & 255) + 1;
+        for ch in [pin, (pin + 7) % 8] {
+            if !self.selected(pin, ch) {
+                continue;
             }
-            let x = if bit { 1 } else { -1 };
-            let aw = (c.r[2] >> 22 & 3) << 29 | c.r[2] & 0x1f0000;
-            if let Some(v) = c.watchdog.input(aw, x) {
-                c.r[3] = v as u32 & 65535;
-                for f in &mut self.filters {
-                    if f.r[0] >> 30 & 1 != 0 {
-                        f.compare(ch, v as i32);
-                    }
+            let c = &mut self.channels[ch];
+            c.wire.synced = true;
+            if c.r[0] & 64 != 0 && div > 1 {
+                let n = if c.r[0] & 2 == 0 { 8 } else { 2 };
+                c.wire.due = now
+                    .0
+                    .checked_add((n * div).div_ceil(divider.max(1)))
+                    .map(Tick);
+            }
+            self.sample(ch, bit);
+        }
+    }
+    fn sample(&mut self, ch: usize, bit: bool) {
+        let c = &mut self.channels[ch];
+        c.same = if bit == c.last {
+            c.same.saturating_add(1)
+        } else {
+            1
+        };
+        c.last = bit;
+        if c.r[0] & 32 != 0 && u32::from(c.same) >= c.r[2] & 255 {
+            self.filters[0].r[2] |= 1 << (24 + ch);
+        }
+        let x = if bit { 1 } else { -1 };
+        let aw = (c.r[2] >> 22 & 3) << 29 | c.r[2] & 0x1f0000;
+        if let Some(v) = c.watchdog.input(aw, x) {
+            c.r[3] = v as u32 & 65535;
+            for f in &mut self.filters {
+                if f.r[0] >> 30 & 1 != 0 {
+                    f.compare(ch, v as i32);
                 }
             }
-            self.feed(ch, x);
         }
+        self.feed(ch, x);
     }
     pub fn parallel(&mut self, ch: usize, x: i16) {
         if self.enabled(ch, 2) {
@@ -312,6 +473,7 @@ impl Dfsdm {
         let i = off as usize;
         if i < 256 {
             let ch = i / 32;
+            let global = self.channels[0].r[0];
             let c = &mut self.channels[ch];
             match i % 32 {
                 0 => {
@@ -320,17 +482,30 @@ impl Dfsdm {
                     if val & 0x3000 == 0x3000 || (!adc && val & 0x3000 == 0x1000) {
                         return Err("reserved DFSDM input");
                     }
-                    if val & 64 != 0 {
-                        return Err("unsupported DFSDM clock absence detector");
+                    let clk = if ch == 0 { val } else { global };
+                    if val & 0x80 != 0
+                        && val & 0x3000 == 0
+                        && val & 0x4e != 0
+                        && (clk & 0xff0000 == 0 || clk & (1 << 30) != 0)
+                    {
+                        return Err("DFSDM serial clock requires a SYSCLK divider");
                     }
                     if val & 0xc000 == 0xc000 {
                         return Err("reserved DFSDM packing");
                     }
                     if val & 128 == 0 {
+                        c.wire = Wire::default();
+                        self.filters[0].r[2] |= 1 << (16 + ch);
                         c.watchdog = Default::default();
                         c.same = 0;
                     }
                     c.r[0] = val;
+                    if ch == 0 && val >> 31 == 0 {
+                        for c in &mut self.channels {
+                            c.wire = Wire::default();
+                        }
+                        self.filters[0].r[2] |= 0xff0000;
+                    }
                 }
                 4 => c.r[1] = super::merge(c.r[1], v, lanes, !7),
                 8 => c.r[2] = super::merge(c.r[2], v, lanes, 0xdf_f0ff),
@@ -371,7 +546,16 @@ impl Dfsdm {
                 }
             }
             1 => f.r[1] = super::merge(f.r[1], v, lanes, 0xffff7f),
-            3 => f.r[2] &= !(v & lanes & 0xffff000c),
+            3 => {
+                f.r[2] &= !(v & lanes & 0xffff000c);
+                if index == 0 {
+                    for (ch, c) in self.channels.iter().enumerate() {
+                        if !c.wire.synced {
+                            f.r[2] |= 1 << (16 + ch);
+                        }
+                    }
+                }
+            }
             4 => {
                 f.r[4] = super::merge(f.r[4], v, lanes, 255);
                 if f.r[0] & 16 == 0 && lanes & 255 != 0 && f.r[2] & INJ == 0 {

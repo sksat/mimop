@@ -75,6 +75,11 @@ impl<M: Model> Mb1364<M> {
     pub fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
         self.system.bus_mut().dfsdm_serial(ch, samples)
     }
+    /// Drive CKIN and DATIN at the current tick. Use this instead of decoded samples for wire timing.
+    pub fn dfsdm_pins(&mut self, ch: u8, clock: bool, data: bool) -> Result<(), &'static str> {
+        self.system.bus_mut().dfsdm_pins(ch, clock, data)
+    }
+
     /// Latch an ECC diagnostic for mapped RAM without modifying its contents.
     pub fn report_ram_error(&mut self, address: u32, error: RamError) -> bool {
         self.system.bus_mut().report_ram_error(address, error)

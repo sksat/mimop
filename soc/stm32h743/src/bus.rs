@@ -312,13 +312,38 @@ impl Stm32h743Bus {
         }
         Ok(())
     }
+    pub(crate) fn dfsdm_pins(
+        &mut self,
+        ch: u8,
+        clock: bool,
+        data: bool,
+    ) -> Result<(), &'static str> {
+        if ch >= 8 {
+            return Err("invalid DFSDM channel");
+        }
+        if self.rcc.dfsdm_enabled() {
+            let divider = u64::from(self.rcc.clocks().sys_hz / self.rcc.clocks().cpu_hz.max(1));
+            self.adc
+                .model
+                .dfsdm
+                .pins(ch as usize, clock, data, self.now, divider);
+            self.service_dma();
+            self.adc_changed();
+        }
+        Ok(())
+    }
     pub(crate) fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
         if ch >= 8 {
             return Err("invalid DFSDM channel");
         }
         if self.rcc.dfsdm_enabled() {
             for &x in samples {
-                self.adc.model.dfsdm.serial(ch as usize, x);
+                self.adc.model.dfsdm.serial_at(
+                    ch as usize,
+                    x,
+                    self.now,
+                    u64::from(self.rcc.clocks().sys_hz / self.rcc.clocks().cpu_hz.max(1)),
+                );
                 self.service_dma();
             }
             self.adc_changed();
@@ -1563,6 +1588,10 @@ impl Stm32h743Bus {
             self.rng = Default::default();
         }
         self.adc.model.dfsdm_enabled = self.rcc.dfsdm_enabled();
+        self.adc
+            .model
+            .dfsdm
+            .gate(self.adc.model.dfsdm_enabled, self.now);
         if self.rcc.dfsdm_reset() {
             *self.adc.model.dfsdm = Default::default();
             self.adc_changed();

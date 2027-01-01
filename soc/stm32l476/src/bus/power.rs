@@ -157,6 +157,9 @@ impl Stm32l476Bus {
             self.adc.freeze(now.0 - self.now.0);
         }
         let delta = now.0 - self.now.0;
+        if self.rcc.gate(0x60, 24) {
+            self.dfsdm.freeze(delta);
+        }
         self.links.stopped_ticks += delta;
         let local = Tick(now.0 - self.links.stopped_ticks);
         for (i, ip) in self.links.i2c.iter_mut().enumerate() {

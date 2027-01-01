@@ -68,6 +68,9 @@ impl Stm32h743Bus {
         }
         self.sync_watchdogs(now);
         let delta = now.0 - self.now.0;
+        if self.adc.model.dfsdm_enabled {
+            self.adc.model.dfsdm.freeze(delta);
+        }
         let d3_due = self.power == PowerState::StopRunD3
             && self.d3_next_event().is_some_and(|due| due <= now);
         if delta != 0 || d3_due {

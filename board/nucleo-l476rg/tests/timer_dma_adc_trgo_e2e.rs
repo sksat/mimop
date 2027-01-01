@@ -155,3 +155,30 @@ fn dfsdm_batched_samples_match_single_steps_after_restore() {
         }
     }
 }
+
+// RM0351 §24.4, Figure 166. Eight CKOUT periods elapse while the processor sleeps.
+#[test]
+fn dfsdm_clock_loss_during_wfi_preserves_phase() {
+    let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "dfsdm_sleep") else {
+        return;
+    };
+    let mut b = Board::new();
+    b.load_elf(&elf).unwrap();
+    let d = 0x40016000;
+    for (a, v) in [(0x40021060, 1 << 24), (d, 0x800300c0), (d + 0x104, 64)] {
+        b.soc_mut().cpu_write32(a, v).unwrap();
+    }
+    b.dfsdm_pins(0, false, true).unwrap();
+    b.dfsdm_pins(0, true, true).unwrap();
+    b.soc_mut().cpu_write32(d + 0x10c, 65536).unwrap();
+    advance(&mut b, 12, false);
+    let mut restored = Board::new();
+    restored.restore_state(&b.save_state().unwrap()).unwrap();
+    for (board, step) in [(&mut b, true), (&mut restored, false)] {
+        advance(board, 31, step);
+        assert_eq!(board.soc_mut().cpu_read32(d + 0x108).unwrap() & 65536, 0);
+        advance(board, 32, step);
+        assert_ne!(board.soc_mut().cpu_read32(d + 0x108).unwrap() & 65536, 0);
+    }
+    assert_eq!(restored.save_state().unwrap(), b.save_state().unwrap());
+}
