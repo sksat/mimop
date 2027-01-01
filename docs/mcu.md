@@ -595,6 +595,23 @@ Stop. ARR and CMP writes are acknowledged on the next kernel clock. The
 model omits analog synchronization latency. Comparator and SAI triggers and
 input remaps are unsupported.
 
+#### Timer gaps by instance
+
+The following table tracks additional register and routing gaps. The common
+model already decodes split SMS and OCxM fields where the instance masks
+allow them. It lacks the second master output (MMS2), CCMR3, CCR5/6 and
+GC5C grouping on six-channel timers. BRK2 needs both a routed input and
+the second break flag. Internal break selection, bidirectional break and
+the full set of bonded outputs remain incomplete.
+
+| Manual and connection tables | Outstanding connections and controls |
+|---|---|
+| G071 RM0444 119, 123, 130, 138–139 | TIM1 lacks channels 5–6 and TRGO2 to ADC. TIM1/2/3/15 lack high TS decoding. OR1, AF1/2 and TISEL are storage or unsupported where present. TIM1/15 kernel selection halts. LPTIM1 trigger 5 is COMP3, LPTIM2 trigger 5 is TAMP3. Both lack COMP1/2 and input selection. |
+| F411 RM0383 49, 53, 56 | TIM2 ITR1 remap and TIM5 CH4 and TIM11 CH1 source selection are incomplete. TIM4/5 ITR3 are reserved. TIM9 can consume TIM10/11 OC1. |
+| F446 RM0390 108, 112, 115 | Missing TIM6/7, TIM8 and TIM12–14, including clock gates, debug freeze, IRQ, DMA, GPIO and converter routes. TIM2 ITR1 and TIM4/5 ITR3 need TIM8. TIM12 consumes TIM4/5 TRGO and TIM13/14 OC1. |
+| L476 RM0351 202, 207, 210, 217–218 | TIM1/8 lack channels 5–6 and TRGO2 to ADC. TIM2 ITR1 USB SOF selection and OR input/break remaps are incomplete. TIM15 takes OC1 from TIM16/17. TS is three bits. LPTIM1/2 lack COMP1/2 and input remaps. |
+| H743/H753 RM0433 336, 341, 344, 349, 358–362 | TIM1/8 lack channels 5–6 and TRGO2 to ADC. Extended ITRs include Ethernet PPS (TIM2/3), USB SOF (TIM2/5) and FDCAN1 SOC (TIM5). AF1/2 and TISEL are incomplete. LPTIM1/2 lack COMP1/2. LPTIM3–5 accept timer links but lack SAI1/2/4 frame sync. ADC lacks LPTIM and HRTIM triggers. The entire HRTIM master and A–E block is absent. |
+
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
 firmware in `FLASH_OPTSR_PRG` on the H743 and H753.
