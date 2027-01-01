@@ -3,3 +3,5 @@
 family = "Nordic"
 ports = [0, 1]
 adc = [2, 3, 4, 5, 28, 29, 30, 31]
+bonded = [[0, 47]]
+starts = { "P0." = 0, "P1." = 32 }

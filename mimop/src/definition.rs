@@ -3,6 +3,12 @@ use crate::board_view::{Background, BoardView, Button, Connector, Led, Pin, Poin
 use serde::Deserialize;
 use std::collections::HashSet;
 
+pub struct Chip {
+    pub mcu: &'static str,
+    pub package: Option<&'static str>,
+    pub pads: &'static [(&'static str, u8)],
+}
+
 macro_rules! record {
     ($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Deserialize)]

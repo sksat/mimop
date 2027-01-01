@@ -3,3 +3,6 @@
 family = "AVR"
 ports = [0]
 adc = [8, 9, 10, 11, 12, 13]
+package = "DIP28"
+bonded = [[0, 22]]
+starts = { PB = 0, PC = 8, PD = 15 }
