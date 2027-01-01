@@ -99,6 +99,11 @@ ticks = 2000000
 ir = 55066974
 firmware = "27e3d677b2f7072d"
 
+[workloads."rp2040/dma_psm_held/run_until"]
+ticks = 2000000
+ir = 63578730
+firmware = "24659f7845fd6db0"
+
 [workloads."rp2040/dma_scatter/run_until"]
 ticks = 2000000
 ir = 783268429

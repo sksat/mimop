@@ -67,6 +67,7 @@ fn tiny_native_runs() {
                 | "rp2040/dma_blocks2/run_until"
                 | "rp2040/dma_blocks4/run_until"
                 | "rp2040/dma_scatter/run_until"
+                | "rp2040/dma_psm_held/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
         ) {
@@ -427,7 +428,7 @@ fn rp2040_control_blocks() {
     let out = mimop_testkit::scratch::ScratchDir::new("icount-blocks");
     let dir = out.path().join("rp2040");
     std::fs::create_dir_all(&dir).unwrap();
-    for name in ["dma_blocks2", "dma_blocks4", "dma_scatter"] {
+    for name in ["dma_blocks2", "dma_blocks4", "dma_scatter", "dma_psm_held"] {
         let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
             mimop_testkit::toolchain::require_toolchain_or_skip(name);
             return;
@@ -437,7 +438,7 @@ fn rp2040_control_blocks() {
         let result = run(&id, out.path(), WARMUP, WARMUP).unwrap();
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
         assert!(
-            result.path.count > 0 && result.path.count < result.ticks,
+            result.path.count > 0 && result.path.count <= result.ticks,
             "{id}: {:?}",
             result.path
         );

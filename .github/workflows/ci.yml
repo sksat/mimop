@@ -439,8 +439,9 @@ jobs:
     # choice can shift Callgrind Ir).
     # That is why `continue-on-error` sits on the `gate` step, not on the job.
     # Path guards (did each workload take its intended fast path?) do not
-    # depend on the host CPU, so the `Path guards` step is blocking. The
-    # Valgrind install, build, and build-firmware steps are blocking too.
+    # depend on the host CPU, and a large regression is more than it explains,
+    # so the step that checks both is blocking. The Valgrind install, build,
+    # and build-firmware steps are blocking too.
     # Once several runs on different runner CPUs agree, replace
     # the baseline with the `icount-report` artifact and drop the step-level
     # `continue-on-error` to make the whole gate blocking.
@@ -482,28 +483,10 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/icount-out"
           target/profiling/mimop-icount gate --fw-dir "$RUNNER_TEMP/icount-fw" --baseline perf/icount-baseline.toml --out-dir "$RUNNER_TEMP/icount-out" 2>&1 | tee "$RUNNER_TEMP/icount-gate.log"
-      # Blocking: a workload that fell off its fast path (`::error::<id> path
-      # guard: ...`) fails CI even while Ir regressions only warn. Exit code 2
-      # means a workload run failed before the report, so its path was never
-      # checked; that fails too. Exit code 1 without a path-guard line is an
-      # Ir / baseline issue and stays non-blocking.
-      - name: Path guards (blocking)
+      # Blocking even while small Ir regressions only warn.
+      - name: Path guards and large regressions (blocking)
         if: ${{ !cancelled() && steps.gate.outcome != 'skipped' }}
-        run: |
-          log="$RUNNER_TEMP/icount-gate.log"
-          if [ ! -s "$log" ]; then
-            echo "::error::icount gate produced no output; path guards not evaluated"
-            exit 1
-          fi
-          if grep -q 'path guard:' "$log"; then
-            grep 'path guard:' "$log"
-            exit 1
-          fi
-          if ! grep -q '^workload ' "$log"; then
-            echo "::error::icount gate stopped before its report; path guards not evaluated (see log above)"
-            exit 1
-          fi
-          echo "All workloads took their intended paths."
+        run: perf/check-gate-log.sh "$RUNNER_TEMP/icount-gate.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -812,6 +795,33 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The game runs on the DMA alone, in real time in the browser.
+  game-speed:
+    name: Speed of the DMA Pico game (Callgrind instruction counts)
+    needs: web-samples
+    runs-on: ubuntu-26.04 # pinned image — see the note above `jobs:`
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: valgrind
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-samples
+          path: ${{ runner.temp }}/samples
+      - run: cargo build --locked --profile profiling -p mimop-icount
+      - name: Measure
+        run: |
+          mkdir -p "$RUNNER_TEMP/fw/rp2040" "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP/samples/dma-cpu-gamepico.elf" "$RUNNER_TEMP/fw/rp2040/dma_cpu_game.elf"
+          set -o pipefail
+          # Exit status 1 includes small differences, which are reported only; check-gate-log.sh decides.
+          target/profiling/mimop-icount gate --fw-dir "$RUNNER_TEMP/fw" --baseline perf/icount-game.toml --out-dir "$RUNNER_TEMP/out" --only rp2040/dma_cpu_game/run_until 2>&1 | tee "$RUNNER_TEMP/game.log" || [ $? -eq 1 ]
+          perf/check-gate-log.sh "$RUNNER_TEMP/game.log"
+
   cli-licenses:
     name: License notices of the CLI
     runs-on: ubuntu-26.04 # pinned image — see the note above `jobs:`
@@ -881,6 +891,7 @@ jobs:
       - playwright
       - publish-dry-run
       - web-samples
+      - game-speed
       - cli-licenses
       - cargo-deny
     runs-on: ubuntu-26.04 # pinned image — see the note above `jobs:`

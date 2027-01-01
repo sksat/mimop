@@ -1,0 +1,12 @@
+# Callgrind Ir per emulated tick of the DMA Pico game (job game-speed). See perf/README.md.
+[meta]
+valgrind = "valgrind-3.26.0"
+rustc = "rustc 1.101.0 (4fe83d837 2026-12-22)"
+glibc = "glibc 2.43"
+cpu = "AMD Ryzen 7 7840U w/ Radeon 780M Graphics"
+tolerance_pct = 0.5
+
+[workloads."rp2040/dma_cpu_game/run_until"]
+ticks = 20000000
+ir = 1297112264
+firmware = "84f8669ac6f5995a"

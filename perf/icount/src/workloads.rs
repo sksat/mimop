@@ -84,7 +84,36 @@ pub struct RunResult {
     pub firmware: String,
     pub path: PathStats,
 }
-const SPECS: &[(&str, &str, &str, &str, Path)] = &[
+type Spec = (&'static str, &'static str, &'static str, &'static str, Path);
+/// The web sample `dma-cpu-gamepico`, which `web/scripts/build-samples.mjs` builds.
+/// It is not part of the default set: name it in `--only`.
+pub const DMA_CPU_GAME: &str = "rp2040/dma_cpu_game/run_until";
+const EXTERNAL: &[Spec] = &[(
+    "rp2040",
+    "dma_cpu_game",
+    "run_until",
+    "external",
+    Path::Batched(90.0),
+)];
+/// Ticks to run before the measurement.
+pub fn warmup(id: &str) -> u64 {
+    // The game hands over to the DMA after 68 M ticks and draws its menu until 110 M.
+    if id == DMA_CPU_GAME {
+        125_000_000
+    } else {
+        WARMUP
+    }
+}
+/// Ticks for `run_until`, calls for `step_one`.
+pub fn amount(id: &str) -> u64 {
+    match id {
+        // Several frames, so that the phase of the first one does not matter.
+        DMA_CPU_GAME => 20_000_000,
+        _ if id.ends_with("/step_one") => STEP_CALLS,
+        _ => MEASURED_TICKS,
+    }
+}
+const SPECS: &[Spec] = &[
     ("ch32x035", "busy_loop", "run_until", "ch32", Path::Any),
     ("ch32x035", "polling", "run_until", "ch32", Path::Any),
     ("nrf52840", "busy_loop", "run_until", "nrf", Path::Any),
@@ -164,6 +193,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "run_until",
         "c",
         Path::Batched(65.0),
+    ),
+    // Control blocks that run while the PSM holds both processors in reset.
+    (
+        "rp2040",
+        "dma_psm_held",
+        "run_until",
+        "c",
+        Path::Batched(90.0),
     ),
     // Unpaced SRAM-to-SRAM DMA copy restarted forever with CPU work.
     (
@@ -1432,6 +1469,7 @@ pub extern "Rust" fn mimop_icount_measured(state: &mut WorkloadState) {
 pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunResult, String> {
     let &(soc, name, driver, _, path) = SPECS
         .iter()
+        .chain(EXTERNAL)
         .find(|&&(soc, name, driver, _, _)| format!("{soc}/{name}/{driver}") == id)
         .ok_or_else(|| format!("unknown workload: {id}"))?;
     let elf = std::fs::read(fw_dir.join(soc).join(format!("{name}.elf")))
