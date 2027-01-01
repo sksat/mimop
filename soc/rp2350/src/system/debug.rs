@@ -511,6 +511,13 @@ impl Rp2350System {
         if address < 0x4000_0000 {
             return self.write_memory(address, bytes);
         }
+        mimop_rp_common::write_kind::bus_transfers(address, bytes)
+            .take_while(|&(address, b)| self.debug_io_transfer(core, address, b))
+            .map(|(_, b)| b.len())
+            .sum()
+    }
+
+    fn debug_io_transfer(&mut self, core: u8, address: u32, bytes: &[u8]) -> bool {
         let (nvic, scs) = if core == 0 {
             (&mut self.nvic0, &mut self.scs0)
         } else {
@@ -540,11 +547,11 @@ impl Rp2350System {
             [a, b, c, d] if address.is_multiple_of(4) => {
                 bus.write32(&(), address, u32::from_le_bytes([*a, *b, *c, *d]))
             }
-            _ => return 0,
+            _ => return false,
         };
         self.handle_deferred_side_effects(core.into(), effects.deferred, false);
         self.gpio_dirty |= effects.gpio_dirty;
-        if result.is_ok() { bytes.len() } else { 0 }
+        result.is_ok()
     }
 
     pub fn probe_reset(&mut self) {
@@ -566,6 +573,14 @@ mod tests {
             2
         );
         assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(0), 0xf00d_0000);
+
+        let block: Vec<u8> = (1..=8).chain([9, 9]).collect();
+        assert_eq!(mimop::debug::DebugMachine::patch(&mut t.sys, a, &block), 10);
+        let scratch = |i| t.sys.periph.sysctrl.watchdog.scratch(i);
+        assert_eq!(
+            [scratch(0), scratch(1), scratch(2)],
+            [0x0403_0201, 0x0807_0605, 0x0909_0909]
+        );
     }
 
     #[test]

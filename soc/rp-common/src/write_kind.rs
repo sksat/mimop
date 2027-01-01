@@ -60,6 +60,20 @@ impl WriteKind {
     }
 }
 
+/// Split a debugger block into the widest naturally aligned bus transfers.
+pub fn bus_transfers(mut address: u32, mut bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
+    std::iter::from_fn(move || {
+        let width = [4, 2, 1]
+            .into_iter()
+            .find(|&n| bytes.len() >= n && address.is_multiple_of(n as u32))?;
+        let (chunk, rest) = bytes.split_at(width);
+        let start = address;
+        bytes = rest;
+        address = address.wrapping_add(width as u32);
+        Some((start, chunk))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +131,18 @@ mod tests {
     #[test]
     fn apply_xor() {
         assert_eq!(WriteKind::Xor.apply(0xFF00, 0xFFFF), 0x00FF);
+    }
+
+    #[test]
+    fn debugger_blocks_use_aligned_transfers() {
+        let split = |address, len| {
+            bus_transfers(address, &[0; 16][..len])
+                .map(|(a, b)| (a, b.len()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(split(0, 8), [(0, 4), (4, 4)]);
+        assert_eq!(split(1, 8), [(1, 1), (2, 2), (4, 4), (8, 1)]);
+        assert_eq!(split(0, 3), [(0, 2), (2, 1)]);
+        assert_eq!(split(0, 0), []);
     }
 }

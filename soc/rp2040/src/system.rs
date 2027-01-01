@@ -6899,6 +6899,11 @@ impl Rp2040System {
     }
 
     pub(crate) fn debug_io_write(&mut self, core: usize, address: u32, bytes: &[u8]) -> bool {
+        mimop_rp_common::write_kind::bus_transfers(address, bytes)
+            .all(|(address, b)| self.debug_io_transfer(core, address, b))
+    }
+
+    fn debug_io_transfer(&mut self, core: usize, address: u32, bytes: &[u8]) -> bool {
         let (nvic, master) = if core == 0 {
             (&mut self.core0.scs, MasterId::Cpu0)
         } else {

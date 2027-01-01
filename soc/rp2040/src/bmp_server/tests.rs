@@ -243,4 +243,8 @@ fn narrow_mem_ap() {
     assert!(t.read(0, a, &mut buf));
     assert_eq!(buf, [0x3c; 4]);
     assert!(!t.write(0, 0xe000_e400, &[1]));
+    let mut block = [0; 8];
+    assert!(t.write(0, a, &[1, 2, 3, 4, 5, 6, 7, 8]));
+    assert!(t.read(0, a, &mut block));
+    assert_eq!(block, [1, 2, 3, 4, 5, 6, 7, 8]);
 }
