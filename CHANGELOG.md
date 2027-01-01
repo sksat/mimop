@@ -22,13 +22,14 @@ All crates in the workspace share one version and are released together.
   clocks, master MOSI, single-wire slave transfers and CRC. Other additions
   include I2C slave mode, clock synchronization, ARP address recognition and SMBus
   alert input. PIOC supports indirect addressing, arithmetic, code reads,
-  Timer0 output, sleep, pin interrupts and PWM and Manchester codecs.
+  Timer0 output and WAITB timeouts, sleep, latched edges and buffered PWM and Manchester codecs.
   Flash supports sector, first 32 KiB and mass erase, option bytes, read and
   write protection and PC3 reset. USB PD gains CC filtering, wake-up
   and per-bit RX flags and BMC frames with DMA. USBFS adds isochronous
   device transfers, EP1–3 double buffering and resume on host traffic.
   USBFS host mode supports DMA, SOF, a low-speed HID keyboard and a
-  full-speed CDC device. GDB data watchpoints include XW and atomic accesses.
+  full-speed CDC device. It also supports isochronous IN and OUT, hub PRE
+  and forced SE0, J and K. GDB data watchpoints include XW and atomic accesses.
   USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes.
   They use the SIR transceiver pin polarities, time low-power pulses from PSC
   and generate LIN sync breaks.

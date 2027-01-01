@@ -1137,8 +1137,8 @@ The CLI rejects `--revision` and `--errata` for this board.
 | Sleep, Stop and Standby | ✅ | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
-| USB host | ✅ | Direct full-speed CDC and low-speed HID, control, interrupt and bulk transactions with DMA |
-| Programmable protocol I/O (PIOC) | 🟡 | Which ROM do RCODE selectors 1–3 address? Does CLRWDT have a separate watchdog, and what clocks it and triggers expiry? Exact codec sample phase and SLEEPX mode differences are unspecified |
+| USB host | ✅ | DMA for control, bulk, interrupt and isochronous transfers, low-speed PRE through a full-speed hub, forced SE0/J/K |
+| Programmable protocol I/O (PIOC) | 🟡 | How does the codec round fractional quarter periods, and which initial polarity does Manchester TX use? |
 | Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | ✅ | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
@@ -1223,22 +1223,32 @@ DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
 
-PIOC uses the last 4 KiB of SRAM, starting at word 1. RM §22 gives the
-clock and stack depth. The [PIOC supplement and instruction tables](https://gist.github.com/lhartmann/c75a084064932e3a8ce49a31ce69cc34)
-§§3, 5 specify sleep, Timer0, codec and flag behaviour. Encodings follow
-pioc-core 0.1.1. The host can exchange commands and data with byte,
-halfword or word accesses. Reading CTRL_RD clears the unread flag and
-writing it acknowledges IRQ47. Taken jumps and program reads occupy two clocks. IO0
-uses PC18 or PC7 and IO1 uses PC19. Enabled pin changes request IRQ47
-and wake the core. A clock gate restart also wakes it. SLEEPX shares the
-documented sleep behaviour for all operands. Timer0 drives IO0 with a
-divided clock or PWM and can reset the core during WAITB.
-For PWM and Manchester the model samples at mid-bit, comparing with
-the initial level for Manchester, following [pioc-vm](https://github.com/ch32-rs/pioc/blob/main/pioc-vm/src/lib.rs).
-Manchester sends zero low and one high then low. Half-clock input
-sampling uses the previous HCLK sample. The exact phase, Manchester starting
-polarity and rounding of fractional bit widths are unverified. CLRWDT and nonzero RCODE selectors halt with
-a diagnostic. Only one program image is documented.
+PIOC follows WCH’s [PIOC and CHRISC8B manuals](https://github.com/openwch/ch32x035/tree/af1c85f9dada11d71ceaa8866b8874399567e97e/EVT/EXAM/PIOC/Tool_Manual/Manual).
+The clock gate assigns the last 4 KiB of SRAM to the eMCU. Execution
+starts at word 1. Taken transfers and RDCODE take two clocks. This chip
+uses the BCTC encoding in place of WRCODE and has one program space.
+Nonzero RCODE selectors and CLRWDT halt with diagnostics. Only Timer0
+can reset a stalled WAITB. The six stack entries hold 11 bits each.
+
+Host byte, halfword and word writes take priority on the same clock.
+Reading CTRL_RD clears the unread flag and a dummy write acknowledges
+IRQ47. The §5 legend identifies the host X/Y bits in TIMER_CTRL[5:4]
+(X in bit 4), although the table places the S marks on TMR0_COUNT.
+IO0 uses PC18 or PC7 and IO1 uses PC19. Enabled pin changes wake SLEEP
+and all SLEEPX modes and request IRQ47. Restarting the gate also wakes
+the core. Timer0 can drive IO0 with a divided clock or PWM.
+
+SB_PORT_IN_EDGE selects the previous edge or the current sample at HCLK
+resolution. The codec latches the next TX bit on wrap. The decoded bit is
+ready in the final quarter. The model compares initial and midpoint levels
+for Manchester and reads PWM at midpoint. Manchester zero stays low and
+one goes high then low. Fractional PWM transitions use the first HCLK
+at or after the threshold. WCH specifies the duty fractions and transition
+count, leaving rounding and starting polarity open.
+
+Set `MIMOP_PIOC_EXAMPLES` to the directory containing `EVT/EXAM/PIOC`
+to run the external BIN tests for WS2812, DS1820, NEC, I²C, UART and
+single wire with `cargo test -p mimop-ch32x035 --lib pioc::examples`.
 
 USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
 resolved voltage with `set_cc_mv` and read the selected pull-up and drive
@@ -1257,16 +1267,20 @@ RM §21 does not specify the filter width, when IF_RX_BIT reports one
 versus five bits, or wake input qualification. IF_RX_BIT is set on each decoded bit, including the preamble. RX_STATE and the nibble indicator follow symbol progress. PD_FILT_EN delays comparator updates by two stable HCLK cycles. IE_PD_IO routes a transition to WAKE_POLAR on the selected comparator to EXTI29. The BMC API takes decoded half-bit levels and cannot represent shorter glitches.
 
 In USBFS host mode, use `System::set_usb_peer` with
-`Some(mimop::usb::link::Peer::keyboard())`, `Some(Peer::cdc())`, or
-`None` to unplug. Configure PC16 and PC17 as pull-down inputs and enable
-USB_IOEN (RM §8). Firmware controls bus reset, address, speed, tokens
-and the SOF timer. Use `usb_peer_mut` to enqueue eight-byte keyboard
-reports (EP1) or bulk input (EP2) and collect CDC output. The link
-schedules nominal packet times without bit stuffing. Low-speed ports
-send keep-alives. A missed response returns PID zero. Use
-`usb_host_fifo_overflow` during an IN packet to inject an overrun.
-The packet link does not simulate FIFO bus contention. Hub PRE, forced
-line test states and isochronous host endpoints are rejected.
+`Some(mimop::usb::link::Peer::keyboard())`, `Some(Peer::cdc())`,
+`Some(Peer::isochronous())`, or `None` to unplug. Set PC16 and PC17 to
+pull-down inputs and enable USB_IOEN (RM §8). Firmware can force SE0,
+J or K via BASE_CTRL[5:4] and read the line levels in HOST_CTRL.
+`set_usb_peer_behind_hub(Peer::keyboard())` models an enabled downstream
+port. The root sees full-speed idle and SOF. Select low speed and set
+UH_PRE_PID_EN for downstream transactions. Direct low-speed ports use
+keep-alives. The fixture models PRE routing for one peer.
+
+Use `usb_peer_mut` to enqueue keyboard reports on EP1 or packets on EP2
+and to collect EP2 output. The streaming peer uses 64-byte banks with
+UH_R_RES and UH_T_RES for unacknowledged IN and OUT. The link schedules
+nominal packet times without bit stuffing. A missing response yields PID
+zero. Use `usb_host_fifo_overflow` during IN to inject an overrun.
 
 USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
 full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the
