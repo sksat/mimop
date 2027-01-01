@@ -14,7 +14,7 @@ categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests stay in the repository: they read
 # the ST SVD from the third_party/cmsis-svd-stm32 submodule.
 # `scripts/release.py check-package` enforces this allow-list in CI.
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/pads.toml", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 mimop = { path = "../../mimop", version = "0.1.0" }

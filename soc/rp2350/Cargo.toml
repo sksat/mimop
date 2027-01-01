@@ -15,7 +15,7 @@ categories = ["emulators", "embedded"]
 # repository: they build firmware from sibling crates' directories and
 # contain third-party pico-sdk excerpts (see THIRD_PARTY_NOTICES.md).
 # `scripts/release.py check-package` enforces this allow-list in CI.
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/pads.toml", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [features]
 # Enable instruction-level ProfileCounters increments on the step_one
