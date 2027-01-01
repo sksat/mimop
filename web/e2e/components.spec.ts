@@ -125,8 +125,12 @@ test("every board accepts the wiring that the form proposes", async ({ page }) =
     // Two of each, as far as the header has free pins and the board takes more.
     let added = 0;
     for (let i = 0; i < 2 * count; i++) {
-      if (await kinds.nth(i % count).isDisabled()) continue;
-      await kinds.nth(i % count).click();
+      // One step, because the previous addition can still disable the option.
+      const opened = await kinds.nth(i % count).evaluate((option: HTMLButtonElement) => {
+        option.click();
+        return !option.disabled;
+      });
+      if (!opened) continue;
       const add = panel.getByRole("button", { name: "Add", exact: true });
       if (await add.isDisabled()) continue;
       await add.click();
