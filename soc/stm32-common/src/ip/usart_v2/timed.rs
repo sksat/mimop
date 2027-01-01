@@ -76,7 +76,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
             w.retries = 0;
             self.regs[7] |= bit::ISR_TCBGT;
         }
-        let delay = self.bit_ticks((self.regs[4] >> 8) as u64, 1);
+        let delay = if self.regs[1] >> 12 & 3 == 3 && self.timing().retry.is_some() {
+            self.bit_ticks(2, 1)
+        } else {
+            self.bit_ticks((self.regs[4] >> 8) as u64, 1)
+        };
         if delay > 0 {
             self.timing().guard = true;
             self.timing()
@@ -104,6 +108,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
     /// Read the current slot without enabling a trace or adding CPU deadlines.
     pub fn tx_pad_at(&self, at: Tick) -> Option<bool> {
+        if self.timing.as_ref().is_some_and(|w| w.pulling_low) {
+            return Some(false);
+        }
         if !self.tx_enabled() || self.regs[1] & bit::CR2_SLVEN != 0 {
             return None;
         }
@@ -295,6 +302,28 @@ impl<I: UsartV2Instance> UsartV2<I> {
     /// Supply a transition on the selected physical receive pad.
     pub fn rx_pad(&mut self, high: bool, at: Tick) {
         self.sync(at);
+        if self.regs[2] & bit::CR3_SCEN != 0 {
+            if self.timing().pulling_low {
+                return;
+            }
+            if let Some(shift) = self.shift
+                && shift.data.is_some()
+            {
+                self.timing().card_low = !high;
+                let sample = Tick(shift.end.0.saturating_sub(self.bit_ticks(1, 2)));
+                if !high
+                    && sample >= at
+                    && !self
+                        .timing()
+                        .pending
+                        .iter()
+                        .any(|e| matches!(e.1, Action::CardSample))
+                {
+                    self.timing().schedule(sample, Action::CardSample);
+                }
+                return;
+            }
+        }
         if !self.enabled_rx() {
             return;
         }
@@ -413,6 +442,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 Action::Edge(level, sample, i, tx) => {
                     self.timing().clock_edge(t, level, sample, i, tx);
                 }
+                Action::CardSample
+                    if self.timing().card_low && self.shift.is_some_and(|s| s.data.is_some()) =>
+                {
+                    self.timing().schedule(t, Action::Nack);
+                }
+                Action::CardDrive(low) => {
+                    self.timing().pulling_low = low;
+                    self.timing().emit(WireEvent::Tx(t, !low));
+                }
                 Action::Nack
                     if self.regs[2] & 0x30 == 0x30
                         && self.shift.is_some_and(|s| {
@@ -420,7 +458,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         }) =>
                 {
                     self.timing().nack = true;
-                    self.regs[7] |= bit::ISR_FE;
+                    if self.timing().retries >= ((self.regs[2] >> 17) & 7) as u8 {
+                        self.regs[7] |= bit::ISR_FE;
+                    }
                 }
                 Action::Guard => {
                     self.timing().guard = false;
@@ -480,6 +520,23 @@ impl<I: UsartV2Instance> UsartV2<I> {
                             if self.encode_word(tx) != data {
                                 self.collision(t);
                             }
+                        }
+                        if self.regs[2] & 0x30 == 0x30 && self.regs[1] >> 12 & 3 == 3 {
+                            let limit = ((self.regs[2] >> 17) & 7) as u8;
+                            if self.decode_word(data, errors).1 & bit::ISR_PE as u8 != 0
+                                && self.timing().rx_retries < limit
+                            {
+                                self.timing().rx_retries += 1;
+                                let period = self.bit_ticks(1, 1);
+                                self.timing().schedule(t, Action::CardDrive(true));
+                                self.timing().schedule(
+                                    Tick(t.0.saturating_add(period)),
+                                    Action::CardDrive(false),
+                                );
+                                self.regs[7] |= bit::ISR_BUSY;
+                                continue;
+                            }
+                            self.timing().rx_retries = 0;
                         }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));

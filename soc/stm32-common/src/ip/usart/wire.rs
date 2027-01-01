@@ -56,6 +56,28 @@ impl Usart {
     /// Supply a transition on the selected physical receive pad.
     pub fn rx_pad(&mut self, high: bool, at: Tick) {
         self.sync(at);
+        if self.cr3 & bit::CR3_SCEN != 0 {
+            if self.wire().pulling_low {
+                return;
+            }
+            if let Some(shift) = self.shift
+                && shift.data.is_some()
+            {
+                self.wire().card_low = !high;
+                let sample = Tick(shift.end.0.saturating_sub(self.period() / 2));
+                if !high
+                    && sample >= at
+                    && !self
+                        .wire()
+                        .pending
+                        .iter()
+                        .any(|e| matches!(e.1, Action::CardSample))
+                {
+                    self.wire().schedule(sample, Action::CardSample);
+                }
+                return;
+            }
+        }
         if !self.enabled_rx() {
             return;
         }
@@ -216,6 +238,15 @@ impl Usart {
                     }
                     self.start(t);
                 }
+                Action::CardSample
+                    if self.wire().card_low && self.shift.is_some_and(|s| s.data.is_some()) =>
+                {
+                    self.wire().schedule(t, Action::Nack);
+                }
+                Action::CardDrive(low) => {
+                    self.wire().pulling_low = low;
+                    self.wire().emit(WireEvent::Tx(t, !low));
+                }
                 Action::Nack
                     if self.cr3 & CR3_SCEN != 0
                         && self.shift.is_some_and(|s| {
@@ -246,6 +277,17 @@ impl Usart {
                             if (data ^ tx) & mask != 0 {
                                 self.wire().emit(WireEvent::Collision(t));
                             }
+                        }
+                        if self.cr3 & (CR3_SCEN | CR3_NACK) == CR3_SCEN | CR3_NACK
+                            && self.cr2 >> 12 & 3 == 3
+                            && errors & 1 != 0
+                        {
+                            let period = self.period();
+                            self.wire().schedule(t, Action::CardDrive(true));
+                            self.wire().schedule(
+                                Tick(t.0.saturating_add(period)),
+                                Action::CardDrive(false),
+                            );
                         }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));

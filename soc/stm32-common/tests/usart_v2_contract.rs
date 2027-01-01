@@ -905,3 +905,47 @@ fn pad_auto_baud() {
         assert_eq!(u.read(reg::RDR, Tick(420)), pattern);
     }
 }
+
+// RM0444 §33.5.17, figure 331. Stop-bit NACK on TX requests retransmission.
+#[test]
+fn smartcard_pad_retry() {
+    let mut u = UsartV2::new(Id::Full);
+    for (r, v) in [
+        (reg::BRR, 32),
+        (reg::CR2, 3 << 12),
+        (reg::CR3, 0x30 | 1 << 17),
+        (reg::CR1, bit::CR1_M0 | bit::CR1_PCE | 9),
+        (reg::TDR, 0x45),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    u.rx_pad(false, Tick(696));
+    u.rx_pad(true, Tick(728));
+    u.sync(Tick(1300));
+    assert_eq!(
+        u.take_tx().iter().map(|f| f.data).collect::<Vec<_>>(),
+        [0x45, 0x45]
+    );
+    assert_eq!(u.read(reg::ISR, Tick(1300)) & bit::ISR_RXFNE, 0);
+}
+
+// RM0444 §33.5.17. Reject the bad parity word and signal NACK for one ETU.
+#[test]
+fn smartcard_pad_nack() {
+    let mut u = UsartV2::new(Id::Full);
+    for (r, v) in [
+        (reg::BRR, 32),
+        (reg::CR2, 3 << 12),
+        (reg::CR3, 0x30 | 1 << 17),
+        (reg::CR1, bit::CR1_M0 | bit::CR1_PCE | 5),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    u.rx_pad(false, Tick(0));
+    u.rx_pad(true, Tick(288));
+    u.sync(Tick(352));
+    assert_eq!(u.tx_pad_at(Tick(352)), Some(false));
+    u.sync(Tick(384));
+    assert_ne!(u.tx_pad_at(Tick(384)), Some(false));
+    assert_eq!(u.read(reg::ISR, Tick(384)) & bit::ISR_RXFNE, 0);
+}
