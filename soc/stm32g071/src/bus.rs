@@ -607,6 +607,27 @@ impl Stm32g071Bus {
         self.invalidate_usart(i);
         self.usart[i].slave_edge(self.tick, nss, ck, rx);
     }
+    pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
+        let gpio = &self.gpio[port.index()];
+        let af = gpio.config(32 + 4 * (pin / 8) as u32) >> (4 * (pin % 8)) & 15;
+        for &(i, p, n, f) in RTS_ROUTES {
+            if (p, n, f) == (port.index(), pin, af) {
+                let u = &self.usart[i];
+                return u.rts_high().or_else(|| u.clock_level());
+            }
+        }
+        for (i, u) in self.usart.iter().enumerate() {
+            let routes = if u.swapped() {
+                USART_RX_ROUTES
+            } else {
+                USART_TX_ROUTES
+            };
+            if routes.contains(&(i, port, pin, af)) {
+                return u.tx_pad_at(self.tick);
+            }
+        }
+        None
+    }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<usize> {
         if pin >= 16 {
             return None;

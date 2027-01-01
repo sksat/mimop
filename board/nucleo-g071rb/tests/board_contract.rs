@@ -118,3 +118,45 @@ fn usart2_rx_is_routed_from_pa3_af1() {
         u32::from(b'X')
     );
 }
+
+// RM0444 §§33.5.5–6. Route PA2 to PA3 through the board pin interfaces.
+#[test]
+fn two_boards_exchange_uart_levels() {
+    use mimop::time::Tick;
+    let mut sender = NucleoG071rb::new();
+    let mut receiver = NucleoG071rb::new();
+    for (board, baud, enable) in [(&mut sender, 64, 9), (&mut receiver, 65, 5)] {
+        let b = board.soc_mut().bus_mut();
+        for (a, v) in [
+            (0x4002_1034, 1),
+            (0x4002_103c, 1 << 17),
+            (0x5000_0000, 0xa0),
+            (0x5000_0020, 0x1100),
+            (0x4000_440c, baud),
+            (0x4000_4400, enable),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+    }
+    sender
+        .soc_mut()
+        .bus_mut()
+        .write32(&(), 0x4000_4428, 0x69)
+        .unwrap();
+    let mut previous = None;
+    for t in 0..1320 {
+        sender.soc_mut().bus_mut().set_tick(Tick(t));
+        receiver.soc_mut().bus_mut().set_tick(Tick(t));
+        let out = sender.gpio_output_state();
+        assert_ne!(out.output_enable & 4, 0);
+        let high = out.output & 4 != 0;
+        assert_eq!(sender.gpio_pad_levels().unwrap() & 4 != 0, high);
+        if previous != Some(high) {
+            receiver.drive_gpio(3, Some(high)).unwrap();
+            previous = Some(high);
+        }
+    }
+    let b = receiver.soc_mut().bus_mut();
+    assert_eq!(b.read32(&(), 0x4000_441c).unwrap() & 0x2f, 32);
+    assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0x69);
+}

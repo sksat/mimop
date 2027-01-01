@@ -102,6 +102,47 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn tx_level(&self) -> Option<bool> {
         self.timing.as_ref()?.tx
     }
+    /// Read the current slot without enabling a trace or adding CPU deadlines.
+    pub fn tx_pad_at(&self, at: Tick) -> Option<bool> {
+        if !self.tx_enabled() || self.regs[1] & bit::CR2_SLVEN != 0 {
+            return None;
+        }
+        if self.timing.as_ref().is_some_and(|w| w.break_active) {
+            return Some(false);
+        }
+        let ir = self.regs[2] & bit::CR3_IREN != 0;
+        let inverted = self.regs[1] & bit::CR2_TXINV != 0;
+        let idle = !ir && !inverted;
+        let Some(Shift {
+            data: Some(data),
+            end,
+        }) = self.shift
+        else {
+            return Some(idle);
+        };
+        let elapsed = self.duration()?.saturating_sub(end.0.saturating_sub(at.0));
+        let width = self.rx_word_mask().count_ones();
+        let Some(slot) = (0..=width).find(|&i| elapsed < self.bit_ticks(u64::from(i + 1), 1))
+        else {
+            return Some(idle);
+        };
+        let level = if slot == 0 {
+            inverted
+        } else {
+            self.encode_word(data) & (1 << (slot - 1)) != 0
+        };
+        if ir {
+            let pulse = if self.regs[2] & bit::CR3_IRLP != 0 {
+                self.kernel_ticks(3 * u64::from(self.regs[4] & 255))
+            } else {
+                self.bit_ticks(3, 16)
+            };
+            return Some(
+                !level && elapsed.saturating_sub(self.bit_ticks(u64::from(slot), 1)) < pulse,
+            );
+        }
+        Some(level)
+    }
     fn tx_edge(&mut self, t: Tick, high: bool) {
         self.timing().tx = Some(high);
         self.emit(WireEvent::Tx(t, high));
