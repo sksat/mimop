@@ -853,6 +853,13 @@ impl<C: F4Chip> Stm32f4System<C> {
             self.sample_irq_lines();
             self.sleep.observe_pending(&self.scs);
             if !self.sleep.wake(&self.cpu, &self.scs) {
+                if self.bus.low_power_reset() {
+                    if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::LowPower)
+                    {
+                        self.halt = Some(e);
+                    }
+                    return;
+                }
                 match self.bus.enter_stop() {
                     Ok(()) => self.scs.pause_systick(self.tick.0),
                     Err(e) => {
@@ -1237,6 +1244,9 @@ impl<C: F4Chip> Stm32f4System<C> {
             ));
         }
         let mut bus = bus.clone();
+        if bus.flash_interface().deadline().is_some() {
+            bus.set_now(self.tick);
+        }
         bus.canonicalize_state();
         bus.iwdg.sync(self.tick.0);
         bus.wwdg.sync(self.tick.0);

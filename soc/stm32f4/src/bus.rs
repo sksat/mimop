@@ -675,6 +675,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.refresh_watchdog_events();
     }
     pub(crate) fn debug_visible(&self) -> bool {
+        if self.flash_if.protected() {
+            return false;
+        }
         !self.stopped
             || (self.dbg.read(crate::dbgmcu::reg::CR) & (if self.standby() { 4 } else { 2 }) != 0)
     }
@@ -854,6 +857,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         } else {
             fresh.sram = std::mem::take(&mut self.sram);
         }
+        fresh.flash_if.reload(&self.flash_if);
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.adc.host = self.adc.host;
         fresh.adc.vref_mv = self.adc.vref_mv;
@@ -881,6 +885,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         fresh.rtc.rtc.system_reset();
         fresh.bind_rtc();
         fresh.reset_exti_sample();
+        if fresh.flash_if.read(crate::flash_interface::reg::OPTCR) & 32 == 0 {
+            fresh.write_iwdg(0, 0xcccc, !0);
+        }
         fresh
     }
 
@@ -1190,6 +1197,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     pub(crate) fn standby(&self) -> bool {
         self.stopped && self.pwr.read(0, false) & 2 != 0
+    }
+    pub(crate) fn low_power_reset(&self) -> bool {
+        self.flash_if.read(crate::flash_interface::reg::OPTCR)
+            & (64 << u32::from(self.pwr.read(0, false) & 2 != 0))
+            == 0
     }
     pub(crate) fn enter_stop(&mut self) -> Result<(), String> {
         if self.flash_if.deadline().is_some() {
@@ -2269,6 +2281,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if !address.is_multiple_of(len as u32) {
             return Err(BusError::Alignment { address, width });
         }
+        let i = address & !m::FLASH_BASE;
+        if i < C::FLASH_SIZE && self.flash_if.pcrop(i as usize) {
+            self.refresh_auxiliary(IRQ_FLASH);
+            return Ok(0);
+        }
         if let Some(value) = self.peek(address, len) {
             return Ok(value);
         }
@@ -2446,16 +2463,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::FlashIf(offset) => {
-                // RM0383 §3.7. The model has fixed option bytes. Keep OPTLOCK usable.
-                let opt = self.flash_if.read(crate::flash_interface::reg::OPTCR);
-                if offset & !3 == crate::flash_interface::reg::OPTCR
-                    && opt & 1 == 0
-                    && (value ^ opt) & lanes & !1 != 0
-                {
-                    self.attention
-                        .set_unsupported("FLASH_OPTCR option programming".into());
-                    return Ok(());
-                }
                 self.flash_if.write(offset & !3, value, lanes);
                 self.flash_if.start(self.now, self.rcc.clocks().hclk_hz);
                 self.refresh_auxiliary(IRQ_FLASH);

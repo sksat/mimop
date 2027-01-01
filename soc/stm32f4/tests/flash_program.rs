@@ -95,11 +95,40 @@ fn sram_status_poll_with_inactive_watchdog_matches_steps() {
 }
 
 #[test]
-fn option_changes_are_named() {
-    let mut b = Stm32f411Bus::new(None);
+// RM0383 §§3.6.2–5, RM0390 §3.6.
+fn options_protect_sectors_and_level_two_survives_restore() {
+    use mimop::state::SaveState;
+    let mut s = common::program(&[0xe7fe]);
     for k in [0x08192a3b, 0x4c5d6e7f] {
-        b.write32(&(), F + 8, k).unwrap();
+        s.cpu_write32(F + 8, k).unwrap();
     }
-    b.write32(&(), F + 20, 0).unwrap();
-    assert!(b.take_unsupported().unwrap().contains("OPTCR"));
+    s.cpu_write32(F + 20, 0x0ffe_ccee).unwrap();
+    assert_eq!(s.cpu_read32(F + 12), Ok(65536));
+    s.run_until(Tick(37));
+    let saved = s.save_state().unwrap();
+    let mut t = common::program(&[0xe7fe]);
+    t.restore_state(&saved).unwrap();
+    let mut seed = 37u32;
+    for _ in 0..8 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(t.current_tick().0 + u64::from(seed % 91 + 1));
+        while t.current_tick() < end {
+            assert!(t.step_one());
+        }
+        s.run_until(end);
+        assert!(s.save_state().unwrap() == t.save_state().unwrap());
+    }
+    s.run_until(Tick(1000));
+    s.reset().unwrap();
+    t.restore_state(&s.save_state().unwrap()).unwrap();
+    for k in [0x08192a3b, 0x4c5d6e7f] {
+        t.cpu_write32(F + 8, k).unwrap();
+    }
+    t.cpu_write32(F + 20, 0x0fff_aaee).unwrap();
+    assert_eq!(t.cpu_read32(F + 20).unwrap() & 0xffff00, 0xfecc00);
+    for k in [0x45670123, 0xcdef89ab] {
+        t.cpu_write32(F + 4, k).unwrap();
+    }
+    t.cpu_write32(F + 16, 0x10004).unwrap();
+    assert_eq!(t.cpu_read32(F + 12).unwrap() & 16, 16);
 }

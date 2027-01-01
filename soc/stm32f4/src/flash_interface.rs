@@ -41,6 +41,8 @@ pub struct FlashInterface {
     sr: u32,
     cr: u32,
     optcr: u32,
+    programmed: u32,
+    active: u32,
     key: u8,
     optkey: u8,
     pending: Option<Operation>,
@@ -72,6 +74,8 @@ impl FlashInterface {
             sr: 0,
             cr: bit::CR_LOCK,
             optcr: 0x0fff_aaed,
+            programmed: 0x0fff_aaed,
+            active: 0x0fff_aaed,
             key: 0,
             optkey: 0,
             pending: None,
@@ -119,6 +123,7 @@ impl FlashInterface {
                     self.key = 3;
                 }
             }
+            reg::OPTKEYR if self.programmed & 0xff00 == 0xcc00 => {}
             reg::OPTKEYR => {
                 if self.optcr & bit::OPTCR_OPTLOCK == 0 {
                     self.optcr |= bit::OPTCR_OPTLOCK;
@@ -174,16 +179,63 @@ impl FlashInterface {
         self.pending.as_ref().map(|op| op.due)
     }
     pub(crate) fn complete(&mut self, flash: &mut [u8]) {
-        self.pending.take().unwrap().apply(flash);
+        let op = self.pending.take().unwrap();
+        if self.optcr & 2 != 0 {
+            if self.regression() {
+                flash.fill(255);
+            }
+            self.optcr &= !2;
+            self.programmed = self.optcr | 1;
+            if self.programmed & 0xff00 == 0xcc00 {
+                self.optcr |= 1;
+            }
+        } else {
+            op.apply(flash);
+        }
         self.sr &= !(1 << 16);
         if self.cr & (1 << 24) != 0 {
             self.sr |= 1;
+        }
+    }
+    pub(crate) fn reload(&mut self, old: &Self) {
+        self.programmed = old.programmed;
+        self.active = self.programmed;
+        self.optcr = self.active;
+    }
+    pub(crate) fn protected(&self) -> bool {
+        self.active & 0xff00 != 0xaa00
+    }
+    fn regression(&self) -> bool {
+        self.programmed & 0xff00 != 0xaa00 && self.optcr & 0xff00 == 0xaa00
+    }
+    fn protection(&self) -> u8 {
+        (if self.active >> 31 != 0 {
+            self.active >> 16
+        } else {
+            !self.active >> 16
+        }) as u8
+    }
+    fn sector(i: usize) -> u32 {
+        match i {
+            0..65536 => (i >> 14) as u32,
+            65536..131072 => 4,
+            _ => 4 + (i >> 17) as u32,
+        }
+    }
+    pub(crate) fn pcrop(&mut self, i: usize) -> bool {
+        if self.active >> 31 != 0 && self.protection() & (1 << Self::sector(i)) != 0 {
+            self.sr |= 256;
+            true
+        } else {
+            false
         }
     }
     // RM0383/RM0390 §3.5.3. No external VPP on either Nucleo.
     pub(crate) fn program(&mut self, now: Tick, hz: u32, i: usize, n: usize, v: u32) {
         if self.cr & (bit::CR_LOCK | 7) != 1 || self.pending.is_some() {
             self.set_pgserr();
+        } else if self.protection() & (1 << Self::sector(i)) != 0 {
+            self.sr |= 16;
         } else if n != 1 << ((self.cr >> 8) & 3) {
             self.sr |= 1 << 6;
         } else if !i.is_multiple_of(n) {
@@ -195,6 +247,23 @@ impl FlashInterface {
     }
     // RM0383/RM0390 §3.5.2. Both RE parts expose sectors 0 through 7.
     pub(crate) fn start(&mut self, now: Tick, hz: u32) {
+        if self.pending.is_some() {
+            return;
+        }
+        if self.optcr & 2 != 0 {
+            if self.programmed >> 31 != 0
+                && !self.regression()
+                && (self.programmed & !self.optcr & 0x80ff0000) != 0
+            {
+                self.optcr = self.programmed;
+                self.sr |= 16;
+                return;
+            }
+            let us = if self.regression() { 4_000_000 } else { 16 };
+            self.pending = Some(Operation::new(now, hz, us, 0, 0, None));
+            self.sr |= 65536;
+            return;
+        }
         if self.cr & (1 << 16) == 0 {
             return;
         }
@@ -210,6 +279,11 @@ impl FlashInterface {
                 return;
             }
         };
+        let sectors = if len == 512 { 255 } else { 1 << sn };
+        if self.protection() & sectors != 0 {
+            self.sr |= 16;
+            return;
+        }
         self.pending = Some(Operation::new(now, hz, us, start * 1024, len * 1024, None));
         self.sr |= 1 << 16;
     }
