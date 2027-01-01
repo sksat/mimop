@@ -49,6 +49,7 @@ pub(crate) struct Buses {
     pub(super) pending: Option<(u64, u16)>,
     slave: slave::Slave,
     address_low: bool,
+    arbitration_lost: bool,
     cr: u32,
     cr2: u32,
     clock: u32,
@@ -150,6 +151,7 @@ impl Buses {
             self.i2c.exchange(Event::Stop);
         }
         self.i2c.release();
+        self.arbitration_lost = false;
         self.address_low = false;
         self.slave = Default::default();
         self.cr = 0;
@@ -256,6 +258,16 @@ impl Buses {
             _ => Err(format!("unsupported SPI1 +{a:#x} {w:x?}")),
         }
     }
+    fn bit_period(&self) -> u64 {
+        u64::from(
+            (self.clock & 4095)
+                * match self.clock >> 14 {
+                    0 => 2,
+                    2 => 3,
+                    _ => 25,
+                },
+        )
+    }
     fn queue(&mut self, now: u64, event: Event) -> Result<(), String> {
         if self.event.is_some() || self.clock & 4095 == 0 {
             return Err(format!("I2C1 busy or missing CKCFGR: {event:?}"));
@@ -265,13 +277,7 @@ impl Buses {
         } else {
             1
         };
-        let period = (self.clock & 4095)
-            * match self.clock >> 14 {
-                0 => 2,
-                2 => 3,
-                _ => 25,
-            };
-        self.event = Some((now + u64::from(clocks * period), event));
+        self.event = Some((now + clocks * self.bit_period(), event));
         Ok(())
     }
     pub(super) fn i2c_access(
@@ -305,6 +311,9 @@ impl Buses {
                     }
                     if v & 4096 == 0 || self.cr & 4096 == 0 {
                         self.slave.defer_pec = v & 0x1800 == 0x1800;
+                    }
+                    if v & 1 == 0 {
+                        self.sr &= !512;
                     }
                     self.cr = v;
                     if v & 0x1000 != 0 && self.status & 7 == 7 && self.event.is_none() {
@@ -481,6 +490,13 @@ impl Buses {
             && due <= now
         {
             self.event = None;
+            if std::mem::take(&mut self.arbitration_lost) {
+                self.sr = 512;
+                self.status = 2;
+                self.address_low = false;
+                self.seen = false;
+                return Ok(());
+            }
             let reply = self.i2c.exchange(e);
             if reply == Reply::Nack {
                 self.sr = 1 << 10;
@@ -734,6 +750,46 @@ impl Fabric {
         {
             return Err("SPI1 NSS conflict".into());
         }
+        Ok(())
+    }
+}
+
+impl crate::System {
+    /// Supply the competing master's byte before the first bit of the current address or write.
+    pub fn i2c_contend(&mut self, peer: u8) -> Result<(), String> {
+        let b = &mut self.bus.buses;
+        let Some((due, event)) = b.event else {
+            return Err("I2C1 idle".into());
+        };
+        let byte = match event {
+            Event::Address(addr, read) => addr << 1 | u8::from(read),
+            Event::Write(data) => data,
+            _ => return Err("I2C1 contention requires transmitted data".into()),
+        };
+        if b.arbitration_lost {
+            return Err("I2C1 arbitration already decided".into());
+        }
+        if peer < byte {
+            let period = b.bit_period();
+            let bits = u64::from((peer ^ byte).leading_zeros()) + 1;
+            let loss = due.saturating_sub((9 - bits) * period);
+            if loss <= self.bus.cycles {
+                return Err("I2C1 arbitration bit already sent".into());
+            }
+            b.event = Some((loss, event));
+            b.arbitration_lost = true;
+            self.bus.due = self.bus.deadline();
+        }
+        Ok(())
+    }
+    /// Release BUSY on the winning master's STOP.
+    pub fn i2c_peer_stop(&mut self) -> Result<(), String> {
+        let b = &mut self.bus.buses;
+        if b.status != 2 || b.slave.host.is_some() {
+            return Err("I2C1 has no external winner".into());
+        }
+        b.i2c.exchange(Event::Stop);
+        b.status = 0;
         Ok(())
     }
 }

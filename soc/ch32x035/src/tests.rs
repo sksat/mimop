@@ -2256,3 +2256,46 @@ fn spi_slave_direction_and_crc() {
         }
     }
 }
+
+// RM §§15.5.3, 15.9.6. The first dominant zero decides a contested address.
+#[test]
+fn i2c_arbitration() {
+    use mimop::components::i2c_target::I2cComponent;
+    for (peer, lost) in [(0x9f, true), (0xa1, false), (0xa0, false)] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.i2c1().attach(I2cComponent::register_file(0x50));
+        for (a, v) in [
+            (0x4002101c, 1 << 21),
+            (0x4000541c, 8),
+            (0x40005404, 0x108),
+            (0x40005400, 0x101),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.run_until(120).unwrap();
+        s.bus.access(0x40005410, 4, Some(0xa0)).unwrap();
+        s.i2c_contend(peer).unwrap();
+        s.run_until(150).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = peer as u32;
+        while s.now < 1100 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 9 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        assert_eq!(
+            s.bus.access(0x40005414, 4, None).unwrap(),
+            if lost { 512 } else { 2 }
+        );
+        assert_eq!(
+            s.bus.access(0x40005418, 4, None).unwrap() & 5,
+            if lost { 0 } else { 5 }
+        );
+        s.bus.access(0x40005414, 4, Some(0)).unwrap();
+        assert_eq!(s.bus.access(0x40005414, 4, None).unwrap() & 512, 0);
+    }
+}

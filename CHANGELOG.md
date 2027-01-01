@@ -17,7 +17,7 @@ All crates in the workspace share one version and are released together.
   dead time, break, timer DMA bursts and memory copies. ADC scans support hardware
   triggers and the analog watchdog. Touch sampling, PGA and comparator routing,
   PVD, Stop and Standby are available. SPI supports single-wire slave transfers
-  and CRC. Other additions include I2C slave mode, flash sector, first 32 KiB
+  and CRC. Other additions include I2C slave mode and byte arbitration, flash sector, first 32 KiB
   and mass erase, option bytes, write protection, USB PD CC comparators and
   isochronous USB transfers. GDB data watchpoints include XW and atomic accesses.
   USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes. They

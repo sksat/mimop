@@ -1007,7 +1007,7 @@ CPU cycle when the divider changes.
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and divided ETR gating |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
-| I2C1 | 🟡 | Multi-master arbitration and ARP |
+| I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
 | DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
@@ -1055,7 +1055,12 @@ slave transfers obey BIDIOE. Full-duplex CRC uses separate zero-reset
 accumulators, wire-order input and the programmed polynomial. RM §16.2.5
 gives no LSBFIRST checksum example to verify the reflection convention.
 
-I2C1 uses the shared host master on bus 1. For a 10-bit address, use the 7-bit
+I2C1 uses the shared host master on bus 1. During a master address or write,
+`i2c_contend` supplies a competing byte. A dominant zero wins at the first
+different bit. After arbitration loss, call `i2c_peer_stop` to clear BUSY.
+RM §15.9.1 names ENARP without specifying the address or protocol state
+transitions. §15.9.2 mentions SMBALERT but the status bits are reserved.
+These modes remain unsupported. For a 10-bit address, use the 7-bit
 header `0x78 | (address >> 8)` and put the low address byte first in the write
 buffer. Set `restart` for a subsequent read. A wired component receives that same
 byte sequence and must recognize the low address byte. The slave supports a second
