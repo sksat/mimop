@@ -508,3 +508,28 @@ fn injected_errors_preserve_ownership() {
         }
     }
 }
+// RP2040 §4.1.2.3 and §4.1.2.10, RP2350 §12.7.3.3 and §12.7.3.10.
+#[test]
+fn phy_signals() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        let mut d = device(v);
+        assert_eq!(d.read(0x7c, 0) >> 16 & 7, 3);
+        d.write(0x80, 4, Normal).unwrap();
+        assert!(!d.pull_up());
+        d.write(0x7c, 2, Normal).unwrap();
+        assert!(d.pull_up());
+        d.write(0x4c, SIE_CTRL_DIRECT_EN | SIE_CTRL_DIRECT_DM, Normal)
+            .unwrap();
+        assert_eq!(d.read(0x50, 0) >> 2 & 3, 2);
+        assert_eq!(d.read(0x7c, 0) >> 16 & 7, 4);
+        d.write(0x78, 0x3c, Normal).unwrap();
+        assert_eq!(d.read(0x50, 0) & 0x401, 0x401);
+        if v == Variant::Rp2350 {
+            d.write(0x7c, 1 << 24, Normal).unwrap();
+            d.write(0x80, 7 << 16, Normal).unwrap();
+            assert_eq!(d.read(0x50, 0) >> 2 & 3, 1);
+            d.write(0x74, 17, Normal).unwrap();
+            assert!(!d.pull_up());
+        }
+    }
+}

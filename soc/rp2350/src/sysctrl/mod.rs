@@ -325,6 +325,7 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.sysctrl.rom.read(addr));
     }
     if addr & !0xfff == USB_REGS {
+        periph.sample_usb_power();
         let value = periph.sysctrl.usb.read(addr, now);
         periph.schedule_usb(now);
         return Some(value);
@@ -338,7 +339,7 @@ impl Peripherals {
     pub(crate) fn qspi_source(&self) -> mimop_rp_common::io_bank::QspiSource {
         mimop_rp_common::io_bank::QspiSource {
             out: self.sio.gpio_hi.out() >> 24,
-            oe: self.sio.gpio_hi.oe() >> 24,
+            oe: (self.sio.gpio_hi.oe() >> 24) & if self.sysctrl.usb.as_gpio() { 255 } else { 252 },
             bootsel: self.sysctrl.rom.bootsel,
             cs_low: self.qmi.as_ref().is_some_and(|q| q.cs0_asserted()),
         }

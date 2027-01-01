@@ -123,6 +123,7 @@ pub(super) fn read_timed(
         return Some(value);
     }
     if super::usb::REGS.contains(&addr) {
+        periph.sample_usb_power();
         return Some(periph.usb.read(addr, now));
     }
     match addr {

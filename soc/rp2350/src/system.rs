@@ -2978,6 +2978,7 @@ impl Rp2350System {
         if self.periph.i2c_bus.wired() {
             self.periph.sync_i2c(self.current_tick.0);
         }
+        self.periph.sample_usb_power();
     }
     #[inline]
     pub fn new() -> Self {

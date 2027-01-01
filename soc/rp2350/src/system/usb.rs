@@ -3,7 +3,14 @@ use super::{Peripherals, Rp2350System, sysctrl};
 use mimop::usb::{Status, UsbHost};
 
 impl Peripherals {
+    pub(crate) fn sample_usb_power(&mut self) {
+        self.sysctrl
+            .usb
+            .power_inputs(super::pad_levels(self) & self.io_bank0.func_mask(10));
+    }
+
     pub(crate) fn schedule_usb(&mut self, now: u64) {
+        self.sample_usb_power();
         let s = &mut self.sysctrl;
         let clock = s.usb.cable
             && s.clocks.off & super::gate::USB == 0

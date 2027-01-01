@@ -131,10 +131,19 @@ impl<const MHZ: u64> Link<MHZ> {
             .min()
     }
 
+    pub fn power_inputs(&mut self, levels: u64) {
+        self.device.overcurrent = levels & 0x2492_4924_9249 != 0;
+        self.device.vbus = levels & 0x4924_9249_2492 != 0;
+        self.device.refresh();
+        self.irq = self.device.irq();
+    }
+    pub fn as_gpio(&self) -> bool {
+        self.device.registers[super::USB_MUXING] & super::USB_MUXING_USBPHY_AS_GPIO != 0
+    }
     pub fn schedule(&mut self, now: u64, clock: bool, stable_at: Option<u64>) {
         let now = now.saturating_sub(self.stopped);
         let stable_at = stable_at.map(|t| t.saturating_sub(self.stopped));
-        self.device.set_link(self.cable, clock, false);
+        self.device.set_link(self.cable, clock, self.device.vbus);
         if !self.device.pull_up() && self.host.status() != Status::Detached {
             self.host.step(&mut *self.device, Self::first_bit(now));
         }

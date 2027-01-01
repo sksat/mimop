@@ -18,6 +18,7 @@ pub enum BusError {
     Timeout,
     Sequence,
 }
+mod phy;
 mod transfer;
 use transfer::Pending;
 #[cfg(test)]
@@ -60,6 +61,7 @@ pub struct Controller {
     cable: bool,
     clock: bool,
     vbus: bool,
+    overcurrent: bool,
     edges: u32,
     select: u32,
     queued: u32,
@@ -88,6 +90,7 @@ impl Controller {
             cable: false,
             clock: false,
             vbus: false,
+            overcurrent: false,
             edges: 0,
             select: 0,
             queued: 0,
@@ -121,6 +124,7 @@ impl Controller {
             fresh.configure_rp2040(e2, e5);
         }
         fresh.ram = self.ram;
+        fresh.overcurrent = self.overcurrent;
         fresh.set_link(self.cable, self.clock, self.vbus);
         *self = fresh;
     }
@@ -228,6 +232,16 @@ impl Controller {
             return 0;
         }
         match offset / 4 {
+            USBPHY_DIRECT => self.registers[USBPHY_DIRECT] | self.rx() << 16,
+            SIE_STATUS => {
+                let p = self.registers[USB_PWR];
+                let oc = if p & USB_PWR_OVERCURR_DETECT_EN != 0 {
+                    p & USB_PWR_OVERCURR_DETECT != 0
+                } else {
+                    self.overcurrent
+                };
+                self.registers[SIE_STATUS] | (self.rx() & 6) << 1 | u32::from(oc) << 10
+            }
             SM_STATE if self.is_rp2350() => u32::from(self.pending.is_some()),
             SOF_RD => {
                 self.edges &= !(INTR_DEV_SOF);

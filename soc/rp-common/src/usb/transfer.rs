@@ -329,13 +329,7 @@ impl UsbDevicePort for Controller {
         Some(n)
     }
     fn pull_up(&self) -> bool {
-        self.cable
-            && self.clock
-            && self.registers[MAIN_CTRL] & (HOST_ENABLED | MAIN_CTRL_PHY_ISO)
-                == MAIN_CTRL_CONTROLLER_EN
-            && self.registers[USB_MUXING] & USB_MUXING_TO_PHY != 0
-            && self.registers[SIE_CTRL] & (SIE_CTRL_PULLUP_EN | SIE_CTRL_TRANSCEIVER_PD)
-                == SIE_CTRL_PULLUP_EN
+        self.attached()
     }
     fn bus_reset(&mut self, at: u64) {
         // The host starts 10 ms of SE0 here, followed by E5's idle interval.

@@ -9,11 +9,18 @@ pub(super) const USBCTRL_IRQ: u8 = 5;
 pub(super) const HOST_MODE: u32 = 1 << 11;
 
 impl Peripherals {
+    pub(crate) fn sample_usb_power(&mut self) {
+        self.usb.power_inputs(
+            self.io_bank0.inputs(self.sio.gpio.input().into()) & self.io_bank0.func_mask(9),
+        );
+    }
+
     pub(super) fn reset_usb(&mut self, now: u64) {
         self.usb.reset();
         self.schedule_usb(now);
     }
     pub(super) fn schedule_usb(&mut self, now: u64) {
+        self.sample_usb_power();
         let link = &mut self.usb;
         let clock = link.cable
             && self.clocks.off & super::gate::USB == 0

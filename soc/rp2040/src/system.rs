@@ -6559,6 +6559,7 @@ impl Rp2040System {
         if self.periph.i2c_bus.wired() {
             self.periph.sync_i2c(self.current_tick.0);
         }
+        self.periph.sample_usb_power();
     }
 
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-

@@ -367,6 +367,8 @@ proptest::proptest! {
 #[test]
 fn qspi_dma_aliases_usb_and_security() {
     let mut s = gpio_sleep();
+    // RP2350 §12.7.5 USB_MUXING routes the PHY pins to IO_QSPI.
+    sysbus_write32(&mut s, 0x5011_0074, 1 << 4);
     sysbus_write32(&mut s, 0x4006_0010, 1 << 24);
     let mut dma = s.make_dma_bus();
     assert_eq!(dma.read32(0x4003_0004), Some(31));

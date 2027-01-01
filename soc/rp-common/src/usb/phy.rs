@@ -1,0 +1,114 @@
+use super::*;
+impl Controller {
+    fn signal(&self, enable: u32, value: u32, normal: bool) -> bool {
+        if self.registers[USBPHY_DIRECT_OVERRIDE] & enable != 0 {
+            self.registers[USBPHY_DIRECT] & value != 0
+        } else {
+            normal
+        }
+    }
+    pub(super) fn attached(&self) -> bool {
+        let mux = self.registers[USB_MUXING];
+        let sie = self.registers[SIE_CTRL];
+        self.cable
+            && self.clock
+            && self.registers[MAIN_CTRL] & (HOST_ENABLED | MAIN_CTRL_PHY_ISO)
+                == MAIN_CTRL_CONTROLLER_EN
+            && mux & (USB_MUXING_TO_PHY | USB_MUXING_SWAP_DPDM | USB_MUXING_USBPHY_AS_GPIO)
+                == USB_MUXING_TO_PHY
+            && sie & SIE_CTRL_DIRECT_EN == 0
+            && self.signal(
+                USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN,
+                USBPHY_DIRECT_DP_PULLUP_EN,
+                sie & SIE_CTRL_PULLUP_EN != 0,
+            )
+            && !self.signal(
+                USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,
+                USBPHY_DIRECT_RX_PD,
+                sie & SIE_CTRL_TRANSCEIVER_PD != 0,
+            )
+            && !self.signal(
+                USBPHY_DIRECT_OVERRIDE_TX_PD_OVERRIDE_EN,
+                USBPHY_DIRECT_TX_PD,
+                sie & SIE_CTRL_TRANSCEIVER_PD != 0,
+            )
+    }
+    pub(super) fn rx(&self) -> u32 {
+        let sie = self.registers[SIE_CTRL];
+        let direct = sie & SIE_CTRL_DIRECT_EN != 0;
+        let pd = sie & SIE_CTRL_TRANSCEIVER_PD != 0;
+        let tx = !self.signal(
+            USBPHY_DIRECT_OVERRIDE_TX_PD_OVERRIDE_EN,
+            USBPHY_DIRECT_TX_PD,
+            pd,
+        );
+        let diff = self.signal(
+            USBPHY_DIRECT_OVERRIDE_TX_DIFFMODE_OVERRIDE_EN,
+            USBPHY_DIRECT_TX_DIFFMODE,
+            false,
+        );
+        let dp_oe = self.signal(
+            USBPHY_DIRECT_OVERRIDE_TX_DP_OE_OVERRIDE_EN,
+            USBPHY_DIRECT_TX_DP_OE,
+            direct,
+        );
+        let dp = if tx && dp_oe {
+            self.signal(
+                USBPHY_DIRECT_OVERRIDE_TX_DP_OVERRIDE_EN,
+                USBPHY_DIRECT_TX_DP,
+                sie & SIE_CTRL_DIRECT_DP != 0,
+            )
+        } else {
+            self.signal(
+                USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN,
+                USBPHY_DIRECT_DP_PULLUP_EN,
+                sie & SIE_CTRL_PULLUP_EN != 0,
+            )
+        };
+        let dm = if diff && tx && dp_oe {
+            !dp
+        } else if !diff
+            && tx
+            && self.signal(
+                USBPHY_DIRECT_OVERRIDE_TX_DM_OE_OVERRIDE_EN,
+                USBPHY_DIRECT_TX_DM_OE,
+                direct,
+            )
+        {
+            self.signal(
+                USBPHY_DIRECT_OVERRIDE_TX_DM_OVERRIDE_EN,
+                USBPHY_DIRECT_TX_DM,
+                sie & SIE_CTRL_DIRECT_DM != 0,
+            )
+        } else {
+            self.signal(
+                USBPHY_DIRECT_OVERRIDE_DM_PULLUP_OVERRIDE_EN,
+                USBPHY_DIRECT_DM_PULLUP_EN,
+                false,
+            )
+        };
+        let rx = !self.signal(
+            USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,
+            USBPHY_DIRECT_RX_PD,
+            pd,
+        ) && self.registers[MAIN_CTRL] & MAIN_CTRL_PHY_ISO == 0
+            && self.registers[USB_MUXING] & (USB_MUXING_USBPHY_AS_GPIO | USB_MUXING_TO_PHY)
+                == USB_MUXING_TO_PHY;
+        let dd = self.signal(
+            USBPHY_DIRECT_OVERRIDE_RX_DD_OVERRIDE_EN,
+            USBPHY_DIRECT_RX_DD_OVERRIDE,
+            rx && dp && !dm,
+        );
+        let dp = self.signal(
+            USBPHY_DIRECT_OVERRIDE_RX_DP_OVERRIDE_EN,
+            USBPHY_DIRECT_RX_DP_OVERRIDE,
+            rx && dp,
+        );
+        let dm = self.signal(
+            USBPHY_DIRECT_OVERRIDE_RX_DM_OVERRIDE_EN,
+            USBPHY_DIRECT_RX_DM_OVERRIDE,
+            rx && dm,
+        );
+        u32::from(dd) | u32::from(dp) << 1 | u32::from(dm) << 2
+    }
+}
