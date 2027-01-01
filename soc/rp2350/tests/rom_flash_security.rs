@@ -707,6 +707,16 @@ fn real_rom_watchdog_reboots_flash_image() {
 
 #[test]
 fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
+    rom_flash_program(false);
+}
+
+/// RP2350 §4.4.1. ROM maintenance must make programmed bytes visible with clean fills enabled.
+#[test]
+fn exact_rom_flash_program_when_supplied() {
+    rom_flash_program(true);
+}
+
+fn rom_flash_program(exact: bool) {
     let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
@@ -727,6 +737,7 @@ fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     sys.load_elf(&fw.flash_program).unwrap();
+    sys.configure_xip_cache(exact, false);
     let mut output = Vec::new();
     while sys.current_tick.0 < 100_000_000 {
         sys.run_until(mimop::time::Tick(sys.current_tick.0 + 150_000));
@@ -742,7 +753,11 @@ fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
             .windows(b"Programming successful!".len())
             .any(|w| w == b"Programming successful!")
         {
-            assert_ne!(sys.bus.xip().read8(0x1004_0000), Some(0xff));
+            assert!(
+                sys.bus.flash_array_mut().as_slice()[0x40000..0x40100]
+                    .iter()
+                    .any(|&v| v != 0xff)
+            );
             return;
         }
         assert!(

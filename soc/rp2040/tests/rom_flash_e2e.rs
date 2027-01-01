@@ -148,6 +148,16 @@ fn b2_mask_rom_blank_flash_halts_in_usb_boot_when_supplied() {
 
 #[test]
 fn b2_mask_rom_flash_program_sdk_example_when_supplied() {
+    rom_flash_program(false);
+}
+
+/// RP2040 §2.6.3.2. ROM maintenance must make programmed bytes visible with clean fills enabled.
+#[test]
+fn exact_rom_flash_program_when_supplied() {
+    rom_flash_program(true);
+}
+
+fn rom_flash_program(exact: bool) {
     let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
@@ -158,6 +168,7 @@ fn b2_mask_rom_flash_program_sdk_example_when_supplied() {
     let mut sys = Rp2040System::new();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     sys.load_elf(&fw.flash_program).unwrap();
+    sys.configure_xip_cache(exact, false);
     let mut output = Vec::new();
     while sys.current_tick.0 < 50_000_000
         && !output
@@ -204,6 +215,9 @@ fn b2_mask_rom_flash_program_sdk_example_when_supplied() {
         &sys.bus.flash().as_slice()[256 * 1024..256 * 1024 + 256],
         expected.as_slice()
     );
+    if exact {
+        return;
+    }
     let mut direct = Rp2040System::new();
     direct.load_elf(&fw.flash_program).unwrap();
     let mut direct_output = Vec::new();
