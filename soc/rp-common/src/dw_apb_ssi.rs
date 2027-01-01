@@ -39,7 +39,7 @@ pub enum XipReadiness {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Action {
     Standard(u32),
-    EnhancedHeader(u32, u32),
+    EnhancedHeader(u32, u64),
     EnhancedData,
     Transmit(u32),
     ReceiveOnly,
@@ -334,11 +334,11 @@ impl DwApbSsi {
                 let spi = self.regs[(SPI_CTRLR0 / 4) as usize];
                 let inst = (spi >> 8) & 3;
                 let addr_bits = ((spi >> 2) & 15) * 4;
-                if addr_bits > 32 || spi & 3 == 3 || (spi >> 16) & 7 != 0 {
+                if spi & 3 == 3 || (spi >> 16) & 7 != 0 {
                     self.reject_format();
                     return;
                 }
-                let needed = usize::from(inst != 0) + usize::from(addr_bits != 0);
+                let needed = usize::from(inst != 0) + addr_bits.div_ceil(32) as usize;
                 if needed == 0 {
                     if tmod == 1 || (spi >> 11) & 31 == 0 {
                         self.reject_format();
@@ -355,11 +355,10 @@ impl DwApbSsi {
                 } else {
                     0
                 };
-                let address = if addr_bits != 0 {
-                    self.tx.pop_front().unwrap_or(0)
-                } else {
-                    0
-                };
+                let mut address = 0u64;
+                for _ in 0..addr_bits.div_ceil(32) {
+                    address = (address << 32) | u64::from(self.tx.pop_front().unwrap());
+                }
                 self.enhanced_started = true;
                 self.receive_left = (self.regs[1] & 0xffff) + 1;
                 Action::EnhancedHeader(instruction, address)
@@ -450,7 +449,22 @@ impl DwApbSsi {
                     }
                     let addr_bits = (((spi >> 2) & 15) * 4) as u8;
                     if addr_bits != 0 {
-                        flash.shift(address, addr_bits, addr_lanes, lines, storage);
+                        if addr_bits > 32 {
+                            flash.shift(
+                                (address >> 32) as u32,
+                                addr_bits - 32,
+                                addr_lanes,
+                                lines,
+                                storage,
+                            );
+                        }
+                        flash.shift(
+                            address as u32,
+                            addr_bits.min(32),
+                            addr_lanes,
+                            lines,
+                            storage,
+                        );
                     }
                     let wait = (((spi >> 11) & 31) as u8) * self.lanes();
                     if wait != 0 && self.tmod() != 1 {
@@ -607,6 +621,28 @@ mod tests {
     fn read(s: &mut DwApbSsi, f: &mut SpiNor, d: &mut [u8], reg: u32, now: u64) -> u32 {
         s.read_reg(reg, now, f, d, LineLevels::default())
     }
+    /// RP2040 §4.10.10.4, Table 600. Wait for the complete address before asserting CS.
+    #[test]
+    fn long_address() {
+        for n in 9..=15 {
+            let (mut s, mut f, mut d) = setup(2);
+            for (reg, v) in [
+                (SSIENR, 0),
+                (CTRLR0, 2 << 21 | 7 << 16 | 2 << 8),
+                (SPI_CTRLR0, n << 2 | 1),
+                (SSIENR, 1),
+            ] {
+                s.write_reg(reg, v, 0, &mut f, &mut d, LineLevels::default());
+            }
+            write(&mut s, &mut f, &mut d, 0, 0);
+            assert!(!s.own_ss_low());
+            write(&mut s, &mut f, &mut d, 0, 0);
+            let end = u64::from(n + 2) * 2;
+            assert_eq!(read(&mut s, &mut f, &mut d, RXFLR, end - 1), 0);
+            assert_eq!(read(&mut s, &mut f, &mut d, RXFLR, end), 1);
+        }
+    }
+
     /// RP2040 §4.10.10.4, Fig. 157. One dummy write starts WAIT_CYCLES and NDF+1 frames.
     #[test]
     fn enhanced_read_without_header() {
