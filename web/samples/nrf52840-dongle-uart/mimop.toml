@@ -1,0 +1,8 @@
+format_version = 1
+name = "nRF52840 Dongle UART hello"
+description = "Prints Hello from Dongle! on emulated UART0 at P0.09. Select UART0 in the terminal; the board has no debugger serial port."
+
+[[boards]]
+id = "main"
+type = "nrf52840-dongle"
+firmware = "nrf52840-dongle-uart.elf"

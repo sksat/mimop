@@ -28,7 +28,7 @@ export function adcChannelLabel(board: Board, channel: number): string {
   }
   if ((board === "pico" || board === "pico-w" || board === "pico2") && channel === 3) return "ADC3 (VSYS/3)";
   const label = gpio === undefined ? undefined : pinLabel(board, gpio);
-  if (board === "nrf52840-dk" || board === "xiao-nrf52840") return label ? `AIN${channel} (${label})` : `AIN${channel}`;
+  if (board === "nrf52840-dk" || board === "nrf52840-dongle" || board === "xiao-nrf52840") return label ? `AIN${channel} (${label})` : `AIN${channel}`;
   if ((board === "xiao-rp2040" || board === "xiao-rp2350") && label) {
     const [digital, analog] = label.split("/");
     return analog ? `${analog} (${digital})` : `ADC${channel} (${label})`;

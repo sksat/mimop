@@ -44,6 +44,7 @@ ELF for both. The server waits before the first instruction.
 | MCU | Server | Client |
 |---|---|---|
 | nRF52840 | `mimop run fw.elf --board nrf52840-dk --gdb 1234` | `gdb-multiarch fw.elf -ex 'target remote :1234'` |
+| nRF52840 Dongle | `mimop run fw.elf --board nrf52840-dongle --gdb 1234` | `gdb-multiarch fw.elf -ex 'target remote :1234'` |
 | RP2350 Hazard3 | `mimop run rv.elf --board pico2 --gdb 1234` | `gdb-multiarch rv.elf -ex 'target remote :1234'` |
 | CH32X035 | `mimop run rv.elf --board xiao-ch32x035 --gdb 1234` | `riscv64-unknown-elf-gdb rv.elf -ex 'target remote :1234'` |
 | ATmega328P | `mimop run fw.elf --board arduino-uno --gdb 1234` | `avr-gdb fw.elf -ex 'target remote :1234'` |
@@ -95,7 +96,7 @@ With port 0, mimop picks a free port. It prints the matching probe-rs command in
 |---|---|
 | Pico, XIAO RP2040 | `RP2040` |
 | Pico 2, XIAO RP2350, Arm ELF | `RP235x` |
-| nRF52840 DK, XIAO nRF52840 | `nRF52840_xxAA` |
+| nRF52840 DK, nRF52840 Dongle, XIAO nRF52840 | `nRF52840_xxAA` |
 | Nucleo-F411RE, Nucleo-F446RE | `STM32F411RETx`, `STM32F446RETx` |
 | Blue Pill | `STM32F103C8Tx` |
 | Nucleo-G071RB, Nucleo-L476RG | `STM32G071RBTx`, `STM32L476RGTx` |

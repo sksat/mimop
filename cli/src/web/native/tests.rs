@@ -174,7 +174,13 @@ fn usb_tail_for_late_reader() {
 
 #[test]
 fn usb_control_release() {
-    for board in ["pico", "xiao-nrf52840", "nrf52840-dk", "xiao-ch32x035"] {
+    for board in [
+        "pico",
+        "xiao-nrf52840",
+        "nrf52840-dk",
+        "nrf52840-dongle",
+        "xiao-ch32x035",
+    ] {
         let mut n = Native::new(board).unwrap();
         assert_eq!(n.state()["inputs"]["usb"], true);
         assert_eq!(n.state()["usb"]["cable"], false);

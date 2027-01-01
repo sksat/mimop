@@ -112,6 +112,11 @@ pub fn build_m4_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "nucleo-f411re", "f411.ld", "cortex-m4")
 }
 
+/// Build a Cortex-M4 assembly ELF with a fixture's linker script.
+pub fn build_m4_asm_with_script(manifest_dir: &str, name: &str, script: &str) -> Option<Vec<u8>> {
+    build_stm32_asm(manifest_dir, name, "nucleo-f411re", script, "cortex-m4")
+}
+
 /// Build for the F446 memory map, including shared Nucleo-64 sources.
 pub fn build_f446_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "nucleo-f446re", "f446.ld", "cortex-m4")

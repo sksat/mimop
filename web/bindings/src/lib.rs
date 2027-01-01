@@ -114,7 +114,7 @@ impl EmulatorBridge {
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
     /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"nucleo-f446re"`,
-    /// `"nucleo-g071rb"`, `"nucleo-l476rg"`, `"nucleo-h743zi2"`, `"nucleo-h753zi"`, `"blue-pill"`, `"xiao-ch32x035"`, `"nrf52840-dk"`, `"xiao-nrf52840"`.
+    /// `"nucleo-g071rb"`, `"nucleo-l476rg"`, `"nucleo-h743zi2"`, `"nucleo-h753zi"`, `"blue-pill"`, `"xiao-ch32x035"`, `"nrf52840-dk"`, `"nrf52840-dongle"`, `"xiao-nrf52840"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -1077,7 +1077,12 @@ mod tests {
 
 #[test]
 fn usb_actions_and_recording() {
-    for name in ["nrf52840-dk", "xiao-nrf52840", "xiao-ch32x035"] {
+    for name in [
+        "nrf52840-dk",
+        "nrf52840-dongle",
+        "xiao-nrf52840",
+        "xiao-ch32x035",
+    ] {
         let mut b = EmulatorBridge::new(name).unwrap();
         assert!(b.input_capabilities_json().contains("\"usb\":true"));
         b.usb_cable(true).unwrap();

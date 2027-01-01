@@ -52,6 +52,8 @@ function BoardArt({ jack, id: board, state: { ledOn, ledRgb, ledMask, gpio } = {
       return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} input={input} />;
     case "arduino-nano":
       return <EdgeBoard id={board} ledOn={ledOn} gpio={gpio} input={input} />;
+    case "nrf52840-dongle":
+      return <EdgeBoard id={board} ledMask={ledMask} gpio={gpio} input={input} />;
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-h743zi2":

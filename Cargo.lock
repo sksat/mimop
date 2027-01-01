@@ -2244,6 +2244,7 @@ dependencies = [
  "mimop-gdb",
  "mimop-nrf52840",
  "mimop-nrf52840-dk",
+ "mimop-nrf52840-dongle",
  "mimop-nucleo-f411re",
  "mimop-nucleo-f446re",
  "mimop-nucleo-g071rb",

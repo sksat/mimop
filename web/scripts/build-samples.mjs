@@ -118,6 +118,15 @@ function nrfSample(board, bin) {
   };
 }
 
+function dongleAsmSample(bin) {
+  const firmware = "board/nrf52840-dongle/tests/firmware/";
+  return {
+    id: `nrf52840-dongle-${bin}`,
+    source: [firmware + `dongle-${bin}.s`, firmware + "nrf52840.ld"],
+    recipe: "f4-asm",
+  };
+}
+
 function zephyr(board, target, philosophers = false) {
   const app = philosophers ? "samples/philosophers" : "samples/subsys/shell/shell_module";
   const name = philosophers ? "philosophers" : "shell";
@@ -267,6 +276,8 @@ const catalog = [
     license: "MPL-2.0 AND MIT",
   },
   nrfSample("nrf52840-dk", "dk-blinky"),
+  dongleAsmSample("blink"),
+  dongleAsmSample("uart"),
   nrfSample("xiao-nrf52840", "xiao-blinky"),
   nrfSample("nrf52840-dk", "button"),
   embassy("nucleo-f411re", thumb7f, "blinky"),

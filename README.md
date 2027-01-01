@@ -80,6 +80,7 @@ To run it without installing anything, open <https://mimop.dev>. See [Browser cl
 | ST Nucleo-H743ZI2 | `nucleo-h743zi2` | STM32H743 |
 | ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
 | Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
+| nRF52840 Dongle | `nrf52840-dongle` | nRF52840 |
 
 For pinouts, LEDs, buttons and serial ports, see
 [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md).
@@ -197,6 +198,7 @@ Operating systems and frameworks tested on each board:
 | `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ | ✅ |
 | `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 | `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `nrf52840-dongle` | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 | `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 
 ✅ tested, ❔ not tried yet

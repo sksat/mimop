@@ -53,7 +53,7 @@ export interface BoardConfig {
   resetLabel?: string;
   usbBox?: SwitchBox;
   resetBox?: SwitchBox;
-  buttons?: { action: "R" | "B"; box: SwitchBox }[];
+  buttons?: { action: string; box: SwitchBox }[];
   ledLabel: string;
   leftPins: PinDef[];
   rightPins: PinDef[];
@@ -65,7 +65,8 @@ export interface BoardConfig {
 }
 
 interface BoardRendererProps {
-  ledOn: boolean | undefined;
+  ledOn?: boolean;
+  ledStatuses?: readonly { label: string; on: boolean; color?: string }[];
   config: BoardConfig;
   /**
    * UI-6: latest GPIO output snapshot from the emulator. When present,
@@ -77,7 +78,7 @@ interface BoardRendererProps {
   input?: BoardInput;
 }
 
-export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps) {
+export function BoardRenderer({ ledOn, ledStatuses, config, gpio, input }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
   const connected = useContext(ComponentPins);
@@ -193,7 +194,9 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
       <div className="pico-board-footer">
         <div className="board-status">
           {config.boardBadge}
-          {ledOn !== undefined && <LedStatus label={config.ledLabel} on={ledOn} />}
+          {ledStatuses
+            ? ledStatuses.map(status => <LedStatus key={status.label} {...status} />)
+            : ledOn !== undefined && <LedStatus label={config.ledLabel} on={ledOn} />}
         </div>
 
         <ViewOptions>

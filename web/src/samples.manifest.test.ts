@@ -35,7 +35,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["nucleo-h743zi2", "nucleo-h753zi"],
     ["blue-pill"],
     ["xiao-ch32x035"],
-    ["nrf52840-dk"], ["xiao-nrf52840"],
+    ["nrf52840-dk"], ["nrf52840-dongle"], ["xiao-nrf52840"],
   ];
   const licenses = new Map<string, string>();
   const requireSamples = (license: string, ...ids: string[]) => {
@@ -50,6 +50,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
   requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-rp2040-hello", "embassy-rp2040-usb-serial", "embassy-rp2350-usb-serial");
   requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-nrf52840-dk-blink",
     "embassy-nrf52840-dk-button", "embassy-xiao-nrf52840-blink");
+  requireSamples("MPL-2.0", "nrf52840-dongle-blink", "nrf52840-dongle-uart");
   requireSamples("Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
     "zephyr-pico-shell", "zephyr-pico2-shell", "zephyr-nucleo-f411re-shell",
     "zephyr-nucleo-h743zi2-shell", "zephyr-pico-philosophers", "zephyr-nucleo-f411re-philosophers");

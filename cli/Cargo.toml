@@ -99,6 +99,7 @@ mimop-nucleo-l476rg = { path = "../board/nucleo-l476rg", version = "0.1.0" }
 mimop-nucleo-h743zi2 = { path = "../board/nucleo-h743zi2", version = "0.1.0" }
 mimop-nucleo-h753zi = { path = "../board/nucleo-h753zi", version = "0.1.0" }
 mimop-nrf52840-dk = { path = "../board/nrf52840-dk", version = "0.1.0" }
+mimop-nrf52840-dongle = { path = "../board/nrf52840-dongle", version = "0.1.0" }
 notalawyer = { version = "=0.3.0", optional = true }
 toml = { workspace = true, optional = true }
 postcard.workspace = true

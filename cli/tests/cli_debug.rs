@@ -326,7 +326,7 @@ fn check_gdb(board: &str) {
 
 #[test]
 fn nordic_clients() {
-    for board in ["nrf52840-dk", "xiao-nrf52840"] {
+    for board in ["nrf52840-dk", "nrf52840-dongle", "xiao-nrf52840"] {
         let (_dir, path) = write_elf(0);
         for tool in ["gdb-multiarch", "gdb", "lldb"] {
             if tool == "gdb"
@@ -817,6 +817,7 @@ fn stock_nordic_probes() {
     let (_workspace, path) = debug_logger(0);
     for (board, chip) in [
         ("nrf52840-dk", "nRF52840_xxAA"),
+        ("nrf52840-dongle", "nRF52840_xxAA"),
         ("xiao-nrf52840", "nRF52840_xxAA"),
     ] {
         let (_dir, boot) = write_elf(0);

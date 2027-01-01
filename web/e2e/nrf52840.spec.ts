@@ -50,3 +50,11 @@ test("DK Button 1 lights LED1 while pressed", async ({ page }) => {
   await page.mouse.up();
   await expect(first).toHaveText("LED1: OFF");
 });
+
+test("Dongle UART sample writes to the emulator terminal", async ({ page }) => {
+  await page.goto("/?board=nrf52840-dongle");
+  await loadExample(page, "nrf52840-dongle-uart");
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await run(page);
+  await expect(uartText(page)).toHaveValue(/Hello from Dongle!/, { timeout: 15000 });
+});

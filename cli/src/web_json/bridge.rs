@@ -33,6 +33,7 @@ use mimop::record::session::FrameTap;
 use mimop::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use mimop::state::{StateCodec, firmware_fingerprint, peek_state_header};
 use mimop_nrf52840_dk::Nrf52840Dk;
+use mimop_nrf52840_dongle::Nrf52840Dongle;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_nucleo_f446re::NucleoF446re;
 use mimop_nucleo_g071rb::NucleoG071rb;
@@ -69,7 +70,7 @@ impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {
 }
 impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {
     fn web_profile(&self) -> &'static str {
-        "nrf52840-dk"
+        W::ID
     }
 }
 impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
@@ -344,6 +345,7 @@ impl Emulator {
             "nucleo-g071rb" => Box::new(NucleoG071rb::new()),
             "nucleo-l476rg" => Box::new(NucleoL476rg::new()),
             "nrf52840-dk" => Box::new(Nrf52840Dk::default()),
+            "nrf52840-dongle" => Box::new(Nrf52840Dongle::default()),
             "xiao-nrf52840" => Box::new(XiaoNrf52840::default()),
             "xiao-ch32x035" => Box::new(XiaoCh32x035::new()),
             "blue-pill" => Box::new(BluePill::new()),
@@ -1956,6 +1958,7 @@ mod tests {
             ("nucleo-h753zi", u64::MAX, true),
             ("xiao-ch32x035", 0x000f_cc09_1ffb_00ff, false),
             ("nrf52840-dk", (1 << 48) - 1, true),
+            ("nrf52840-dongle", (1 << 48) - 1, true),
             ("xiao-nrf52840", (1 << 48) - 1, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
@@ -1971,6 +1974,9 @@ mod tests {
             } else if name == "xiao-ch32x035" {
                 assert_eq!(caps["buttons"], serde_json::json!(["R", "B"]));
                 assert_eq!(caps["uartPorts"], 1);
+            } else if name == "nrf52840-dongle" {
+                assert_eq!(caps["buttons"], serde_json::json!(["SW1"]));
+                assert_eq!(caps["uartPorts"], 3);
             } else if name == "blue-pill" {
                 assert_eq!(caps["buttons"], serde_json::json!([]));
                 assert_eq!(caps["uartPorts"], 7);
@@ -2017,6 +2023,7 @@ mod tests {
             ("nucleo-h753zi", 0xffcf_fffc, 3300),
             ("blue-pill", 0x03ff, 3300),
             ("nrf52840-dk", 0xff, 3300),
+            ("nrf52840-dongle", 0xff, 3300),
             ("xiao-nrf52840", 0xff, 3300),
         ] {
             let mut sys = Emulator::new(name).unwrap();
@@ -2499,6 +2506,7 @@ mod tests {
             "nucleo-h753zi",
             "xiao-ch32x035",
             "nrf52840-dk",
+            "nrf52840-dongle",
             "xiao-nrf52840",
             "blue-pill",
         ] {
@@ -3006,6 +3014,7 @@ mod tests {
             "nucleo-h753zi",
             "xiao-ch32x035",
             "nrf52840-dk",
+            "nrf52840-dongle",
             "xiao-nrf52840",
             "blue-pill",
         ] {
@@ -3065,6 +3074,7 @@ mod tests {
             "nucleo-h753zi",
             "xiao-ch32x035",
             "nrf52840-dk",
+            "nrf52840-dongle",
             "xiao-nrf52840",
             "blue-pill",
         ] {
@@ -3182,6 +3192,7 @@ mod tests {
             "nucleo-h753zi",
             "xiao-ch32x035",
             "nrf52840-dk",
+            "nrf52840-dongle",
             "xiao-nrf52840",
             "blue-pill",
         ] {

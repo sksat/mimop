@@ -1593,7 +1593,7 @@ because the bootloader and UF2 files are not supported.
 | EasyDMA | 🟡 | Each peripheral above and below transfers with its own EasyDMA. They do not compete for the bus |
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
-| Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. `bus.set_vddh_mv` derives VDD from REGOUT0. `bus.regulators()` reports active converters. Analog load and ramp behavior are absent |
+| Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. `bus.set_vddh_mv` derives VDD from REGOUT0. The Dongle supplies a fixed nominal 5000 mV to VDDH. USB supply variation, board voltage drop, analog load and regulator ramp behavior are absent. `bus.regulators()` reports active converters. |
 | System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention | ✅ | Section power gates CPU and EasyDMA accesses. DMA to an inaccessible section halts the emulator. Retention preserves the bytes. |
 | GDB and LLDB | ✅ | GDB Z2, Z3 and Z4 share four DWT slots with firmware and MEM-AP. Use aligned power-of-two ranges. PC and CYCCNT matches set MATCHED and DFSR. DebugMonitor exception delivery is absent. |
 | probe-rs | 🟡 | APPROTECT blocks MEM-AP. PALL 0x5A selects the hardware and software variant with DISABLE and FORCEPROTECT (nrf-pac SVD). CTRL-AP holds execution and blocks MEM-AP during ERASEALL. ERASEALLSTATUS uses the 169 ms NVMC interval because §4.8.2 specifies no separate duration. Trace support below |
@@ -1637,7 +1637,11 @@ BCMATCH exposes the bytes received so far to AAR. Device address checks run at P
 Stopping a transmission does not retract a packet already routed to another board.
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
-SoftDevice or a bootloader.
+SoftDevice or a bootloader. On the nRF52840 Dongle, the factory MBR and USB DFU
+bootloader are not included, and mimop starts the application directly. If no
+flash segment is loaded at address 0 and the lowest flash segment starts at
+`0x1000`, the Dongle uses the vector table at `0x1000`. Other nRF52840 boards
+continue to use the vector table at address 0.
 
 | | nRF52840 DK | XIAO nRF52840 |
 |---|---|---|

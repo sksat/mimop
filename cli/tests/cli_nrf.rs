@@ -44,6 +44,28 @@ fn run_and_check() {
         }
     }
 }
+
+#[test]
+fn dongle_runs_a_local_arm_firmware() {
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm_with_script(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nrf52840-dongle"),
+        "dongle-blink",
+        "nrf52840.ld",
+    ) else {
+        return;
+    };
+    let dir = ScratchDir::new("nrf-dongle-cli");
+    let path = dir.join("blink.elf");
+    std::fs::write(&path, elf).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .arg("run")
+        .arg(path)
+        .args(["--board", "nrf52840-dongle", "--timeout", "32tick"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[test]
 fn button_vcd() {
     let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "button") else {

@@ -71,6 +71,7 @@ Hello from mimop!
 | ST Nucleo-H743ZI2 | `nucleo-h743zi2` | STM32H743 |
 | ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
 | Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
+| nRF52840 Dongle | `nrf52840-dongle` | nRF52840 |
 
 ピン配置、LED、ボタン、シリアルポートなどの詳細は[対応ボード](docs/boards.md)を参照してください。
 Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-firmware-on-your-own-board)できます。省略するとポートごとに端子を描画します。
@@ -183,6 +184,7 @@ mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
 | `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ | ✅ |
 | `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 | `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `nrf52840-dongle` | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 | `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 
 ✅ 動作確認済み、❔ 未確認

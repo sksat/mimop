@@ -42,6 +42,7 @@ export const BOARD_MEMORY: Record<Board, Region[]> = {
   "blue-pill": stm32(64, 20),
   "xiao-ch32x035": [{ ...flash(0, 62), alias: 0x0800_0000 }, sram(0x2000_0000, 20)],
   "nrf52840-dk": [flash(0, 1024), sram(0x2000_0000, 256)],
+  "nrf52840-dongle": [flash(0, 1024), sram(0x2000_0000, 256)],
   "xiao-nrf52840": [flash(0, 1024), sram(0x2000_0000, 256)],
   "nucleo-f411re": stm32(512, 128),
   "nucleo-f446re": stm32(512, 128),

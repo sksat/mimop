@@ -8,7 +8,7 @@ declare module "mimop-scenario" {
    */
   export type ComponentSpec = string;
   export type Duration = `${number}${"s"|"ms"|"us"|"ns"|"ps"|"fs"}`;
-  export type BoardName = "arduino-nano" | "arduino-uno" | "blue-pill" | "nrf52840-dk" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-h743zi2" |
+  export type BoardName = "arduino-nano" | "arduino-uno" | "blue-pill" | "nrf52840-dk" | "nrf52840-dongle" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-h743zi2" |
       "nucleo-h753zi" | "nucleo-l476rg" | "pico" | "pico2" | "xiao-ch32x035" | "xiao-nrf52840" | "xiao-rp2040" | "xiao-rp2350";
   export interface PinMap {
     "arduino-nano": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |
@@ -69,6 +69,10 @@ declare module "mimop-scenario" {
       "P0_25" | "P0_26" | "P0_27" | "P0_28" | "P0_29" | "P0_30" | "P0_31" | "P1_00" |
       "P1_01" | "P1_02" | "P1_03" | "P1_04" | "P1_05" | "P1_06" | "P1_07" | "P1_08" |
       "P1_09" | "P1_10" | "P1_11" | "P1_12" | "P1_13" | "P1_14" | "P1_15";
+    "nrf52840-dongle": Exclude<PinMap["nrf52840-dk"], "A0" | "A1" | "A2" | "A3" | "A4" | "A5" | "AREF" |
+      "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" | "D8" | "D9" |
+      "D10" | "D11" | "D12" | "D13" | "D14" | "D15" | "B1" | "B2" | "B3" | "B4" |
+      "LED1" | "LED2" | "LED3" | "LED4">;
     "nucleo-f411re": "gpio0" | "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" |
       "gpio8" | "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" |
       "gpio16" | "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" |
@@ -300,6 +304,7 @@ declare module "mimop-scenario" {
     "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
     "blue-pill": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
     "nrf52840-dk": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+    "nrf52840-dongle": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
     "nucleo-f411re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "nucleo-f446re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "nucleo-g071rb": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 15 | 16 | 17 | 18;
@@ -318,6 +323,7 @@ declare module "mimop-scenario" {
     "arduino-uno": 0;
     "blue-pill": 0 | 1 | 2;
     "nrf52840-dk": 0 | 1;
+    "nrf52840-dongle": 0 | 1;
     "nucleo-f411re": 0;
     "nucleo-f446re": 0;
     "nucleo-g071rb": 0;
@@ -336,6 +342,7 @@ declare module "mimop-scenario" {
     "arduino-uno": never;
     "blue-pill": never;
     "nrf52840-dk": "B1" | "B2" | "B3" | "B4";
+    "nrf52840-dongle": "SW1";
     "nucleo-f411re": "B1";
     "nucleo-f446re": "B1";
     "nucleo-g071rb": "B1";
@@ -354,6 +361,7 @@ declare module "mimop-scenario" {
     "arduino-uno": never;
     "blue-pill": 0;
     "nrf52840-dk": never;
+    "nrf52840-dongle": never;
     "nucleo-f411re": never;
     "nucleo-f446re": 0 | 1;
     "nucleo-g071rb": never;
@@ -372,6 +380,7 @@ declare module "mimop-scenario" {
     "arduino-uno": NoEthernet;
     "blue-pill": NoEthernet;
     "nrf52840-dk": NoEthernet;
+    "nrf52840-dongle": NoEthernet;
     "nucleo-f411re": NoEthernet;
     "nucleo-f446re": NoEthernet;
     "nucleo-g071rb": NoEthernet;
@@ -439,6 +448,8 @@ declare module "mimop-scenario" {
       uartRxError(port: 0 | 1 | 2, data: string | Uint8Array | number[], error: "framing" | "noise" | "parity"): void;
     };
     "nrf52840-dk": {
+    };
+    "nrf52840-dongle": {
     };
     "nucleo-f411re": {
       /** Flips SRAM bits at the next input boundary, once. */

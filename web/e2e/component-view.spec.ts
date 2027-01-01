@@ -4,7 +4,7 @@ test("renders each board and reports pins and momentary switches", async ({ page
   await page.goto("/packages/component-view/demo/");
   const ids = [
     "pico", "pico2", "pico-w", "xiao-rp2040", "xiao-rp2350", "xiao-ch32x035", "xiao-nrf52840",
-    "nrf52840-dk", "arduino-uno", "arduino-nano", "nucleo-f411re", "nucleo-f446re", "nucleo-l476rg",
+    "nrf52840-dk", "nrf52840-dongle", "arduino-uno", "arduino-nano", "nucleo-f411re", "nucleo-f446re", "nucleo-l476rg",
     "nucleo-g071rb", "nucleo-h743zi2", "nucleo-h753zi", "blue-pill",
   ];
   await expect(page.locator("article")).toHaveCount(ids.length);

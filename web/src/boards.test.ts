@@ -21,7 +21,7 @@ describe("BOARDS registry", () => {
   it("exposes USB controls on boards with a wired device connector", () => {
     const connected = new Set([
       "pico", "pico2", "xiao-rp2040", "xiao-rp2350", "blue-pill",
-      "nucleo-h743zi2", "nucleo-h753zi", "nrf52840-dk", "xiao-nrf52840", "xiao-ch32x035",
+      "nucleo-h743zi2", "nucleo-h753zi", "nrf52840-dk", "nrf52840-dongle", "xiao-nrf52840", "xiao-ch32x035",
     ]);
     for (const { id } of BOARDS) {
       const bridge = new EmulatorBridge(id);
@@ -93,7 +93,7 @@ describe("BOARDS registry", () => {
       "xiao-rp2040": true,
       "xiao-rp2350": true,
       "xiao-ch32x035": true,
-      "nrf52840-dk": true, "xiao-nrf52840": true,
+      "nrf52840-dk": true, "nrf52840-dongle": true, "xiao-nrf52840": true,
       "arduino-uno": true,
       "arduino-nano": true,
       "nucleo-f411re": true,
@@ -122,7 +122,7 @@ describe("BOARD_UART_PORTS", () => {
       "xiao-rp2040": [0, 1],
       "xiao-rp2350": [0, 1],
       "xiao-ch32x035": [0],
-      "nrf52840-dk": [0, 1], "xiao-nrf52840": [0, 1],
+      "nrf52840-dk": [0, 1], "nrf52840-dongle": [0, 1], "xiao-nrf52840": [0, 1],
       "arduino-uno": [0],
       "arduino-nano": [0],
       "nucleo-f411re": [0],

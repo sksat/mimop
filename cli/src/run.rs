@@ -370,7 +370,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on arduino-nano, arduino-uno, xiao-ch32x035, nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on arduino-nano, arduino-uno, xiao-ch32x035, nrf52840-dk, nrf52840-dongle, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -388,11 +388,11 @@ pub struct RunArgs {
 
     #[arg(
         long,
-        help = "Serve legacy Black Magic Probe clients. Supported on xiao-ch32x035 (JTAG), nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi."
+        help = "Serve legacy Black Magic Probe clients. Supported on xiao-ch32x035 (JTAG), nrf52840-dk, nrf52840-dongle, xiao-nrf52840, pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi."
     )]
     pub bmp: Option<u16>,
     /// Serve Glasgow SWD for stock probe-rs on localhost.
-    /// Supported on nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on nrf52840-dk, nrf52840-dongle, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long, conflicts_with_all=["bmp","gdb","rtt","semihosting"])]
     pub probe_port: Option<u16>,
 
@@ -1076,6 +1076,7 @@ pub(crate) fn create_resolved(
             Board::NucleoG071rb => Box::new(NucleoG071rb::new()),
             Board::NucleoL476rg => Box::new(NucleoL476rg::with_st_link_mco(mco)),
             Board::Nrf52840Dk => Box::new(mimop_nrf52840_dk::Nrf52840Dk::default()),
+            Board::Nrf52840Dongle => Box::new(mimop_nrf52840_dongle::Nrf52840Dongle::default()),
             Board::XiaoNrf52840 => Box::new(mimop_xiao_nrf52840::XiaoNrf52840::default()),
             Board::XiaoCh32x035 => Box::new(XiaoCh32x035::new()),
             Board::BluePill => Box::new(BluePill::new()),

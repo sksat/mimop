@@ -448,6 +448,7 @@ describe("App board routing", () => {
       "xiao-rp2350": "xiao-rp2350",
       "xiao-ch32x035": "xiao-ch32x035",
       "nrf52840-dk": "nrf52840-dk",
+      "nrf52840-dongle": "nrf52840-dongle",
       "xiao-nrf52840": "xiao-nrf52840",
       "arduino-uno": "arduino-uno",
       "arduino-nano": "arduino-nano",

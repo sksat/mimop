@@ -113,7 +113,7 @@ it("keeps xterm mounted and copies the entire dump beyond the rendered window", 
   }
 });
 
-it.each(["nrf52840-dk", "xiao-nrf52840"] as const)("offers both UARTs on %s", board => {
+it.each(["nrf52840-dk", "nrf52840-dongle", "xiao-nrf52840"] as const)("offers both UARTs on %s", board => {
   const terminals = new TerminalSession();
   render(<TerminalPanel {...{ board, terminals, scenarioBusy: false, pushUartRx: vi.fn(), rttAvailable: null }} />);
   expect(screen.getByRole("button", { name: "UART0" })).toBeDefined();

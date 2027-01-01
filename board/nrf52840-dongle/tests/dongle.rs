@@ -169,9 +169,11 @@ proptest! {
 
 #[test]
 fn firmware_built_in_this_repository_executes_on_the_dongle() {
-    let Some(elf) =
-        mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "dongle-blink")
-    else {
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm_with_script(
+        env!("CARGO_MANIFEST_DIR"),
+        "dongle-blink",
+        "nrf52840.ld",
+    ) else {
         return;
     };
     let mut board = Nrf52840Dongle::new();
@@ -183,6 +185,21 @@ fn firmware_built_in_this_repository_executes_on_the_dongle() {
         board.led_states(),
         LedStates::Quad([true, false, false, false])
     );
+}
+
+#[test]
+fn uart_firmware_uses_the_exposed_p0_09_pin() {
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm_with_script(
+        env!("CARGO_MANIFEST_DIR"),
+        "dongle-uart",
+        "nrf52840.ld",
+    ) else {
+        return;
+    };
+    let mut board = Nrf52840Dongle::new();
+    board.load_elf(&elf).unwrap();
+    board.run_until(Tick(2_000_000));
+    assert_eq!(board.drain_uart_tx(0), b"Hello from Dongle!\r\n");
 }
 
 #[test]

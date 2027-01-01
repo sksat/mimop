@@ -69,7 +69,7 @@ export function Gallery() {
       {boards.map(({ id, displayName }) => <article id={id} key={id}>
         <h2>{displayName}</h2>
         <Drawing><Board id={id} state={state} input={{
-          enabled, buttons: ["B1", "B2", "B3", "B4", "B", "R"],
+          enabled, buttons: ["B1", "B2", "B3", "B4", "B", "R", "SW1"],
           onPin: (_, label) => report(id + " · " + label),
           onButton: change(id),
           onReset: () => report(id + " · RESET"),

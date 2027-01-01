@@ -49,7 +49,7 @@ All crates in the workspace share one version and are released together.
   registers or memory, which lets the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
-- nRF52840 boards now define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
+- The nRF52840 Dongle (PCA10059) now has its own board profile, active-low LEDs, SW1 and reset inputs, VDDH/REGOUT0 supply setup, native USB and application-vector fallback at 0x1000. The factory USB DFU bootloader and MBR are not included. nRF52840 boards define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
@@ -66,7 +66,7 @@ All crates in the workspace share one version and are released together.
   DMA. Added RAM power checks for EasyDMA, timed CTRL-AP erase, DWT watchpoints,
   NRZ SWO, timed TX DMA, QSPI pins and XIP waits, NFC frame timing, PDM filtering
   and CryptoCell AES modes, chained AES and SHA, ChaCha20 and PKA arithmetic.
-  Saved states now use schema 7.
+  Saved states now use schema 8.
 - ATmega328P boards can now load wiring from a TOML file. Other changes include PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
   BREAK halts the CPU when debugWIRE is enabled and lock bits are unprogrammed.

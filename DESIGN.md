@@ -2500,7 +2500,9 @@ PPI はチャネル 0〜19 の EEP と TEP、20〜31 の固定経路、全チャ
 
 SPI と I2C の部品指定は共通の PinWiring に合わせて 1 始まりとし、PSEL と照合する。GPIO の CS と表示器の制御線は端子の解決結果を使う。SPIM3 は CSNDUR と DCXCNT に従い CSN と DCX を駆動する。SPI は 8 bit、I2C は ACK を含む 9 bit ごとに部品とデータを交換する。TWIM の LASTTX から STARTRX への SHORTS では STOP を挟まない。ホストと端子経由のマスターは同じ SPIS のセマフォと TWIS のアドレス照合を使う。TWIS の準備待ちと SUSPEND 中は次のバイトの期限を外す。
 
-**端子と保存**　Zephyr の boards/nordic/nrf52840dk と boards/seeed/xiao_ble に基づく配線を各 board crate に置く。P0.00〜P0.31 は 0〜31、P1.00〜P1.15 は 32〜47 とし、観測用マスクは u64。DK の LED1〜4 は 13〜16、B1〜4 は 11、12、24、25。XIAO の赤・緑・青は 26、30、6、D0〜D10 は 2、3、28、29、4、5、43、44、45、46、47。LED とボタンは負論理。VCD 別名は P1_15 のように書く。保存形式はボード別の schema 6。CPU、SCS、sleep、メモリ、周辺の位相、入力と実行命令数を保存し、復元時に命令キャッシュを作り直す。
+**端子と保存**　Zephyr の boards/nordic/nrf52840dk と boards/seeed/xiao_ble、および PCA10059 の Nordic ガイドに基づく配線を各 board crate に置く。P0.00〜P0.31 は 0〜31、P1.00〜P1.15 は 32〜47 とし、観測用マスクは u64。DK の LED1〜4 は 13〜16、B1〜4 は 11、12、24、25。XIAO の赤・緑・青は 26、30、6、D0〜D10 は 2、3、28、29、4、5、43、44、45、46、47。Dongle の LD1 は P0.06、LD2 の赤・緑・青は P0.08、P1.09、P0.12、SW1 は P1.06、RESET は P0.18。LED とボタンは負論理。Dongle の USB VBUS は VDDH に固定の 5000 mV として入力し、REGOUT0 から VDD を求める。USB 電圧変動、基板上の電圧降下、レギュレータの負荷と立ち上がりはモデル化しない。VCD 別名は P1_15 のように書く。保存形式はボード別の schema 8。CPU、SCS、sleep、メモリ、周辺の位相、入力と実行命令数を保存し、復元時に命令キャッシュを作り直す。
+
+Dongle の MBR と工場出荷 USB DFU ブートローダは実行しない。アドレス 0 にロード済み領域が無く、flash の最小ロードアドレスが 0x1000 のときだけ、Dongle は 0x1000 の vector table から起動する。それ以外は 0 の vector table を使う。この選択は reset 後も保持し、DK には適用しない。
 
 **起動時の例外処理**　以下の行番号は実行に使った crates.io 版 embassy-nrf 0.11.0 の src/lib.rs に対応する。anomaly 66 の係数は SVD にも記載されている。左の工場係数は 0 とし、右にはこの値だけを書き込める。SAADC の解放時には同ドライバのリセット処理に合わせて 0x40007FFC を扱う。
 

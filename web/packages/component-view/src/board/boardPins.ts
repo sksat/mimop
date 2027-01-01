@@ -28,6 +28,7 @@ function sources(board: Board): { pins: { label: string; gpio?: number }[]; name
     case "arduino-uno": return { pins: sides(UNO_PINS), name: alias };
     case "xiao-nrf52840": return { pins: sides(xiaoPins), name: nrfPad };
     case "nrf52840-dk": return { pins: headers.flatMap(({ pins }) => pins), name: nrfPad };
+    case "nrf52840-dongle": return { pins: sides(edgePins[board]), name: alias };
     case "blue-pill": return { pins: sides(BLUE_PILL.pins), name: padName };
     case "arduino-nano": return { pins: sides(edgePins[board]), name: alias };
     default: {

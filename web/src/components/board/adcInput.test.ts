@@ -86,7 +86,7 @@ it.each(["nucleo-h743zi2", "nucleo-h753zi"] as const)("maps all MB1364 analog pa
 });
 
 it("routes nRF52840 AIN channels to the same pads on both boards", () => {
-  for (const board of ["nrf52840-dk", "xiao-nrf52840"] as const) {
+  for (const board of ["nrf52840-dk", "nrf52840-dongle", "xiao-nrf52840"] as const) {
     const channels = adcChannels({ ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xff });
     expect(channels.map(channel => adcChannelGpio(board, channel))).toEqual([2, 3, 4, 5, 28, 29, 30, 31]);
     expect(adcChannelLabel(board, 0)).toBe("AIN0 (P0.02)");

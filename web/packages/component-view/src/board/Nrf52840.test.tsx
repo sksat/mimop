@@ -12,6 +12,7 @@ it("matches Zephyr nrf52840dk_nrf52840.dts arduino_header gpio-map in A0–5, D0
     .toEqual([2,3,28,29,4,5,43,44,45,46,47]);
   expect(pinLabel("xiao-nrf52840",47)).toBe("P1.15");
   expect(pinLabel("nrf52840-dk",13)).toBe("P0.13");
+  expect(pinLabel("nrf52840-dongle", 13)).toBe("P0.13");
 });
 
 it("routes the four momentary buttons, reset and upper GPIO bank", () => {
