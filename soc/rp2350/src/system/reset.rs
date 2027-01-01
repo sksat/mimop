@@ -376,13 +376,13 @@ impl Rp2350System {
                 self.rcp.fault = None;
                 self.rcp.cores[0] = Default::default();
                 self.rcp.until[0] = 0;
-                self.periph.sysctrl.clocks.restart[0] = 0;
+                self.periph.sysctrl.clocks.set_restart(0, 0);
                 self.global_monitor.clear_core(0);
             }
             if proc1 {
                 self.rcp.cores[1] = self.arch_sel().secondary_rcp();
                 self.rcp.until[1] = 0;
-                self.periph.sysctrl.clocks.restart[1] = 0;
+                self.periph.sysctrl.clocks.set_restart(1, 0);
                 self.global_monitor.clear_core(1);
             }
             self.decode_cache = DecodeCache::new();

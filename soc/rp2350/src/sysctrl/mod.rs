@@ -176,6 +176,7 @@ impl SysCtrl {
             } else {
                 self.syscfg.memory.until
             };
+        self.clocks.refresh_cpu();
     }
 
     pub fn clk_peri_hz(&self, now: u64) -> Option<u64> {

@@ -240,7 +240,7 @@ impl Rp2350System {
             self.profile.inc_cpu_steps();
         }
         if sleep != SleepMode::Awake && deep {
-            self.periph.sysctrl.clocks.restart[id as usize] = 1;
+            self.periph.sysctrl.clocks.set_restart(id as usize, 1);
         }
         match sleep {
             SleepMode::Wfi => self.wfi_sleeping[id as usize] = true,

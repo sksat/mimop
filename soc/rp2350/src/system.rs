@@ -4474,6 +4474,15 @@ impl Rp2350System {
 
     #[cold]
     fn fetch_blocked<const CORE: u32>(&mut self) -> bool {
+        let clocks = &mut self.periph.sysctrl.clocks;
+        let delay = clocks.restart(CORE as usize);
+        if delay != 0 {
+            clocks.set_restart(CORE as usize, delay - 1);
+            return true;
+        }
+        if clocks.bus_until <= self.current_tick.0 {
+            return false;
+        }
         if self
             .periph
             .sysctrl
@@ -4522,12 +4531,7 @@ impl Rp2350System {
             return true;
         }
 
-        let delay = &mut self.periph.sysctrl.clocks.restart[core_id as usize];
-        if *delay != 0 {
-            *delay -= 1;
-            return true;
-        }
-        if self.periph.sysctrl.clocks.bus_until > self.current_tick.0
+        if self.periph.sysctrl.clocks.cpu_until > self.current_tick.0
             && self.fetch_blocked::<CORE>()
         {
             return !self.halted;
@@ -4808,7 +4812,7 @@ impl Rp2350System {
             if !self.global_monitor.take_event(core_id) {
                 self.wfe_sleeping[core_id as usize] = true;
                 if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
-                    self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                    self.periph.sysctrl.clocks.set_restart(core_id as usize, 5);
                     self.batch_break = true;
                 }
                 self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
@@ -4829,7 +4833,7 @@ impl Rp2350System {
             if !crate::sysexc::has_wfi_wake_event(state, scs, nvic) {
                 self.wfi_sleeping[core_id as usize] = true;
                 if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
-                    self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                    self.periph.sysctrl.clocks.set_restart(core_id as usize, 5);
                     self.batch_break = true;
                 }
                 self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
@@ -4928,7 +4932,7 @@ impl Rp2350System {
                     {
                         self.wfi_sleeping[core_id as usize] = true;
                         if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
-                            self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                            self.periph.sysctrl.clocks.set_restart(core_id as usize, 5);
                             self.batch_break = true;
                         }
                         if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
@@ -6937,8 +6941,8 @@ impl Rp2350System {
     }
 
     fn restarting(&self) -> bool {
-        self.periph.sysctrl.clocks.restart != [0; 2]
-            && (0..2).any(|id| self.periph.sysctrl.clocks.restart[id] != 0 && !self.is_asleep(id))
+        self.periph.sysctrl.clocks.cpu_until > self.current_tick.0
+            && (0..2).any(|id| self.periph.sysctrl.clocks.restart(id) != 0 && !self.is_asleep(id))
     }
 
     #[inline(always)]
@@ -7037,23 +7041,19 @@ impl Rp2350System {
         &mut self,
         limit: Tick,
     ) -> Option<(Tick, bool, bool, bool)> {
-        if self
-            .rcp
-            .until
-            .iter()
-            .any(|&t| t != 0 && t >= self.current_tick.0)
-        {
+        let now = self.current_tick.0;
+        let retry = self.rcp.until[0].max(self.rcp.until[1]);
+        if retry != 0 && retry >= now || self.periph.sysctrl.psm.read(4) & 0xffffff != 0 {
             return None;
         }
-        if self.restarting() {
-            return None;
-        }
-        if self.periph.sysctrl.psm.read(4) & 0xffffff != 0
-            || self.periph.sysctrl.clocks.bus_until > self.current_tick.0
-                && (!GATED
-                    || self.dma.has_active_channels()
-                    || !self.is_asleep(0)
-                    || self.core1_running && !self.is_asleep(1))
+        let clocks = &self.periph.sysctrl.clocks;
+        if clocks.cpu_until > now
+            && (self.restarting()
+                || clocks.bus_until > now
+                    && (!GATED
+                        || self.dma.has_active_channels()
+                        || !self.is_asleep(0)
+                        || self.core1_running && !self.is_asleep(1)))
         {
             return None;
         }

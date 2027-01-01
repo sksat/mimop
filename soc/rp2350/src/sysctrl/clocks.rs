@@ -142,8 +142,10 @@ pub struct Clocks {
     pub(crate) off: u64,
     #[serde(skip)]
     pub(crate) bus_until: u64,
+    #[serde(skip)]
+    pub(crate) cpu_until: u64,
     pub(crate) asleep: bool,
-    pub(crate) restart: [u8; 2],
+    restart: [u8; 2],
     pub(crate) dispatch: crate::system::gate::Dispatch,
     #[serde(with = "mimop::state::array")]
     regs: [u32; 53],
@@ -158,6 +160,7 @@ impl Default for Clocks {
             resus: Default::default(),
             off: 0,
             bus_until: 0,
+            cpu_until: 0,
             asleep: false,
             restart: [0; 2],
             dispatch: false.into(),
@@ -168,6 +171,23 @@ impl Default for Clocks {
     }
 }
 impl Clocks {
+    pub(crate) fn refresh_cpu(&mut self) {
+        self.cpu_until = if self.restart == [0; 2] {
+            self.bus_until
+        } else {
+            u64::MAX
+        };
+    }
+
+    pub(crate) fn restart(&self, id: usize) -> u8 {
+        self.restart[id]
+    }
+
+    pub(crate) fn set_restart(&mut self, id: usize, ticks: u8) {
+        self.restart[id] = ticks;
+        self.refresh_cpu();
+    }
+
     pub(crate) fn poll_resus(&self) -> bool {
         self.regs[0x84 / 4] & 256 != 0 || self.regs[0xc8 / 4] & 1 != 0
     }
