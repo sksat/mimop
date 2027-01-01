@@ -175,6 +175,14 @@ struct Frame {
     edges: Option<MasterShift>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+enum MasterWait {
+    Ready,
+    Software,
+    BeforePulse,
+    Inactive,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum SelectPhase {
     Data,
@@ -219,7 +227,7 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     last_rx: u32,
     last_tx: u32,
     crc_phase: bool,
-    software_suspended: bool,
+    wait: MasterWait,
     underrun_tail: bool,
     udrdr: u32,
     i2scfgr: u32,
@@ -263,7 +271,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             last_rx: 0,
             last_tx: 0,
             crc_phase: false,
-            software_suspended: false,
+            wait: MasterWait::Ready,
             underrun_tail: false,
             udrdr: 0,
             i2scfgr: 0,
@@ -550,7 +558,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     /// RM0433 §50.11.1. SUSPC acknowledges the flag independently of SPE.
     pub fn software_suspended(&self) -> bool {
-        self.software_suspended
+        self.wait == MasterWait::Software
     }
 
     fn control(&mut self, value: u32) {
@@ -572,7 +580,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.flags & SR_MODF != 0 {
             self.cr1 &= !(CR1_SPE | CR1_IOLOCK);
         }
-        if self.software_suspended || self.cfg2 & CFG2_MASTER == 0 {
+        if self.software_suspended() || self.cfg2 & CFG2_MASTER == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
         }
         if self.cr1 & CR1_SPE == 0 {
@@ -582,7 +590,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.flags &= !(SR_OVR | SR_UDR | SR_CRCE);
             }
             self.crc_phase = false;
-            self.software_suspended = false;
+            self.wait = MasterWait::Ready;
             self.underrun_tail = false;
             self.active = None;
             self.slave = SlaveShift::default();
@@ -699,6 +707,14 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 frame.end = Tick(now.0.saturating_add(remaining));
                 self.end = Some(frame.end);
             }
+        } else if self.waiting_pulse() {
+            if !enabled {
+                self.gated_at = Some(now);
+            } else if let Some(gated) = self.gated_at.take()
+                && let Some(end) = &mut self.end
+            {
+                end.0 = end.0.saturating_add(now.0.saturating_sub(gated.0));
+            }
         }
         self.start(now);
     }
@@ -773,7 +789,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             .active
             .as_ref()
             .map(|f| self.edge_deadline(f))
-            .or(self.slave.release);
+            .or(self.slave.release)
+            .or_else(|| self.pulse_deadline());
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
         } else {
@@ -782,6 +799,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     fn stop(&mut self, flag: u32) {
+        if self.waiting_pulse() {
+            self.wait = MasterWait::Ready;
+            self.gated_at = None;
+        }
         self.flags |= flag;
         self.cr1 &= !(CR1_CSUSP | CR1_CSTART);
         self.end = None;
@@ -1101,7 +1122,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return;
         }
         if self.cr1 & CR1_CSUSP != 0 {
-            self.software_suspended = self.cr1 & CR1_CSTART != 0;
+            self.wait = if self.cr1 & CR1_CSTART != 0 {
+                MasterWait::Software
+            } else {
+                MasterWait::Ready
+            };
             self.stop(SR_SUSP);
             return;
         }
@@ -1175,6 +1200,16 @@ impl<I: SpiV3Instance> SpiV3<I> {
             word: self.outgoing(),
             edges: None,
         });
+        if self.waiting_pulse() {
+            self.observe_edges();
+            self.active.as_mut().unwrap().edges.as_mut().unwrap().select =
+                if self.wait == MasterWait::Inactive {
+                    SelectPhase::Inactive
+                } else {
+                    SelectPhase::BeforePulse
+                };
+            self.wait = MasterWait::Ready;
+        }
     }
 
     // Work back from the exact frame end to keep MSSI, MIDI and fractional clocks
@@ -1215,12 +1250,37 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
         (((self.cfg2 & CFG2_MIDI_MASK) >> CFG2_MIDI_SHIFT) as u8).saturating_sub(1)
     }
+    fn waiting_pulse(&self) -> bool {
+        matches!(self.wait, MasterWait::BeforePulse | MasterWait::Inactive)
+    }
+
+    // The previous word fixes the pulse timing even before TXDR is refilled.
+    fn pulse_deadline(&self) -> Option<Tick> {
+        if !self.waiting_pulse() {
+            return None;
+        }
+        let mut halves = 1 + u128::from(self.cfg2 & CFG2_CPHA != 0);
+        if self.wait == MasterWait::Inactive {
+            halves += 2 * u128::from(self.pulse_periods());
+        }
+        let scaled = (halves * u128::from(self.num)) << (self.cfg1 >> CFG1_MBR_SHIFT);
+        let ticks = scaled
+            .saturating_sub(u128::from(self.rounding))
+            .div_ceil(u128::from(self.den));
+        Some(Tick(
+            self.end?
+                .0
+                .saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX)),
+        ))
+    }
+
     pub fn nss_active(&self) -> bool {
         self.cr1 & CR1_CSTART != 0
+            && self.wait != MasterWait::Inactive
             && !matches!(self.active.as_ref().and_then(|f| f.edges.as_ref()),Some(e) if matches!(e.select,SelectPhase::Inactive))
     }
     pub fn observing_edges(&self) -> bool {
-        self.active.as_ref().is_some_and(|f| f.edges.is_some())
+        self.waiting_pulse() || self.active.as_ref().is_some_and(|f| f.edges.is_some())
     }
 
     pub fn initial_mosi(&self) -> Option<bool> {
@@ -1355,8 +1415,21 @@ impl<I: SpiV3Instance> SpiV3<I> {
                     } else if interleave {
                         next.select = SelectPhase::BeforePulse;
                     }
+                } else if self.cr1 & CR1_CSTART != 0 && self.pulse_periods() != 0 {
+                    self.wait = MasterWait::BeforePulse;
                 }
             }
+        }
+        while self.clock_enabled
+            && let Some(at) = self.pulse_deadline().filter(|at| *at <= now)
+        {
+            let inactive = self.wait == MasterWait::BeforePulse;
+            self.wait = if inactive {
+                MasterWait::Inactive
+            } else {
+                MasterWait::Ready
+            };
+            exchange(at, idle, None, inactive);
         }
     }
 
@@ -1459,7 +1532,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
         }
         if self.cr1 & CR1_CSUSP != 0 {
-            self.software_suspended = true;
+            self.wait = MasterWait::Software;
             self.flags |= SR_SUSP;
         }
         self.stop(SR_EOT);
@@ -1486,7 +1559,14 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
         if self.num == 0
             || self.rounding >= self.den
             || self.end.is_none() && self.rounding != 0
-            || self.gated_at.is_some() != (!self.clock_enabled && self.active.is_some())
+            || self.gated_at.is_some()
+                != (!self.clock_enabled && (self.active.is_some() || self.waiting_pulse()))
+            || self.waiting_pulse()
+                && (self.end.is_none()
+                    || self.is_audio()
+                    || self.active.is_some()
+                    || self.pulse_periods() == 0
+                    || self.cfg2 & CFG2_MASTER == 0)
             || regs.iter().any(|&(r, v)| v & !self.writable_mask(r) != 0)
             || self.flags
                 & !(SR_TSERF
@@ -1514,7 +1594,7 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.slave.selected && (self.cr1 & CR1_SPE == 0 || self.cfg2 & CFG2_MASTER != 0)
             || self.underrun_tail
                 && (self.is_audio() || self.cfg2 & CFG2_MASTER != 0 || self.cr1 & CR1_SPE == 0)
-            || self.software_suspended
+            || self.software_suspended()
                 && (self.is_audio()
                     || self.cfg2 & CFG2_MASTER == 0
                     || self.cr1 & (CR1_SPE | CR1_CSTART | CR1_CSUSP) != CR1_SPE)

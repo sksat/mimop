@@ -1891,3 +1891,47 @@ fn clock_switch_rescales_observed_and_unobserved_spi() {
         }
     }
 }
+
+// RM0433 §50.4.7 Fig. 620, §50.11.5. MIDI=3 makes NSS inactive for
+// two clocks. A FIFO refill must not move or repeat the pulse.
+#[test]
+fn interleaved_nss_late_refill() {
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
+    for phase in [0, CFG2_CPHA] {
+        for refill in [18, 21, 24, 29] {
+            let mut s = program(&[0xe7fe]);
+            let b = s.bus_mut();
+            let a = SPI6_BASE;
+            route_nss(b, SpiId::Spi6, G, 8, 5, CFG2_SSOM | 0x31 | phase);
+            w(b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+            w(b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+            b.gpio_mut(G).set_external(12, Some(true));
+            w(b, a + 4, 2);
+            w(b, a, CR1_SPE);
+            b.write8(&(), a + 32, 0x12).unwrap();
+            w(b, a, CR1_SPE | CR1_CSTART);
+            let release = 19 + u64::from(phase != 0);
+            let done = refill.max(24) + 16;
+            s.run_until(Tick(18));
+            assert_eq!(s.bus().next_event(), Some(Tick(release)));
+            for t in 18..=done {
+                s.run_until(Tick(t));
+                if t == refill {
+                    s.bus_mut().write8(&(), a + 32, 0x34).unwrap();
+                }
+                let high = s.bus().gpio(G).pad_levels() & 256 != 0;
+                assert_eq!(
+                    high,
+                    (release..release + 4).contains(&t) || t == done,
+                    "tick {t} refill {refill}"
+                );
+                if t == 21 && refill == 29 {
+                    let mut restored = program(&[0xe7fe]);
+                    restored.restore_state(&s.save_state().unwrap()).unwrap();
+                    s = restored;
+                }
+            }
+            assert_eq!(r(s.bus_mut(), a + 48), 0xffff);
+        }
+    }
+}
