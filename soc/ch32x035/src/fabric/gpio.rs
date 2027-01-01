@@ -101,6 +101,7 @@ impl Fabric {
         self.spi_nss(&mut af)?;
         let selected = self.host_select();
         self.timer_drives(&mut af)?;
+        self.pioc_drives(&mut af[2])?;
         for (i, pin) in [1, 26, 27].into_iter().enumerate() {
             if let Some(high) = self.cmp(i, true)
                 && af[pin / 24][pin % 24].replace(high).is_some()

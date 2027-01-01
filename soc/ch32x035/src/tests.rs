@@ -2313,3 +2313,46 @@ fn i2c_arbitration() {
         assert_eq!(s.bus.access(0x40005414, 4, None).unwrap() & 512, 0);
     }
 }
+
+// RM §§22.1, 8.3 (PIOC_RM), ch32-hal pioc host protocol and pioc-core 0.1.1 encodings.
+#[test]
+fn pioc_program_and_pins() {
+    for remap in [false, true] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        let base = 0x40026c00;
+        s.bus.access(0x40021018, 4, Some(17)).unwrap();
+        s.bus
+            .access(0x40010004, 4, Some(u32::from(remap) << 23))
+            .unwrap();
+        s.bus.access(base + 28, 1, Some(2)).unwrap();
+        // Drive IO0 high, complement the command in a subroutine and report completion.
+        for (i, word) in [
+            0x2801u16, 0x100a, 0x100b, 0x021e, 0x7007, 0x101d, 0x6006, 0x2bff, 0x1020, 0x0030,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.bus.ram[0x4000 + i * 2..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        s.bus.access(base + 28, 1, Some(5)).unwrap();
+        s.bus.access(base + 30, 1, Some(0x5a)).unwrap();
+        s.run_until(36).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = 17u32;
+        while s.now < 120 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 4 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        assert!(s.pad(PortId::C, if remap { 7 } else { 18 }).unwrap().high);
+        assert_eq!(s.bus.access(base + 32, 1, None).unwrap(), 0xa5);
+        assert_eq!(s.bus.access(base + 29, 1, None).unwrap(), 0xa5);
+        assert_ne!(s.bus.access(base + 28, 1, None).unwrap() & 128, 0);
+        s.bus.access(base + 29, 1, Some(0)).unwrap();
+        assert_eq!(s.bus.access(base + 28, 1, None).unwrap() & 128, 0);
+    }
+}

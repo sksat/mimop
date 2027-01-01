@@ -1,5 +1,6 @@
 mod opa;
 mod pd;
+mod pioc;
 mod usbfs;
 use mimop::usb::link::{Controller, Link};
 mod watch;
@@ -40,6 +41,7 @@ pub struct Fabric {
     pub usb: Box<Link<usbfs::Device>>,
     usb_reset: bool,
     pd: pd::Pd,
+    pioc: pioc::Pioc,
     amplifiers: opa::Analog,
     #[serde(skip)]
     usb_due: u64,
@@ -91,6 +93,7 @@ impl Default for Fabric {
             usb: Box::new(Link::new(Default::default(), false)),
             usb_reset: false,
             pd: Default::default(),
+            pioc: Default::default(),
             amplifiers: Default::default(),
             usb_due: u64::MAX,
             g8u6: false,
@@ -194,6 +197,9 @@ impl Fabric {
     }
 
     pub(crate) fn peripheral_events(&mut self) -> Result<bool, String> {
+        if self.pioc.running() {
+            self.pioc_event()?;
+        }
         if self.apb2 & ADC != 0 && self.adc_event() {
             return Ok(true);
         }
@@ -212,6 +218,7 @@ impl Fabric {
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(45, self.usb_irq());
+        p.line(47, self.pioc.irq());
         p.line(16, self.watch_irq());
         if self.exti.pulses != 0 {
             p.signal_event()
@@ -247,7 +254,7 @@ impl Fabric {
     }
 
     fn deadline(&self) -> u64 {
-        let mut timer = u64::MAX;
+        let mut timer = if self.pioc.running() { 1 } else { u64::MAX };
         for i in 0..3 {
             if self.running(i) {
                 timer = timer.min(self.tim[i].next());
@@ -344,6 +351,7 @@ impl Fabric {
                 return self.dma_access(a - 0x40020000, w);
             }
             0x40026004..=0x40026010 if n == 4 => return self.analog_access(a & 1023, w),
+            0x40026c00..=0x40026c3f if n == 1 => return self.pioc_access(a as u8, w),
             0x40027000..=0x40027013 if self.ahb & pd::GATE != 0 && !self.pd.reset => {
                 return self.pd.access(a & 1023, n, w);
             }

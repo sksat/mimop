@@ -76,6 +76,7 @@ fn block(a: u32) -> Option<(&'static str, u32, u32)> {
         0x40022000 => "FLASH",
         0x40026000 => "OPA",
         0x40026400 => "AWU",
+        0x40026c00 => "PIOC",
         0x40027000 => "USBPD",
         _ => return None,
     };

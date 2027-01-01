@@ -1014,7 +1014,7 @@ CPU cycle when the divider changes.
 | Sleep, Stop and Standby | 🟡 | Software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
-| Programmable protocol I/O (PIOC) | ❌ | RM §22 omits RISC8B opcodes, SFR layout, stack and pin-control semantics |
+| Programmable protocol I/O (PIOC) | 🟡 | Partial RISC8B instruction set, Timer0, codec and indirect addressing |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
 | USB PD | 🟡 | BMC frames, DMA, interrupts, reset signalling and wake-up |
@@ -1088,6 +1088,14 @@ and TKCG use ADC clocks. CHGOFFSET uses system clocks per §11.3.3, although
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
+
+PIOC fetches from the top 4 KiB of SRAM at one word per HCLK. It handles
+direct data transfers, literal logic, bit operations, selected waits, jumps,
+calls and returns with six stack levels. The CPU can exchange commands and
+data, acknowledge IRQ47 and remap IO0 from PC18 to PC7. IO1 uses PC19. RM
+§22 omits opcode encodings and flag effects. The model uses the pioc-core
+0.1.1 assembler encodings, ch32-data pioc_x0 registers and the ch32-hal host
+protocol. Unknown operations stop execution.
 
 USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
 resolved voltage with `set_cc_mv` and read the selected pull-up and drive
