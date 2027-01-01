@@ -1,3 +1,5 @@
+import { nativeBoard } from "./nativeBoard";
+import { parseBoardView } from "@sksat/mimop-component-view";
 import { parseSeed } from "./scenario/options";
 import { readProject, getSamplesForBoard, loadSample, loadSampleScenario } from "./samples";
 import { hasZipMagic, readZip, writeZip } from "./projectZip";
@@ -16,6 +18,11 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
   }
   const project = await readProject(decoder.decode(files ? get("mimop.toml") : bytes));
   const target = project.boards.includes(board) ? board : project.boards[0];
+  if (project.view) {
+    const bytes=get(project.view);
+    if(bytes.length>512*1024) throw Error("Board view is too large.");
+    parseBoardView(JSON.parse(decoder.decode(bytes)));
+  }
   if (files)
     return {
       project,
@@ -60,6 +67,8 @@ export async function projectArchive(
     "type = " + quote(board),
     "firmware = " + quote(file),
   ];
+  const view=nativeBoard(board)?.view;
+  if(view) lines.push('view = "board-view.json"');
   const positions = arrangement.exportPositions();
   function place(key: string) {
     const at = positions[key];
@@ -83,6 +92,11 @@ export async function projectArchive(
     place(spec);
   });
   const files = new Map([[file, bytes]]);
+  if(view) {
+    const data=encoder.encode(JSON.stringify(parseBoardView(view)));
+    if(data.length>512*1024) throw Error("Board view is too large.");
+    files.set("board-view.json",data);
+  }
   if (draft || seed !== "0") {
     const validSeed = parseSeed(seed);
     if (validSeed === null) throw Error("Enter a valid scenario seed.");

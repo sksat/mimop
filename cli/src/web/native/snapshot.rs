@@ -118,6 +118,7 @@ impl Native {
                     self.emu.scenario_board_ref(),
                     self.emu.scenario_board_ref().web_profile(),
                 );
+                v["registered"] = json!(crate::cli::registered_ids());
                 v["view"] = json!(crate::cli::board_view(&self.board));
                 "connect_snapshot"
             } else {

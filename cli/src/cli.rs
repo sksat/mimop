@@ -40,6 +40,13 @@ pub struct Cli {
 
 // Only the process entry point installs a registry. Library sessions remain independent.
 static RUNNER: OnceLock<Cli> = OnceLock::new();
+pub(crate) fn registered_ids() -> Vec<&'static str> {
+    RUNNER
+        .get()
+        .into_iter()
+        .flat_map(|cli| cli.boards.keys().copied())
+        .collect()
+}
 pub(crate) fn registered(name: &str) -> Option<&'static str> {
     RUNNER.get()?.boards.get_key_value(name).map(|(&id, _)| id)
 }

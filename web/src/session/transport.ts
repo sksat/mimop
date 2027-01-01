@@ -33,6 +33,7 @@ export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"bo
   Fields<"bus_components"> & Fields<"host_drives"> & Fields<"load_done"> & {
     type: "connect_snapshot";
     view?: import("@sksat/mimop-component-view").BoardView;
+    registered?: string[];
     inventory?: import("../nativeBoard").Inventory;
     sessionId: string;
     epoch: number;

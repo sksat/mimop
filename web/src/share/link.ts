@@ -1,3 +1,5 @@
+import { parseBoardView } from "@sksat/mimop-component-view";
+import { nativeBoard, registeredBoard } from "../nativeBoard";
 import { decodeLayout, type Layout } from "../workbench/arrangement";
 import { BOARDS } from "../boards";
 import type { Board } from "../wasm";
@@ -97,6 +99,11 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
     params.set("adc", [...state.adc].sort((a, b) => a.channel - b.channel).map(({ channel, millivolts }) => `${channel}:${millivolts}`).join(","));
   }
   params.set("speed", String(speed));
+  const view=nativeBoard(state.board)?.view;
+  if(view){
+    params.set("view",JSON.stringify(parseBoardView(view)));
+    if(params.toString().length+1>MAX_SHARE_FRAGMENT_CHARS) params.delete("view");
+  }
   const fragment = `#${params}`;
   if (fragment.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareTooLargeError(fragment.length, "encoded", "fragment");
   return fragment;
@@ -111,7 +118,7 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const version = params.get("v");
-  const known = new Set(["v", "layout", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
+  const known = new Set(["v","view", "layout", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
   for (const key of known) {
     if (key !== "component" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
@@ -123,10 +130,11 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   }
 
   const boardValue = params.get("board");
-  if (!BOARDS.some((entry) => entry.id === boardValue)) {
-    throw new ShareLinkError("Unknown board in shared link.");
+  if (!registeredBoard(boardValue) && !BOARDS.some((entry) => entry.id === boardValue)) {
+    throw new ShareLinkError("Unknown board " + boardValue + ". Connect its native runner.");
   }
   const board = boardValue as Board;
+  if(params.has("view")) parseBoardView(JSON.parse(params.get("view")!));
   const sample = params.get("sample");
   const elfText = params.get("elf");
   if (sample !== null && !/^[a-z0-9-]+$/.test(sample)) {

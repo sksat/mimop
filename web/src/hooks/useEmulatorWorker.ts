@@ -264,7 +264,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           const buttons = [...(event.inputs?.buttons ?? []), ...(event.inputs?.reset ? ["RESET"] : [])];
           const view = inventory && (event.view ? parseBoardView(event.view) :
             outline(event.board, inventory.pins, inventory.leds, buttons));
-          setNativeBoard(event.board, inventory, buttons, view);
+          setNativeBoard(event.board, inventory, buttons, view, event.registered);
           setJoinedBoard(event.board);
           setUsb(event.usb);
           if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {

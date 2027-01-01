@@ -9,8 +9,21 @@ export interface Inventory {
   leds: number;
   profile: Board;
 }
+let registered = new Set<string>();
+let received=false;
+const waiting=new Set<()=>void>();
+export function nativeReady() {
+  return received ? Promise.resolve() : new Promise<void>(resolve=>waiting.add(resolve));
+}
+export function registeredBoard(id:string|null):id is Board {
+  return !!id && (registered.has(id)||active?.id===id);
+}
 let active: {id:Board; inventory:Inventory; buttons:string[]; view?:BoardView} | undefined;
-export function setNativeBoard(id:Board, inventory:Inventory|undefined, buttons:string[],view?:BoardView) {
+export function setNativeBoard(id:Board, inventory:Inventory|undefined, buttons:string[],view?:BoardView,ids:string[]=[]) {
+  registered=new Set(ids);
+  received=true;
+  for(const resolve of waiting) resolve();
+  waiting.clear();
   active = inventory ? {id,inventory,buttons,view} : undefined;
 }
 export function nativeBoard(id:string) {

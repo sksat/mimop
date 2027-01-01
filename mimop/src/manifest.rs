@@ -73,6 +73,7 @@ fn one_board<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Board, D::Error> 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Board {
+    pub view: Option<String>,
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,
