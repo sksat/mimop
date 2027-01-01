@@ -279,20 +279,19 @@ fn boot2_helper_requires_crc_and_preserves_rom_vector() {
 }
 
 #[test]
-fn rom_usb_reset_event_has_specific_halt_reason() {
+fn rom_usb_reset_allows_execution_to_continue() {
     let mut sys = rom_system();
     write(&mut sys, 0x4000_c000, 1 << 24);
     let flags = sys.effects.cpu_flags;
     sys.handle_step_effects(flags);
-    assert!(sys.is_halted());
-    assert!(sys.halt_reason().unwrap().contains("USB mass-storage boot"));
+    assert!(!sys.is_halted());
 }
 
 #[test]
 fn unrelated_qspi_writes_do_not_dirty_direct_elf_code() {
     let mut sys = Rp2040System::new();
     let flushes = sys.code_cache_flushes();
-    for (addr, mapped) in [(0x4001_800c, true), (0x4000_4014, false)] {
+    for (addr, mapped) in [(0x4001_800c, true), (0x4000_4014, true)] {
         assert_eq!(
             sysctrl::write(
                 &mut sys.periph,

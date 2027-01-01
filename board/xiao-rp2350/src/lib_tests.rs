@@ -441,8 +441,8 @@ mod board_io_contract_tests {
             board.drive_gpio(48, Some(true)),
             Err(InputError::InvalidArgument(_))
         ));
-        assert!(!board.input_capabilities().reset);
-        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+        assert!(board.input_capabilities().reset);
+        board.reset().unwrap();
     }
 
     #[test]

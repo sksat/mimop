@@ -1725,9 +1725,9 @@ mod tests {
     fn input_capabilities_match_board_contracts() {
         for (name, mask, reset) in [
             ("pico", (1u64 << 30) - 1, true),
-            ("pico2", (1u64 << 30) - 1, false),
+            ("pico2", (1u64 << 30) - 1, true),
             ("xiao-rp2040", (1u64 << 30) - 1, true),
-            ("xiao-rp2350", (1u64 << 30) - 1, false),
+            ("xiao-rp2350", (1u64 << 30) - 1, true),
             ("arduino-uno", (1u64 << 23) - 1, true),
             ("nucleo-f411re", u64::MAX, true),
             ("nucleo-f446re", u64::MAX, true),
@@ -1892,7 +1892,7 @@ mod tests {
         ] {
             assert!(Emulator::new(name).unwrap().board_reset().is_ok(), "{name}");
         }
-        assert!(Emulator::new("pico2").unwrap().board_reset().is_err());
+        assert!(Emulator::new("pico2").unwrap().board_reset().is_ok());
         for name in [
             "nucleo-f411re",
             "nucleo-f446re",

@@ -109,6 +109,9 @@ impl Rp2040System {
         if peripherals & (1 << 0) != 0 {
             p.adc.reset_keep_host_inputs();
         }
+        if peripherals & (1 << 1) != 0 {
+            p.busctrl = Default::default();
+        }
         if peripherals & (1 << 2) != 0 {
             self.dma = DmaController::new();
         }
@@ -330,6 +333,11 @@ mod tests {
     #[test]
     fn run_pin_clears_reset_domain_execution_and_irq_state() {
         let mut sys = Rp2040System::new();
+        // RP2040 §2.14.3 includes BUSCTRL in the peripheral reset domain.
+        sys.periph
+            .busctrl
+            .write(0, 1, mimop_rp_common::write_kind::WriteKind::Normal);
+        assert_eq!(sys.periph.busctrl.read(0), 1);
         sys.set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
         sys.bus
             .write32(&MasterId::Cpu0, 0x2000_0100, 0x1234_5678)
@@ -341,6 +349,7 @@ mod tests {
         sys.periph.timer.write(sys.current_tick, 0x10, 10);
         sys.current_tick = Tick(375);
         sys.run_pin_reset();
+        assert_eq!(sys.periph.busctrl.read(0), 0);
         assert_eq!(sys.current_tick, Tick(375));
         assert_eq!(sys.bus.peek_read32(0x2000_0100), Some(0x1234_5678));
         assert_eq!(sys.core0.scs.nvic.pending(), 0);
