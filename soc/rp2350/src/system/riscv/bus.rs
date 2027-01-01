@@ -126,6 +126,12 @@ impl BusAccessor<()> for HartBus<'_> {
             return Ok(0x8082);
         }
         self.check(address, self.fetch, false)?;
+        if address >> 28 == 1 && self.fetch == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<2>(address, self.inner.local.core_id, None)
+                .map(|v| v as u16);
+        }
         if !self.inner.bus.xip().contains(address)
             && !self.inner.bus.sram().contains(address)
             && !self
@@ -144,12 +150,24 @@ impl BusAccessor<()> for HartBus<'_> {
         if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
             return Ok(0);
         }
+        if address >> 28 == 1 && self.data == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<1>(address, self.inner.local.core_id, None)
+                .map(|v| v as u8);
+        }
         self.inner.read8(ctx, address)
     }
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
         self.check(address, self.data, true)?;
         if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
             return Ok(());
+        }
+        if address >> 28 == 1 && self.data == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<1>(address, self.inner.local.core_id, Some(u32::from(value)))
+                .map(|_| ());
         }
         self.inner.write8(ctx, address, value)
     }
@@ -158,12 +176,24 @@ impl BusAccessor<()> for HartBus<'_> {
         if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
             return Ok(0);
         }
+        if address >> 28 == 1 && self.data == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<2>(address, self.inner.local.core_id, None)
+                .map(|v| v as u16);
+        }
         self.inner.read16(ctx, address)
     }
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
         self.check(address, self.data, true)?;
         if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
             return Ok(());
+        }
+        if address >> 28 == 1 && self.data == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<2>(address, self.inner.local.core_id, Some(u32::from(value)))
+                .map(|_| ());
         }
         self.inner.write16(ctx, address, value)
     }
@@ -172,12 +202,23 @@ impl BusAccessor<()> for HartBus<'_> {
         if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
             return Ok(0);
         }
+        if address >> 28 == 1 && self.data == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<4>(address, self.inner.local.core_id, None);
+        }
         self.inner.read32(ctx, address)
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         self.check(address, self.data, true)?;
         if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
             return Ok(());
+        }
+        if address >> 28 == 1 && self.data == Priv::User {
+            return self
+                .inner
+                .nonsecure_xip::<4>(address, self.inner.local.core_id, Some(value))
+                .map(|_| ());
         }
         self.inner.write32(ctx, address, value)
     }

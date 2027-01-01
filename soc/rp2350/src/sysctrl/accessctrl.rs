@@ -21,6 +21,10 @@ impl Default for Accessctrl {
     }
 }
 impl Accessctrl {
+    pub(crate) fn restrict_xip(&self) -> bool {
+        self.read(4) & 2 != 0 || self.read(0x18) & 0x3c != 0x3c
+    }
+
     // §10.6.3 USBCTRL gates both the register bank and DPRAM.
     pub(crate) fn usb_arm_allowed(&self, core: u32, privileged: bool) -> bool {
         let secure = core != 1 || self.read(4) & 2 == 0;

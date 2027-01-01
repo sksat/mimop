@@ -214,3 +214,23 @@ fn fetch_windows_clip_both_sides_of_pin() {
     );
     assert_eq!(window.code_bytes(&bus, &(), 0x10000016, 64), None);
 }
+
+/// RP2350 §§4.4, 10.6. FORCE_CORE_NS and ACCESSCTRL apply to plain flash too.
+#[test]
+fn arm_xip_permissions_close_existing_mapping() {
+    let mut sys = Rp2350System::new();
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+    bus.local.arm_privileged = Some(true);
+    bus.write32(&(), 0x40060018, 0xacce00ef).unwrap();
+    assert!(bus.read32(&(), 0x10000000).is_err());
+    assert!(!bus.fetch_window(&(), 0x10000000).contains(0x10000000));
+    bus.write32(&(), 0x40060018, 0xacce00ff).unwrap();
+    bus.write32(&(), 0x40060004, 0xacce0002).unwrap();
+    bus.local.core_id = 1;
+    assert!(bus.read32(&(), 0x14000000).is_ok());
+    assert!(bus.read32(&(), 0x1c000000).is_err());
+    assert!(bus.write8(&(), 0x18000007, 0).is_err());
+    assert!(bus.read32(&(), 0x400c8000).is_err());
+    assert!(bus.read32(&(), crate::qmi::BASE).is_err());
+}

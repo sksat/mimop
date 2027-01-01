@@ -53,9 +53,9 @@ impl Rp2350System {
         {
             q.begin_access(self.current_tick.0, 2);
             return match width {
-                1 => q.dma_xip::<1>(&mut self.bus, address, write, level < 2),
-                2 => q.dma_xip::<2>(&mut self.bus, address, write, level < 2),
-                _ => q.dma_xip::<4>(&mut self.bus, address, write, level < 2),
+                1 => q.transfer_xip::<1>(&mut self.bus, address, write, level < 2),
+                2 => q.transfer_xip::<2>(&mut self.bus, address, write, level < 2),
+                _ => q.transfer_xip::<4>(&mut self.bus, address, write, level < 2),
             }
             .ok_or(None);
         }

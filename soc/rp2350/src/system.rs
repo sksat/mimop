@@ -7822,6 +7822,11 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if matches!(address & 0xffff8000, 0x400c8000 | 0x400d0000 | 0x50500000)
+            && self.xip_permission(ctx, address).is_err()
+        {
+            return None;
+        }
         let local = self.local.core_mut(ctx);
         if let Some(index) = Self::direct_pio_index(address) {
             if self.periph.sysctrl.clocks.off & (gate::PIO0 << index) != 0 {
@@ -7997,6 +8002,11 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if matches!(address & 0xffff8000, 0x400c8000 | 0x400d0000 | 0x50500000)
+            && self.xip_permission(ctx, address).is_err()
+        {
+            return false;
+        }
         let local = self.local.core_mut(ctx);
         let region = decode_mmio(address);
         let mmio_before = self.effects.mmio_accessed;
@@ -8268,6 +8278,11 @@ impl<'a, L> SystemBus<'a, L> {
                     return true;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
+                if addr & !0xfff == 0x40060000
+                    && let Some(q) = &mut self.periph.qmi
+                {
+                    q.restrict_xip(self.bus, self.periph.sysctrl.rom.accessctrl.restrict_xip());
+                }
                 if addr & !0xfff == 0x40060000 || (0x4003_8004..=0x4003_80c0).contains(&addr) {
                     self.effects.gpio_dirty = true;
                     if self.periph.i2c_bus.wired() {
@@ -8440,6 +8455,42 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
 }
 
 impl<'a, L> SystemBus<'a, L> {
+    fn xip_permission<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<bool, BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        let local = self.local.core(ctx);
+        let Some(privileged) = local.arm_privileged else {
+            return Ok(false);
+        };
+        let access = &self.periph.sysctrl.rom.accessctrl;
+        let ns = local.core_id == 1 && access.read(4) & 2 != 0;
+        let required = (1 << (4 + local.core_id))
+            | ((if privileged { 8 } else { 12 }) >> if ns { 2 } else { 0 });
+        if let Some(off @ (0x18 | 0xe0 | 0xe4 | 0xe8)) = riscv::permission_register(address)
+            && access.read(off) & required != required
+        {
+            return Err(BusError::AccessViolation { address });
+        }
+        Ok(ns)
+    }
+
+    fn nonsecure_xip<const N: usize>(
+        &mut self,
+        address: u32,
+        core: u32,
+        write: Option<u32>,
+    ) -> Result<u32, BusError> {
+        let error = BusError::AccessViolation { address };
+        let q = self.periph.qmi.as_mut().ok_or(error.clone())?;
+        q.begin_access(self.tick.0, core as usize);
+        let value = q
+            .transfer_xip::<N>(self.bus, address, write, true)
+            .ok_or(error)?;
+        self.effects.mmio_accessed |= q.stalled(core as usize, self.tick.0);
+        Ok(value)
+    }
+
     fn read_xip_alias<const N: usize>(&mut self, address: u32, core: u32) -> Option<[u8; N]> {
         if address >> 28 != 1 {
             return None;
@@ -8539,6 +8590,11 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
+            return self
+                .nonsecure_xip::<1>(address, self.local.core(ctx).core_id, None)
+                .map(|v| v as u8);
+        }
         if let Some([value]) = self.read_xip_alias::<1>(address, self.local.core(ctx).core_id) {
             return Ok(value);
         }
@@ -8563,6 +8619,15 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
+            return self
+                .nonsecure_xip::<1>(
+                    address,
+                    self.local.core(ctx).core_id,
+                    Some(u32::from(value)),
+                )
+                .map(|_| ());
+        }
         if self.periph.sysctrl.clocks.blocked(address) {
             return Err(BusError::AccessViolation { address });
         }
@@ -8621,6 +8686,11 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
+            return self
+                .nonsecure_xip::<2>(address, self.local.core(ctx).core_id, None)
+                .map(|v| v as u16);
+        }
         if self.periph.qmi.is_some() {
             if !address.is_multiple_of(2) {
                 return Err(BusError::Alignment {
@@ -8657,6 +8727,15 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
+            return self
+                .nonsecure_xip::<2>(
+                    address,
+                    self.local.core(ctx).core_id,
+                    Some(u32::from(value)),
+                )
+                .map(|_| ());
+        }
         if self.periph.sysctrl.clocks.blocked(address) {
             return Err(BusError::AccessViolation { address });
         }
@@ -8719,6 +8798,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
+            return self.nonsecure_xip::<4>(address, self.local.core(ctx).core_id, None);
+        }
         if self.periph.qmi.is_some() {
             if !address.is_multiple_of(4) {
                 return Err(BusError::Alignment {
@@ -8746,6 +8828,11 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address >> 28 == 1 && self.xip_permission(ctx, address)? {
+            return self
+                .nonsecure_xip::<4>(address, self.local.core(ctx).core_id, Some(value))
+                .map(|_| ());
+        }
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
         {
@@ -8894,6 +8981,11 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
+        if matches!(address & 0xffff8000, 0x400c8000 | 0x400d0000 | 0x50500000)
+            || address >> 28 == 1
+        {
+            self.xip_permission(ctx, address)?;
+        }
         if kind == BusAccessKind::Read && !address.is_multiple_of(mimop::bus::width_bytes(width)) {
             return Err(BusError::Alignment { address, width });
         }
@@ -17125,6 +17217,12 @@ impl Rp2350System {
         if let Some(qmi) = &system.periph.qmi {
             qmi.validate_restored(&system.bus)
                 .map_err(StateError::InvalidState)?;
+        }
+        if let Some(q) = &mut system.periph.qmi {
+            q.restrict_xip(
+                &mut system.bus,
+                system.periph.sysctrl.rom.accessctrl.restrict_xip(),
+            );
         }
         mimop::state::RestoreState::validate_restored(&system.periph)?;
         mimop::state::RestoreState::validate_restored(&system.mpu0)?;

@@ -88,6 +88,8 @@ pub struct Qmi {
     warned_stale: bool,
     #[serde(skip)]
     nonsecure: bool,
+    #[serde(skip)]
+    restricted: bool,
     timing: timing::Timing,
     #[serde(skip)]
     request: (u64, usize),
@@ -128,6 +130,7 @@ impl Default for Qmi {
             flash_override: false,
             warned_stale: false,
             nonsecure: false,
+            restricted: false,
             timing: Default::default(),
             request: (0, 0),
         }
@@ -164,10 +167,20 @@ impl Qmi {
     pub fn reset_controller(&mut self, bus: &mut SimpleBus) {
         let flash = std::mem::take(&mut self.flash);
         let generation = self.generation.wrapping_add(1);
-        let mode = (self.cache.exact, self.cache.strict, self.e11);
+        let mode = (
+            self.cache.exact,
+            self.cache.strict,
+            self.e11,
+            self.restricted,
+        );
         let psram = self.psram.take();
         *self = Self::with_capacity(flash.capacity);
-        (self.cache.exact, self.cache.strict, self.e11) = mode;
+        (
+            self.cache.exact,
+            self.cache.strict,
+            self.e11,
+            self.restricted,
+        ) = mode;
         self.psram = psram;
         self.flash = flash;
         self.flash.changed_lines = Some(Default::default());
@@ -176,7 +189,7 @@ impl Qmi {
         self.sync_xip(bus);
     }
 
-    pub(crate) fn dma_xip<const N: usize>(
+    pub(crate) fn transfer_xip<const N: usize>(
         &mut self,
         bus: &mut SimpleBus,
         address: u32,
@@ -337,6 +350,7 @@ impl Qmi {
     pub(crate) fn fetch_range(&self, bus: &SimpleBus, pc: u32) -> Option<std::ops::Range<u32>> {
         let flash = bus.memory(SimpleBus::PARKED);
         if self.cache.exact
+            || self.restricted
             || self.read_path != ReadPath::Plain
             || !flash.contains(pc)
             || pc & 1 != 0
@@ -564,8 +578,16 @@ impl Qmi {
         self.sync_xip(bus);
     }
 
+    pub(crate) fn restrict_xip(&mut self, bus: &mut SimpleBus, restricted: bool) {
+        if self.restricted != restricted {
+            self.restricted = restricted;
+            self.generation = self.generation.wrapping_add(1);
+            self.sync_xip(bus);
+        }
+    }
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
-        let enabled = !self.cache.exact
+        let enabled = !self.restricted
+            && !self.cache.exact
             && self.read_path() == ReadPath::Plain
             && !((self.flash_override
                 || self
