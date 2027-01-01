@@ -125,6 +125,9 @@ impl Bus {
         let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
         let out = u64::from(a.out) | (u64::from(b.out) << 32);
         let (mut dir, mut out) = self.i2s.outputs(dir | mask, (out & !mask) | high);
+        let (m, h, rx, _) = self.qspi_levels();
+        dir = (dir & !rx) | m;
+        out = (out & !m) | h;
         match self.clock.trace >> 16 {
             1 => {
                 dir |= 1 << 32;
@@ -167,6 +170,9 @@ impl Bus {
         let (dir, out) = self.outputs();
         let mut drive = self.drive | self.pressed;
         let mut level = self.level & !self.pressed;
+        let (_, _, m, h) = self.qspi_levels();
+        level = (level & !m) | h;
+        drive |= m;
         for uart in self.uart.iter() {
             let (m, h) = uart.rx_line();
             level |= h & !drive;

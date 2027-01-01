@@ -92,7 +92,7 @@ impl Bus {
         let pulses = std::mem::take(&mut self.signal(i).pulses);
         events::emit(&mut self.events, base + 0x100, pulses);
         self.irq_dirty |= 1 << i;
-        if i == 23 {
+        if i == 23 || i == 29 {
             self.resolve();
         }
         if (7..=10).contains(&i) {
@@ -227,6 +227,11 @@ impl Bus {
                 self.failure = Some("PDM invalid sample buffer".into());
             }
             self.finish_device(30, PDM);
+        }
+        if self.qspi.edge == Some(now) {
+            self.qspi.advance_edge(now);
+            self.resolve();
+            self.schedule();
         }
         if self.qspi.erase_due() == Some(now) {
             self.finish_erase()

@@ -260,6 +260,7 @@ impl Bus {
             self.ecb.signal.due,
             self.crypto.signal.due,
             self.radio.signal.due,
+            self.qspi.edge,
             self.qspi.signal.due,
             self.qspi.erase_due(),
             self.pdm.signal.due,
@@ -630,6 +631,17 @@ impl PollBus for Bus {
     }
 }
 impl V7mBus for Bus {
+    fn cpu_load<const FLASH: bool>(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
+        let (value, n) = match w {
+            AccessWidth::Byte => (self.read8(&(), a)?.into(), 1),
+            AccessWidth::HalfWord => (self.read16(&(), a)?.into(), 2),
+            AccessWidth::Word => (self.read32(&(), a)?, 4),
+        };
+        if (0x12000000..0x1a000000).contains(&a) {
+            self.xip_read(a, n, self.now);
+        }
+        Ok(value)
+    }
     fn trace_access(
         &mut self,
         a: u32,

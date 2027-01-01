@@ -206,6 +206,12 @@ impl System {
             exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n)?;
             self.sleep.event = true;
         }
+        if let Some(due) = self.bus.xip_wait(self.cpu.pc(), self.tick.0) {
+            self.tick = until
+                .min(Tick(due))
+                .min(self.bus.next_event().unwrap_or(end));
+            return Ok(());
+        }
         let exits = if self.cpu.mode() == ExecMode::Handler || self.bus.flash_busy() {
             InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
         } else {
@@ -220,6 +226,7 @@ impl System {
             || self.bus.watching()
             || check_fetch
             || watching
+            || self.cpu.pc() >= 0x12000000
         {
             until.min(Tick(self.tick.0 + 1))
         } else {

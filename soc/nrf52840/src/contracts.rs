@@ -1471,7 +1471,10 @@ fn qspi_xip() {
     next(b);
     s.tick = Tick(100000);
     s.cpu.set_pc(0x12000000);
-    s.run(Tick(s.tick.0 + 10), |_| {});
+    // PS §6.19.5 and §6.19.10.27. FASTREAD includes opcode, address, dummy and data.
+    s.run(Tick(100145), |_| {});
+    assert_eq!(s.executed, 0);
+    s.run(Tick(100147), |_| {});
     assert_eq!(s.halt, None);
     assert_eq!(s.cpu.read_reg(0), 42);
     writes(&mut s.bus, Q, &[(0x51c, 0), (0x520, 0), (12, 1)]);
@@ -2479,5 +2482,41 @@ fn nfc_delay_origin() {
             b.next_event(),
             Some(Tick(eof + ((128 + offset) * 1600).div_ceil(339)))
         );
+    }
+}
+
+// PS §§6.19.6, 6.19.10.27. Sample CINSTR opcode on PSEL.IO0.
+#[test]
+fn qspi_opcode_on_pads() {
+    for mode in [0u32, 1] {
+        let mut b = Bus::default();
+        b.attach_qspi([0xc2, 0x28, 0x17]);
+        writes(
+            &mut b,
+            0x40029000,
+            &[
+                (0x524, 5),
+                (0x528, 6),
+                (0x530, 7),
+                (0x534, 8),
+                (0x600, mode << 25),
+                (0x500, 1),
+                (0, 1),
+            ],
+        );
+        b.set_now(Tick(32));
+        assert_ne!(b.outputs().1 & 64, 0);
+        b.write32(&(), 0x40029634, 0x49f).unwrap();
+        let mut opcode = 0;
+        for i in 0..8 {
+            b.set_now(Tick(33 + 2 * i));
+            let (dir, out) = b.outputs();
+            assert_eq!(dir & 0xe0, 0xe0);
+            assert_eq!((out >> 5) & 3, u64::from(1 - mode));
+            opcode = opcode * 2 + ((out >> 7) & 1);
+        }
+        assert_eq!(opcode, 0x9f);
+        b.set_now(Tick(96));
+        assert_ne!(b.outputs().1 & 64, 0);
     }
 }

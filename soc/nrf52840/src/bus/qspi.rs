@@ -77,6 +77,10 @@ pub(super) struct Qspi {
     data: [u32; 2],
     long: bool,
     timing: u32,
+    wire: Wire,
+    pub edge: Option<u64>,
+    pub xip_due: Option<u64>,
+    fetched: Option<u32>,
 }
 impl Default for Qspi {
     fn default() -> Self {
@@ -99,6 +103,10 @@ impl Default for Qspi {
             data: [0; 2],
             long: false,
             timing: 0x200,
+            wire: Default::default(),
+            edge: None,
+            xip_due: None,
+            fetched: None,
         }
     }
 }
@@ -227,7 +235,7 @@ impl Qspi {
                     }
                     extra = extra.checked_add(f.program_ticks.checked_mul(frames.into())?)?;
                 }
-                overhead * frames + 8 * n / lanes
+                self.clocks(job, 0) * frames + 8 * n / lanes + 8 * frames * u32::from(job == 8)
             }
             12 if self.erase[0] & 3 == 0 && (self.erase[0] as usize) < f.chip.capacity => {
                 if self.erase[1] == 2 { 16 } else { overhead }
@@ -251,6 +259,21 @@ impl Qspi {
             }
             _ => return None,
         };
+        let (addr, count) = match job {
+            4 => (self.read[0], self.read[2]),
+            8 => (self.write[0], self.write[2]),
+            12 => (self.erase[0], 0),
+            _ => (0, 0),
+        };
+        if job != 16 {
+            self.launch(now + self.delay(), job, addr, count, clocks);
+            if self.edge == Some(now) {
+                self.advance_edge(now);
+            }
+        }
+        if job == 4 {
+            extra += u64::from(self.timing >> 8 & 7);
+        }
         self.job = job;
         self.signal.due = Some(now.checked_add(extra)?.checked_add(u64::from(
             (self.clock & 255) * 4 + clocks.max(1) * 2 * ((self.clock >> 28) + 1),
@@ -398,5 +421,192 @@ impl Qspi {
         }
         self.signal.raise(1);
         Some(())
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Wire {
+    start: u64,
+    end: u64,
+    job: u32,
+    addr: u32,
+    count: u32,
+}
+impl Qspi {
+    fn half(&self) -> u64 {
+        u64::from(1 + (self.clock >> 28))
+    }
+    fn delay(&self) -> u64 {
+        u64::from(self.clock & 255) * 4
+    }
+    fn lanes(&self, job: u32) -> (u32, u32) {
+        match job {
+            4 => [(1, 1), (1, 2), (2, 2), (1, 4), (4, 4)][(self.config & 7) as usize],
+            8 => [(1, 1), (1, 2), (1, 4), (4, 4)][(self.config >> 3 & 3) as usize],
+            _ => (1, 1),
+        }
+    }
+    fn clocks(&self, job: u32, n: u32) -> u32 {
+        let (addr, data) = self.lanes(job);
+        8 + (if self.config & 64 == 0 { 24 } else { 32 }) / addr
+            + 8 * u32::from(job == 4)
+            + 8 * n / data
+    }
+    fn launch(&mut self, start: u64, job: u32, addr: u32, count: u32, clocks: u32) {
+        let end = start + u64::from(clocks) * 2 * self.half();
+        self.wire = Wire {
+            start,
+            end,
+            job,
+            addr,
+            count,
+        };
+        self.edge = (self.pins() != 0).then_some(start);
+    }
+    pub(super) fn advance_edge(&mut self, now: u64) {
+        self.edge = (now < self.wire.end).then(|| now + self.half());
+    }
+    fn pins_at(&self, now: u64, ram: &[u8]) -> (u64, u64, u64, u64) {
+        let mut dir = 0;
+        let mut level = 0;
+        let mut input = 0;
+        let mut value = 0;
+        let pin = |i: usize| {
+            if self.pins[i] < 48 {
+                1u64 << self.pins[i]
+            } else {
+                0
+            }
+        };
+        let w = &self.wire;
+        let active = (w.start..w.end).contains(&now);
+        let half = now.saturating_sub(w.start) / self.half();
+        let mode = self.clock >> 25 & 1;
+        dir |= pin(0) | pin(1);
+        if (half & 1) * u64::from(active) != u64::from(mode) {
+            level |= pin(0);
+        }
+        if !active {
+            if !self.long {
+                level |= pin(1);
+            }
+            return (dir, level, 0, 0);
+        }
+        let mut cycle = (half / 2) as u32;
+        let mut cmd = match w.job {
+            0 => 5,
+            4 => [11, 59, 187, 107, 235][(self.config & 7) as usize],
+            8 => [2, 162, 50, 56][(self.config >> 3 & 3) as usize],
+            12 => [32, 216, 199][self.erase[1] as usize],
+            0x600 => {
+                if self.clock & (1 << 24) != 0 {
+                    0xb9
+                } else {
+                    0xab
+                }
+            }
+            _ => self.instr as u8,
+        };
+        if matches!(w.job, 8 | 12) || w.job == 0x634 && self.instr & 0x8000 != 0 {
+            if cycle < 8 {
+                cmd = 6
+            } else {
+                cycle -= 8;
+            }
+        }
+        let (al, dl) = self.lanes(w.job);
+        let addr_bits = if self.config & 64 != 0 { 32 } else { 24 };
+        let addr_clocks = if matches!(w.job, 4 | 8 | 12) {
+            addr_bits / al
+        } else {
+            0
+        };
+        let (bits, lanes, rx) = if cycle < 8 && !(w.job == 0x634 && self.long) {
+            (cmd >> (7 - cycle), 1, false)
+        } else {
+            cycle = cycle.saturating_sub(8 * u32::from(!(w.job == 0x634 && self.long)));
+            if cycle < addr_clocks {
+                ((w.addr >> (addr_bits - (cycle + 1) * al)) as u8, al, false)
+            } else {
+                cycle -= addr_clocks;
+                if w.job == 4 && cycle < 8 {
+                    return (dir, level, 0, 0);
+                }
+                if w.job == 4 {
+                    cycle -= 8;
+                }
+                let n = (cycle * dl / 8) as usize;
+                let shift = 8 - dl - cycle * dl % 8;
+                let byte = match w.job {
+                    4 if n < w.count as usize => {
+                        self.flash.as_ref().unwrap().read(w.addr as usize + n)
+                    }
+                    8 if n < w.count as usize => ram
+                        .get(self.write[1].wrapping_sub(super::RAM) as usize + n)
+                        .copied()
+                        .unwrap_or(0),
+                    0x634 if n < 8 => self.data[n / 4].to_le_bytes()[n % 4],
+                    _ => 0,
+                };
+                (byte >> shift, dl, w.job == 4)
+            }
+        };
+        for j in 0..lanes {
+            let p = pin(3 + j as usize + usize::from(rx && lanes == 1));
+            if rx {
+                input |= p;
+                if bits & (1 << j) != 0 {
+                    value |= p
+                }
+            } else {
+                dir |= p;
+                if bits & (1 << j) != 0 {
+                    level |= p
+                }
+            }
+        }
+        (dir, level, input, value)
+    }
+}
+impl Bus {
+    pub(super) fn qspi_levels(&self) -> (u64, u64, u64, u64) {
+        if self.qspi.enabled == 0 {
+            return (0, 0, 0, 0);
+        }
+        self.qspi.pins_at(self.now, &self.ram)
+    }
+    pub(crate) fn xip_wait(&mut self, pc: u32, now: u64) -> Option<u64> {
+        let q = &mut self.qspi;
+        if let Some(end) = q.xip_due {
+            if end > now {
+                return Some(end);
+            }
+            q.xip_due = None;
+            if q.fetched == Some(pc) {
+                q.fetched = None;
+                return None;
+            }
+        }
+        if !(0x12000000..0x1a000000).contains(&pc) {
+            return None;
+        }
+        if let Some(end) = q.signal.due.or(q.erase_due()) {
+            return Some(end);
+        }
+        q.peek(pc - 0x12000000, 2)?;
+        q.fetched = Some(pc);
+        self.xip_read(pc, 4, now)
+    }
+    pub(super) fn xip_read(&mut self, a: u32, n: u32, now: u64) -> Option<u64> {
+        let q = &mut self.qspi;
+        let start = now + q.delay();
+        q.launch(start, 4, q.offset + (a - 0x12000000), n, q.clocks(4, n));
+        let due = q.wire.end + u64::from(q.timing >> 8 & 7);
+        q.xip_due = Some(due);
+        if q.edge == Some(now) {
+            q.advance_edge(now)
+        }
+        self.schedule();
+        Some(due)
     }
 }
