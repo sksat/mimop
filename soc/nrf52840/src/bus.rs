@@ -1,3 +1,4 @@
+mod acl;
 mod mwu;
 mod temp;
 const TEMP: u32 = 0x4000c000;
@@ -117,6 +118,8 @@ pub struct Bus {
     pofcon: u32,
     low_supply: [bool; 2],
     pub(crate) identity: [u32; 5],
+    acl: [acl::Region; 8],
+    pub(crate) acl_enabled: bool,
     mwu: mwu::Watch,
     power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
@@ -191,6 +194,8 @@ impl Default for Bus {
                 0x52840,
                 0xffffc001,
             ],
+            acl: Default::default(),
+            acl_enabled: false,
             mwu: Default::default(),
             power: Default::default(),
             pwm: Default::default(),
@@ -408,6 +413,7 @@ impl Bus {
             CLOCK_POWER if o == 0x640 && w.is_none() => {
                 return Some(self.supply.1.is_some().into());
             }
+            0x4001e000 if (0x800..=0x87c).contains(&o) => return self.acl_config(o, w),
             0x40020000 => return self.mwu.access(o, w),
             CLOCK_POWER if o == 0x400 => {
                 if let Some(v) = w {
@@ -524,6 +530,9 @@ impl PollBus for Bus {
             return self.qspi.peek(a - 0x12000000, width);
         }
         let (memory, i) = if a < RAM {
+            if self.denied(a, width as u32, 2) {
+                return Some(0);
+            }
             (&self.flash, a as usize)
         } else {
             if !self.power.accessible((a - RAM) as usize, width) {
@@ -592,6 +601,9 @@ impl ElfTarget for Bus {
 }
 impl BusAccessor<()> for Bus {
     fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
+        if self.denied(address, 1, 2) {
+            return Err(BusError::Unmapped { address });
+        }
         if self.watching() {
             self.watch_access(address, 1, true)
         }
@@ -600,6 +612,9 @@ impl BusAccessor<()> for Bus {
             .ok_or(BusError::Unmapped { address })
     }
     fn read16(&mut self, _: &(), address: u32) -> Result<u16, BusError> {
+        if self.denied(address, 2, 2) {
+            return Err(BusError::Unmapped { address });
+        }
         if self.watching() {
             self.watch_access(address, 2, true)
         }
@@ -608,6 +623,9 @@ impl BusAccessor<()> for Bus {
             .ok_or(BusError::Unmapped { address })
     }
     fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
+        if self.denied(address, 4, 2) {
+            return Err(BusError::Unmapped { address });
+        }
         if self.watching() {
             self.watch_access(address, 4, true)
         }
@@ -628,6 +646,9 @@ impl BusAccessor<()> for Bus {
         self.store(a, &v.to_le_bytes())
     }
     fn write32(&mut self, _: &(), address: u32, v: u32) -> Result<(), BusError> {
+        if self.acl_enabled && self.denied_write(address, v) {
+            return Err(BusError::ReadOnly { address });
+        }
         if self.watching() {
             self.watch_access(address, 4, false)
         }

@@ -2094,3 +2094,26 @@ fn mwu_latency_and_substatus() {
     b.write32(&(), m + 0x404, 256).unwrap();
     assert_eq!(b.read32(&(), m + 0x404).unwrap(), 0);
 }
+
+// PS §6.3, table 23. The final write arms protection two cycles later.
+#[test]
+fn acl_activation_and_reset() {
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    let mut b = Bus::default();
+    b.load_flash(4096, &[42]);
+    writes(
+        &mut b,
+        0x4001e800,
+        &[(4, 0), (4, 4096), (0, 4096), (0, 0), (8, 3)],
+    );
+    b.set_now(Tick(1));
+    assert_eq!(b.read8(&(), 4096).unwrap(), 42);
+    b.set_now(Tick(2));
+    assert!(b.read8(&(), 4096).is_err());
+    assert_eq!(b.peek(4096, 1), Some(0));
+    assert!(b.read8(&(), 8192).is_ok());
+    b.write32(&(), 0x4001e504, 2).unwrap();
+    assert!(b.write32(&(), 0x4001e508, 4096).is_err());
+    b.reset();
+    assert_eq!(b.read8(&(), 4096).unwrap(), 42);
+}

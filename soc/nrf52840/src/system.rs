@@ -168,13 +168,26 @@ impl System {
         } else {
             InsnFlags::EXIT
         };
-        let until = if self.bus.watching() {
+        let check_fetch = self.bus.acl_enabled || self.scs.mpu_enabled();
+        let until = if self.bus.watching() || check_fetch {
             until.min(Tick(self.tick.0 + 1))
         } else {
             until
         };
         let context = AccessContext::current::<true, _>(&self.cpu, &self.scs);
         let mut view = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
+        if check_fetch {
+            let pc = self.cpu.pc();
+            if !view.fetch_permitted(pc) || view.bus.denied(pc, 2, 2) {
+                let (n, flags) = if !view.fetch_permitted(pc) {
+                    (4, 1)
+                } else {
+                    (5, 1 << 8)
+                };
+                self.tick.0 += 1;
+                return exception::fault(&mut self.cpu, view.bus, view.scs, n, flags, None);
+            }
+        }
         let mut fused = FusedState::new();
         let pc = loop {
             let pc = self.cpu.pc();
@@ -202,6 +215,28 @@ impl System {
                     self.executed -= 1;
                     self.tick.0 -= 1;
                     return Ok(());
+                }
+                if let Err(mimop_cortex_m::v7m::execute::CpuError::BusError(error)) = &result {
+                    use mimop::bus::BusError;
+                    let fault = match *error {
+                        BusError::AccessViolation { address } => Some((4, 0x82, address)),
+                        BusError::ReadOnly { address } => Some((5, 1 << 9, address)),
+                        BusError::Unmapped { address } if view.bus.denied(address, 4, 2) => {
+                            Some((5, 1 << 9, address))
+                        }
+                        _ => None,
+                    };
+                    if let Some((n, bits, address)) = fault {
+                        self.cpu.set_pc(pc);
+                        return exception::fault(
+                            &mut self.cpu,
+                            view.bus,
+                            view.scs,
+                            n,
+                            bits,
+                            Some(address),
+                        );
+                    }
                 }
                 result.map_err(|e| {
                     use mimop::bus::BusError;
@@ -386,6 +421,9 @@ mod debug {
             Self::write_bus(&mut b, a, d)
         }
         fn debug_patch(&mut self, a: u32, b: u8) -> bool {
+            if self.bus.denied(a, 1, 1) {
+                return true;
+            }
             if self.peek(a, 1).is_none() {
                 return false;
             }
@@ -475,6 +513,11 @@ impl bmp::Machine for System {
         bmp::chip_component(CHIP, 4, a).or_else(|| self.debug_read_word(a))
     }
     fn bus_write(&mut self, a: u32, b: &[u8]) -> bool {
+        if let Ok(word) = b.try_into()
+            && self.bus.denied_write(a, u32::from_le_bytes(word))
+        {
+            return true;
+        }
         self.cpu_write_sized(a, b).is_ok()
     }
     fn memory_accessible(&self, ap: u8) -> bool {

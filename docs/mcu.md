@@ -1116,7 +1116,7 @@ because the bootloader and UF2 files are not supported.
 | PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. Models clock division, ratio, gain and stereo or mono DMA. No bitstream filter or microphone startup noise. |
 | NFC-A | 🟡 | Rust reader via `bus.set_nfc_field`, `inject_nfc` and `take_nfc_frame`. Field wake, full UID cascade selection, CRC-A and EasyDMA. Implicit parity and framing, no partial-bit anticollision or exact frame grid. |
 | CryptoCell ENABLE and HOST_RGF | ✅ | Lifecycle, key selection, lock and key validity. Only the written-word mask is retained for KDR. |
-| Access control lists (ACL) | ❌ | |
+| Access control lists (ACL) | 🟡 | Eight write-once regions, two-cycle activation, flash access faults and debugger RAZ/WI. Overlap priority is unspecified. |
 | Memory watch unit (MWU) | 🟡 | CPU reads and writes, inclusive ranges, peripheral subregions, two-cycle events, PPI, IRQ and NMI. Debugger MMIO reads can trigger a watch. |
 | Power-fail comparator (POF) | 🟡 | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. HFCLK gating during sleep remains open. |
 | Trace (ITM, ETM) | ❌ | |
