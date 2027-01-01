@@ -625,9 +625,11 @@ fn uart_card() {
             .count()
             > 140
     );
+    // RM §14.7. The SIR receiver idles high.
+    s.drive_pad(PortId::B, 11, Drive::High).unwrap();
     for bit in 0..10 {
-        let low = bit == 9 || (bit > 0 && 0xa6 & (1 << (bit - 1)) != 0);
-        s.drive_pad(PortId::B, 11, if low { Drive::Low } else { Drive::High })
+        let high = bit == 9 || (bit > 0 && 0xa6 & (1 << (bit - 1)) != 0);
+        s.drive_pad(PortId::B, 11, if high { Drive::High } else { Drive::Low })
             .unwrap();
         for _ in 0..32 {
             s.step_one().unwrap();

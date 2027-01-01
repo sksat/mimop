@@ -1613,15 +1613,24 @@ fn smart_clock_guard_and_ir() {
     for (a, v) in [(12, 0), (16, 0), (20, 0), (24, 1), (20, 2), (12, 0x2004)] {
         s.bus.access(0x40013800 + a, 2, Some(v)).unwrap();
     }
-    for bit in 0..10 {
-        let low = bit == 9 || (bit > 0 && 0x5a & (1 << (bit - 1)) != 0);
-        s.drive_pad(PortId::B, 11, if low { Drive::Low } else { Drive::High })
-            .unwrap();
-        for _ in 0..16 {
-            s.step_one().unwrap();
+    // RM §14.7. RX idles high and TX idles low at the SIR interface.
+    for (ctl3, psc) in [(2, 1), (6, 17)] {
+        s.bus.access(0x40013814, 2, Some(ctl3)).unwrap();
+        s.bus.access(0x40013818, 2, Some(psc)).unwrap();
+        s.drive_pad(PortId::B, 11, Drive::High).unwrap();
+        for bit in 0..10 {
+            let high = bit == 9 || (bit > 0 && 0x5a & (1 << (bit - 1)) != 0);
+            s.drive_pad(PortId::B, 11, if high { Drive::High } else { Drive::Low })
+                .unwrap();
+            for _ in 0..16 {
+                s.step_one().unwrap();
+            }
         }
+        assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 0x2f, 32);
+        assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 0x5a);
     }
-    assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 0x5a);
+    s.bus.access(0x4001380c, 2, Some(0x2008)).unwrap();
+    assert!(!s.pad(PortId::B, 10).unwrap().high);
 }
 
 // RM §§9.2.1–3. TIM1_UP requests on channel 5 do not select PADDR.

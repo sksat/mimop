@@ -15,6 +15,7 @@ const LBCL: u32 = 256;
 const SCEN: u32 = 32;
 const NACK: u32 = 16;
 const IREN: u32 = 2;
+const IRLP: u32 = 4;
 const HDSEL: u32 = 8;
 const STATR: u32 = 0;
 pub(super) const DATAR: u32 = 4;
@@ -153,7 +154,7 @@ impl Usart {
                 .is_none_or(|t| t >= now && self.gpr & 31 != 0 && t - now <= 31)
             && self.nack_end.is_none_or(|t| t >= now && t - now <= 65535)
             && self.ctl2 & !0x7f6f == 0
-            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN) == 0
+            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN | IRLP) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
             && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE | CTS | LBD) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
@@ -227,7 +228,14 @@ impl Usart {
                 || self.status & (ORE | FE) != 0 && self.ctl3 & EIE != 0)
     }
 
+    fn ir_held(&self) -> bool {
+        self.ctl3 & (IREN | IRLP) == IREN | IRLP && self.gpr & 255 == 0
+    }
+
     fn start(&mut self, now: u64) {
+        if self.ir_held() || self.ctl3 & IREN != 0 && self.rx.is_some() {
+            return;
+        }
         if self.break_end.is_some() || self.ctl3 & CTSE != 0 && self.cts == Some(true) {
             return;
         }
@@ -405,6 +413,10 @@ impl Usart {
                 };
             }
         }
+        if self.ctl3 & IREN != 0 && self.rx.is_none() && self.tdr.is_some() && self.tx.is_none() {
+            self.start(now);
+            changed |= self.tx.is_some();
+        }
         if let Some(f) = &mut self.tx
             && f.next == now
         {
@@ -483,7 +495,8 @@ impl Usart {
             let gpr = if a == 24 { v } else { self.gpr };
             if (ctl3 & (IREN | HDSEL | SCEN)).count_ones() > 1
                 || ctl3 & SCEN != 0 && ctl2 & LIN != 0
-                || ctl3 & IREN != 0 && (ctl2 & (LIN | CLKEN | 0x3000) != 0 || gpr & 255 > 1)
+                || ctl3 & IREN != 0
+                    && (ctl2 & (LIN | CLKEN | 0x3000) != 0 || ctl3 & IRLP == 0 && gpr & 255 > 1)
             {
                 return Err("unsupported smart card or IrDA configuration".into());
             }
@@ -521,7 +534,7 @@ impl Usart {
                 &mut self.ctl2
             }
             CTLR3
-                if v & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN) == 0
+                if v & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN | IRLP) == 0
                     && (v & HDSEL == 0 || self.ctl2 & (CLKEN | LIN) == 0) =>
             {
                 &mut self.ctl3
@@ -666,6 +679,7 @@ impl Fabric {
             if self.connected(i, b) && self.gpio[b].af_output(p) {
                 drives[b][p] = self.serial[i]
                     .output()
+                    .map(|v| v ^ (u.ctl3 & IREN != 0))
                     .filter(|&high| !high || self.gpio[b].mode(p) & 4 == 0)
             }
         }
@@ -691,10 +705,10 @@ impl Fabric {
             {
                 u.status |= FE
             }
-            let level = if (half || ir) && (u.tx.is_some() || u.nack_end.is_some()) {
+            let level = if u.ir_held() || (half || ir) && (u.tx.is_some() || u.nack_end.is_some()) {
                 None
             } else {
-                level.map(|v| v ^ ir)
+                level
             };
             u.input(self.cycles, level);
             if self.serial[i].ctl3 & CTSE != 0 && clock {
