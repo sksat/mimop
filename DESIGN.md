@@ -2065,7 +2065,7 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 
 D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 30 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
-ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。タンパー検出時を除き backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、電源投入に当たる ELF の読み込み時に全 RAM を 0 で埋める。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
+ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の初期値は 0 とし、対応する ECC 符号を暗黙に持つ。タンパー検出時を除き backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、電源投入に当たる ELF の読み込み時に全 RAM を 0 で埋める。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。通常モードでは書き込みが直接 RAM に残り、厳密モードでは未書き戻しのラインをリセット時に破棄する。
 
 **時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む (RM0433 Rev 9 §8.5.6 Figure 49 p.351)。PM0253 Rev 6 §4.4.4 Table 75 p.215 は TENMS を 10 ms 用と定義するが、H743 の SYST_CALIB は RM0433 Rev 9 §19.1.1 p.752 に従い 0x3E8 固定 (1 MHz で 1 ms、NOREF = SKEW = 0)。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
 
@@ -2142,7 +2142,7 @@ F446 と L476 の LQFP64 では PD0、PD1 等が未結線のため外部メモ�
 
 **キャッシュ** (PM0253 §4.8)
 
-`enable_exact_cache` を選んだ場合に限り、命令とデータを各 16 KiB、32 バイト単位で保持する。置換はラウンドロビンとし、投機的な補充と待ち時間は再現しない。DMA は主記憶に直接アクセスする。通常は従来のコヒーレントな経路を使う。
+`enable_exact_cache` を選んだ場合に限り、命令とデータを各 16 KiB、32 バイト単位で保持する。置換はラウンドロビンとし、投機的な補充とキャッシュ自体の待ち時間は再現しない。FMC の通常メモリ領域は 32 バイト単位で補充し、書き戻し時にバンク設定を検査する。DMA は主記憶に直接アクセスする。通常は従来のコヒーレントな経路を使う。
 
 **RAMECC** (RM0433 Rev 9 §§3.2〜3.4、Table 11、Table 147)
 
@@ -2233,7 +2233,7 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 
 **DMA2D** (RM0433 §18) は画素または CLUT の一項目ごとに 1 tick と設定した待ち時間を使う。途中の位置とパレットを保存し、行到達と完了を IRQ 90 と MDMA に伝える。
 
-**FMC** (RM0433 §22): AHB3ENR.FMCEN で register 窓を開く。BCR / BTR / BWTR、NAND と SDRAM の register は SVD の初期値を持つ。BCR1 は初期値 0x30DB で MBKEN が立っており、ST の SystemInit による 0x30D2 への変更を許す。MBKEN の 0 → 1、BCR1.FMCEN、NAND の有効化、SDRAM の動作指示、外部メモリ (0x6000_0000〜0x8FFF_FFFF、0xC000_0000〜0xDFFF_FFFF) のアクセスでは停止する。rev V では SystemInit の 0x5100_8108 への回避処理は実行されない。RCC_CIER は割り込み無効化のみ許す。
+**FMC** (RM0433 §22) では AHB3ENR.FMCEN でレジスタ窓を開く。CPU の静的バンクへの要求は一取引とし、非同期では ADDSET、ADDHLD、DATAST と取引内のバス切替、同期では CLKDIV、DATLAT とデータ幅から所要時間を求める。別取引間の競合と NWAIT による延長は含めない。NAND は既定で即時完了し、`attach_timed_nand` では読み出し・書き込み・消去の時間を tick で指定する。完了時に PG7 の FMC_INT を更新する。rev V では SystemInit の 0x5100_8108 への回避処理は実行されない。RCC_CIER は割り込み無効化のみ許す。
 
 **package**: SoC の構成 `Config` は `Part`、`Package` (`Lqfp144` と `Tfbga240`)、発振器を持つ。package で変わるのは、GPIO の bonded な pad、SYSCFG_PKGR (LQFP144 は 2、TFBGA240 は 8)、SYSCFG_PMCR の reset 値である。RM0433 Rev 9 §12.3.1 では、PXn_C だけが出ていて PXn が出ていない対の PXnSO が 0 (switch は閉)、それ以外は 1 (開) から始まる。TFBGA240 は 4 組の対を両方とも出しているので、PMCR は 0x0F00_0000 である。pad の一覧は `STM32H753XIHx.xml` と照合する。基板は Nucleo (LQFP144) だけで、TFBGA240 は後述の Gimlet の試験が SoC を直接組み立てて使う。
 
@@ -2311,13 +2311,13 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 
 **rev V エラッタ** (ES0392 Rev 16 §1 Table 3 pp.2–6 の V 欄と各節の発生条件による。今回のエラッタ動作の追加はない。)
 
-- §§2.1.1–5 の write-through 破損、MPU 違反先への PLD、MBIST、ECC、invalidate 後の不整合は、実 cache と投機的な読み込みがないため再現しない。
+- §§2.1.1–5 の write-through 破損、MPU 違反先への PLD、MBIST、ECC、invalidate 後の不整合は、シリコン固有の不具合としては再現しない。
 - §2.1.6 の FPU IRQ 81 欠落は、FPU から割り込みを出さない現状と一致する。
 - §§2.2.1、2.2.17、2.2.23–24 のリセット停止、RDP 連続解除、低電圧時の WWDG、改ざん時の RAM 消去は watchdog、保護変更、tamper が対象外。
 - §2.2.21 本文の 400 MHz 制限は Y / W 用。V では VOS0 の 480 MHz を許す。§§2.2.20、2.2.25、2.2.30–33 の LSI / LSE、CSS、PC13 干渉、バックアップ電源の異常は発振と電源を理想化しており再現しない。
 - §§2.3.1、2.4.1 の MDMA 予約 ITCM 書き込み時のエラー欠落、BDMA のエラーとフラグ消去の競合は、範囲外をエラーとし転送を逐次処理するため再現しない。
 - §§2.5.1–4 の DMAMUX オーバーランフラグ欠落と誤配送は同期・要求生成が対象外。§2.5.5 の記載訂正には対応済み (RGCFR は書き込み専用、読み値 0)。
-- §§2.6.1–2、2.6.4–5 の FMC 同期読み出し、NAND、非整列読み出し、PSRAM クロックは外部メモリが対象外。
+- §§2.6.1–2、2.6.4–5 の FMC 同期読み出し、NAND、非整列読み出し、PSRAM クロックの不具合は対象外。
 - §§2.16.1–4 の TIM トリガ、連続比較の取りこぼし、OCREF_CLR と PWM の異常は、外部リセットや比較回路内部のタイミングを扱わないため再現しない。
 - §§2.20.4、2.21.1 の USART / LPUART と DMA の競合停止は同時要求を逐次処理するため再現しない。§§2.20.2–3、2.20.5–6、2.21.2 の同期通信、雑音、自動ボーレート、低 BRR のジッタもバイト単位の通信では対象外。
 - §§2.18.2、2.18.4 の共有 EXTI 線での割り込み消失とデバッグ停止中のアラーム再発は再現しない。§§2.2.4、2.2.6–7 の SysTick 分周と flash ECC アドレス異常は V 非該当。PLL と EXTI 本体の固有項目は同表にない。
@@ -2341,7 +2341,7 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 
 **stage 2 以降**:
 
-- DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
+- DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC のバス競合、RNG の割り込みと異常検出。
 - MDMA のハードウェア要求と転送後のマスクデータ書き込み。
 - 版を固定した stm32h7xx-hal と embassy の例には MPU または BDMA を検証するものがない。stm32h7xx-hal で MPU を使う例は、未モデルの FMC の SDRAM か、別の基板 (STM32H747I-DISCO) の表示器を必要とする。Ethernet の例は MPU を使わない。BDMA の例 (`i2c4_bdma`) は I2C4 につないだ touch panel の応答を前提とし、まだ fixture にしていない。MPU は CMSIS の C と asm、BDMA は asm のみで検証する。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
