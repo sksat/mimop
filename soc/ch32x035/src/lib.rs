@@ -145,7 +145,9 @@ impl System {
     #[inline(always)]
     fn run_quiet(&mut self, end: u64) -> bool {
         let div = self.bus.div();
-        let budget = (self.bus.due - self.bus.cycles).min((end - self.next_cpu).div_ceil(div));
+        // The caller guarantees at least one CPU boundary before end.
+        let last_tick = end - 1;
+        let budget = (self.bus.due - self.bus.cycles).min(1 + (last_tick - self.next_cpu) / div);
         let (count, last) = self.hart.run_quiet(&mut self.bus, budget);
         if count != 0 {
             self.bus.cycles += count;
