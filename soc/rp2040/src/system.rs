@@ -6923,6 +6923,39 @@ impl Rp2040System {
         s
     }
 
+    pub(crate) fn debug_io_write(&mut self, core: usize, address: u32, bytes: &[u8]) -> bool {
+        let (nvic, master) = if core == 0 {
+            (&mut self.core0.scs, MasterId::Cpu0)
+        } else {
+            (&mut self.core1.scs, MasterId::Cpu1)
+        };
+        let mut bus = SystemBus {
+            bus: &mut self.bus,
+            nvic,
+            ipsr: [0; 2],
+            core_id: core as u32,
+            periph: &mut self.periph,
+            dma: &mut self.dma,
+            current_tick: self.current_tick,
+            profile: &mut ProfileCounters::new(),
+            effects: &mut self.effects,
+        };
+        let result = match bytes {
+            [v] => bus.write8(&master, address, *v),
+            [lo, hi] if address.is_multiple_of(2) => {
+                bus.write16(&master, address, u16::from_le_bytes([*lo, *hi]))
+            }
+            [a, b, c, d] if address.is_multiple_of(4) => {
+                bus.write32(&master, address, u32::from_le_bytes([*a, *b, *c, *d]))
+            }
+            _ => return false,
+        };
+        self.consume_step_effects();
+        self.settle_gpio();
+        self.refresh_system_deadline();
+        result.is_ok()
+    }
+
     /// Non-destructive peripheral register read for debugger access.
     /// Returns `None` for unmapped addresses. Does NOT pop FIFOs,
     /// clear read-clear bits, or latch timer values.

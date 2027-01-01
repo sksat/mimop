@@ -358,3 +358,17 @@ impl Rp2350System {
         }
     }
 }
+
+// RP2350 §§2.1.5, 3.8.2. Store width survives the hart permission checks.
+#[test]
+fn narrow_hart_store() {
+    let mut sys = Rp2350System::new();
+    sys.core0 = core(0, &sys.errata);
+    let mut effects = BusEffects::default();
+    let (_, mut bus) = sys.hart_bus(0, &mut effects);
+    let a = 0x400d_800c;
+    bus.write8(&(), a + 1, 0x3c).unwrap();
+    assert_eq!(bus.read32(&(), a).unwrap(), 0x3c3c_3c3c);
+    bus.write16(&(), a + 0x4002, 0xf00d).unwrap();
+    assert_eq!(bus.read32(&(), a).unwrap(), 0xf00d_0000);
+}

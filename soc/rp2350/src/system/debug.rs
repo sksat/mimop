@@ -305,7 +305,7 @@ impl DapTarget for Target {
             self.write_word(i as usize, a, u32::from_le_bytes(b.try_into().unwrap()));
             true
         } else {
-            self.sys.write_memory(a, b) == b.len()
+            self.sys.debug_store(i, a, b) == b.len()
         }
     }
 }
@@ -482,7 +482,7 @@ impl mimop::debug::DebugMachine for Rp2350System {
         self.read_memory(a, b)
     }
     fn patch(&mut self, a: u32, b: &[u8]) -> usize {
-        self.write_memory(a, b)
+        self.debug_store(0, a, b)
     }
     fn execute(&mut self, c: u8) -> Result<(), String> {
         if if c == 0 {
@@ -507,6 +507,46 @@ impl mimop::debug::DebugMachine for Rp2350System {
     }
 }
 impl Rp2350System {
+    fn debug_store(&mut self, core: u8, address: u32, bytes: &[u8]) -> usize {
+        if address < 0x4000_0000 {
+            return self.write_memory(address, bytes);
+        }
+        let (nvic, scs) = if core == 0 {
+            (&mut self.nvic0, &mut self.scs0)
+        } else {
+            (&mut self.nvic1, &mut self.scs1)
+        };
+        let mut effects = BusEffects::default();
+        let mut bus = SystemBus {
+            bus: &mut self.bus,
+            periph: &mut self.periph,
+            dma: &mut self.dma,
+            monitor: &mut self.global_monitor,
+            tick: self.current_tick,
+            local: CoreBusBinding {
+                nvic,
+                scs,
+                core_id: core.into(),
+                arm_privileged: Some(true),
+                irq_mask: Default::default(),
+            },
+            effects: &mut effects,
+        };
+        let result = match bytes {
+            [v] => bus.write8(&(), address, *v),
+            [lo, hi] if address.is_multiple_of(2) => {
+                bus.write16(&(), address, u16::from_le_bytes([*lo, *hi]))
+            }
+            [a, b, c, d] if address.is_multiple_of(4) => {
+                bus.write32(&(), address, u32::from_le_bytes([*a, *b, *c, *d]))
+            }
+            _ => return 0,
+        };
+        self.handle_deferred_side_effects(core.into(), effects.deferred, false);
+        self.gpio_dirty |= effects.gpio_dirty;
+        if result.is_ok() { bytes.len() } else { 0 }
+    }
+
     pub fn probe_reset(&mut self) {
         self.apply_reset_domains(0x1ffffff, 0)
     }
@@ -514,6 +554,20 @@ impl Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // RP2350 §2.1.5. MEM-AP and SBA retain transfer size and alias bits.
+    #[test]
+    fn narrow_debug_store() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        let a = 0x400d_800c;
+        assert!(t.write(1, a + 1, &[0x3c]));
+        assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(0), 0x3c3c_3c3c);
+        assert_eq!(
+            mimop::debug::DebugMachine::patch(&mut t.sys, a + 0x4002, &[0x0d, 0xf0]),
+            2
+        );
+        assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(0), 0xf00d_0000);
+    }
+
     #[test]
     fn threads() {
         let mut t = Target::new(Rp2350System::new(), u64::MAX);

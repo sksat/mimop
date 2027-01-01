@@ -85,6 +85,9 @@ impl DapTarget for Target {
         if b.len() == 4 && self.is_debug_reg(a) {
             self.write_debug_reg(a, u32::from_le_bytes(b.try_into().unwrap()))
         } else {
+            if a >= 0x4000_0000 {
+                return self.sys.debug_io_write(self.selected, a, b);
+            }
             self.sys.write_memory(a, b);
         }
         true

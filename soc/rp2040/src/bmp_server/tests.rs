@@ -232,3 +232,15 @@ fn an_unlaunched_core1_reports_sleep() {
     t.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f_0003);
     assert_eq!(status(&mut t), dhcsr::S_HALT);
 }
+
+// RP2040 §2.1.4. MEM-AP passes one transfer at its requested width.
+#[test]
+fn narrow_mem_ap() {
+    let mut t = Target::new(Rp2040System::new(), false, u64::MAX);
+    let a = 0x4005_800c;
+    assert!(t.write(0, a + 1, &[0x3c]));
+    let mut buf = [0; 4];
+    assert!(t.read(0, a, &mut buf));
+    assert_eq!(buf, [0x3c; 4]);
+    assert!(!t.write(0, 0xe000_e400, &[1]));
+}
