@@ -284,7 +284,7 @@ fn basic_timer_has_no_capture_compare_registers() {
 fn unsupported_g0_timer_modes_halt() {
     let mut b = Stm32g071Bus::new(None);
     b.write32(&(), RCC + 0x3c, 1 << 1).unwrap();
-    b.write32(&(), 0x4000_0400 + 0x68, 1).unwrap();
+    b.write32(&(), 0x4000_0400 + 0x68, 2).unwrap();
     assert!(b.halt_reason().unwrap().contains("TISEL"));
 }
 

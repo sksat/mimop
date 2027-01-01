@@ -413,6 +413,21 @@ impl Stm32h743Bus {
         new &= !self.blanking().0;
         self.adc.comp.value = new;
         if old != self.adc.comp.value {
+            use crate::tim::TimId::*;
+            for (id, ch) in [(Tim1, 0), (Tim8, 0), (Tim2, 3), (Tim3, 0)] {
+                let i = id as usize;
+                if let Some(level) = self.tim[i].comparator_input(ch, self.adc.comp.value) {
+                    let captured =
+                        self.timer_requests
+                            .capture(i, &mut self.tim[i], ch, level, self.now);
+                    self.timer_events.invalidate(1 << i);
+                    self.timer_lines_dirty |= id.irq_mask();
+                    self.adc
+                        .model
+                        .timer_edges(i, self.tim[i].capture_edges(captured), self.now);
+                    self.adc_changed();
+                }
+            }
             self.lptim.comparators(self.adc.comp.value, self.now);
             self.deadline.set(None);
             self.analog_breaks();

@@ -70,6 +70,15 @@ impl TimId {
 }
 impl TimInstance for TimId {
     const EXTENDED_OUTPUTS: bool = true;
+    fn comparator_mask(self, source: usize, option: u32, _sel: u32) -> u32 {
+        match (self, source) {
+            (Self::One, 0) => option >> 4 & 1,
+            (Self::Eight, 0) => (option >> 4 & 1) << 1,
+            (Self::Two, 3) => option >> 2 & 3,
+            (Self::Three, 0) => option & 3,
+            _ => 0,
+        }
+    }
     fn route_mask(self, off: u32) -> u32 {
         match (self, off) {
             (Self::One | Self::Eight, 0x60) => 0x1cf07,

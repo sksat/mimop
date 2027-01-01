@@ -1114,6 +1114,19 @@ impl Stm32l476Bus {
         raw &= !self.blanking().0;
         self.comp.value = raw;
         if old != self.comp.value {
+            use crate::tim::TimId::*;
+            for (id, ch) in [(One, 0), (Eight, 0), (Two, 3), (Three, 0)] {
+                let i = id.index();
+                if let Some(level) = self.tim[i].comparator_input(ch, self.comp.value) {
+                    let captured =
+                        self.timer_requests
+                            .capture(i, &mut self.tim[i], ch, level, self.now);
+                    self.dirty.tim.insert(id);
+                    self.timer_cache.events.invalidate(1 << i);
+                    self.adc
+                        .timer_edges(i, self.tim[i].capture_edges(captured), self.now);
+                }
+            }
             self.lptim.comparators(self.comp.value, self.now);
             self.deadline.set(None);
             self.analog_breaks();

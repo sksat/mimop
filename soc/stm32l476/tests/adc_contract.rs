@@ -711,3 +711,22 @@ fn alternate_injected_triggers() {
         }
     }
 }
+
+// RM0351 TIM3_OR1 TI1_RMP, COMP1 to input capture.
+#[test]
+fn comp_capture() {
+    let mut b = Stm32l476Bus::new(false);
+    let tim = 0x40000400;
+    for (a, v) in [
+        (RCC_BASE + 0x60, 1),
+        (RCC_BASE + 0x58, 2),
+        (tim + 0x50, 1),
+        (tim + 24, 1),
+        (tim + 32, 1),
+        (COMP_BASE, 1 | 1 << 4 | 3 << 22),
+    ] {
+        write(&mut b, a, v);
+    }
+    b.set_analog_input(14, Some(2000));
+    assert_eq!(b.read32(&(), tim + 16).unwrap() & 2, 2);
+}

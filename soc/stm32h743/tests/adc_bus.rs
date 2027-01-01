@@ -1059,3 +1059,22 @@ fn dfsdm_dma() {
     assert_eq!(r(&mut b, 0x38000000), 42 << 8);
     assert_eq!(r(&mut b, d + 0x108) & 2, 0);
 }
+
+// RM0433 §39.4.27, TIM3 TI1SEL.
+#[test]
+fn comp_capture() {
+    let mut b = bus();
+    let tim = 0x40000400;
+    for (a, v) in [
+        (R + 0xf4, 1 << 14),
+        (R + 0xe8, 2),
+        (tim + 0x68, 1),
+        (tim + 24, 1),
+        (tim + 32, 1),
+        (0x5800380c, 7 | 1 << 16),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.set_adc_pad(Pad::Pb0, Some(2000)).unwrap();
+    assert_eq!(r(&mut b, tim + 16) & 2, 2);
+}

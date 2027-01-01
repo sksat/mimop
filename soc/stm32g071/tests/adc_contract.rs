@@ -707,3 +707,22 @@ fn comp_break_clears_moe() {
     assert_eq!(b.read32(&(), t + 0x44).unwrap() & 0x8000, 0);
     assert_ne!(b.read32(&(), t + 0x10).unwrap() & 128, 0);
 }
+
+// RM0444 §22.4.29, TIM3 TI1SEL.
+#[test]
+fn comp_capture() {
+    let mut b = Stm32g071Bus::new(None);
+    let tim = 0x40000400;
+    for (a, v) in [
+        (RCC_BASE + 0x40, 1),
+        (RCC_BASE + 0x3c, 2),
+        (tim + 0x68, 1),
+        (tim + 24, 1),
+        (tim + 32, 1),
+        (0x40010200, 1 | 2 << 8 | 1 << 4),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    b.set_analog_input(1, Some(2000));
+    assert_eq!(b.read32(&(), tim + 16).unwrap() & 2, 2);
+}

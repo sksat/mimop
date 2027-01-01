@@ -192,7 +192,7 @@ impl TimId {
             (Self::One, 0x60) => 0x1ce07,
             (Self::One, 0x64) => 0xf07,
             (Self::Two | Self::Three, 0x60) => 0x3c000,
-            (Self::Two | Self::Three, 0x68) => 0xf0f,
+            (Self::One | Self::Two | Self::Three, 0x68) => 0xf0f,
             (Self::Fourteen, 0x68) => 0xf,
             (Self::Fifteen, 0x60) => 0x1e0f,
             (Self::Sixteen | Self::Seventeen, 0x60) => 0xf07,
@@ -205,6 +205,12 @@ impl TimInstance for TimId {
     const EXTENDED_OUTPUTS: bool = true;
     fn internal_etr(self, selection: u32) -> bool {
         self == Self::One && (3..=5).contains(&selection)
+    }
+    fn comparator_mask(self, source: usize, _option: u32, sel: u32) -> u32 {
+        match (self, source, sel) {
+            (Self::One | Self::Two | Self::Three, 0..=1, 1) => 1 << source,
+            _ => 0,
+        }
     }
     fn route_mask(self, off: u32) -> u32 {
         self.extra_mask(off)

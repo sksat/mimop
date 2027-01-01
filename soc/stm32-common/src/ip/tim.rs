@@ -138,6 +138,10 @@ pub trait TimInstance:
     fn internal_etr(self, _selection: u32) -> bool {
         false
     }
+    /// Comparator mask for a TI input selected by OR1 or TISEL.
+    fn comparator_mask(self, _source: usize, _option: u32, _sel: u32) -> u32 {
+        0
+    }
     /// Alternate input register masks (AF1/AF2/TISEL or OR2/OR3).
     fn route_mask(self, _offset: u32) -> u32 {
         0

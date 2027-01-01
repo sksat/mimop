@@ -44,7 +44,12 @@ impl<I: TimInstance> Tim<I> {
             .extra
             .routes[((off - 0x60) / 4) as usize] = n;
         if off == 0x68 {
-            if n > 1 || n == 1 && !self.six_channels() {
+            if (0..4).any(|source| {
+                let sel = n >> (8 * source) & 15;
+                sel != 0
+                    && self.id.comparator_mask(source, 0, sel) == 0
+                    && !(source == 0 && sel == 1 && self.six_channels())
+            }) {
                 return Some("unsupported: TIM TISEL");
             }
         } else {

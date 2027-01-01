@@ -2870,6 +2870,26 @@ impl Stm32g071Bus {
             }
         }
         if old != self.comp.value {
+            use crate::tim::TimId::*;
+            for (id, ch) in [
+                (One, 0),
+                (One, 1),
+                (Two, 0),
+                (Two, 1),
+                (Three, 0),
+                (Three, 1),
+            ] {
+                let i = id.index();
+                if let Some(level) = self.tim[i].comparator_input(ch, self.comp.value) {
+                    let captured =
+                        self.timer_requests
+                            .capture(i, &mut self.tim[i], ch, level, self.tick);
+                    self.invalidate_timer(i);
+                    if let Some(src) = self.adc.trigger() {
+                        self.adc_edge(src.edges(i, self.tim[i].capture_edges(captured)));
+                    }
+                }
+            }
             self.lptim.comparators(self.comp.value, self.tick);
             self.next_due.set(None);
             self.irq_dirty |= 0x30;

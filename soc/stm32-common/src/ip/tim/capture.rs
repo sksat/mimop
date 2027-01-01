@@ -50,9 +50,21 @@ impl<I: TimInstance> Tim<I> {
             _ => true,
         }
     }
+    /// Sample internal TI routes only on changes to their source.
+    pub fn comparator_input(&self, source: usize, levels: u32) -> Option<bool> {
+        let mask = self.id.comparator_mask(
+            source,
+            self.get(reg::OR),
+            self.route_register(0x68) >> (8 * source) & 15,
+        );
+        (self.enabled && mask != 0 && self.uses_ti(source)).then_some(mask & levels != 0)
+    }
     /// Whether a pad feeds a capture, encoder or slave trigger.
     pub fn uses_input(&self, source: usize) -> bool {
-        if source >= 4 || self.route_register(0x68) & (15 << (8 * source)) != 0 {
+        if source >= 4
+            || self.id.comparator_mask(source, self.get(reg::OR), 0) != 0
+            || self.route_register(0x68) & (15 << (8 * source)) != 0
+        {
             return false;
         }
         self.uses_ti(source) || source < 3 && self.get(reg::CR2) & 128 != 0 && self.uses_ti(0)
