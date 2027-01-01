@@ -33,6 +33,7 @@ pub enum Register {
     ApbHalf,
     Native,
     WordOnly,
+    GpioLock,
 }
 
 impl Register {
@@ -50,13 +51,13 @@ impl Register {
     // GPIOx_LCKR requires a word even on GPIO ports with byte enables.
     pub fn gpio(address: u32) -> Self {
         if address & 0x3fc == 0x1c {
-            Self::WordOnly
+            Self::GpioLock
         } else {
             Self::Native
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn lanes(
         address: u32,
         mask: u32,
@@ -67,11 +68,12 @@ impl Register {
             return Some(mask);
         }
         match register() {
-            Self::WordOnly => {
+            kind @ (Self::WordOnly | Self::GpioLock) => {
                 attention.set_unsupported_if_absent(|| {
                     format!("unsupported: word access required at {address:#010x}")
                 });
-                None
+                // RM0383 §8.4.8: an invalid transfer aborts a pending lock.
+                (kind == Self::GpioLock).then_some(mask)
             }
             Self::Apb => Some(u32::MAX),
             Self::ApbHalf if mask.count_ones() == 8 => Some(u32::MAX),
@@ -81,7 +83,7 @@ impl Register {
 
     // Drive write data directly. Reading to fill untouched lanes would
     // acknowledge flags and dequeue data on registers with read effects.
-    #[inline]
+    #[inline(always)]
     pub fn write(
         address: u32,
         value: u32,
@@ -89,6 +91,9 @@ impl Register {
         attention: &mut mimop::op_limits::BusAttention,
         register: impl FnOnce() -> Self,
     ) -> Option<(u32, u32)> {
+        if mask == u32::MAX {
+            return Some((value, mask));
+        }
         let lanes = Self::lanes(address, mask, attention, register)?;
         let data = if lanes == mask {
             value << ((address & 3) * 8)

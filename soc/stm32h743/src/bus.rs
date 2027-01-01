@@ -930,7 +930,10 @@ impl Stm32h743Bus {
         width: AccessWidth,
     ) -> Result<u32, BusError> {
         let Some((i, index)) = self.check_memory(address, width)? else {
-            return self.read_peripheral(address, width);
+            return match width {
+                AccessWidth::Word => self.read_peripheral::<true>(address, width),
+                _ => self.read_peripheral::<false>(address, width),
+            };
         };
         if CHECK && i == 0 && !self.flash_if.access(index) {
             self.lines_dirty = true;
@@ -942,11 +945,18 @@ impl Stm32h743Bus {
     /// Out of line with [`Self::write_peripheral`]: loads and stores to memory
     /// dominate, and the list of peripherals must not shape their code.
     #[inline(never)]
-    fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
-        let (n, lanes) = access_lanes(address, width);
+    fn read_peripheral<const WORD: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, BusError> {
+        let (n, mask) = if WORD {
+            (4, u32::MAX)
+        } else {
+            access_lanes(address, width)
+        };
         let offset = address & 0x3fc;
         let target = self.check_peripheral(address, n as u32)?;
-        let mask = lanes;
         let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
             target.register(address)
         }) else {
@@ -1047,7 +1057,11 @@ impl Stm32h743Bus {
             }
             _ => 0,
         };
-        Ok((word & mask) >> ((address & 3) * 8))
+        Ok(if WORD {
+            word
+        } else {
+            (word & mask) >> ((address & 3) * 8)
+        })
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -1063,7 +1077,10 @@ impl Stm32h743Bus {
         value: u32,
     ) -> Result<(), BusError> {
         let Some((i, index)) = self.check_memory(address, width)? else {
-            return self.write_peripheral::<CPU>(address, width, value);
+            return match width {
+                AccessWidth::Word => self.write_peripheral::<CPU, true>(address, width, value),
+                _ => self.write_peripheral::<CPU, false>(address, width, value),
+            };
         };
         let n = access_lanes(address, width).0;
         if matches!(i, 0 | 6) {
@@ -1082,13 +1099,17 @@ impl Stm32h743Bus {
         Ok(())
     }
     #[inline(never)]
-    fn write_peripheral<const CPU: bool>(
+    fn write_peripheral<const CPU: bool, const WORD: bool>(
         &mut self,
         address: u32,
         width: AccessWidth,
         value: u32,
     ) -> Result<(), BusError> {
-        let (n, lanes) = access_lanes(address, width);
+        let (n, lanes) = if WORD {
+            (4, u32::MAX)
+        } else {
+            access_lanes(address, width)
+        };
         let offset = address & 0x3fc;
         let target = self.check_peripheral(address, n as u32)?;
         let Some((shifted, lanes)) =

@@ -175,17 +175,17 @@ impl Iwdg {
         if !self.open {
             return;
         }
-        let (index, mask) = match off {
-            PR => (0, 7),
-            RLR => (1, MAX),
-            WINR if self.profile.window => (2, MAX),
+        let (index, mask, old) = match off {
+            PR => (0, 7, self.pr),
+            RLR => (1, MAX, self.rlr),
+            WINR if self.profile.window => (2, MAX, self.win),
             _ => return,
         };
         if lanes & mask == 0 || self.pending[index] != 0 {
             return;
         }
         self.pending[index] = SYNC_EDGES;
-        let next = crate::ip::merge(self.read(off), value, lanes, mask);
+        let next = crate::ip::merge(old, value, lanes, mask);
         match off {
             PR => {
                 self.pr = next;

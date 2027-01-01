@@ -178,7 +178,7 @@ impl Stm32g071Bus {
             .inputs(CAPS, level(PortId::C, 13) | (level(PortId::A, 0) << 1));
         self.update_rtc();
     }
-    pub(super) fn rtc_access(&mut self, address: u32, size: usize, write: Option<u32>) -> u32 {
+    pub(super) fn rtc_access(&mut self, address: u32, write: Option<u32>) -> u32 {
         if !self.rtc_enabled() || (write.is_some() && self.pwr[0] & 256 == 0) {
             return 0;
         }
@@ -187,11 +187,7 @@ impl Stm32g071Bus {
         } else {
             self.sync_rtc();
         }
-        let result = if size == 4 || (address == 0x40002824 && size == 1) {
-            self.rtc.access(address, write)
-        } else {
-            Err("RTC/TAMP access width")
-        };
+        let result = self.rtc.access(address, write);
         self.update_rtc();
         result.unwrap_or_else(|reason| {
             self.attention

@@ -23,7 +23,7 @@ impl Stm32l476Bus {
             Target::Pwr => off == SR2,
             Target::Acr => true,
             Target::Gpio(_) => matches!(off, IDR | ODR),
-            Target::Dma(_) => {
+            Target::Dma(_) if width == AccessWidth::Word => {
                 const CNDTR1: u32 = dma::CHANNEL_BASE + 4;
                 off == dma::ISR
                     || (CNDTR1..CNDTR1 + 7 * dma::CHANNEL_STRIDE).contains(&off)

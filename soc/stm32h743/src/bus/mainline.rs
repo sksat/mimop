@@ -91,7 +91,7 @@ impl PollBus for Stm32h743Bus {
 
 impl V7mBus for Stm32h743Bus {
     // Consuming data registers are never probed.
-    fn poll_hint<const FLASH: bool>(&self, address: u32, _: AccessWidth) -> bool {
+    fn poll_hint<const FLASH: bool>(&self, address: u32, width: AccessWidth) -> bool {
         let base = address & !0x3ff;
         FLASH && matches!(address & !3, 0x5200_2010 | 0x5200_2110)
             || matches!(
@@ -106,7 +106,7 @@ impl V7mBus for Stm32h743Bus {
                     | 0x5802_4818
             )
             || match address & 0x3fc {
-                0 | 4 => matches!(base, m::DMA1_BASE | m::DMA2_BASE),
+                0 | 4 => width == AccessWidth::Word && matches!(base, m::DMA1_BASE | m::DMA2_BASE),
                 crate::spi::reg::SR => matches!(Block::lookup(base), Block::Spi(_)),
                 crate::i2c::reg::ISR => matches!(Block::lookup(base), Block::I2c(_)),
                 usart::reg::ISR => matches!(Block::lookup(base), Block::Usart(_)),

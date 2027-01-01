@@ -46,6 +46,8 @@ impl Target {
         match self {
             // RM0351 §§5.4, 11.6, 14.5, 30–38, 39.9, 40.8, 42.6.
             Dma(_) => WordOnly,
+            // RM0351 §3.7.3 requires one word per key.
+            FlashIf if off == 8 => WordOnly,
             Gpio(_) => Register::gpio(address),
             Crc => Register::crc(address),
             Spi(_) if off == 12 => Native,
@@ -171,8 +173,7 @@ impl Stm32l476Bus {
             return Ok(0);
         }
         let off = address & 0x3fc;
-        let (shift, lanes) = lane(address, width);
-        let mask = lanes;
+        let (shift, mask) = lane(address, width);
         let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
             target.register(address)
         }) else {

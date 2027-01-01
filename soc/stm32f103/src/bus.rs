@@ -1402,8 +1402,7 @@ impl Stm32f103Bus {
 
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
-        let (_, lanes) = access_lanes(address, width);
-        let mask = lanes;
+        let (_, mask) = access_lanes(address, width);
         let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
             target.register(address)
         }) else {

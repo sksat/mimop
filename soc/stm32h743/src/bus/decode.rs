@@ -273,6 +273,16 @@ fn peripheral_decode_sweep() {
     // ADCs, CRC, DAC, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
+    // RM0433 §§2.1.3, 16.4.6, 46.3.8: narrow requests to the DAC
+    // and RTC reach their word interfaces via the APB bridge.
+    for address in [0x4000_7400, 0x5800_4000] {
+        for width in [AccessWidth::Byte, AccessWidth::HalfWord] {
+            assert!(matches!(
+                bus.check(address, width),
+                Ok(Target::Dac | Target::Rtc)
+            ));
+        }
+    }
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
         let base = window << 20;
         let mut hash = 0xcbf29ce484222325u64;
@@ -299,12 +309,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            279691408782799540,
+            7154827614819996592,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
             15560633511522575131,
-            8870655563911581277,
+            10373802766406660322,
             5475700978508926192
         ]
     );

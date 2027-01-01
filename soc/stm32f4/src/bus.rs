@@ -131,6 +131,10 @@ impl Target {
         match self {
             // RM0383 §§9.5, 13.4, 15.4–20.5; RM0390 §§9.5, 20.4–26.7.
             Dma(..) | Crc => WordOnly,
+            // RM0383/RM0390 §§3.8.2–3.8.3 restrict both unlock keys.
+            FlashIf(_) if matches!(off, 4 | 8) => WordOnly,
+            // RM0383 §8.4.5 and RM0390 §7.4.5 restrict IDR reads.
+            Gpio(..) if off == crate::gpio::reg::IDR => WordOnly,
             Gpio(..) => Register::gpio(address),
             Spi(..) if off == 12 => Native,
             I2c(..) if off == 16 => Native,
@@ -158,7 +162,10 @@ enum PollRegister {
 }
 
 #[inline]
-fn poll_register(target: Target) -> Option<PollRegister> {
+fn poll_register(target: Target, address: u32, width: AccessWidth) -> Option<PollRegister> {
+    if width != AccessWidth::Word && target.register(address) == Register::WordOnly {
+        return None;
+    }
     match target {
         Target::Adc(o) if o & !3 == crate::adc::reg::SR => Some(PollRegister::AdcSr),
         Target::Adc(o) if o & !3 != crate::adc::reg::DR && o & !3 != crate::adc::reg::CSR => {
@@ -538,7 +545,7 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
     fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.check(address, width)
             .ok()
-            .and_then(poll_register)
+            .and_then(|target| poll_register(target, address, width))
             .is_some_and(|reg| match reg {
                 PollRegister::Spi(i) => self.ports.spi[i].poll_status().is_some(),
                 _ => true,
@@ -550,7 +557,7 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
         let target = self.check(address, width).ok()?;
         let (_, lanes) = access_lanes(address, width);
         let offset = address & 3;
-        let deadline = match poll_register(target)? {
+        let deadline = match poll_register(target, address, width)? {
             PollRegister::TimSr(i) => self.tim[i].flag_deadline().ok()?,
             PollRegister::TimCnt(i) => self.tim[i].counter_deadline().ok()?,
             PollRegister::TimCr1(i) => self.tim[i].next_event(),
@@ -2221,14 +2228,24 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if let Some(value) = self.peek(address, len) {
             return Ok(value);
         }
-        self.read_peripheral(address, width)
+        match width {
+            AccessWidth::Word => self.read_peripheral::<true>(address, width),
+            _ => self.read_peripheral::<false>(address, width),
+        }
     }
 
     #[inline(never)]
-    fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+    fn read_peripheral<const WORD: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, BusError> {
         let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
-        let (byte_count, lanes) = access_lanes(address, width);
-        let mask = lanes;
+        let (byte_count, mask) = if WORD {
+            (4, u32::MAX)
+        } else {
+            access_lanes(address, width)
+        };
         let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
             target.register(address)
         }) else {
@@ -2327,7 +2344,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 value
             }
         };
-        Ok((word & mask) >> ((address & 3) * 8))
+        Ok(if WORD {
+            word
+        } else {
+            (word & mask) >> ((address & 3) * 8)
+        })
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
@@ -2350,6 +2371,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             _ => {}
         }
         if !self.enabled(target) {
+            return Ok(());
+        }
+        // RM0383 §§6.3.2, 6.3.20 and RM0390 §§6.3.2, 6.3.23–24:
+        // PLLN spans the two low bytes and requires a single write.
+        if width == AccessWidth::Byte
+            && matches!(target, Target::Rcc(o) if matches!(o, 4..=5 | 0x84..=0x85 | 0x88..=0x89))
+        {
+            self.attention
+                .set_unsupported("unsupported: PLLN requires a halfword or word write".into());
             return Ok(());
         }
         self.bump_boundary_generation();
@@ -3080,6 +3110,12 @@ mod poll_tests {
                 for lane in (0..4).step_by(n as usize) {
                     let address = base + lane;
                     let expected = bus.read(address, width).unwrap();
+                    if let Some(reason) = bus.take_unsupported() {
+                        assert!(reason.contains("word access"));
+                        assert!(!bus.is_poll_register(address, width));
+                        assert!(bus.poll_value(address, width, Tick(0)).is_none());
+                        continue;
+                    }
                     let (value, _) = bus
                         .poll_value(address, width, Tick(0))
                         .unwrap_or_else(|| panic!("{address:#x} {width:?}"));

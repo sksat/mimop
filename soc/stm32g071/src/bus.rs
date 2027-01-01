@@ -1695,7 +1695,7 @@ impl Stm32g071Bus {
                 },
                 (o & 3) * 8,
             ),
-            Target::Rtc => (self.rtc_access(address & !3, 4, None), (address & 3) * 8),
+            Target::Rtc => (self.rtc_access(address & !3, None), (address & 3) * 8),
             Target::Crc => (
                 if self.rcc.gate(rcc::reg::AHBENR, 12) {
                     self.crc
@@ -2093,7 +2093,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::FlashIf(o) => {
-                if o == 0 {
+                if o & !3 == 0 {
                     let old = self.flash_if[0];
                     self.flash_if[0] = mimop_stm32_common::ip::merge(
                         old,
@@ -2181,7 +2181,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Rtc => {
-                self.rtc_access(address & !3, 4, Some(shifted));
+                self.rtc_access(address & !3, Some(shifted));
             }
             Target::Crc => {
                 if self.rcc.gate(rcc::reg::AHBENR, 12)

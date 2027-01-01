@@ -62,15 +62,20 @@ mod tests {
             for bit in 0..32 {
                 let address = 0x4200_0000 + ((base - 0x4000_0000) << 5) + bit * 4;
                 for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
-                    let expected = poll_value(&bus, &scs, address, width, Tick(0)).unwrap().0;
-                    assert!(is_poll_register(&bus, address, width));
+                    let expected = poll_value(&bus, &scs, address, width, Tick(0));
+                    assert_eq!(is_poll_register(&bus, address, width), expected.is_some());
                     let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
                     let actual = match width {
                         AccessWidth::Byte => cpu_bus.read8(&(), address).unwrap() as u32,
                         AccessWidth::HalfWord => cpu_bus.read16(&(), address).unwrap() as u32,
                         AccessWidth::Word => cpu_bus.read32(&(), address).unwrap(),
                     };
-                    assert_eq!(expected, actual, "{base:#x} bit {bit} {width:?}");
+                    if let Some(reason) = bus.take_unsupported() {
+                        assert!(reason.contains("word access"));
+                        assert!(expected.is_none());
+                    } else {
+                        assert_eq!(expected.unwrap().0, actual, "{base:#x} bit {bit} {width:?}");
+                    }
                 }
             }
         }

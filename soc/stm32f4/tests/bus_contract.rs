@@ -240,6 +240,7 @@ fn subword_lckr_read_aborts_lock_handshake() {
         b.write32(&(), lckr, value).unwrap();
     }
     b.read8(&(), lckr).unwrap();
+    assert!(b.take_unsupported().unwrap().contains("word"));
     assert_eq!(b.read32(&(), lckr).unwrap() & (1 << 16), 0);
 }
 
@@ -345,4 +346,60 @@ fn flash_alias_probe_and_program_error() {
         b.read32(&(), m::FLASH_INTERFACE_BASE + 0xc).unwrap() & (1 << 7),
         0
     );
+}
+
+// The field restrictions in RM0383 §§6.3.2, 8.4.5 and RM0390 §§6.3.2,
+// 7.4.5 override the default AHB byte enables.
+#[test]
+fn restricted_ahb_widths_are_diagnostic() {
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    b.read16(&(), m::GPIOA_BASE + 0x10).unwrap();
+    assert!(b.take_unsupported().unwrap().contains("word"));
+    let pll = m::RCC_BASE + 4;
+    let before = b.read32(&(), pll).unwrap();
+    b.write8(&(), pll + 1, 0x55).unwrap();
+    assert!(b.take_unsupported().unwrap().contains("PLL"));
+    assert_eq!(b.read32(&(), pll).unwrap(), before);
+}
+
+// RM0383 §19.6.2. Reading DR consumes receive data, writing DR feeds TX.
+#[test]
+fn narrow_store_does_not_consume_receive_data() {
+    use mimop::time::Tick;
+    use mimop_stm32f4::usart::{UsartId, bit, reg};
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    let base = m::USART2_BASE;
+    b.write32(
+        &(),
+        base + reg::CR1,
+        bit::CR1_UE | bit::CR1_RE | bit::CR1_TE,
+    )
+    .unwrap();
+    for bytes in [1, 2] {
+        b.usart_mut(UsartId::Two).inject_rx(0x36, Tick(0));
+        if bytes == 1 {
+            b.write8(&(), base + reg::DR, 0x45).unwrap();
+        } else {
+            b.write16(&(), base + reg::DR, 0x78).unwrap();
+        }
+        assert_ne!(b.read32(&(), base).unwrap() & bit::SR_RXNE, 0);
+        assert_eq!(b.read8(&(), base + reg::DR).unwrap(), 0x36);
+        assert_eq!(b.read32(&(), base).unwrap() & bit::SR_RXNE, 0);
+    }
+}
+
+// RM0383 / RM0390 §§3.8.1–3.8.3. FLASH_ACR has lanes, both keys need words.
+#[test]
+fn flash_key_width_is_independent_of_acr() {
+    let mut b = Stm32f411Bus::new(None);
+    let flash = m::FLASH_INTERFACE_BASE;
+    b.write8(&(), flash + 1, 1).unwrap();
+    assert_eq!(b.read8(&(), flash + 1).unwrap(), 1);
+    assert!(b.take_unsupported().is_none());
+    for offset in [4, 8] {
+        b.write16(&(), flash + offset, 0x123).unwrap();
+        assert!(b.take_unsupported().unwrap().contains("word"));
+    }
 }
