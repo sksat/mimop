@@ -2359,6 +2359,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-nrf52840-dongle"
+version = "0.1.0"
+dependencies = [
+ "mimop",
+ "mimop-nrf52840",
+ "mimop-testkit",
+ "proptest",
+]
+
+[[package]]
 name = "mimop-nucleo-f411re"
 version = "0.1.0"
 dependencies = [

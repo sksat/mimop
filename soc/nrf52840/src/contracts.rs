@@ -2334,6 +2334,20 @@ fn high_voltage_regulator() {
     assert!(b.set_vddh_mv(3500).is_err());
 }
 
+// PS §§4.5.1.8, 5.3.1.1, 5.3.1.3 and 5.3.8.2. VDDH feeds REG0, and REGOUT0 selects VDD.
+#[test]
+fn regout0_selects_vdd_in_high_voltage_mode() {
+    let mut b = Bus::default();
+    b.set_vddh_mv(5000).unwrap();
+    assert_eq!(b.regulators().0, 1800); // Erased REGOUT0 selects its 1.8 V default.
+
+    writes(&mut b, NVMC, &[(0x504, 1)]);
+    b.write32(&(), 0x10001304, 5).unwrap();
+    next(&mut b);
+    b.reset();
+    assert_eq!(b.regulators().0, 3300);
+}
+
 // PS §4.3.8 and §4.3.9.11–13. Placement is supplied by the board.
 #[test]
 fn profile_loop_and_invalidate() {
