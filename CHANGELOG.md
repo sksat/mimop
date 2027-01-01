@@ -16,7 +16,7 @@ All crates in the workspace share one version and are released together.
   firmware from a coding agent.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).
-- CH32X035 adds one-pulse, encoder, external clock and complementary PWM modes,
+- CH32X035 uses the XIAO board definition for its digital pin names. It adds one-pulse, encoder, external clock and complementary PWM modes,
   dead time, synchronized and circular triggers, divided ETR gating, CSS break,
   commutation, timer DMA bursts and memory copies. ADC scans support hardware
   triggers and four analog watchdog windows. Measured touch responses, PGA, OPA
@@ -43,7 +43,7 @@ All crates in the workspace share one version and are released together.
   registers or memory, which lets the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
-- nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
+- nRF52840 boards now define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
@@ -61,14 +61,14 @@ All crates in the workspace share one version and are released together.
   NRZ SWO, timed TX DMA, QSPI pins and XIP waits, NFC frame timing, PDM filtering
   and CryptoCell AES modes, chained AES and SHA, ChaCha20 and PKA arithmetic.
   Saved states now use schema 7.
-- ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
+- ATmega328P boards can now load wiring from a TOML file. Other changes include PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
   BREAK halts the CPU when debugWIRE is enabled and lock bits are unprogrammed.
   Application SPM has no effect. Timer2 runs asynchronously
   with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including
   reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
-- RP2040 and RP2350 support GDB data watches on common Thumb transfers.
+- RP2040 and RP2350 can load board wiring from TOML and support GDB data watches on common Thumb transfers.
   RP2040 debugger writes reach the peripheral bus. RP2350 adds Arm probe
   watches, reset catch on both cores, local CTI events, ITM software
   packets and trace FIFO DMA for supplied samples. RP2350 saved states
@@ -101,7 +101,7 @@ All crates in the workspace share one version and are released together.
   USB devices support isochronous transfers, remote wakeup and injected bus errors.
   Scenarios can exchange HID reports, read and write sectors and issue raw USB requests.
   Saved states have a new format.
-- STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
+- STM32 board definitions now describe the Blue Pill and Nucleo headers, including the Nucleo-144 D11 bridge. Other changes include SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
   hardware CRC. The H743 and H753 also send their underrun patterns.
   F4, G0, L4 and H7 boards report and drive GPIOs above 63 on modelled ports.
   I2C adds slave mode, 10-bit addresses, arbitration, general calls, SMBus and PEC.

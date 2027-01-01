@@ -189,7 +189,9 @@ These boards have no USB connector of the MCU. Rust tests can
 
 ## Nucleo-144
 
-Nucleo-H743ZI2. The H753ZI has the same pinout:
+The Nucleo-H743ZI2 and H753ZI have the same pinout. The default configuration
+closes SB35 and opens SB33, so D11 and D22 share PB5. The SB33 configuration
+routes D11 to PA7. The built-in runner uses the default configuration.
 
 <img src="../assets/boards/nucleo-h743zi2.png" alt="Pinout of the Nucleo-H743ZI2" width="420">
 
@@ -237,9 +239,54 @@ Pins are numbered as on the XIAO nRF52840.
 
 ## Run firmware on your own board
 
-A board is a small Rust type. Implement the `Wiring` trait of its MCU, for example
+### Start with a TOML file
+
+Copy [board.toml](../examples/custom-board/board.toml) and change the signal names
+and GPIO numbers to match your board. The example connects an active-high LED
+to PB3 on an ATmega328P. Run these commands from the repository root with your
+own firmware.
+
+```sh
+mimop run fw.elf --board ./examples/custom-board/board.toml --timeout 1s
+mimop serve fw.elf --board ./examples/custom-board/board.toml
+```
+
+In a project, set `type = "./board.toml"` in `[[boards]]`. The path is relative to
+`mimop.toml` and must stay inside the project. A Rust scenario can start the
+same board with `mimop_cli::Cli::new().emulator("./board.toml")?`. Pass the
+same file with `--board` when restoring a saved state. The file contents identify
+the wiring, so even a change to a comment invalidates an old state.
+
+The native runner accepts these MCU models. If you specify a clock, package or
+flash size, it must match the model.
+
+| `identity.mcu` | Package | External clock | Flash in bytes | GPIO numbers |
+|---|---|---|---|---|
+| `atmega328p` | DIP28 | 16 MHz | 32768 | PB0–PB7 are 0–7, PC0–PC6 are 8–14 and PD0–PD7 are 15–22. |
+| `rp2040` | QFN56 | 12 MHz | 2097152 | GP0–GP29 are 0–29. |
+| `rp2350` | QFN60 | 12 MHz | 4194304 | GP0–GP29 are 0–29. |
+
+Set `version = 1`. Give the board a unique `identity.id` and a display
+`identity.name`. In `electrical.signals`, give each GPIO one `label` and list
+its other names in `aliases`. Names are case insensitive for input. Use the
+exact label for references in the file. For example, two header pads can both
+refer to `signal = "A4"` while one displays `label = "SDA"`. Each pad has a
+positive `position` within its connector. Use `rail = "GND"` for ground.
+
+An entry in `electrical.leds` names a signal and sets `active_low`. The pin must
+be an output to light the LED. RP2040 also accepts three active-low channels in
+red, green and blue order and an optional `usb.vbus` sense signal. On RP boards
+`pixel` names power and data signals. The runner reports the line levels but
+does not decode the colour. On the ATmega328P the serial bridge uses USART0
+on PD1 and PD0. Use a Rust board for other MCUs, custom switches or components
+that need their own behaviour.
+
+### Add a Rust board
+
+
+Implement the `Wiring` trait of its MCU, for example
 `mimop_stm32f4::Wiring` for an STM32F411, and register the board with the command line
-interface: `Cli::new().board(Panel::ID, Board::<Panel>::new).run()`. The result is your
+interface with `Cli::new().board(Panel::ID, Board::<Panel>::new).run()`. The result is your
 own mimop command with `--board panel`. The installed mimop binary keeps its own board list.
 
 [The custom board example](../examples/custom-board/README.md) explains each step, lists the
@@ -255,7 +302,11 @@ Cli::new().board(Panel::ID, Board::<Panel>::new)
     .run()
 ```
 
-Set `version = 1`, a display `name` and `size = { width = 32, height = 45 }`.
+### Draw the board
+
+Use the same file format for either kind of board. When Rust supplies the wiring,
+omit `[electrical]` and specify the linear `gpio` on each signal pad. Put the
+display name in `[identity]`. In `[look]`, set `size = { width = 32, height = 45 }`.
 Distances are millimetres from the top left, increasing right and down. Use
 `background = { kind = "outline", color = "#176b50" }` or set `kind = "image"`
 and supply `data` as a base64 PNG or SVG data URL (up to 349524 base64 characters).
@@ -263,11 +314,12 @@ The whole file must fit in 512 KiB. Colours use six hexadecimal digits after #.
 
 | Table | Fields |
 | --- | --- |
-| `[[pins]]` | `name`, quoted `number`, `side` (left or right), `at = { x = 2, y = 5 }` for the centre and `kind` (gpio, power or ground). For gpio use the board's canonical name and linear `gpio` index, e.g. PB0 is 16. |
-| `[[leds]]` | Zero-based `index` in `led_states()` order, `color`, `shape` (circle or square), centre `at`. |
-| `[[buttons]]` | Input `name` or RESET, top left `at`, and `size`. |
-| `[[connectors]]` | `kind` (usb or rj45), top left `at`, and `size`. The board must support the connector. |
-| `[[uarts]]` | Numeric `port` and optional terminal `label`. |
+| `[[connectors]]` | Give each header an `id` and set `side` to `left` or `right`. |
+| `[[connectors.pads]]` | Set `position`, a `signal` or `rail`, and the centre `at = { x = 2, y = 5 }`. |
+| `[[look.leds]]` | Set the zero-based `index`, `color`, `shape` (circle or square) and centre `at`. |
+| `[[look.buttons]]` | Set the input `name` or use `RESET`. Supply the top left `at` and `size`. |
+| `[[look.connectors]]` | Set `kind` to `usb` or `rj45` for a supported socket. Supply the top left `at` and `size`. |
+| `[[look.uarts]]` | Choose a numeric `port` and an optional terminal `label`. |
 
 Projects and links use the registered ID. Connect to a runner with that ID to open them.
 

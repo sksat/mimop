@@ -1,6 +1,24 @@
 # Custom board
 
-This example adds a board called `panel` to the mimop command. The board has an STM32F411 and an LED on PA1. mimop itself is not changed: the example builds its own command that knows `panel` in addition to the boards of mimop.
+## Use a file alone
+
+[board.toml](board.toml) defines an ATmega328P board with a status LED on PB3.
+Run the following commands in this directory with firmware for that chip.
+You do not need to compile a new runner.
+
+```sh
+mimop run fw.elf --board ./board.toml --timeout 1s
+mimop serve fw.elf --board ./board.toml
+```
+
+Use `Status`, `PB3` or `lamp` for the same pin. In a project, put
+`type = "./board.toml"` in the board entry in `mimop.toml`. See the
+[board guide](../../docs/boards.md#run-firmware-on-your-own-board) for supported
+chips and how to draw the board.
+
+## Use a Rust crate
+
+Use Rust to connect components that need their own behaviour. This example adds a board called `panel` to the mimop command. The board has an STM32F411 and an LED on PA1. mimop itself is not changed: the example builds its own command that knows `panel` in addition to the boards of mimop.
 
 ## Run it
 
@@ -20,7 +38,7 @@ Run `cargo run -- run firmware.elf --board panel --web` to see the layout in
 [src/panel.toml](src/panel.toml). Add `--no-default-features` before the
 standalone `--` to draw the board from its pin inventory. Use
 `cargo run -- serve firmware.elf --board panel` to edit wiring, run scenarios
-or save and restore state. See [the view format](../../docs/boards.md#run-firmware-on-your-own-board).
+or save and restore state. See [the board format](../../docs/boards.md#run-firmware-on-your-own-board).
 
 To run both browser tests, start at the repository root with the web client
 built in `web/dist`, Chromium installed for Playwright and `arm-none-eabi-gcc`
