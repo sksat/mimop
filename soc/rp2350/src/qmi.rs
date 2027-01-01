@@ -81,7 +81,7 @@ pub struct Qmi {
     stream_ctr: u32,
     stream_fifo: std::collections::VecDeque<u32>,
     read_path: ReadPath,
-    cache: mimop_rp_common::xip::XipCache,
+    cache: Box<mimop_rp_common::xip::XipCache>,
     psram: Option<psram::Psram>,
     pub(crate) e11: bool,
     flash_override: bool,
@@ -92,7 +92,7 @@ pub struct Qmi {
     nonsecure: bool,
     #[serde(skip)]
     restricted: bool,
-    timing: timing::Timing,
+    timing: Box<timing::Timing>,
     #[serde(skip)]
     request: (u64, usize),
 }
@@ -397,7 +397,9 @@ impl Qmi {
         let mut qmi = Self::default();
         qmi.flash.capacity = bytes;
         qmi.flash.jedec_id[2] = bytes.trailing_zeros() as u8;
-        qmi.refresh_read_path();
+        if bytes > 0x0100_0000 {
+            qmi.read_path = ReadPath::Slow;
+        }
         qmi
     }
 

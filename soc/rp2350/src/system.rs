@@ -2986,11 +2986,12 @@ impl Rp2350System {
 
     #[inline]
     pub fn with_arch(arch: ArchSel) -> Self {
-        Self::with_arch_and_errata(
-            arch,
-            crate::errata::ErrataConfig::new(crate::errata::REGISTRY.default),
-        )
-        .expect("default RP2350 errata")
+        let resolved = crate::errata::REGISTRY
+            .configure(&crate::errata::ErrataConfig::new(
+                crate::errata::REGISTRY.default,
+            ))
+            .expect("default RP2350 errata");
+        Self::with_resolved(arch, resolved).expect("default RP2350 errata")
     }
 
     pub fn with_errata(
@@ -3010,6 +3011,15 @@ impl Rp2350System {
         resolved: mimop::errata::ResolvedErrata,
     ) -> Result<Self, mimop::errata::ErrataError> {
         let (variant, errata) = resolved.for_registry(&crate::errata::REGISTRY)?;
+        Ok(Self::from_resolved(arch, variant, errata))
+    }
+
+    // Construct directly in the caller's storage after resolving fallible options.
+    fn from_resolved(
+        arch: ArchSel,
+        variant: crate::errata::ChipVariant,
+        errata: crate::errata::ErrataSet,
+    ) -> Self {
         let core0 = match arch.core0 {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => riscv::core(0, &errata),
@@ -3023,7 +3033,7 @@ impl Rp2350System {
         let mut periph_sysctrl = SysCtrl::default();
         periph_sysctrl.rom.image_handoff();
         periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(variant);
-        Ok(Self {
+        Self {
             lenient_mmio: None,
             variant,
             errata,
@@ -3122,7 +3132,7 @@ impl Rp2350System {
             halted: false,
             halt_reason: None,
             profile: ProfileCounters::new(),
-        })
+        }
     }
 
     /// The silicon stepping and package selected at construction.
