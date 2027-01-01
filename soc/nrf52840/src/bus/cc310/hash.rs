@@ -88,6 +88,15 @@ impl Hash {
             _ => None,
         }
     }
+    pub(super) fn digest(&self) -> Vec<u8> {
+        let n = if self.mode == 1 { 5 } else { 8 };
+        self.state[..n]
+            .iter()
+            .rev()
+            .take(if self.mode == 10 { 7 } else { n })
+            .flat_map(|v| v.to_be_bytes())
+            .collect()
+    }
     pub fn update(&mut self, bytes: &[u8], force: bool) -> Option<()> {
         let pad = force || self.auto | self.pad != 0;
         if self.clock == 0 || self.mode == 0 || (!pad && !bytes.len().is_multiple_of(64)) {

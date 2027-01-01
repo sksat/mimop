@@ -2834,3 +2834,36 @@ fn cc310_cpu_fifo() {
     assert_eq!(b.read32(&(), CC + 0xc00).unwrap(), 0x55);
     assert_eq!(b.read32(&(), CC + 0xd50).unwrap(), 1);
 }
+
+// PS §6.6 and nrf52840.svd CC_CTL.CRYPTO_CTL. Parallel HASH sees plaintext.
+#[test]
+fn cc310_hash_flows() {
+    for mode in [2, 3, 10] {
+        let mut b = cc_engine(mode, 0x810);
+        b.ram[..16].fill(0);
+        writes(
+            &mut b,
+            CC,
+            &[
+                (0x818, 1),
+                (0x7c0, 2),
+                (0x684, 1),
+                (0x400, 0),
+                (0x404, 0),
+                (0x408, 0),
+                (0x40c, 0),
+                (0xd2c, if mode == 10 { 32 } else { 16 }),
+                (0xc2c, 16),
+            ],
+        );
+        let first = if mode == 3 { 0x374708ff } else { 0x55807554 };
+        assert_eq!(b.read32(&(), CC + 0x65c).unwrap(), first);
+        assert_eq!(&b.ram[..16], &[0; 16]);
+        if mode == 10 {
+            assert_eq!(&b.ram[256..260], &first.to_be_bytes());
+        }
+        if mode == 3 {
+            assert_eq!(&b.ram[256..260], &[0x66, 0xe9, 0x4b, 0xd4]);
+        }
+    }
+}

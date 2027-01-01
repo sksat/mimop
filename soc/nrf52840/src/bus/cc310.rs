@@ -38,7 +38,7 @@ impl Host {
             }
             (0x1c2c, Some(n)) => {
                 self.dma.transfer(n, ram, power)?;
-                self.pending |= if matches!(self.dma.engine, 7) || self.dma.mac() {
+                self.pending |= if matches!(self.dma.engine, 2 | 7) || self.dma.mac() {
                     64
                 } else {
                     192
@@ -211,7 +211,7 @@ impl Dma {
             0x640..=0x7e8 => self.hash.access(o, w),
             0x810 => register(&mut self.aes_clk, w, 1),
             0x820 => register(&mut self.dma_clk, w, 1),
-            0x900 if w.is_none_or(|v| matches!(v, 0 | 1 | 7 | 9 | 16)) => {
+            0x900 if w.is_none_or(|v| matches!(v, 0..=3 | 7 | 9 | 10 | 16)) => {
                 register(&mut self.engine, w, 16)
             }
             0x910 | 0x91c | 0xc20 | 0xd20 if w.is_none() => Some(0),
@@ -315,6 +315,25 @@ impl Dma {
         self.iv = self.encrypt(self.iv ^ k ^ u128::from_be_bytes(last));
         Some(())
     }
+    fn chained(&mut self, mut data: Vec<u8>) -> Option<Vec<u8>> {
+        if matches!(self.mode, 12 | 28) {
+            return None;
+        }
+        if self.engine == 3 {
+            self.hash.update(&data, false)?;
+        }
+        let n = data.len();
+        self.process(&mut data, 0, 0, n)?;
+        if self.engine == 3 {
+            return Some(data);
+        }
+        self.hash.update(&data, false)?;
+        Some(if self.engine == 10 {
+            self.hash.digest()
+        } else {
+            vec![]
+        })
+    }
     fn cpu_word(&mut self, w: Option<u32>) -> Option<u32> {
         if let Some(word) = w {
             let remaining = self.cpu_size.checked_sub(self.input.len())?;
@@ -330,6 +349,10 @@ impl Dma {
                 self.write_last = false;
                 self.cpu_size = 0;
                 let mut data = std::mem::take(&mut self.input);
+                if matches!(self.engine, 2 | 3 | 10) {
+                    self.output = self.chained(data)?.into();
+                    return Some(0);
+                }
                 let len = data.len();
                 self.process(&mut data, 0, 0, len)?;
                 if !self.mac() && self.engine != 7 {
@@ -359,6 +382,18 @@ impl Dma {
         if !power.accessible(a, len) {
             return None;
         }
+        if matches!(self.engine, 2 | 3 | 10) {
+            let data = self.chained(ram.get(a..a + len)?.to_vec())?;
+            if !data.is_empty() {
+                let b = Bus::sram_offset(self.dst, self.size)?;
+                if self.size as usize != data.len() || !power.accessible(b, data.len()) {
+                    return None;
+                }
+                ram.get_mut(b..b + data.len())?.copy_from_slice(&data);
+            }
+            self.size = 0;
+            return Some(());
+        }
         let b = if self.mac() || self.engine == 7 {
             a
         } else {
@@ -380,7 +415,7 @@ impl Dma {
                 self.chacha.apply(&mut ram[b..b + len]);
             }
             0 => ram.copy_within(a..a + len, b),
-            1 | 9 if self.aes_clk == 1 && self.written == 15 => {
+            1..=3 | 9 | 10 if self.aes_clk == 1 && self.written == 15 => {
                 if self.remaining != 0 {
                     self.remaining = self.remaining.checked_sub(len as u32)?;
                 }
@@ -389,7 +424,7 @@ impl Dma {
                     if self.engine == 9 {
                         ram.copy_within(a..a + len, b);
                     }
-                } else if self.engine == 1 {
+                } else if self.engine != 9 {
                     if self.mode < 8 && !len.is_multiple_of(16) {
                         return None;
                     }
