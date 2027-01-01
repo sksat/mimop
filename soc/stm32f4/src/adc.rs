@@ -506,9 +506,12 @@ impl Adc {
         self.last_tick = now;
         self.begin();
     }
-    /// The common data register lost a result of this converter.
-    pub(crate) fn overrun(&mut self) {
-        self.regs[0] |= bit::OVR;
+    /// The common data register lost a result. Its converters stop their regular group
+    /// (RM0390 §13.8.1), and the one that converted it reports the overrun.
+    pub(crate) fn overrun(&mut self, lost: bool) {
+        if lost {
+            self.regs[0] |= bit::OVR;
+        }
         if self.injected {
             self.resume_regular = false;
         } else {

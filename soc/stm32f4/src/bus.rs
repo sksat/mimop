@@ -1020,24 +1020,38 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.adcs().nth(i).unwrap().peek(reg)
     }
 
+    /// How many converters share the common data register.
+    fn multi_adcs(&self) -> usize {
+        if Self::EXTRA_ADCS == 0 {
+            return 0;
+        }
+        crate::adc::multi::Multi::concerned(self.adc.peek(crate::adc::reg::CCR))
+    }
+
+    /// How many converters ignore regular triggers because one of them lost a result of the
+    /// common DMA (RM0390 §13.9).
+    fn multi_overrun(&self) -> usize {
+        let count = self.multi_adcs();
+        let lost = count != 0
+            && self.adc.peek(crate::adc::reg::CCR) & 0xc000 != 0
+            && self
+                .adcs()
+                .take(count)
+                .any(|a| a.peek(crate::adc::reg::SR) & crate::adc::bit::OVR != 0);
+        if lost { count } else { 0 }
+    }
+
     fn advance_adcs(&mut self, tick: Tick) {
         let host = self.adc.host;
         let vref = self.adc.vref_mv;
         let internal = self.adc.internal;
         let ccr = self.adc.peek(crate::adc::reg::CCR);
-        let concerned = if Self::EXTRA_ADCS != 0 {
-            crate::adc::multi::Multi::concerned(ccr)
-        } else {
-            0
-        };
-        let overrun = ccr & 0xc000 != 0
-            && self
-                .adcs()
-                .take(concerned)
-                .any(|a| a.peek(crate::adc::reg::SR) & crate::adc::bit::OVR != 0);
+        let concerned = self.multi_adcs();
+        let overrun = self.multi_overrun() != 0;
         if overrun {
             self.multi.unpair();
         }
+        let mut lost = None;
         for (i, adc) in std::iter::once(&mut self.adc)
             .chain(&mut self.extra_adc)
             .enumerate()
@@ -1088,7 +1102,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 |_| {},
             );
             if collects && self.multi.collect(ccr, adc.peek(crate::adc::reg::DR)) {
-                adc.overrun();
+                lost = Some(i);
+            }
+        }
+        if let Some(lost) = lost {
+            for (i, adc) in std::iter::once(&mut self.adc)
+                .chain(&mut self.extra_adc)
+                .take(concerned)
+                .enumerate()
+            {
+                adc.overrun(i == lost);
             }
         }
     }
@@ -1143,10 +1166,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             changed = true;
         }
-        for adc in std::iter::once(&mut self.adc).chain(&mut self.extra_adc) {
-            changed |= adc
-                .trigger()
-                .is_some_and(|src| adc.external(src.edges(i, e), self.now));
+        let locked = self.multi_overrun();
+        for (n, adc) in std::iter::once(&mut self.adc)
+            .chain(&mut self.extra_adc)
+            .enumerate()
+        {
+            changed |= n >= locked
+                && adc
+                    .trigger()
+                    .is_some_and(|src| adc.external(src.edges(i, e), self.now));
             changed |= adc
                 .injected_trigger()
                 .is_some_and(|src| adc.inject_edge(src.edges(i, e), self.now));
@@ -2110,7 +2138,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.invalidate_adc_deadline();
         }
         let mut changed = false;
-        for adc in std::iter::once(&mut self.adc).chain(&mut self.extra_adc) {
+        let locked = self.multi_overrun();
+        for (n, adc) in std::iter::once(&mut self.adc)
+            .chain(&mut self.extra_adc)
+            .enumerate()
+        {
             if jport == jprevious.0
                 && jlevel != jprevious.1
                 && adc.exti15(
@@ -2120,7 +2152,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             {
                 changed = true;
             }
-            if port == previous.0
+            if n >= locked
+                && port == previous.0
                 && level != previous.1
                 && adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
                 && adc.external(

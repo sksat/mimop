@@ -84,11 +84,23 @@ fn common_dma_overrun_keeps_valid_data() {
     for _ in 0..3 {
         assert_eq!(r(&mut b, A + 0x308), 819 | (1638 << 16));
     }
-    w(&mut b, A + 0x100, 0);
-    w(&mut b, A + 8, 1);
+    // The lost result of ADC2 also locks the trigger of ADC1, here TIM2 TRGO.
+    w(&mut b, R + 0x40, 1);
+    w(&mut b, A + 8, 1 | 1 << 28 | 6 << 24);
+    b.set_now(Tick(310));
+    for cleared in [false, true] {
+        if cleared {
+            w(&mut b, A + 0x100, 0);
+        }
+        w(&mut b, A, 0);
+        w(&mut b, 0x4000_0014, 1);
+        assert_eq!(r(&mut b, A) & 16 != 0, cleared);
+    }
+    b.set_now(Tick(340));
+    assert_eq!(r(&mut b, A + 0x308), 819 | (1638 << 16));
     b.set_analog_input(0, Some(3300));
-    w(&mut b, A + 8, 3 | 1 << 30);
-    b.set_now(Tick(330));
+    w(&mut b, A + 8, 1 | 1 << 30);
+    b.set_now(Tick(370));
     assert_eq!(r(&mut b, A + 0x308), 4095 | (1638 << 16));
 }
 
