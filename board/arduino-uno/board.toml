@@ -37,58 +37,37 @@ D7 = ["PD7"]
 [[connectors]]
 id = "POWER"
 side = "left"
-pads = [
-  { position = 1, number = 0, rail = "NC", color = "nc", at = { x = 2.54, y = 27.94 } },
-  { position = 2, number = 0, rail = "IOREF", color = "pwr", at = { x = 2.54, y = 30.48 } },
-  { position = 3, number = 0, rail = "RESET", color = "sys", at = { x = 2.54, y = 33.02 } },
-  { position = 4, number = 0, rail = "3V3", color = "pwr", at = { x = 2.54, y = 35.56 } },
-  { position = 5, number = 0, rail = "5V", color = "pwr", at = { x = 2.54, y = 38.1 } },
-  { position = 6, number = 0, rail = "GND", color = "gnd", at = { x = 2.54, y = 40.64 } },
-  { position = 7, number = 0, rail = "GND", color = "gnd", at = { x = 2.54, y = 43.18 } },
-  { position = 8, number = 0, rail = "VIN", color = "pwr", at = { x = 2.54, y = 45.72 } },
-]
+unnumbered = true
+at = { x = 2.54, y = 27.94 }
+pitch = 2.54
+pads = ["NC", "IOREF", "RESET", "3V3", "5V", "GND", "GND", "VIN"]
 
 [[connectors]]
 id = "ADCL"
 side = "left"
+unnumbered = true
+at = { x = 2.54, y = 50.8 }
+pitch = 2.54
 pads = [
-  { position = 1, number = 0, signal = "A0", color = "adc", at = { x = 2.54, y = 50.8 } },
-  { position = 2, number = 0, signal = "A1", color = "adc", at = { x = 2.54, y = 53.339999999999996 } },
-  { position = 3, number = 0, signal = "A2", color = "adc", at = { x = 2.54, y = 55.879999999999995 } },
-  { position = 4, number = 0, signal = "A3", color = "adc", at = { x = 2.54, y = 58.419999999999995 } },
-  { position = 5, number = 0, signal = "A4", label = "A4/SDA", color = "adc", at = { x = 2.54, y = 60.959999999999994 } },
-  { position = 6, number = 0, signal = "A5", label = "A5/SCL", color = "adc", at = { x = 2.54, y = 63.5 } },
+  "A0", "A1", "A2", "A3", { pin = "A4/SDA", color = "adc" },
+  { pin = "A5/SCL", color = "adc" },
 ]
 
 [[connectors]]
 id = "IOH"
 side = "right"
-pads = [
-  { position = 1, number = 0, signal = "A5", label = "SCL", color = "i2c", at = { x = 50.8, y = 18.796 } },
-  { position = 2, number = 0, signal = "A4", label = "SDA", color = "i2c", at = { x = 50.8, y = 21.336 } },
-  { position = 3, number = 0, rail = "AREF", color = "adc", at = { x = 50.8, y = 23.875999999999998 } },
-  { position = 4, number = 0, rail = "GND", color = "gnd", at = { x = 50.8, y = 26.416 } },
-  { position = 5, number = 0, signal = "D13", label = "D13/SCK", color = "spi", at = { x = 50.8, y = 28.956 } },
-  { position = 6, number = 0, signal = "D12", label = "D12/MISO", color = "spi", at = { x = 50.8, y = 31.496 } },
-  { position = 7, number = 0, signal = "D11", label = "D11/MOSI", color = "spi", at = { x = 50.8, y = 34.036 } },
-  { position = 8, number = 0, signal = "D10", label = "D10/SS", color = "spi", at = { x = 50.8, y = 36.576 } },
-  { position = 9, number = 0, signal = "D9", color = "gpio", at = { x = 50.8, y = 39.116 } },
-  { position = 10, number = 0, signal = "D8", color = "gpio", at = { x = 50.8, y = 41.656 } },
-]
+unnumbered = true
+at = { x = 50.8, y = 18.796 }
+pitch = 2.54
+pads = ["SCL", "SDA", "AREF", "GND", "D13/SCK", "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8"]
 
 [[connectors]]
 id = "IOL"
 side = "right"
-pads = [
-  { position = 1, number = 0, signal = "D7", color = "gpio", at = { x = 50.8, y = 45.72 } },
-  { position = 2, number = 0, signal = "D6", color = "gpio", at = { x = 50.8, y = 48.26 } },
-  { position = 3, number = 0, signal = "D5", color = "gpio", at = { x = 50.8, y = 50.8 } },
-  { position = 4, number = 0, signal = "D4", color = "gpio", at = { x = 50.8, y = 53.339999999999996 } },
-  { position = 5, number = 0, signal = "D3", color = "gpio", at = { x = 50.8, y = 55.879999999999995 } },
-  { position = 6, number = 0, signal = "D2", color = "gpio", at = { x = 50.8, y = 58.42 } },
-  { position = 7, number = 0, signal = "D1", label = "D1/TX", color = "uart", at = { x = 50.8, y = 60.96 } },
-  { position = 8, number = 0, signal = "D0", label = "D0/RX", color = "uart", at = { x = 50.8, y = 63.5 } },
-]
+unnumbered = true
+at = { x = 50.8, y = 45.72 }
+pitch = 2.54
+pads = ["D7", "D6", "D5", "D4", "D3", "D2", "D1/TX", "D0/RX"]
 
 [look]
 art = "board.svg"

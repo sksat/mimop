@@ -32,28 +32,14 @@ D2 = ["GP28", "A2"]
 [[connectors]]
 id = "left"
 side = "left"
-pads = [
-  { position = 1, signal = "D0", label = "D0/A0", color = "adc" },
-  { position = 2, signal = "D1", label = "D1/A1", color = "adc" },
-  { position = 3, signal = "D2", label = "D2/A2", color = "adc" },
-  { position = 4, signal = "D3", color = "gpio" },
-  { position = 5, signal = "D4", label = "D4/SDA", color = "i2c" },
-  { position = 6, signal = "D5", label = "D5/SCL", color = "i2c" },
-  { position = 7, signal = "D6", label = "D6/TX", color = "uart" },
-]
+pads = ["D0/A0", "D1/A1", "D2/A2", "D3", "D4/SDA", "D5/SCL", "D6/TX"]
 
 [[connectors]]
 id = "right"
 side = "right"
-pads = [
-  { position = 14, rail = "5V", color = "pwr" },
-  { position = 13, rail = "GND", color = "gnd" },
-  { position = 12, rail = "3V3", color = "pwr" },
-  { position = 11, signal = "D10", label = "D10/MOSI", color = "spi" },
-  { position = 10, signal = "D9", label = "D9/MISO", color = "spi" },
-  { position = 9, signal = "D8", label = "D8/SCK", color = "spi" },
-  { position = 8, signal = "D7", label = "D7/RX", color = "uart" },
-]
+first = 14
+reverse = true
+pads = ["5V", "GND", "3V3", "D10/MOSI", "D9/MISO", "D8/SCK", "D7/RX"]
 
 [look]
 art = "board.svg"

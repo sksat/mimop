@@ -25,10 +25,13 @@ mod tests {
             ))
             .unwrap()
         );
-        let bad = source
-            .replace("[[connectors.pads]]", "[[connectors.pads]] # header")
-            .replace("gpio = 1\n", "gpio = 88\n");
-        assert_eq!(parse(&bad).unwrap_err(), "board.toml: invalid pins[1].gpio");
+        let bad = source.replace("stm32f411re", "unknown-chip");
+        let err = parse(&bad).unwrap_err();
+        assert!(
+            err.contains("board.toml")
+                && err.contains("unknown-chip")
+                && err.contains("stm32f411re")
+        );
         let bad = source.replace(
             r##"kind = "outline", color = "#176b50""##,
             r#"kind = "image", data = "data:image/png;base64,AA=A""#,
@@ -44,8 +47,8 @@ mod tests {
         );
         for bad in [
             source.replace("version = 1", "version = 2"),
-            source.replace("PA1", "PA0"),
-            source.replace("gpio = 0", "gpio = 77"),
+            source.replace("pitch = 8", "pitch = 0"),
+            source.replace("PA0", "PX77"),
             source.replace("x = 2.5", "x = -1"),
         ] {
             assert!(parse(&bad).unwrap_err().contains("board.toml"));

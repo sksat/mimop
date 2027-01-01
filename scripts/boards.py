@@ -24,6 +24,8 @@ def load_chips():
 
 
 CHIPS = load_chips()
+COLORS = {rail: color for color, rails in
+          tomllib.loads((ROOT / "mimop/src/rails.toml").read_text()).items() for rail in rails}
 
 
 def package_pads(chip):
@@ -48,6 +50,19 @@ def chip_registry():
             out += "        " + "".join(pads[i:i+6]).rstrip() + "\n"
         out += "    ] },\n"
     return out + "];\n"
+
+
+def signal_color(pin):
+    function = pin.split("/")[-1]
+    if function in ("SDA", "SCL"):
+        return "i2c"
+    if function in ("MOSI", "MISO", "SCK", "SS"):
+        return "spi"
+    if re.fullmatch(r"(TX|RX)[0-9]*", function):
+        return "uart"
+    if re.fullmatch(r"A[0-9]+", function):
+        return "adc"
+    return "gpio"
 
 
 def expand(path, board):
@@ -87,6 +102,36 @@ def expand(path, board):
             names[name] = label
     for led in e.get("leds", []):
         led.setdefault("active_low", False)
+    for h in board.get("connectors", []):
+        first = h.get("first", 1)
+        step = -1 if h.get("reverse", False) else 1
+        for i, token in enumerate(h["pads"]):
+            p = dict(pin=token) if isinstance(token, str) else token
+            if p.keys() - {"pin", "label", "number", "color", "at", "sense"}:
+                raise ValueError(f"{path}: {h['id']}: invalid pad {p}")
+            h["pads"][i] = p
+            p["position"] = first + step*i
+            if not 1 <= p["position"] <= 65535:
+                raise ValueError(f"{path}: {h['id']}: invalid position")
+            if h.get("unnumbered"):
+                p["number"] = 0
+            if "pitch" in h:
+                if "at" in p or h["pitch"] <= 0 or "at" not in h:
+                    raise ValueError(f"{path}: {h['id']}: invalid header geometry")
+                p["at"] = dict(x=h["at"]["x"], y=h["at"]["y"] + i*h["pitch"])
+            pin = p.pop("pin", None)
+            parts = pin.split("/") if pin else []
+            if parts and parts[0] in names and all(names.get(n) == names[parts[0]] for n in parts):
+                p["signal"] = names[parts[0]]
+                if p["signal"] != pin:
+                    p.setdefault("label", pin)
+            elif pin in COLORS:
+                p["rail"] = pin
+            elif pin is not None:
+                raise ValueError(f"{path}: {h['id']}: unknown pin {pin}")
+            # Morpho and Zio headers use the renderer's own palette.
+            if h.get("side") or "at" in h or ("layout" in board and LAYOUT[h["id"]].get("side")):
+                p.setdefault("color", COLORS[pin] if "rail" in p else signal_color(pin))
 
 
 def pins(board):

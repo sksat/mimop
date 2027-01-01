@@ -166,7 +166,10 @@ pub fn validate(
                 check(p.gpio.is_some_and(|g| caps.can_drive(g)), "pins", i, "gpio")?;
                 check(
                     p.gpio.is_some_and(|g| {
-                        board.pin_label(g) == p.name || board.pin_by_name(&p.name) == Some(g)
+                        board.pin_label(g) == p.name
+                            || board.pin_by_name(&p.name) == Some(g)
+                            || (p.name.contains('/')
+                                && p.name.split('/').all(|n| board.pin_by_name(n) == Some(g)))
                     }),
                     "pins",
                     i,

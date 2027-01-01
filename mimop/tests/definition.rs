@@ -16,7 +16,7 @@ mcu = "atmega328p"
 aliases = { A4 = ["PC4", "SDA"] }
 [[connectors]]
 id = "IOH"
-pads = [{ position = 1, signal = "A4" }, { position = 2, signal = "A4" }]
+pads = ["A4", "A4"]
 "#;
 
 #[test]
@@ -25,16 +25,43 @@ fn shared_signal_has_unambiguous_names_and_contacts() {
     let board = parse(UNO).unwrap();
     assert_eq!(board.pin("sda"), Some(12));
     for (bad, key) in [
-        (UNO.replace("position = 2", "position = 1"), "IOH:1"),
+        (UNO.replace("pads =", "first = 65535\npads ="), "IOH"),
         (UNO.replace("SDA", "pc4"), "pc4"),
-        (UNO.replace("signal = \"A4", "signal = \"X"), "IOH:1"),
+        (UNO.replace("pads = [", "pads = [\"X\", "), "IOH:1"),
         (
             UNO.replace("aliases =", "signals = []\naliases ="),
             "signals",
         ),
+        (
+            UNO.replace("pads = [", "pads = [{position=1,signal='A4'}, "),
+            "line",
+        ),
+        (UNO.replace("PC4", "PC7"), "PC7"),
     ] {
         let err = parse(&bad).unwrap_err();
         assert!(err.contains("uno.toml") && err.contains(key), "{err}");
+    }
+}
+
+#[test]
+fn pico_header_counts_down_and_senses_vsys() {
+    let source = include_str!("../../board/pico/board.toml");
+    let board = parse_board("pico.toml", source).unwrap();
+    assert_eq!(board.pin("GP23"), None);
+    let pads = &board.connectors[1].pads;
+    assert_eq!((pads[0].position, pads[19].position), (40, 21));
+    assert_eq!(pads[1].color.as_deref(), Some("pwr"));
+    assert_eq!(pads[1].sense.as_ref().unwrap().divider, 3);
+    assert_eq!(pads[2].color.as_deref(), Some("gnd"));
+    assert_eq!(pads[6].gpio, Some(28));
+    assert_eq!(pads[6].color.as_deref(), Some("gpio"));
+    for bad in [
+        source.replace("first = 40", "first = 19"),
+        source.replace("GP23", "GP30"),
+        source.replace("GP23", "GP25"),
+        source.replace("[identity]", "[identity]\npackage = 'QFN60'"),
+    ] {
+        assert!(parse_board("pico.toml", &bad).is_err());
     }
 }
 
@@ -102,8 +129,8 @@ fn morpho_positions_are_keys() {
     assert_eq!(cn.pads[17].signal.as_deref(), Some("PB11"));
     for bad in [
         src.replace("CN10", "CX10"),
-        src.replace("position = 18,", "position = 39,"),
-        src.replace("position = 18,", "position = 17,"),
+        src.replace("id = \"CN10\"", "id = \"CN10\"\nfirst = 2"),
+        src.replace("\"PB11\", ", ""),
     ] {
         assert!(parse(&bad).is_err());
     }
@@ -125,7 +152,7 @@ fn solder_bridge_selects_one_route() {
 #[test]
 fn malformed_geometry_names_the_pad() {
     for extra in ["at = { x = nan, y = 2 }", "label = ''"] {
-        let source = UNO.replace("position = 2", &format!("position = 2, {extra}"));
+        let source = UNO.replace(r#""A4"]"#, &format!("{{ pin = \"A4\", {extra} }}]"));
         let err = parse_board("header.toml", &source).unwrap_err();
         assert!(err.contains("header.toml: IOH:2"), "{err}");
     }

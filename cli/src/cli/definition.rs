@@ -242,6 +242,23 @@ mod tests {
     };
 
     #[test]
+    fn combined_pad_label_uses_one_gpio() {
+        let src = include_str!("../../../examples/custom-board/board.toml");
+        let combined = src.replace(r#"pads = ["Status""#, r#"pads = ["Status/lamp""#);
+        let (_, factory) = load("combined.toml", &combined).unwrap();
+        let view = factory.view.unwrap();
+        assert_eq!(view.pins[0].name, "Status/lamp");
+        assert_eq!(view.pins[0].gpio, Some(3));
+        assert!(
+            load(
+                "mixed.toml",
+                &combined.replace("Status/lamp", "Status/Input")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn state_error_points_to_the_matching_file() {
         let src = include_str!("../../../examples/custom-board/board.toml");
         let config = load("test.toml", src).unwrap().0;

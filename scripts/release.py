@@ -180,7 +180,7 @@ def check_package_files(name: str, files: list[str]) -> list[str]:
     elif (ROOT / "soc" / crate / "pads.toml").is_file():
         assets = ("pads.toml",)
     elif name == "mimop":
-        assets = ("src/nucleo-64.toml",)
+        assets = ("src/nucleo-64.toml", "src/rails.toml")
     problems = [
         f"{name}: unexpected file in package: {f}"
         for f in files

@@ -47,95 +47,34 @@ flash = { bytes = 8_388_608, jedec = [194, 40, 23] }
 [[connectors]]
 id = "P1"
 at = { x = 36, y = 132 }
-pads = [
-  { position = 1, rail = "VDD", color = "pwr" },
-  { position = 2, rail = "VDD", color = "pwr" },
-  { position = 3, rail = "RESET", color = "sys" },
-  { position = 4, rail = "VDD", color = "pwr" },
-  { position = 5, rail = "5V", color = "pwr" },
-  { position = 6, rail = "GND", color = "gnd" },
-  { position = 7, rail = "GND", color = "gnd" },
-  { position = 8, rail = "NC", color = "nc" },
-]
+pads = ["VDD", "VDD", "RESET", "VDD", "5V", "GND", "GND", "NC"]
 
 [[connectors]]
 id = "P2"
 at = { x = 36, y = 240 }
-pads = [
-  { position = 1, signal = "P0.03", color = "gpio" },
-  { position = 2, signal = "P0.04", color = "gpio" },
-  { position = 3, signal = "P0.28", color = "gpio" },
-  { position = 4, signal = "P0.29", color = "gpio" },
-  { position = 5, signal = "P0.30", color = "gpio" },
-  { position = 6, signal = "P0.31", color = "gpio" },
-]
+pads = ["P0.03", "P0.04", "P0.28", "P0.29", "P0.30", "P0.31"]
 
 [[connectors]]
 id = "P4"
 at = { x = 264, y = 89 }
-pads = [
-  { position = 1, signal = "P0.27", color = "gpio" },
-  { position = 2, signal = "P0.26", color = "gpio" },
-  { position = 3, signal = "P0.02", color = "gpio" },
-  { position = 4, rail = "GND", color = "gnd" },
-  { position = 5, signal = "P1.15", color = "gpio" },
-  { position = 6, signal = "P1.14", color = "gpio" },
-  { position = 7, signal = "P1.13", color = "gpio" },
-  { position = 8, signal = "P1.12", color = "gpio" },
-  { position = 9, signal = "P1.11", color = "gpio" },
-  { position = 10, signal = "P1.10", color = "gpio" },
-]
+pads = ["P0.27", "P0.26", "P0.02", "GND", "P1.15", "P1.14", "P1.13", "P1.12", "P1.11", "P1.10"]
 
 [[connectors]]
 id = "P3"
 at = { x = 264, y = 215 }
-pads = [
-  { position = 1, signal = "P1.08", color = "gpio" },
-  { position = 2, signal = "P1.07", color = "gpio" },
-  { position = 3, signal = "P1.06", color = "gpio" },
-  { position = 4, signal = "P1.05", color = "gpio" },
-  { position = 5, signal = "P1.04", color = "gpio" },
-  { position = 6, signal = "P1.03", color = "gpio" },
-  { position = 7, signal = "P1.02", color = "gpio" },
-  { position = 8, signal = "P1.01", color = "gpio" },
-]
+pads = ["P1.08", "P1.07", "P1.06", "P1.05", "P1.04", "P1.03", "P1.02", "P1.01"]
 
 [[connectors]]
 id = "P6"
 at = { x = 264, y = 323 }
-pads = [
-  { position = 1, signal = "P0.10", color = "gpio" },
-  { position = 2, signal = "P0.09", color = "gpio" },
-  { position = 3, signal = "P0.08", color = "gpio" },
-  { position = 4, signal = "P0.07", color = "gpio" },
-  { position = 5, signal = "P0.06", color = "gpio" },
-  { position = 6, signal = "P0.05", color = "gpio" },
-  { position = 7, signal = "P0.01", color = "gpio" },
-  { position = 8, signal = "P0.00", color = "gpio" },
-]
+pads = ["P0.10", "P0.09", "P0.08", "P0.07", "P0.06", "P0.05", "P0.01", "P0.00"]
 
 [[connectors]]
 id = "P24"
 at = { x = 252, y = 443 }
 pads = [
-  { position = 1, signal = "P0.11", color = "gpio" },
-  { position = 2, signal = "P0.12", color = "gpio" },
-  { position = 3, signal = "P0.13", color = "gpio" },
-  { position = 4, signal = "P0.14", color = "gpio" },
-  { position = 5, signal = "P0.15", color = "gpio" },
-  { position = 6, signal = "P0.16", color = "gpio" },
-  { position = 7, signal = "P0.17", color = "gpio" },
-  { position = 8, signal = "P0.18", color = "gpio" },
-  { position = 9, signal = "P0.19", color = "gpio" },
-  { position = 10, signal = "P0.20", color = "gpio" },
-  { position = 11, signal = "P0.21", color = "gpio" },
-  { position = 12, signal = "P0.22", color = "gpio" },
-  { position = 13, signal = "P0.23", color = "gpio" },
-  { position = 14, signal = "P0.24", color = "gpio" },
-  { position = 15, signal = "P0.25", color = "gpio" },
-  { position = 16, signal = "P1.00", color = "gpio" },
-  { position = 17, signal = "P1.09", color = "gpio" },
-  { position = 18, rail = "GND", color = "gnd" },
+  "P0.11", "P0.12", "P0.13", "P0.14", "P0.15", "P0.16", "P0.17", "P0.18", "P0.19", "P0.20",
+  "P0.21", "P0.22", "P0.23", "P0.24", "P0.25", "P1.00", "P1.09", "GND",
 ]
 
 [look]

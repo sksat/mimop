@@ -56,12 +56,50 @@ record!(Pixel {
     power: String,
     data: String
 });
-record!(Header { id: String, side: Option<String>, at: Option<Point>, pads: Vec<Pad> });
-record!(Pad {
-    position: u16, signal: Option<String>, rail: Option<String>, label: Option<String>,
-    color: Option<String>, number: Option<u16>, at: Option<Point>, gpio: Option<u8>,
-    sense: Option<Sense>,
+record!(Header {
+    id: String, side: Option<String>, at: Option<Point>,
+    pitch: Option<f64>, #[serde(default)] unnumbered: bool,
+    first: Option<u16>, #[serde(default)] reverse: bool,
+    #[serde(deserialize_with = "read_pads")] pads: Vec<Pad>,
 });
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pad {
+    pin: Option<String>,
+    pub label: Option<String>,
+    pub color: Option<String>,
+    pub number: Option<u16>,
+    pub at: Option<Point>,
+    pub sense: Option<Sense>,
+    #[serde(skip)]
+    pub position: u16,
+    #[serde(skip)]
+    pub signal: Option<String>,
+    #[serde(skip)]
+    pub rail: Option<String>,
+    #[serde(skip)]
+    pub gpio: Option<u8>,
+}
+
+fn read_pads<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Pad>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Contact {
+        Name(String),
+        Detail(Pad),
+    }
+    Ok(Vec::<Contact>::deserialize(d)?
+        .into_iter()
+        .map(|c| match c {
+            Contact::Name(pin) => Pad {
+                pin: Some(pin),
+                ..Pad::default()
+            },
+            Contact::Detail(p) => p,
+        })
+        .collect())
+}
+
 record!(Sense {
     signal: String,
     divider: u8
@@ -74,6 +112,19 @@ record!(Look {
     #[serde(default)] connectors: Vec<Connector>,
     #[serde(default)] uarts: Vec<Uart>,
 });
+
+fn signal_color(pin: &str) -> &'static str {
+    let function = pin.rsplit('/').next().unwrap();
+    match function.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "TX" | "RX" => "uart",
+        "A" if function.len() > 1 => "adc",
+        _ => match function {
+            "SDA" | "SCL" => "i2c",
+            "MOSI" | "MISO" | "SCK" | "SS" => "spi",
+            _ => "gpio",
+        },
+    }
+}
 
 impl Definition {
     pub fn parse(file: &str, source: &str, chips: &[Chip]) -> Result<Self, String> {
@@ -115,6 +166,7 @@ impl Definition {
         {
             return Err(format!("identity.package: unsupported {package} for {mcu}"));
         }
+        let mut names = HashMap::new();
         if let Some(e) = &mut self.electrical {
             let mut available: HashSet<_> = chip.pads.iter().map(|&(name, _)| name).collect();
             for pad in &e.unused {
@@ -147,6 +199,65 @@ impl Definition {
                         label,
                         aliases,
                     });
+                }
+            }
+            for s in &e.signals {
+                for n in std::iter::once(&s.label).chain(&s.aliases) {
+                    names.insert(n.as_str(), (s.label.as_str(), s.gpio));
+                }
+            }
+        } else {
+            for &(pad, gpio) in chip.pads {
+                names.insert(pad, (pad, gpio));
+            }
+        }
+        let colors: HashMap<String, Vec<String>> =
+            toml::from_str(include_str!("rails.toml")).unwrap();
+        for h in &mut self.connectors {
+            for (i, p) in h.pads.iter_mut().enumerate() {
+                let first = h.first.unwrap_or(1);
+                let offset = u16::try_from(i).map_err(|_| "too many pads")?;
+                p.position = if h.reverse {
+                    first.checked_sub(offset)
+                } else {
+                    first.checked_add(offset)
+                }
+                .ok_or_else(|| format!("{}: invalid position", h.id))?;
+                if h.unnumbered {
+                    p.number = Some(0);
+                }
+                if let Some(pitch) = h.pitch {
+                    let origin =
+                        h.at.as_ref()
+                            .ok_or_else(|| format!("{}: pitch requires at", h.id))?;
+                    if pitch <= 0. || p.at.is_some() {
+                        return Err(format!("{}: invalid pitch or conflicting geometry", h.id));
+                    }
+                    p.at = Some(Point {
+                        x: origin.x,
+                        y: origin.y + pitch * f64::from(offset),
+                    });
+                }
+                let Some(pin) = p.pin.take() else { continue };
+                let mut parts = pin.split('/');
+                let first = parts.next().unwrap();
+                if let Some(&(label, gpio)) = names.get(first) {
+                    if !parts.all(|part| names.get(part) == Some(&(label, gpio))) {
+                        return Err(format!("{}:{}: conflicting names {pin}", h.id, p.position));
+                    }
+                    p.color.get_or_insert_with(|| signal_color(&pin).into());
+                    p.signal = Some(label.to_owned());
+                    p.gpio = Some(gpio);
+                    if pin != label {
+                        p.label.get_or_insert(pin);
+                    }
+                } else if let Some((color, _)) =
+                    colors.iter().find(|(_, rails)| rails.contains(&pin))
+                {
+                    p.rail = Some(pin);
+                    p.color.get_or_insert_with(|| color.clone());
+                } else {
+                    return Err(format!("{}:{}: unknown pin {pin}", h.id, p.position));
                 }
             }
         }
@@ -200,6 +311,7 @@ impl Definition {
                         return Err(format!("{key}: duplicate assignment"));
                     }
                     pad.signal = Some(label.clone());
+                    pad.gpio = Some(s.gpio);
                     if let Some(alias) = &pad.label {
                         s.aliases.push(alias.clone());
                     }
@@ -370,9 +482,6 @@ impl Definition {
                     (None, Some(r)) if valid(r) && !labels.contains(r) => (),
                     _ => return Err(format!("{key}: expected one signal or rail")),
                 }
-                if p.gpio.is_some() && self.electrical.is_some() {
-                    return Err(format!("{key}: set gpio on the signal"));
-                }
                 if let Some(s) = &p.sense {
                     check(&key, &s.signal)?;
                     if s.divider == 0 {
@@ -389,14 +498,6 @@ impl Definition {
         let mut pins = vec![];
         for h in self.connectors {
             for p in h.pads {
-                let gpio = p.gpio.or_else(|| {
-                    self.electrical
-                        .as_ref()?
-                        .signals
-                        .iter()
-                        .find(|s| Some(&s.label) == p.signal.as_ref())
-                        .map(|s| s.gpio)
-                });
                 let kind = if p.signal.is_some() {
                     "gpio"
                 } else if p.rail.as_deref() == Some("GND") {
@@ -406,7 +507,7 @@ impl Definition {
                 };
                 pins.push(Pin {
                     name: p.label.or(p.signal).or(p.rail).unwrap(),
-                    gpio,
+                    gpio: p.gpio,
                     kind: kind.into(),
                     at: p
                         .at

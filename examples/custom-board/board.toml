@@ -20,12 +20,9 @@ TX = ["PD1"]
 [[connectors]]
 id = "J1"
 side = "left"
-pads = [
-  { position = 1, signal = "Status", at = { x = 2, y = 4 } },
-  { position = 2, signal = "RX", at = { x = 2, y = 9 } },
-  { position = 3, signal = "TX", at = { x = 2, y = 14 } },
-  { position = 4, rail = "GND", at = { x = 2, y = 19 } },
-]
+at = { x = 2, y = 4 }
+pitch = 5
+pads = ["Status", "RX", "TX", "GND"]
 
 [look]
 size = { width = 22, height = 24 }

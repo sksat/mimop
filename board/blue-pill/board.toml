@@ -51,63 +51,25 @@ PC15 = ["C15"]
 id = "left"
 side = "left"
 pads = [
-  { position = 1, signal = "PB12", label = "B12", color = "gpio" },
-  { position = 2, signal = "PB13", label = "B13", color = "gpio" },
-  { position = 3, signal = "PB14", label = "B14", color = "gpio" },
-  { position = 4, signal = "PB15", label = "B15", color = "gpio" },
-  { position = 5, signal = "PA8", label = "A8", color = "gpio" },
-  { position = 6, signal = "PA9", label = "A9/TX1", color = "uart" },
-  { position = 7, signal = "PA10", label = "A10/RX1", color = "uart" },
-  { position = 8, signal = "PA11", label = "A11", color = "gpio" },
-  { position = 9, signal = "PA12", label = "A12", color = "gpio" },
-  { position = 10, signal = "PA15", label = "A15", color = "gpio" },
-  { position = 11, signal = "PB3", label = "B3", color = "gpio" },
-  { position = 12, signal = "PB4", label = "B4", color = "gpio" },
-  { position = 13, signal = "PB5", label = "B5", color = "gpio" },
-  { position = 14, signal = "PB6", label = "B6", color = "gpio" },
-  { position = 15, signal = "PB7", label = "B7", color = "gpio" },
-  { position = 16, signal = "PB8", label = "B8", color = "gpio" },
-  { position = 17, signal = "PB9", label = "B9", color = "gpio" },
-  { position = 18, rail = "5V", color = "pwr" },
-  { position = 19, rail = "G", color = "gnd" },
-  { position = 20, rail = "3V3", color = "pwr" },
+  "B12", "B13", "B14", "B15", { pin = "A8", color = "gpio" }, "A9/TX1", "A10/RX1",
+  { pin = "A11", color = "gpio" }, { pin = "A12", color = "gpio" },
+  { pin = "A15", color = "gpio" }, "B3", "B4", "B5", "B6", "B7", "B8", "B9", "5V", "G",
+  "3V3",
 ]
 
 [[connectors]]
 id = "right"
 side = "right"
 pads = [
-  { position = 1, rail = "G", color = "gnd" },
-  { position = 2, rail = "G", color = "gnd" },
-  { position = 3, rail = "3V3", color = "pwr" },
-  { position = 4, rail = "R", color = "sys" },
-  { position = 5, signal = "PB11", label = "B11/RX3", color = "uart" },
-  { position = 6, signal = "PB10", label = "B10/TX3", color = "uart" },
-  { position = 7, signal = "PB1", label = "B1", color = "adc" },
-  { position = 8, signal = "PB0", label = "B0", color = "adc" },
-  { position = 9, signal = "PA7", label = "A7", color = "adc" },
-  { position = 10, signal = "PA6", label = "A6", color = "adc" },
-  { position = 11, signal = "PA5", label = "A5", color = "adc" },
-  { position = 12, signal = "PA4", label = "A4", color = "adc" },
-  { position = 13, signal = "PA3", label = "A3/RX2", color = "uart" },
-  { position = 14, signal = "PA2", label = "A2/TX2", color = "uart" },
-  { position = 15, signal = "PA1", label = "A1", color = "adc" },
-  { position = 16, signal = "PA0", label = "A0", color = "adc" },
-  { position = 17, signal = "PC15", label = "C15", color = "gpio" },
-  { position = 18, signal = "PC14", label = "C14", color = "gpio" },
-  { position = 19, signal = "PC13", label = "C13", color = "gpio" },
-  { position = 20, rail = "VB", color = "pwr" },
+  "G", "G", "3V3", "R", "B11/RX3", "B10/TX3", { pin = "B1", color = "adc" },
+  { pin = "B0", color = "adc" }, "A7", "A6", "A5", "A4", "A3/RX2", "A2/TX2", "A1", "A0",
+  "C15", "C14", "C13", "VB",
 ]
 
 [[connectors]]
 id = "bottom"
 side = "bottom"
-pads = [
-  { position = 1, rail = "3V3", color = "pwr" },
-  { position = 2, signal = "PA13", label = "IO", color = "debug" },
-  { position = 3, signal = "PA14", label = "CLK", color = "debug" },
-  { position = 4, rail = "G", color = "gnd" },
-]
+pads = ["3V3", { pin = "IO", color = "debug" }, { pin = "CLK", color = "debug" }, "G"]
 
 [look]
 art = "board.svg"

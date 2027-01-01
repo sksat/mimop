@@ -17,62 +17,26 @@ usb = { vbus = "GP24" }
 id = "left"
 side = "left"
 pads = [
-  { position = 1, signal = "GP0", color = "gpio" },
-  { position = 2, signal = "GP1", color = "gpio" },
-  { position = 3, rail = "GND", color = "gnd" },
-  { position = 4, signal = "GP2", color = "gpio" },
-  { position = 5, signal = "GP3", color = "gpio" },
-  { position = 6, signal = "GP4", color = "gpio" },
-  { position = 7, signal = "GP5", color = "gpio" },
-  { position = 8, rail = "GND", color = "gnd" },
-  { position = 9, signal = "GP6", color = "gpio" },
-  { position = 10, signal = "GP7", color = "gpio" },
-  { position = 11, signal = "GP8", color = "gpio" },
-  { position = 12, signal = "GP9", color = "gpio" },
-  { position = 13, rail = "GND", color = "gnd" },
-  { position = 14, signal = "GP10", color = "gpio" },
-  { position = 15, signal = "GP11", color = "gpio" },
-  { position = 16, signal = "GP12", color = "gpio" },
-  { position = 17, signal = "GP13", color = "gpio" },
-  { position = 18, rail = "GND", color = "gnd" },
-  { position = 19, signal = "GP14", color = "gpio" },
-  { position = 20, signal = "GP15", color = "gpio" },
+  "GP0", "GP1", "GND", "GP2", "GP3", "GP4", "GP5", "GND", "GP6", "GP7", "GP8", "GP9",
+  "GND", "GP10", "GP11", "GP12", "GP13", "GND", "GP14", "GP15",
 ]
 
 [[connectors]]
 id = "right"
 side = "right"
+first = 40
+reverse = true
 pads = [
-  { position = 40, rail = "VBUS", color = "pwr" },
-  { position = 39, rail = "VSYS", color = "pwr", sense = { signal = "GP29", divider = 3 } },
-  { position = 38, rail = "GND", color = "gnd" },
-  { position = 37, rail = "3V3_EN", color = "sys" },
-  { position = 36, rail = "3V3", color = "pwr" },
-  { position = 35, rail = "ADC_VREF", color = "adc" },
-  { position = 34, signal = "GP28", color = "gpio" },
-  { position = 33, rail = "GND", color = "gnd" },
-  { position = 32, signal = "GP27", color = "gpio" },
-  { position = 31, signal = "GP26", color = "gpio" },
-  { position = 30, rail = "RUN", color = "sys" },
-  { position = 29, signal = "GP22", color = "gpio" },
-  { position = 28, rail = "GND", color = "gnd" },
-  { position = 27, signal = "GP21", color = "gpio" },
-  { position = 26, signal = "GP20", color = "gpio" },
-  { position = 25, signal = "GP19", color = "gpio" },
-  { position = 24, signal = "GP18", color = "gpio" },
-  { position = 23, rail = "GND", color = "gnd" },
-  { position = 22, signal = "GP17", color = "gpio" },
-  { position = 21, signal = "GP16", color = "gpio" },
+  "VBUS", { pin = "VSYS", sense = { signal = "GP29", divider = 3 } }, "GND", "3V3_EN",
+  "3V3", "ADC_VREF", "GP28", "GND", "GP27", "GP26", "RUN", "GP22", "GND", "GP21", "GP20",
+  "GP19", "GP18", "GND", "GP17", "GP16",
 ]
 
 [[connectors]]
 id = "bottom"
 side = "bottom"
-pads = [
-  { position = 1, number = 0, rail = "SWCLK", color = "debug" },
-  { position = 2, number = 0, rail = "GND", color = "gnd" },
-  { position = 3, number = 0, rail = "SWDIO", color = "debug" },
-]
+unnumbered = true
+pads = ["SWCLK", "GND", "SWDIO"]
 
 [look]
 art = "board.svg"
