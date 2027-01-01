@@ -146,7 +146,7 @@ fn dfsdm_batched_samples_match_single_steps_after_restore() {
         advance(&mut restored, 20, false);
         advance(&mut b, 20, true);
         assert_eq!(restored.save_state().unwrap(), b.save_state().unwrap());
-        for (i, x) in samples.chunks_exact(4).enumerate() {
+        for (i, x) in samples.as_chunks::<4>().0.iter().enumerate() {
             let expected = x.iter().copied().map(i32::from).sum::<i32>();
             assert_eq!(
                 b.soc_mut().cpu_read32(0x20000040 + 4 * i as u32).unwrap(),
