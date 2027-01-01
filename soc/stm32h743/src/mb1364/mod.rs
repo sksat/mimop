@@ -799,6 +799,9 @@ impl<M: Model> BoardSignals for Mb1364<M> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config(9)).flatten()
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        M::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some((_, pin)) = M::SIGNALS
             .iter()

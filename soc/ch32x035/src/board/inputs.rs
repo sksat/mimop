@@ -237,6 +237,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
         }
     }
 
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some((_, pin)) = W::SIGNALS
             .iter()

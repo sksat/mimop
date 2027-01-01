@@ -404,6 +404,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
             level: self.system.bus.level,
         }
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::ALIASES.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let s = name.trim().to_ascii_uppercase();
         if let Some((_, pin)) = W::ALIASES.iter().find(|(label, _)| *label == s) {

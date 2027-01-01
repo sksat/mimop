@@ -57,35 +57,7 @@ impl Wiring for XiaoNrf52840Wiring {
     const ID: &'static str = CONFIG.id;
     const USB: bool = true;
     const QSPI: Option<[u8; 3]> = Some([133, 96, 21]);
-    const ALIASES: &'static [(&'static str, u8)] = &[
-        ("D0", 2),
-        ("A0", 2),
-        ("D1", 3),
-        ("A1", 3),
-        ("D4", 4),
-        ("A4", 4),
-        ("SDA", 4),
-        ("D5", 5),
-        ("A5", 5),
-        ("SCL", 5),
-        ("BLUE", 6),
-        ("RED", 26),
-        ("D2", 28),
-        ("A2", 28),
-        ("D3", 29),
-        ("A3", 29),
-        ("GREEN", 30),
-        ("D6", 43),
-        ("TX", 43),
-        ("D7", 44),
-        ("RX", 44),
-        ("D8", 45),
-        ("SCK", 45),
-        ("D9", 46),
-        ("MISO", 46),
-        ("D10", 47),
-        ("MOSI", 47),
-    ];
+    const ALIASES: &'static [(&'static str, u8)] = CONFIG.names;
     const DIGITAL: &'static [u8] = &DIGITAL;
     fn leds(low: u64) -> LedStates {
         let on = LEDS.map(|pin| low & (1 << pin) != 0);

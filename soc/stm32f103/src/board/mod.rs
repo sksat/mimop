@@ -756,6 +756,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         self.uart_config(port)
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some((_, pin)) = W::SIGNALS
             .iter()

@@ -300,8 +300,8 @@ impl PinFunction {
 
 /// Observable board signals, including the host drive applied to GPIO pins.
 pub trait BoardSignals {
-    fn signal_names(&self) -> &[(String, u8)] {
-        &[]
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        Vec::new()
     }
 
     /// Drain UART TX buffer. `index` selects the port.

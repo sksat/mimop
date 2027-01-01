@@ -795,8 +795,16 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
                 line
             })
     }
-    fn signal_names(&self) -> &[(String, u8)] {
-        self.config.as_ref().map_or(&[], |c| c.names.as_slice())
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        self.config.as_ref().map_or_else(
+            || W::SIGNALS.to_vec(),
+            |c| {
+                c.names
+                    .iter()
+                    .map(|(name, pin)| (name.as_str(), *pin))
+                    .collect()
+            },
+        )
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some(c) = &self.config {

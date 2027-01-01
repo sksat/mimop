@@ -87,6 +87,7 @@ impl BoardMeta for PicoMeta {
 }
 impl Wiring for PicoWiring {
     const ID: &'static str = CONFIG.id;
+    const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     const STATE_ID: &'static str = CONFIG.state_id;
     const LED: u8 = CONFIG.leds[0].unwrap().0;
     const PIXEL: Option<(u8, u8)> = CONFIG.pixel;

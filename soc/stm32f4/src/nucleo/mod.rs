@@ -748,6 +748,9 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        B::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some((_, pin)) = B::SIGNALS
             .iter()

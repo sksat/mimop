@@ -420,8 +420,13 @@ fn builtins_resolve_declared_signals() {
             board.state_id(),
             d.identity.state_id.as_deref().unwrap_or(id)
         );
+        let declared = board.signal_names();
         for signal in d.electrical.unwrap().signals {
             for name in std::iter::once(signal.label).chain(signal.aliases) {
+                assert!(
+                    declared.contains(&(name.as_str(), signal.gpio)),
+                    "{id} {name}"
+                );
                 assert_eq!(board.pin_by_name(&name), Some(signal.gpio), "{id} {name}");
             }
         }
