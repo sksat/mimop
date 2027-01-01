@@ -488,6 +488,11 @@ RP2350 の WATCHDOG timer/force reset は datasheet §7.3〜7.4、§12.9 に従�
 
 PSM_READY、BUSFABRIC、ROM、SRAM0〜9 と未実装 peripheral は reset 対象に選んでも model 上は no-op とする。GPIO を dirty にして再解決する。PROC0 の flash boot は `load_elf` が記録した IMAGE_DEF の PC/SP/VTOR/MSPLIM に戻り、ROM HLE 関数表は保持する。IMAGE_DEF target の記録がない場合は理由を明示して halt する。SCRATCH4 の magic が一致すれば検証成否に関わらず消し、SCRATCH5 の XOR が一致すれば SCRATCH6/7 を vector とする。Arm の偶数 PC は ROM と同様に停止し、FLASH_UPDATE(4) は通常の flash boot に進む。BOOTSEL(2)・RAM_IMAGE(3) は明確な理由で halt する。RP2350 A2 で E19 が有効な場合、PROC0 または PROC_COLD を選んだ WATCHDOG reset 時に PSM.FRCE_OFF の PROC1 (bit 24) 以外の bit が立っていると、boot ROM の停止を理由付き halt として再現する。PROC1 だけ、または FRCE_OFF=0 なら通常の boot に進む。POWMAN boot と core0-only debugger reset への E19 適用は未モデル化。POWMAN_WATCHDOG chip-level reset (POWMAN 未実装)、RUN pin、debugger reset、POWMAN boot vector、vector から return した後の通常 boot 継続は未モデル化。
 
+#### STM32 の周辺レジスタのアクセス幅
+
+CPU、DMA、デバッガの転送は SoC のアドレスデコード後に `stm32-common::bus` で幅を決める。
+書き込み時にレジスタを読み出すとフラグの消去や FIFO の取り出しが起きるため、データとマスクだけを渡す。
+
 #### STM32 のシステムリセットとウォッチドッグ
 
 ピン、SYSRESETREQ、IWDG、WWDG は同じリセット経路で処理する。仮想時刻を維持し、フラッシュのベクタから再開する。下表の原因ビットはピン、ソフトウェア、IWDG、WWDG の順で、全原因で PINRSTF、H7 ではさらに CPURSTF (17) を立てる。内部リセットも NRST を駆動する (RM0383 §6.1.1、RM0433 表56)。過去のフラグは RMVF への 1 書き込みまで残す。

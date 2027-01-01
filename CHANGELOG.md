@@ -82,8 +82,13 @@ All crates in the workspace share one version and are released together.
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
   G071 honors the IWDG Stop and Standby option bits.
+  F103 models narrow APB writes to GPIO and AFIO.
+  F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
+  G071 preserves the transfer width for SPI data packing and CRC input.
+  L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
+  DMA, BDMA and MDMA share the CPU's peripheral access rules.
 
 ## [0.1.0] - 2026-12-31
 

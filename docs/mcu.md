@@ -554,6 +554,10 @@ TIM6–8, TIM12–14 and ADC2/3 are still missing.
 Exceeding a clock or voltage limit prints a warning and continues. Pass
 `--op-limits strict` to halt on it.
 
+The access width matters for STM32 peripherals. A byte or halfword store
+can change other bytes in the same register. Use the register width specified
+for your MCU when writing firmware or changing a register in the debugger.
+
 ### Timers and watchdogs
 
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
