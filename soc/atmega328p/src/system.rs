@@ -2631,6 +2631,16 @@ mod tests {
         assert_eq!(sys.current_tick.0, 0);
     }
 
+    // DS40002061B §27.3.1. SPM is disabled throughout the application section.
+    #[test]
+    fn application_spm_cannot_program() {
+        let mut sys = Atmega328pSystem::new();
+        sys.load_flash(0, &0x95e8u16.to_le_bytes());
+        sys.step_one();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.cpu.pc, 1);
+        assert!(!sys.flash_controller.busy());
+    }
     #[test]
     fn unmodelled_instructions_halt_with_a_reason() {
         type Run = fn(&mut Atmega328pSystem);
@@ -2639,11 +2649,7 @@ mod tests {
             |sys| while sys.step_one_reference().is_some() {},
             |sys| sys.run_until(Tick(1000)),
         ];
-        for (opcode, name) in [
-            (0x95E8u16, "SPM outside boot section"),
-            (0x95F8, "SPM"),
-            (0x0001, "opcode 0x0001"),
-        ] {
+        for (opcode, name) in [(0x95F8u16, "SPM"), (0x0001, "opcode 0x0001")] {
             for run in runs {
                 let mut sys = Atmega328pSystem::new();
                 sys.load_flash(0, &[0, 0]);

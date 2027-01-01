@@ -281,7 +281,7 @@ impl AvrFlashController {
 
     pub fn spm(&mut self, pc: u32, z: u16, data: u16, now: u64) -> Result<(), &'static str> {
         if pc < self.boot_start() {
-            return Err("SPM outside boot section");
+            return Ok(());
         }
         if self.pending.is_some() {
             return Err("SPM while programming");

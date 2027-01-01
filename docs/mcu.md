@@ -950,7 +950,7 @@ Conflicting STOP, repeated START and data phases warn and abort the transfer.
 SPM erases and writes 128-byte pages, and each operation takes 4.5 ms. Flash bytes that
 were not loaded read as `0xFF`. The oscillator calibration byte is always `0x80`.
 
-The emulator halts on SPM outside the boot section, a duplicate word load, a reserved
+SPM in the application section has no effect. The emulator halts on a duplicate word load, a reserved
 signature address, and a read or fetch from the blocked RWW section.
 
 ### Fuses and the boot section
