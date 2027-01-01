@@ -1797,3 +1797,51 @@ fn clock_switch_preserves_odd_i2s_divider() {
         );
     }
 }
+
+// RM0433 Fig. 61 and §51.6.2. At MCKDIV=3, 16 unobserved bits need
+// 48 kernel clocks, including those already supplied by the first source.
+#[test]
+fn clock_switch_preserves_sai_divider() {
+    use mimop_stm32h743::gpio::PortId::C;
+    for external in [true, false] {
+        let mut b = bus();
+        w(&mut b, R + 0xe0, 4);
+        w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+        w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+        w(&mut b, R + 0x50, if external { 3 } else { 4 });
+        w(&mut b, R + 0xf0, 1 << 22);
+        let a = 0x40015800;
+        w(&mut b, a + 12, 15);
+        w(&mut b, a + 16, 65536);
+        w(&mut b, a + 32, 0x3456);
+        w(&mut b, a + 4, 0x390080);
+        b.sai_port(0, 0).unwrap();
+        let cycle = |b: &mut Bus| {
+            b.gpio_mut(C).set_external(9, Some(false));
+            b.gpio_mut(C).set_external(9, Some(true));
+        };
+        if external {
+            for _ in 0..7 {
+                cycle(&mut b);
+            }
+            w(&mut b, R + 0x50, 4);
+            b.sync(Tick(1000));
+            cycle(&mut b);
+            assert_eq!(b.next_event(), Some(Tick(1002)));
+            b.sync(Tick(1040));
+        } else {
+            b.sync(Tick(7));
+            w(&mut b, R + 0x50, 3);
+            for _ in 0..40 {
+                cycle(&mut b);
+            }
+        }
+        assert!(b.sai_port(0, 0).unwrap().take().is_none());
+        if external {
+            b.sync(Tick(1041));
+        } else {
+            cycle(&mut b);
+        }
+        assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x3456);
+    }
+}

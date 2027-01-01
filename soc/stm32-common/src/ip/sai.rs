@@ -544,7 +544,7 @@ impl Fabric {
             d.as_ref().is_none_or(|s| i < count && s.valid())
                 && self.clocks[i].iter().all(|c| {
                     c.phase
-                        < if c.ratio == EXTERNAL_CLOCK {
+                        < if c.ratio.0 == 0 {
                             63 * 512
                         } else {
                             2 * u128::from(c.ratio.1.max(1))
@@ -583,12 +583,26 @@ impl Fabric {
     pub fn kernel(&mut self, i: usize, j: usize, ratio: (u64, u64), h7: bool, now: Tick) {
         let c = &mut self.clocks[i][j];
         if c.ratio != ratio || c.h7 != h7 {
-            *c = Divider {
-                route: std::mem::take(&mut c.route),
-                ratio,
-                h7,
-                ..Default::default()
+            // While the mux is gated, retain elapsed divider units. A
+            // scheduled clock instead carries rounding past the next edge.
+            let credit = if c.ratio.0 == 0 {
+                c.phase
+            } else if let Some(due) = c.due
+                && let Some(s) = &self.devices[i]
+            {
+                let (factor, edges) = c.factors(&s.blocks[j]);
+                let remaining = (u128::from(due.0.saturating_sub(now.0)) * u128::from(c.ratio.1))
+                    .saturating_mul(edges)
+                    .saturating_sub(c.phase)
+                    .div_ceil(u128::from(c.ratio.0));
+                u128::from(factor).saturating_sub(remaining)
+            } else {
+                0
             };
+            c.phase = credit * u128::from(ratio.0.max(1));
+            c.ratio = ratio;
+            c.h7 = h7;
+            c.due = None;
         }
         if self.enabled[i]
             && let Some(s) = &self.devices[i]
@@ -649,7 +663,7 @@ impl Fabric {
             return Err("SAI PDM frame configuration");
         }
         for (c, b) in self.clocks[i].iter_mut().zip(&s.blocks) {
-            if b.cfg[0] & EN == 0 && c.ratio == EXTERNAL_CLOCK {
+            if b.cfg[0] & EN == 0 && c.ratio.0 == 0 {
                 c.phase = 0;
             }
             c.schedule(b, t);
