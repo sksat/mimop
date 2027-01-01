@@ -42,3 +42,17 @@ it("counts controls separately and rejects conflicts in the bridge",()=>{
  expect(addComponent(Array(8).fill("spi-echo"),spec)).toHaveLength(9);
  } finally{bridge.free();}
 });
+
+it.each(["nucleo-h743zi2", "nucleo-h753zi"] as const)("attaches supplied FMC bytes on %s", board => {
+  const bridge = new EmulatorBridge(board);
+  try {
+    for (const kind of ["sram", "nor", "nand", "sdram"]) {
+      const spec = kind + ",bank=1,image=upload-" + kind + "-1";
+      bridge.set_components_with_image(spec, new Uint8Array(1048576));
+      expect(JSON.parse(bridge.config_json()).components).toEqual([spec]);
+    }
+    expect(() => bridge.set_components("sram,bank=1,size=4096\nnor,bank=1,size=65536")).toThrow();
+  } finally {
+    bridge.free();
+  }
+});

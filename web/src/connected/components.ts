@@ -25,8 +25,9 @@ const ACTIVE = { id: "active", label: "When pressed", choices: [
 const EEPROMS = [["24c01", "128 bytes"], ["24c02", "256 bytes"], ["24c32", "4 KiB"], ["24c64", "8 KiB"], ["24c128", "16 KiB"], ["24c256", "32 KiB"]];
 const ADDRESSES = Array.from({ length: 8 }, (_, i) => `0x5${i}`);
 
+const MEMORY = ["sram", "nor", "nand", "sdram"] as const;
 const KINDS: ComponentKind[] = [
-  ...(["sram", "nor", "nand", "sdram"] as const).map(id => ({
+  ...MEMORY.map(id => ({
     id, title: id.toUpperCase(), detail: "FMC, AF12 wiring", signals: [],
     options: [
       { id: "bank", label: "Bank", choices: Array.from({ length: id === "nand" ? 1 : id === "sdram" ? 2 : 4 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })) },
@@ -53,6 +54,9 @@ export const kindOf = (spec: string): ComponentKind | undefined => {
 /** The components that work on this board. */
 export function componentKinds(board: Board): ComponentKind[] {
   const chips = new Set(componentExamples(board).map(spec => kindOf(spec)?.id));
+  if (board === "nucleo-h743zi2" || board === "nucleo-h753zi") {
+    for (const id of MEMORY) chips.add(id);
+  }
   return KINDS.filter(({ id }) => id === "led" || id === "button" || id === "joystick" || (chips.has(id) && !(id === "eeprom" && isRp(board))));
 }
 
