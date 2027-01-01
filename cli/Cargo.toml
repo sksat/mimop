@@ -83,6 +83,7 @@ mimop-stm32l476 = { path = "../soc/stm32l476", version = "0.1.0" }
 mimop-stm32h743 = { path = "../soc/stm32h743", version = "0.1.0" }
 mimop-ch32x035 = { path = "../soc/ch32x035", version = "0.1.0" }
 mimop-nrf52840 = { path = "../soc/nrf52840", version = "0.1.0" }
+mimop-arduino-nano = { path = "../board/arduino-nano", version = "0.1.0" }
 mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
 mimop-pico = { path = "../board/pico", version = "0.1.0" }
 mimop-pico2 = { path = "../board/pico2", version = "0.1.0" }

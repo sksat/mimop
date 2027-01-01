@@ -23,7 +23,7 @@ mimop run fw.elf --trace --steps 100        # program counter of each step
 mimop run fw.elf --trace-regs --steps 100   # all registers
 ```
 
-RTT works on every board except the Arduino UNO.
+RTT works on every board except the Arduino UNO and Nano.
 
 ## Waveforms
 
@@ -48,7 +48,7 @@ ELF for both. The server waits before the first instruction.
 | CH32X035 | `mimop run rv.elf --board xiao-ch32x035 --gdb 1234` | `riscv64-unknown-elf-gdb rv.elf -ex 'target remote :1234'` |
 | ATmega328P | `mimop run fw.elf --board arduino-uno --gdb 1234` | `avr-gdb fw.elf -ex 'target remote :1234'` |
 
-Substitute `xiao-nrf52840` or `xiao-rp2350` for the corresponding XIAO board.
+Substitute `arduino-nano` for the Arduino Nano, and `xiao-nrf52840` or `xiao-rp2350` for the corresponding XIAO board.
 For LLDB on the Arm boards, use `lldb fw.elf -o 'gdb-remote 127.0.0.1:1234'`.
 For RP2040, Arm RP2350 and STM32, use the first example with the desired
 [`--board` name](boards.md). The RP2350 selects its architecture from the ELF.

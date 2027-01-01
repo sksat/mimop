@@ -119,7 +119,7 @@ impl<'a> Endpoint<'a> {
     }
     fn gdb(&self, port: u16) -> Option<String> {
         let path = shell_path(self.elf?);
-        let tool = if matches!(self.board, Board::ArduinoUno) {
+        let tool = if matches!(self.board, Board::ArduinoNano | Board::ArduinoUno) {
             "avr-gdb"
         } else {
             "gdb-multiarch"

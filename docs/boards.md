@@ -4,12 +4,13 @@ Pinouts of the emulated boards, and how much of the hardware around the MCU mimo
 emulates: LEDs, buttons, flash chips, connectors, clocks and measured voltages. The
 pictures are the ones of the browser version. What is inside the chip is listed in
 [MCU support](mcu.md). The [debugging guide](debugging.md) lists commands for every
-board. Use avr-gdb for the UNO. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
+board. Use avr-gdb for the UNO and the Nano. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
 select Hazard3. Both nRF52840 boards use the same probe-rs chip name.
 
 | Board | `--board` | MCU | Clock after reset |
 |---|---|---|---|
 | [Arduino UNO](#arduino-uno) | `arduino-uno` | ATmega328P | 16 MHz |
+| [Arduino Nano](#arduino-nano) | `arduino-nano` | ATmega328P | 16 MHz |
 | [Raspberry Pi Pico](#raspberry-pi-pico) | `pico` | RP2040 | 125 MHz |
 | [Raspberry Pi Pico 2](#raspberry-pi-pico-2) | `pico2` | RP2350 | 150 MHz |
 | [Seeed Studio XIAO RP2040](#seeed-studio-xiao-rp2040) | `xiao-rp2040` | RP2040 | 125 MHz |
@@ -40,6 +41,22 @@ scenarios. An LED or button described as active low is on when its pin is low.
 | RESET button | ✅ | |
 | UART 0 | ✅ | USART0 on D0 (RX) and D1 (TX) |
 | USB serial converter (ATmega16U2) | 🟡 | Serial data passes through. Opening the port does not reset the board, and the TX and RX LEDs stay dark |
+| Bootloader | ❌ | A sketch starts at address 0. The [fuse options](mcu.md#atmega328p) can select the boot section for a bootloader of your own |
+| AREF pin | ❌ | The ADC reference is always 5 V |
+
+## Arduino Nano
+
+<img src="../assets/boards/arduino-nano.png" alt="Pinout of the Arduino Nano" width="420">
+
+The ATmega328P of this board comes in a 32-pin package (VQFN32). A6 and A7 are the two
+ADC inputs that the 28-pin chip of the UNO does not have. They have no digital function.
+
+| Part | | Details |
+|---|---|---|
+| LED `L` | ✅ | D13 |
+| Reset button | ✅ | |
+| UART 0 | ✅ | USART0 on D0 (RX) and D1 (TX) |
+| USB serial converter (FT232RL) | 🟡 | Serial data passes through. Opening the port does not reset the board, and the TX and RX LEDs stay dark |
 | Bootloader | ❌ | A sketch starts at address 0. The [fuse options](mcu.md#atmega328p) can select the boot section for a bootloader of your own |
 | AREF pin | ❌ | The ADC reference is always 5 V |
 
@@ -262,7 +279,7 @@ flash size, it must match the model.
 
 | `identity.mcu` | Package | External clock | Flash in bytes | GPIO numbers |
 |---|---|---|---|---|
-| `atmega328p` | DIP28 | 16 MHz | 32768 | PB0–PB7 are 0–7, PC0–PC6 are 8–14 and PD0–PD7 are 15–22. |
+| `atmega328p` | PDIP28, TQFP32, VQFN32 | 16 MHz | 32768 | PB0–PB7 are 0–7, PC0–PC6 are 8–14 and PD0–PD7 are 15–22. ADC6 and ADC7 of the 32-lead packages are 23 and 24. |
 | `rp2040` | QFN56 | 12 MHz | 2097152 | GP0–GP29 are 0–29. |
 | `rp2350` | QFN60 | 12 MHz | 4194304 | GP0–GP29 are 0–29. |
 

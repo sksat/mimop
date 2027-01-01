@@ -360,6 +360,7 @@ jobs:
           cargo test --release --locked
           -p mimop-rp2040 -p mimop-rp2350 -p mimop-atmega328p
           -p mimop-pico -p mimop-pico2 -p mimop-xiao-rp2040 -p mimop-arduino-uno
+          -p mimop-arduino-nano
           --features mimop-rp2040/profile,mimop-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e --test pico_boot
           --test freertos_e2e --test freertos_smp_e2e

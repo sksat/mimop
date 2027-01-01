@@ -11,6 +11,7 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
   them as Markdown from <https://mimop.dev/llms.txt>, and `docs/agents.md` describes how to run
   firmware from a coding agent.

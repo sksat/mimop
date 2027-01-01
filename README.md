@@ -65,6 +65,7 @@ To run it without installing anything, open <https://mimop.dev>. See [Browser cl
 | Board | `--board` | MCU |
 |---|---|---|
 | Arduino UNO | `arduino-uno` | ATmega328P |
+| Arduino Nano | `arduino-nano` | ATmega328P |
 | Raspberry Pi Pico | `pico` | RP2040 |
 | Raspberry Pi Pico 2 | `pico2` | RP2350 |
 | Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
@@ -143,7 +144,7 @@ On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timi
 The last row sums up the functions without a row of their own, such as the boot ROM, security and
 power supervision.
 
-probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
+probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO and Nano. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
 Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
 the STM32, and SLEEP and DORMANT on the RP2040 and RP2350.

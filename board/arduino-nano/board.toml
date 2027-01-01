@@ -1,0 +1,69 @@
+# Arduino Nano A000005: pinout A000005-full-pinout.pdf, drawing in A000005-datasheet.pdf.
+version = 1
+
+[identity]
+id = "arduino-nano"
+name = "Arduino Nano"
+mcu = "atmega328p"
+package = "VQFN32"
+
+[electrical]
+unused = ["PB6", "PB7", "PC6"]
+leds = [{ signal = "D13" }]
+flash = { bytes = 32_768 }
+clocks = { external_hz = 16_000_000 }
+serial_bridge = { peripheral = "USART0", tx = "D1", rx = "D0" }
+
+[electrical.aliases]
+D8 = ["PB0"]
+D9 = ["PB1"]
+D10 = ["PB2", "SS"]
+D11 = ["PB3", "MOSI"]
+D12 = ["PB4", "MISO"]
+D13 = ["PB5", "SCK"]
+A0 = ["PC0", "D14"]
+A1 = ["PC1", "D15"]
+A2 = ["PC2", "D16"]
+A3 = ["PC3", "D17"]
+A4 = ["PC4", "SDA", "D18"]
+A5 = ["PC5", "SCL", "D19"]
+A6 = ["ADC6"]
+A7 = ["ADC7"]
+D0 = ["PD0", "RX"]
+D1 = ["PD1", "TX"]
+D2 = ["PD2"]
+D3 = ["PD3"]
+D4 = ["PD4"]
+D5 = ["PD5"]
+D6 = ["PD6"]
+D7 = ["PD7"]
+
+[[connectors]]
+id = "LEFT"
+side = "left"
+first = 16
+at = { x = 1.38, y = 3.82 }
+pitch = 2.54
+pins = [
+  "D13/SCK", "3V3", "AREF", "A0", "A1", "A2", "A3", { pin = "A4/SDA", color = "adc" },
+  { pin = "A5/SCL", color = "adc" }, "A6", "A7", "5V", "RESET", "GND", "VIN",
+]
+
+[[connectors]]
+id = "RIGHT"
+side = "right"
+first = 15
+reverse = true
+at = { x = 16.62, y = 3.82 }
+pitch = 2.54
+pins = [
+  "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8", "D7", "D6", "D5", "D4", "D3", "D2",
+  "GND", "RESET", "D0/RX", "D1/TX",
+]
+
+[look]
+art = "board.svg"
+size = { width = 18, height = 43.2 }
+overhang = 1.5
+leds = [{ index = 0, color = "#ffb52e", shape = "square", at = { x = 7.4, y = 31.2 } }]
+buttons = [{ name = "RESET", at = { x = 6.6, y = 24.4 }, size = { width = 4.8, height = 3.2 } }]

@@ -56,6 +56,7 @@ Hello from mimop!
 | ボード | `--board` | MCU |
 |---|---|---|
 | Arduino UNO | `arduino-uno` | ATmega328P |
+| Arduino Nano | `arduino-nano` | ATmega328P |
 | Raspberry Pi Pico | `pico` | RP2040 |
 | Raspberry Pi Pico 2 | `pico2` | RP2350 |
 | Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
@@ -132,7 +133,7 @@ RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-
 
 最後の行は、boot ROM、セキュリティ、電源の監視など、表に個別の行がない機能をまとめたものです。
 
-probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
+probe-rs 自体が AVR に対応していないため、Arduino UNO と Nano では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の SLEEP や DORMANT など)。
 

@@ -100,7 +100,7 @@ There are three ways to press a button:
 |---|:-:|:-:|:-:|
 | Pico, Pico 2, XIAO RP2040, XIAO RP2350 | ✅ | ✅ | ❌ |
 | Nucleo, Blue Pill | ❌ | ✅ | ✅ |
-| Arduino UNO | ❌ | ❌ | ✅ |
+| Arduino UNO, Arduino Nano | ❌ | ❌ | ✅ |
 | nRF52840 DK, XIAO nRF52840 | ✅ | ✅ | ✅ |
 | XIAO CH32X035 | ❌ | ❌ | ❌ |
 

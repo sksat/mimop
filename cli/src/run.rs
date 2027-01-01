@@ -18,6 +18,7 @@ use mimop::record::vcd::reader::VcdCapture;
 use mimop::record::{signal, stimulus};
 use mimop::state::SaveState;
 use mimop::time::Tick;
+use mimop_arduino_nano::ArduinoNano;
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
 use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
@@ -367,7 +368,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on arduino-uno, xiao-ch32x035, nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on arduino-nano, arduino-uno, xiao-ch32x035, nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -375,7 +376,7 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
-    /// Supported on every board except arduino-uno.
+    /// Supported on every board except arduino-nano and arduino-uno.
     #[arg(long)]
     pub rtt: bool,
 
@@ -1025,6 +1026,9 @@ impl Board {
             };
         }
         match self {
+            Self::ArduinoNano => {
+                registered!(mimop_atmega328p, mimop_arduino_nano, ArduinoNano)
+            }
             Self::ArduinoUno => registered!(mimop_atmega328p, mimop_arduino_uno, ArduinoUno),
             Self::Pico => registered!(mimop_rp2040, mimop_pico, Pico),
             Self::Pico2 => registered!(mimop_rp2350, mimop_pico2, Pico2),
@@ -1637,15 +1641,19 @@ fn execute_inner(
     {
         return Err("GPIN clocks require an RP2040".into());
     }
-    if board != Board::ArduinoUno && args.timer2_clock.is_some() {
-        return Err("--timer2-clock requires --board arduino-uno".into());
+    let avr = matches!(board, Board::ArduinoNano | Board::ArduinoUno);
+    if !avr && args.timer2_clock.is_some() {
+        return Err("--timer2-clock requires --board arduino-nano or arduino-uno".into());
     }
-    if board != Board::ArduinoUno
+    if !avr
         && [args.lfuse, args.hfuse, args.efuse, args.lock_bits]
             .iter()
             .any(Option::is_some)
     {
-        return Err("--lfuse, --hfuse, --efuse and --lock-bits require --board arduino-uno".into());
+        return Err(
+            "--lfuse, --hfuse, --efuse and --lock-bits require --board arduino-nano or arduino-uno"
+                .into(),
+        );
     }
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;

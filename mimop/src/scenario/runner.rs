@@ -74,9 +74,10 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
         .gpio_upper_state()
         .map_or_else(|| board.gpio_output_state().pin_count, |s| 64 + s.pin_count);
     let mut pins = Vec::new();
-    // The UNO resolves RP-style `GPn`/`gpion` through its flat pin index;
-    // declaring them would let an RP scenario type-check against UNO pins.
-    let prefixes: &[&str] = if name == "arduino-uno" {
+    let avr = matches!(name, "arduino-nano" | "arduino-uno");
+    // AVR boards resolve RP-style `GPn`/`gpion` through its flat pin index;
+    // declaring them would let an RP scenario type-check against their pins.
+    let prefixes: &[&str] = if avr {
         &["D", "A", "PB", "PC", "PD"]
     } else {
         &["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"]
@@ -99,7 +100,7 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
     for pin in 0..gpio_count {
         let label = board.pin_label(pin);
         if board.pin_by_name(&label) == Some(pin)
-            && !(name == "arduino-uno" && label.starts_with("gpio"))
+            && !(avr && label.starts_with("gpio"))
             && !pins.iter().any(|(alias, _)| *alias == label)
         {
             pins.push((label, pin));

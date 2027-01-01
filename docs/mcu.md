@@ -1173,8 +1173,9 @@ The LSE of the F103 is ready at once.
 
 ### Silicon revisions and errata
 
-The socketed UNO R3 uses PDIP28. The SoC registry also accepts TQFP32,
-VQFN28 and VQFN32 (DS40002061B, ordering information, p. 635).
+The socketed UNO R3 uses PDIP28 and the Nano VQFN32. The SoC registry also accepts
+TQFP32 and VQFN28 (DS40002061B, ordering information, p. 635). The 32-pin packages
+have two more ADC inputs, ADC6 and ADC7.
 Revisions A, B and D are selectable. D is the default. C was never released.
 
 | DS80000855 issue | Revisions | Behaviour |

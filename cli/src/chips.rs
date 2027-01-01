@@ -3,11 +3,25 @@ use mimop::definition::Chip;
 
 #[rustfmt::skip]
 pub const CHIPS: &[Chip] = &[
-    Chip { mcu: "atmega328p", package: Some("DIP28"), pads: &[
+    Chip { mcu: "atmega328p", package: Some("PDIP28"), pads: &[
         ("PB0", 0), ("PB1", 1), ("PB2", 2), ("PB3", 3), ("PB4", 4), ("PB5", 5),
         ("PB6", 6), ("PB7", 7), ("PC0", 8), ("PC1", 9), ("PC2", 10), ("PC3", 11),
         ("PC4", 12), ("PC5", 13), ("PC6", 14), ("PD0", 15), ("PD1", 16), ("PD2", 17),
         ("PD3", 18), ("PD4", 19), ("PD5", 20), ("PD6", 21), ("PD7", 22),
+    ] },
+    Chip { mcu: "atmega328p", package: Some("TQFP32"), pads: &[
+        ("PB0", 0), ("PB1", 1), ("PB2", 2), ("PB3", 3), ("PB4", 4), ("PB5", 5),
+        ("PB6", 6), ("PB7", 7), ("PC0", 8), ("PC1", 9), ("PC2", 10), ("PC3", 11),
+        ("PC4", 12), ("PC5", 13), ("PC6", 14), ("PD0", 15), ("PD1", 16), ("PD2", 17),
+        ("PD3", 18), ("PD4", 19), ("PD5", 20), ("PD6", 21), ("PD7", 22), ("ADC6", 23),
+        ("ADC7", 24),
+    ] },
+    Chip { mcu: "atmega328p", package: Some("VQFN32"), pads: &[
+        ("PB0", 0), ("PB1", 1), ("PB2", 2), ("PB3", 3), ("PB4", 4), ("PB5", 5),
+        ("PB6", 6), ("PB7", 7), ("PC0", 8), ("PC1", 9), ("PC2", 10), ("PC3", 11),
+        ("PC4", 12), ("PC5", 13), ("PC6", 14), ("PD0", 15), ("PD1", 16), ("PD2", 17),
+        ("PD3", 18), ("PD4", 19), ("PD5", 20), ("PD6", 21), ("PD7", 22), ("ADC6", 23),
+        ("ADC7", 24),
     ] },
     Chip { mcu: "ch32x035", package: Some("G8U6"), pads: &[
         ("PA0", 0), ("PA1", 1), ("PA2", 2), ("PA3", 3), ("PA4", 4), ("PA5", 5),

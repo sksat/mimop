@@ -8,9 +8,17 @@ declare module "mimop-scenario" {
    */
   export type ComponentSpec = string;
   export type Duration = `${number}${"s"|"ms"|"us"|"ns"|"ps"|"fs"}`;
-  export type BoardName = "arduino-uno" | "blue-pill" | "nrf52840-dk" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-h743zi2" | "nucleo-h753zi" |
-      "nucleo-l476rg" | "pico" | "pico2" | "xiao-ch32x035" | "xiao-nrf52840" | "xiao-rp2040" | "xiao-rp2350";
+  export type BoardName = "arduino-nano" | "arduino-uno" | "blue-pill" | "nrf52840-dk" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-h743zi2" |
+      "nucleo-h753zi" | "nucleo-l476rg" | "pico" | "pico2" | "xiao-ch32x035" | "xiao-nrf52840" | "xiao-rp2040" | "xiao-rp2350";
   export interface PinMap {
+    "arduino-nano": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |
+      "D8" | "D9" | "D10" | "D11" | "D12" | "D13" | "D14" | "D15" |
+      "D16" | "D17" | "D18" | "D19" | "A0" | "A1" | "A2" | "A3" |
+      "A4" | "A5" | "PB0" | "PB1" | "PB2" | "PB3" | "PB4" | "PB5" |
+      "PB6" | "PB7" | "PC0" | "PC1" | "PC2" | "PC3" | "PC4" | "PC5" |
+      "PC6" | "PD0" | "PD1" | "PD2" | "PD3" | "PD4" | "PD5" | "PD6" |
+      "PD7" | "SS" | "MOSI" | "MISO" | "SCK" | "SDA" | "SCL" | "RX" |
+      "TX";
     "arduino-uno": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |
       "D8" | "D9" | "D10" | "D11" | "D12" | "D13" | "A0" | "A1" |
       "A2" | "A3" | "A4" | "A5" | "PB0" | "PB1" | "PB2" | "PB3" |
@@ -288,6 +296,7 @@ declare module "mimop-scenario" {
       "SDA" | "SCL";
   }
   export interface AdcMap {
+    "arduino-nano": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
     "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
     "blue-pill": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
     "nrf52840-dk": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -305,6 +314,7 @@ declare module "mimop-scenario" {
     "xiao-rp2350": 0 | 1 | 2;
   }
   export interface UartMap {
+    "arduino-nano": 0;
     "arduino-uno": 0;
     "blue-pill": 0 | 1 | 2;
     "nrf52840-dk": 0 | 1;
@@ -322,6 +332,7 @@ declare module "mimop-scenario" {
     "xiao-rp2350": 0 | 1;
   }
   export interface ButtonMap {
+    "arduino-nano": never;
     "arduino-uno": never;
     "blue-pill": never;
     "nrf52840-dk": "B1" | "B2" | "B3" | "B4";
@@ -339,6 +350,7 @@ declare module "mimop-scenario" {
     "xiao-rp2350": never;
   }
   export interface CanMap {
+    "arduino-nano": never;
     "arduino-uno": never;
     "blue-pill": 0;
     "nrf52840-dk": never;
@@ -356,6 +368,7 @@ declare module "mimop-scenario" {
     "xiao-rp2350": never;
   }
   export interface EthernetMap {
+    "arduino-nano": NoEthernet;
     "arduino-uno": NoEthernet;
     "blue-pill": NoEthernet;
     "nrf52840-dk": NoEthernet;
@@ -373,6 +386,24 @@ declare module "mimop-scenario" {
     "xiao-rp2350": NoEthernet;
   }
   export interface FaultMap {
+    "arduino-nano": {
+      /** Flips SRAM bits at the next input boundary, once. */
+      sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0, reg: "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r13" | "r14" |
+      "r15" | "r16" | "r17" | "r18" | "r19" | "r2" | "r20" | "r21" |
+      "r22" | "r23" | "r24" | "r25" | "r26" | "r27" | "r28" | "r29" |
+      "r3" | "r30" | "r31" | "r4" | "r5" | "r6" | "r7" | "r8" |
+      "r9" | "sp" | "sreg", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0, data: string | Uint8Array | number[], error: "framing" | "parity"): void;
+    };
     "arduino-uno": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;

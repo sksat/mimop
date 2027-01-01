@@ -201,10 +201,9 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
     if pixel.is_some() && mcu == "atmega328p" {
         return Err("pixel requires an RP board".into());
     }
-    if b.look
-        .as_ref()
-        .is_some_and(|l| l.art.is_some() || l.first.is_some() || l.pitch.is_some())
-    {
+    if b.look.as_ref().is_some_and(|l| {
+        l.art.is_some() || l.overhang.is_some() || l.first.is_some() || l.pitch.is_some()
+    }) {
         return Err("look: use an outline or an embedded image".into());
     }
     if b.connectors
@@ -224,6 +223,7 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         id: intern(id.into()),
         state_id: intern(format!("{id}-{digest}")),
         mcu: intern(mcu.into()),
+        package: b.package,
         names,
         leds: std::array::from_fn(|i| leds.get(i).copied()),
         buttons,

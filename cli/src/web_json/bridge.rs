@@ -4,6 +4,7 @@ use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom};
 use super::{pin_functions, selected_pin_functions};
 use mimop::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
 use mimop::record::input::{Action, At, InputEvent, InputScript, UsbInput};
+use mimop_arduino_nano::ArduinoNano;
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
 
@@ -328,6 +329,7 @@ impl Emulator {
             "xiao-rp2350" => {
                 return rp_board!(XiaoRp2350, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
+            "arduino-nano" => Box::new(ArduinoNano::new()),
             "arduino-uno" => Box::new(ArduinoUno::new()),
             "nucleo-f411re" => Box::new(NucleoF411re::new()),
             "nucleo-f446re" => Box::new(NucleoF446re::new()),
@@ -650,7 +652,7 @@ impl Emulator {
                 &mimop_rp2350::errata::REGISTRY
             };
             format!("\"{}\"", registry.decode(&header.variant)?.0.revision)
-        } else if self.name == "arduino-uno" {
+        } else if matches!(&*self.name, "arduino-nano" | "arduino-uno") {
             format!(
                 "\"{}\"",
                 mimop_atmega328p::errata::REGISTRY
