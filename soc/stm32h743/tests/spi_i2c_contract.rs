@@ -1483,3 +1483,20 @@ fn half_duplex_direction_requires_disable() {
         }
     }
 }
+
+// RM0433 §51.4.11 Fig. 659. Even with external SCK, the link controller supplies FS.
+#[test]
+fn ac97_slave_drives_sync() {
+    use mimop_stm32h743::gpio::PortId::D;
+    let mut b = bus();
+    w(&mut b, R + 0xf0, 1 << 24);
+    w(&mut b, R + 0xe0, 8);
+    w(&mut b, 0x58020c00, 0x20a);
+    w(&mut b, 0x58020c20, 0x60066);
+    w(&mut b, 0x40016004, 0x1008b);
+    for n in 0..17 {
+        b.gpio_mut(D).set_external(0, Some(true));
+        b.gpio_mut(D).set_external(0, Some(false));
+        assert_eq!(b.gpio(D).af_output(4), Some(n < 16));
+    }
+}

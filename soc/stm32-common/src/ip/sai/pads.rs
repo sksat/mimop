@@ -170,7 +170,10 @@ impl Fabric {
                 }
                 if b.cfg[0] & 2 != 0 {
                     r.pins[0] = None;
-                    r.pins[1] = None;
+                    // The AC’97 link controller supplies FS even with an external bit clock.
+                    if b.protocol() != 2 {
+                        r.pins[1] = None;
+                    }
                 }
                 r.publish(gpio, self.enabled[i].then_some(b));
             }
@@ -262,9 +265,11 @@ impl Fabric {
                 if level == (b.rx() ^ (b.cfg[0] & 512 != 0)) {
                     continue;
                 }
-                if let Some(fs) = r.pins[1] {
+                if b.protocol() != 2
+                    && let Some(fs) = r.pins[1]
+                {
                     let active = (gpio[usize::from(fs / 16)].pad_levels() & (1 << (fs % 16)) != 0)
-                        == (b.protocol() == 2 || b.cfg[2] & (1 << 17) != 0);
+                        == (b.cfg[2] & (1 << 17) != 0);
                     let start = active && !r.fs;
                     r.fs = active;
                     if !r.locked {

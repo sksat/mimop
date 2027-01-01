@@ -220,3 +220,43 @@ fn pdm_live_delay() {
         }
     }
 }
+
+// RM0433 §§51.4.11–12, RM0390 §28 and RM0351 §43. The controller owns TAG bit 2.
+#[test]
+fn ac97_reserved_tag_bit() {
+    let mut s = Sai::default();
+    s.write(32, 0xffff, !0).unwrap();
+    s.write(4, 0x10088, !0).unwrap();
+    let mut tag = 0u16;
+    for n in 0..16 {
+        tag = tag << 1 | u16::from(s.clock(0, false, Tick(n)).sd);
+    }
+    assert_eq!(tag, 0xfffb);
+}
+
+// RM0433 §§51.4.12 and 51.6.2. Restart after underrun begins another IEC 60958 block.
+#[test]
+fn spdif_master_restart() {
+    for mode in 0..4 {
+        let mut s = Sai::default();
+        let cfg = 4 | mode;
+        s.write(4, 0x10000 | cfg, !0).unwrap();
+        assert_eq!(s.read(4) & 3, 0);
+        for n in 0..128 {
+            s.clock(0, false, Tick(n));
+        }
+        assert_eq!(s.read(24) & 1, 1);
+        s.write(4, cfg, !0).unwrap();
+        s.write(28, 1, !0).unwrap();
+        s.write(8, 8, !0).unwrap();
+        s.write(32, 0x123456, !0).unwrap();
+        s.write(4, 0x10000 | cfg, !0).unwrap();
+        let mut pre = 0u8;
+        for n in 128..136 {
+            pre = pre << 1 | u8::from(s.clock(0, false, Tick(n)).sd);
+        }
+        assert!(matches!(pre, 0xe8 | 0x17));
+    }
+    let mut s = Sai::default();
+    assert!(s.write(4, 0x10404, !0).is_err());
+}

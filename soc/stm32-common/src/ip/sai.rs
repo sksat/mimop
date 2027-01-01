@@ -102,7 +102,8 @@ impl Block {
                     return Err("invalid SAI frame or slot size");
                 }
             }
-            1 if !self.rx() => {}
+            1 if self.cfg[0] & 3072 != 0 => return Err("SPDIF requires asynchronous SAI"),
+            1 if self.cfg[0] & 3 == 0 => {}
             2 if matches!(self.width(), 16 | 20) => {}
             _ => return Err("invalid SAI protocol or width"),
         }
@@ -145,7 +146,15 @@ impl Block {
                 if i == 1 && mask & v & 8 != 0 {
                     self.fifo.clear();
                 }
+                let enabled = self.cfg[0] & EN != 0;
                 self.cfg[i] = self.cfg[i] & !mask | v & mask;
+                if i == 0 && self.protocol() == 1 {
+                    self.cfg[0] &= !3;
+                    if !enabled {
+                        // Restart with B even after a mid-block underrun.
+                        self.frame = 0;
+                    }
+                }
                 self.cfg[1] &= !8;
                 if self.cfg[0] & EN == 0 {
                     self.silent = 0;
@@ -248,7 +257,11 @@ impl Block {
                         0
                     }
                 } else {
-                    let word = self.compress(v);
+                    let word = if ac && slot == 0 {
+                        v & !4
+                    } else {
+                        self.compress(v)
+                    };
                     if slot < 2 {
                         self.history[slot as usize] = word;
                     }
