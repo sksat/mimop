@@ -295,3 +295,27 @@ fn reload_drops_wired_components() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RM0433 §50.9, DS12110 alternate functions for SPI1/I2S1.
+#[test]
+fn audio_endpoint_validates_direction_and_survives_restore() {
+    let mut b = Board::new();
+    for invalid in [
+        "audio,ck=PA5,ws=PA4,sdout=PA6",
+        "audio,ck=PA5,ws=PA4,sdin=PA7",
+        "audio,ck=PA5,ws=PA4,sdout=PA7,mck=PC7",
+        "audio,ck=PA5,ws=PA3,sdout=PA7",
+    ] {
+        assert!(b.attach_bus_component(&invalid.parse().unwrap()).is_err());
+    }
+    let name = "audio,ck=PA5,ws=PA4,sdout=PA7,sdin=PA6,mck=PC4,i2s=1";
+    let spec = name.parse().unwrap();
+    assert_eq!(b.attach_bus_component(&spec).unwrap(), 0);
+    assert!(b.attach_bus_component(&spec).is_err());
+    let mut restored = Board::new();
+    restored.restore_state(&b.save_state().unwrap()).unwrap();
+    let info = restored.bus_components();
+    assert_eq!(info[0].instance, "I2S1");
+    assert_eq!(info[0].spec.to_string(), name);
+    assert!(!info[0].routed);
+}

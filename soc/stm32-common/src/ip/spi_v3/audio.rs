@@ -69,6 +69,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
     pub(super) fn audio_mode(&self) -> u32 {
         (self.i2scfgr >> 1) & 7
     }
+    pub fn attached_audio(&self) -> Option<&AudioPort> {
+        self.port.as_deref()
+    }
+    pub fn inherit_audio(&mut self, previous: &mut Self) {
+        self.port = previous.port.take();
+    }
+    pub fn detach_audio(&mut self) {
+        self.port = None;
+    }
     pub fn audio_port(&mut self) -> &mut AudioPort {
         self.port.get_or_insert_with(Default::default)
     }
@@ -265,8 +274,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
                     value: a.output,
                 });
             }
-            if rx {
-                a.input = port.input(now, channel) as u32 & (u32::MAX >> (32 - bits));
+            if rx && let Some(sample) = port.try_input(now, channel) {
+                a.input = sample as u32 & (u32::MAX >> (32 - bits));
             }
         }
         if rx {

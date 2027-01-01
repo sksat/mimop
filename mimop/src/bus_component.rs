@@ -53,6 +53,7 @@ pub enum BusComponentModel {
     St7789 { width: u16, height: u16 },
     CustomSpi,
     CustomI2c,
+    Audio,
 }
 impl BusComponentModel {
     const NAMES: &'static [(&'static str, Self)] = &[
@@ -63,6 +64,7 @@ impl BusComponentModel {
                 height: 240,
             },
         ),
+        ("audio", Self::Audio),
         ("spi-loopback", Self::SpiLoopback),
         ("spi-echo", Self::SpiEcho),
         ("spi-regs", Self::SpiRegisterFile),
@@ -90,6 +92,11 @@ pub enum BusSignal {
     Dc,
     Rst,
     Bl,
+    Ck,
+    Ws,
+    Sdout,
+    Sdin,
+    Mck,
 }
 
 impl BusSignal {
@@ -104,6 +111,11 @@ impl BusSignal {
             Self::Dc => "dc",
             Self::Rst => "rst",
             Self::Bl => "bl",
+            Self::Ck => "ck",
+            Self::Ws => "ws",
+            Self::Sdout => "sdout",
+            Self::Sdin => "sdin",
+            Self::Mck => "mck",
         }
     }
 }
@@ -118,6 +130,10 @@ pub struct BusComponentSpec {
 }
 
 impl BusComponentSpec {
+    pub fn is_audio(&self) -> bool {
+        self.model == BusComponentModel::Audio
+    }
+    /// Audio occupies the same controller as SPI.
     pub fn is_spi(&self) -> bool {
         !matches!(
             self.model,
@@ -142,6 +158,13 @@ impl BusComponentSpec {
             };
         }
         let has = |s| self.pin(s).is_some();
+        if self.is_audio() {
+            return if has(Ck) && has(Ws) && (has(Sdin) || has(Sdout)) {
+                Ok(())
+            } else {
+                Err("audio requires ck, ws and sdin or sdout".into())
+            };
+        }
         if matches!(self.model, BusComponentModel::St7789 { .. })
             && !self.signals().iter().all(|&s| has(s))
         {
@@ -157,10 +180,19 @@ impl BusComponentSpec {
         Ok(())
     }
     fn bus(&self) -> &'static str {
-        if self.is_spi() { "spi" } else { "i2c" }
+        if self.is_audio() {
+            "i2s"
+        } else if self.is_spi() {
+            "spi"
+        } else {
+            "i2c"
+        }
     }
     fn signals(&self) -> &'static [BusSignal] {
         use BusSignal::*;
+        if self.is_audio() {
+            return &[Ck, Ws, Sdout, Sdin, Mck];
+        }
         if matches!(self.model, BusComponentModel::St7789 { .. }) {
             &[Sck, Mosi, Dc, Cs, Rst, Bl]
         } else if self.is_spi() {
@@ -482,6 +514,9 @@ pub fn check_conflicts(
     }
     for (old, id) in existing {
         let same_bus = old.is_spi() == new.is_spi() && *id == new_instance;
+        if same_bus && (old.is_audio() || new.is_audio()) {
+            return Err(format!("SPI/I2S{new_instance} is already in use"));
+        }
         if same_bus && !new.is_spi() && old.address == new.address {
             return Err(format!("duplicate address on I2C{id}"));
         }

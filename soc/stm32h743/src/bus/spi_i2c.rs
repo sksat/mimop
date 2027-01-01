@@ -45,6 +45,9 @@ impl Links {
         }
     }
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
+        for (spi, previous) in self.spi.iter_mut().zip(&mut old.spi) {
+            spi.inherit_audio(previous);
+        }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -65,7 +68,11 @@ impl Links {
         self.deadline
     }
     fn rebuild_port_caches(&mut self) {
-        self.has_routes = self.i2c_wire.is_some()
+        self.has_routes = self
+            .spi
+            .iter()
+            .any(|s| s.attached_audio().is_some_and(|a| !a.route().is_empty()))
+            || self.i2c_wire.is_some()
             || self.wire.is_some()
             || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
@@ -192,6 +199,9 @@ impl Stm32h743Bus {
         self.unplug_ethernet();
         self.qspi.detach();
         self.take_ethernet_frames();
+        for s in &mut self.links.spi {
+            s.detach_audio();
+        }
         self.links.spi_ports = Default::default();
         self.links.i2c_ports = Default::default();
         self.rebuild_links();
@@ -315,6 +325,11 @@ impl Stm32h743Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
+        for (i, s) in self.links.spi[..3].iter_mut().enumerate() {
+            if s.attached_audio().is_some() {
+                s.audio_port().refresh(|sig, key| linked(i, key, sig));
+            }
+        }
         if let Some(w) = &mut self.links.i2c_wire {
             w.refresh(linked)
         }
@@ -346,6 +361,9 @@ impl Stm32h743Bus {
                 .cs
                 .publish(&mut self.links.spi_ports, port, levels);
         }
+    }
+    pub(crate) fn attached_audio(&self, id: SpiId) -> Option<&mimop::components::audio::AudioPort> {
+        self.links.spi[id.index()].attached_audio()
     }
     pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
         (id.index() < 3).then(|| self.links.spi[id.index()].audio_port())

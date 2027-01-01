@@ -1,5 +1,5 @@
 //! Serial audio uses signed, right-aligned samples and the board's virtual time.
-use crate::time::Tick;
+use crate::{bus_component::BusSignal, time::Tick};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -44,9 +44,30 @@ pub struct AudioPort {
     input: VecDeque<AudioSample>,
     output: VecDeque<AudioSample>,
     pub dropped: u64,
+    route: Vec<(BusSignal, u16)>,
+    linked: bool,
+    ever_routed: bool,
 }
 
 impl AudioPort {
+    pub fn route(&self) -> &[(BusSignal, u16)] {
+        &self.route
+    }
+    pub fn set_route(&mut self, route: Vec<(BusSignal, u16)>) {
+        self.route = route;
+        self.linked = false;
+        self.ever_routed = false;
+    }
+    pub fn refresh(&mut self, mut linked: impl FnMut(BusSignal, u16) -> bool) {
+        self.linked = !self.route.is_empty() && self.route.iter().all(|&(s, k)| linked(s, k));
+        self.ever_routed |= self.linked;
+    }
+    pub fn ever_routed(&self) -> bool {
+        self.ever_routed
+    }
+    fn connected(&self, signal: BusSignal) -> bool {
+        self.route.is_empty() || self.linked && self.route.iter().any(|&(s, _)| s == signal)
+    }
     pub fn enqueue(&mut self, sample: AudioSample) -> Result<(), &'static str> {
         if self.input.len() >= LIMIT {
             return Err("audio input queue full");
@@ -64,15 +85,24 @@ impl AudioPort {
 
     /// Preserve samples for other channels when the receiver reads a single slot.
     pub fn input(&mut self, tick: Tick, channel: u8) -> i32 {
+        self.try_input(tick, channel).unwrap_or(0)
+    }
+    pub fn try_input(&mut self, tick: Tick, channel: u8) -> Option<i32> {
+        if !self.connected(BusSignal::Sdin) {
+            return None;
+        }
         self.input
             .iter()
             .take_while(|s| s.tick <= tick)
             .position(|s| s.channel == channel)
             .and_then(|i| self.input.remove(i))
-            .map_or(0, |s| s.value)
+            .map(|s| s.value)
     }
 
     pub fn capture(&mut self, sample: AudioSample) {
+        if !self.connected(BusSignal::Sdout) {
+            return;
+        }
         if self.output.len() == LIMIT {
             self.output.pop_front();
             self.dropped = self.dropped.saturating_add(1);

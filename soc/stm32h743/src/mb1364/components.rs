@@ -51,6 +51,24 @@ impl<M: Model> PinWiring for Mb1364<M> {
         pad_key(pad)
     }
 
+    fn wired_audio(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.soc()
+            .bus()
+            .attached_audio(SpiId::ALL[usize::from(id - 1)])
+    }
+    fn attach_audio_routed(&mut self, id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        let bus = self.soc_mut().bus_mut();
+        let id = SpiId::ALL[usize::from(id - 1)];
+        if bus.attached_audio(id).is_some() {
+            return Err("audio port is occupied".into());
+        }
+        bus.audio_port(id)
+            .ok_or("controller does not support audio")?
+            .set_route(route);
+        bus.rebuild_links();
+        Ok(())
+    }
+
     fn wired_spi_port(&self, id: u8) -> &SpiPort {
         self.spi_port(SpiId::ALL[usize::from(id - 1)])
     }
