@@ -292,7 +292,18 @@ impl HartBus<'_> {
             _ if pio_poll_value(p, addr, 4).is_some() => u64::MAX,
             _ => return None,
         };
+        // Poll candidates are aligned peripheral words. They never need an XIP lookup.
+        self.check(addr, self.data, false).ok()?;
         self.inner.tick = Tick(now);
-        Some((self.read32(&(), addr).ok()?, Some(change)))
+        let value = match addr {
+            0x400b_0028 | 0x400b_000c if self.inner.periph.sysctrl.ticks.running(2) => {
+                self.inner.periph.timer0.read(Tick(now), addr & 0xfff)
+            }
+            0x400b_8028 | 0x400b_800c if self.inner.periph.sysctrl.ticks.running(3) => {
+                self.inner.periph.timer1.read(Tick(now), addr & 0xfff)
+            }
+            _ => self.inner.route_read32(&(), addr)?,
+        };
+        Some((value, Some(change)))
     }
 }

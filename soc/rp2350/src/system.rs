@@ -2979,10 +2979,12 @@ impl Rp2350System {
             self.periph.sync_i2c(self.current_tick.0);
         }
     }
+    #[inline]
     pub fn new() -> Self {
         Self::with_arch(ArchSel::default())
     }
 
+    #[inline]
     pub fn with_arch(arch: ArchSel) -> Self {
         Self::with_arch_and_errata(
             arch,
@@ -4383,7 +4385,7 @@ impl Rp2350System {
         // WFE / WFI sleep: skip execution until a wakeup event. The cycle
         // is still consumed by the system tick — sleeping cores are dormant
         // w.r.t. their own bus traffic but the tick advances.
-        if self.wfe_sleeping[core_id as usize] || self.wfi_sleeping[core_id as usize] {
+        if self.wfe_sleeping[core_id as usize] | self.wfi_sleeping[core_id as usize] {
             return true;
         }
 
@@ -6848,11 +6850,12 @@ impl Rp2350System {
         limit: Tick,
     ) -> Option<(Tick, bool, bool, bool)> {
         if self.bus.xip().size() == 0
-            && self
-                .periph
-                .qmi
-                .as_ref()
-                .is_some_and(|q| q.active_transfer(self.current_tick.0))
+            && (!ARM
+                || self
+                    .periph
+                    .qmi
+                    .as_ref()
+                    .is_some_and(|q| q.active_transfer(self.current_tick.0)))
         {
             return None;
         }
@@ -8511,7 +8514,7 @@ impl<'a, L> SystemBus<'a, L> {
             return None;
         }
         let qmi = self.periph.qmi.as_mut()?;
-        if (0x1000_0000..0x1100_0000).contains(&address) && !qmi.xip_blocked() {
+        if !qmi.exact() && (0x1000_0000..0x1100_0000).contains(&address) && !qmi.xip_blocked() {
             self.periph
                 .sysctrl
                 .leniency
@@ -8613,9 +8616,6 @@ impl<'a, L> SystemBus<'a, L> {
         if let Some([value]) = self.read_xip_alias::<1>(address, self.local.core(ctx).core_id) {
             return Ok(value);
         }
-        if let Ok(v) = self.bus.read8(ctx, address) {
-            return Ok(v);
-        }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
             return self
@@ -8655,7 +8655,9 @@ impl<'a, L> SystemBus<'a, L> {
             self.effects.mmio_accessed = true;
             return Ok(());
         }
-        if let Some(qmi) = self.periph.qmi.as_mut() {
+        if address >> 28 == 1
+            && let Some(qmi) = self.periph.qmi.as_mut()
+        {
             let core = self.local.core(ctx).core_id as usize;
             qmi.begin_access(self.tick.0, core);
             if qmi.write_alias(self.bus, address, [value]) {
@@ -8706,23 +8708,14 @@ impl<'a, L> SystemBus<'a, L> {
                 .nonsecure_xip::<2>(address, self.local.core(ctx).core_id, None)
                 .map(|v| v as u16);
         }
-        if self.periph.qmi.is_some() {
-            if !address.is_multiple_of(2) {
-                return Err(BusError::Alignment {
-                    address,
-                    width: AccessWidth::HalfWord,
-                });
-            }
-            if let Some(bytes) = self.read_xip_alias::<2>(address, self.local.core(ctx).core_id) {
-                return Ok(u16::from_le_bytes(bytes));
-            }
+        if !address.is_multiple_of(2) {
+            return Err(BusError::Alignment {
+                address,
+                width: AccessWidth::HalfWord,
+            });
         }
-        match self.bus.read16(ctx, address) {
-            Ok(v) => return Ok(v),
-            // A strict access to a misaligned address faults; MMIO routing
-            // must not paper over it (`read16_any` splits MemU accesses).
-            Err(e @ BusError::Alignment { .. }) => return Err(e),
-            Err(_) => {}
+        if let Some(bytes) = self.read_xip_alias::<2>(address, self.local.core(ctx).core_id) {
+            return Ok(u16::from_le_bytes(bytes));
         }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
@@ -8763,7 +8756,9 @@ impl<'a, L> SystemBus<'a, L> {
             self.effects.mmio_accessed = true;
             return Ok(());
         }
-        if let Some(qmi) = self.periph.qmi.as_mut() {
+        if address >> 28 == 1
+            && let Some(qmi) = self.periph.qmi.as_mut()
+        {
             let core = self.local.core(ctx).core_id as usize;
             qmi.begin_access(self.tick.0, core);
             if qmi.write_alias(self.bus, address, value.to_le_bytes()) {
