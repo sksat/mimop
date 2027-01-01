@@ -9,6 +9,7 @@ const EN: u32 = 1 << 16;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Sai {
+    pdm: Pdm,
     global: u32,
     blocks: [Block; 2],
 }
@@ -270,7 +271,43 @@ impl Block {
         }
     }
 }
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Pdm {
+    cr: u32,
+    delay: u32,
+    levels: u8,
+    history: [u16; 8],
+    frame: u64,
+    next: u64,
+}
+impl Pdm {
+    // RM0433 Fig. 657. The two edges sample alternate microphones of each pair.
+    fn bit(&mut self, pos: u16, length: u16) -> bool {
+        let pairs = ((self.cr >> 4) & 3) + 1;
+        if pos.is_multiple_of(pairs as u16) {
+            let side = usize::from(pos / pairs as u16 % 2);
+            for pair in 0..pairs as usize {
+                let mic = 2 * pair + side;
+                let h = &mut self.history[mic];
+                *h = (*h << 1) | u16::from(self.levels >> pair & 1);
+                let delay = self.delay >> (4 * mic) & 7;
+                let byte = ((*h >> delay) & 255) as u64;
+                let shift = 8 * (2 * pairs as usize - 1 - mic);
+                self.next = (self.next & !(255 << shift)) | (byte << shift);
+            }
+        }
+        let result = self.frame & (1 << (length - 1 - pos)) != 0;
+        if pos + 1 == length {
+            self.frame = self.next;
+        }
+        result
+    }
+}
 impl Sai {
+    pub fn pdm_input(&mut self, levels: u8) {
+        self.pdm.levels = levels;
+    }
+
     pub fn valid(&self) -> bool {
         self.blocks.iter().all(|b| {
             b.bit < b.length()
@@ -302,12 +339,25 @@ impl Sai {
                 v,
                 lanes,
             ),
+            68 | 72 => {
+                if self.blocks[0].cfg[0] & EN == 0 {
+                    let (r, m) = if off == 68 {
+                        (&mut self.pdm.cr, 0xf31)
+                    } else {
+                        (&mut self.pdm.delay, 0x77777777)
+                    };
+                    *r = (*r & !(m & lanes)) | (v & lanes & m);
+                }
+                Ok(())
+            }
             _ => Err("unsupported SAI register"),
         }
     }
     pub fn read(&mut self, off: u32) -> u32 {
         match off {
             0 => self.global,
+            68 => self.pdm.cr,
+            72 => self.pdm.delay,
             4..=67 => self.blocks[((off - 4) / 32) as usize].read(((off - 4) % 32 / 4) as usize),
             _ => 0,
         }
@@ -320,7 +370,12 @@ impl Sai {
         if b.protocol() == 1 {
             b.spdif()
         } else {
-            b.shift(sd, now);
+            let input = if index == 0 && self.pdm.cr & 1 != 0 && b.length() <= 64 {
+                self.pdm.bit(b.bit, b.length())
+            } else {
+                sd
+            };
+            b.shift(input, now);
         }
         b.bit += 1;
         if b.bit == b.length() {
@@ -385,6 +440,12 @@ pub struct Fabric {
     enabled: [bool; 4],
 }
 impl Fabric {
+    pub fn pdm_input(&mut self, i: usize, levels: u8) {
+        self.devices[i]
+            .get_or_insert_with(Default::default)
+            .pdm_input(levels);
+    }
+
     pub fn valid(&self, count: usize) -> bool {
         self.devices.iter().enumerate().all(|(i, d)| {
             d.as_ref().is_none_or(|s| i < count && s.valid())
@@ -451,6 +512,14 @@ impl Fabric {
         }
         let s = self.devices[i].get_or_insert_with(Default::default);
         s.write(o, v, lanes)?;
+        let b = &mut s.blocks[0];
+        if s.pdm.cr & 1 != 0
+            && b.cfg[0] & EN != 0
+            && (b.cfg[0] & 15 != 1 || b.length() != 16 * ((s.pdm.cr >> 4 & 3) as u16 + 1))
+        {
+            b.cfg[0] &= !EN;
+            return Err("SAI PDM frame configuration");
+        }
         for (c, b) in self.clocks[i].iter_mut().zip(&s.blocks) {
             c.schedule(b, t);
         }

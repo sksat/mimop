@@ -185,7 +185,7 @@ impl Stm32h743Bus {
             Block::Iwdg if offset < 20 => Target::Iwdg,
             Block::Crc => Target::Crc,
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
-            Block::Sai(i) if offset <= 72 => Target::Sai(i),
+            Block::Sai(i) if offset <= 64 || matches!(i, 0 | 3) && offset <= 72 => Target::Sai(i),
             Block::Spdif if offset <= 24 => Target::Spdif,
             Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
             Block::I2c(id) if offset <= crate::i2c::reg::TXDR => Target::I2c(id),

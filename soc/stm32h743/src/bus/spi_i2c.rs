@@ -678,6 +678,17 @@ impl Stm32h743Bus {
             self.sample_ports();
         }
     }
+    pub fn pdm_input(&mut self, i: usize, levels: u8) -> bool {
+        if !matches!(i, 0 | 3) {
+            return false;
+        }
+        self.links
+            .audio
+            .get_or_insert_with(Default::default)
+            .sai
+            .pdm_input(i, levels);
+        true
+    }
     pub fn sai_port(
         &mut self,
         i: usize,

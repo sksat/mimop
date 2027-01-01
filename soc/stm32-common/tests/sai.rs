@@ -83,3 +83,25 @@ fn cross_instance_sync() {
     f.gate(0, false);
     assert_eq!(f.next_event(), None);
 }
+
+// RM0433 §51.4.10, Figure 657 and Tables 435–436. Discard two startup frames.
+#[test]
+fn pdm_pair() {
+    let mut s = Sai::default();
+    s.write(12, 0x2000f, !0).unwrap();
+    s.write(16, 65536, !0).unwrap();
+    s.write(68, 257, !0).unwrap();
+    s.write(4, 0x90081, !0).unwrap();
+    for t in 0..48 {
+        let bit = t % 16;
+        s.pdm_input(if bit % 2 == 0 {
+            u8::from(0x92 & (128 >> (bit / 2)) != 0)
+        } else {
+            u8::from(0x6d & (128 >> (bit / 2)) != 0)
+        });
+        s.clock(0, false, Tick(t));
+    }
+    s.read(32);
+    s.read(32);
+    assert_eq!(s.read(32), 0x926d);
+}
