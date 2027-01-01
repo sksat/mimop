@@ -249,10 +249,16 @@ impl Fabric {
         }
     }
     pub(super) fn dma_schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
-        let gated = self.ahb & DMA1EN == 0;
+        if self.ahb & DMA1EN == 0 {
+            // Pulses while DMA is gated cannot be replayed on clock enable.
+            self.tim[0].take_requests();
+            self.tim[1].take_requests();
+            p.release_lines((0x7f << 22) | (1 << 44));
+            return Ok(());
+        }
         for (t, map) in TIMER_EVENTS.iter().enumerate() {
             let pulses = self.tim[t].take_requests();
-            if pulses != 0 && !gated {
+            if pulses != 0 {
                 for (i, c) in self.dma.iter_mut().enumerate() {
                     if c.enabled() && map[i] & pulses != 0 && c.cfg & MEM2MEM == 0 {
                         c.requested = true;
@@ -260,8 +266,7 @@ impl Fabric {
                 }
             }
         }
-        if !gated
-            && self.cycles >= self.dma_ready
+        if self.cycles >= self.dma_ready
             && let Some(i) = self.dma_winner()
         {
             self.dma_ready = self.cycles + 1;
@@ -358,7 +363,7 @@ impl Fabric {
             }
         }
         for (i, c) in self.dma.iter().enumerate() {
-            p.line(IRQ[i], !gated && c.flags & c.cfg & FLAGS != 0);
+            p.line(IRQ[i], c.flags & c.cfg & FLAGS != 0);
         }
         Ok(())
     }

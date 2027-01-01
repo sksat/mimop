@@ -58,6 +58,10 @@ impl Exti {
     }
 
     pub(super) fn lines(&self, p: &mut Pfic) {
+        if self.pending & self.enabled == 0 {
+            p.release_lines((1 << 17) | (1 << 20) | (1 << 21) | (1 << 40) | (1 << 41) | (1 << 46));
+            return;
+        }
         p.line(17, self.pending & self.enabled & PVD != 0);
         p.line(46, self.pending & self.enabled & USB != 0);
         p.line(21, self.pending & self.enabled & AWU != 0);

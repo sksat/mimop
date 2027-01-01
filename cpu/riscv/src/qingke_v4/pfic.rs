@@ -78,6 +78,11 @@ impl Pfic {
         self.latch(1 << id)
     }
 
+    /// Deassert peripheral levels while retaining latched requests.
+    pub fn release_lines(&mut self, mask: u64) {
+        self.level &= !u128::from(mask);
+    }
+
     /// Update a peripheral interrupt line.
     pub fn line(&mut self, id: u8, high: bool) {
         let bit = 1 << id;
@@ -341,4 +346,21 @@ impl Hart {
             && self.corecfg & !CORECFGR_MASK == 0
             && self.status & !(MIE | MPIE | MPP) == 0
     }
+}
+
+// QingKe V4 §3. Deassertion leaves already latched requests pending.
+#[test]
+fn grouped_line_release() {
+    let mut p = Pfic::default();
+    for id in [17, 20, 21, 29, 40, 41, 46] {
+        p.line(id, true);
+    }
+    let mut expected = p.clone();
+    let mut mask = 0;
+    for id in [17, 20, 21, 40, 41, 46] {
+        expected.line(id, false);
+        mask |= 1 << id;
+    }
+    p.release_lines(mask);
+    assert_eq!(p, expected);
 }
