@@ -111,8 +111,6 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-nRF52840 DK と XIAO nRF52840 は QSPI フラッシュ上のコードを実行できます。Rust から PDM マイクのサンプル入力と NFC-A フレームの送受信ができます。 CryptoCell はホストレジスタのみ対応しています。 ダイ温度は `--temperature -2.25` または TypeScript シナリオの `s.setTemperature(-2.25)` で指定できます。
-
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
