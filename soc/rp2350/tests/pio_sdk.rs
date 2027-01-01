@@ -139,8 +139,62 @@ fn gpio_base() {
     check_fixture(
         "weact_studio_rp2350b_core",
         "gpio_base",
-        1 << 47,
-        "base 16\r\nout 32\r\nin 47\r\n",
+        (1 << 47) | (1 << 23) | (1 << 40),
+        "base 16\r\nout 32\r\nin 47\r\nwindows\r\n",
         || Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap(),
     );
+}
+
+// RP2350 §§11.4.10, 11.5.7. Use the SDK assembler's own v1 instruction stream.
+#[test]
+fn sdk_encodings() {
+    check_fixture(
+        "pico2",
+        "sdk_encodings",
+        1 << 10,
+        "encodings\r\namethyst\r\n",
+        Rp2350System::new,
+    );
+}
+
+// §11.4.10. Replay the four words from SDK test/pio_encoding_test/encodings.pio.
+#[test]
+fn hazard3_encodings() {
+    let Some(elf) = mimop_testkit::hazard3::assemble(
+        0x20000000,
+        r#"
+        li t0,0x50200000
+        li t1,0xe045
+        sw t1,0x10(t0)
+        li t1,0x80a0
+        sw t1,0xd8(t0)
+        li t1,0xa027
+        sw t1,0xd8(t0)
+        li t1,0x400000
+        sw t1,0xdc(t0)
+        li t1,0xa0e1
+        sw t1,0x48(t0)
+        li t1,0xa061
+        sw t1,0x4c(t0)
+        li t1,0xa081
+        sw t1,0x50(t0)
+        li t1,0xa041
+        sw t1,0x54(t0)
+        li t1,4
+        sw t1,0x58(t0)
+        li t1,0x4000
+        sw t1,0xcc(t0)
+        li t1,1
+        sw t1,0(t0)
+    "#,
+    ) else {
+        return;
+    };
+    for batch in [false, true] {
+        let mut s = Rp2350System::new();
+        s.load_elf(&elf).unwrap();
+        advance(&mut s, batch, 256);
+        let p = &s.periph.pio0;
+        assert_eq!((p.sm[0].osr, p.sm[0].y, p.gpio_oe()), (0xe045, 0xe045, 5));
+    }
 }

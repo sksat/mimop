@@ -66,8 +66,11 @@ if(PICO_BOARD STREQUAL "pico2")
   target_link_libraries(uart_rx_intr pico_multicore pico_async_context_threadsafe_background)
 
   pio_fixture(pio_v1 pio_v1.c pio_v1.pio)
+  pio_fixture(sdk_encodings sdk_encodings.c "${PICO_SDK_PATH}/test/pio_encoding_test/encodings.pio")
+  pico_generate_pio_header(sdk_encodings "${PICO_SDK_PATH}/tools/pioasm/test/amethyst.pio")
 elseif(PICO_BOARD STREQUAL "weact_studio_rp2350b_core")
   pio_fixture(gpio_base gpio_base.c gpio_base.pio)
+  pico_generate_pio_header(gpio_base "${PICO_SDK_PATH}/tools/pioasm/test/amethyst.pio")
 endif()
 
 foreach(name control_blocks sniff_crc channel_irq hello_dma)

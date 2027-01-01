@@ -2,6 +2,7 @@
 #include "pico/stdlib.h"
 #include "hardware/pio.h"
 #include "gpio_base.pio.h"
+#include "amethyst.pio.h"
 
 _Static_assert(!PICO_RP2350A && NUM_BANK0_GPIOS == 48, "requires RP2350B");
 
@@ -28,5 +29,20 @@ int main(void) {
     puts("out 32");
     hard_assert(sample == 1);
     puts("in 47");
+    gpio_init(23);
+    gpio_init(40);
+    hard_assert(pio_set_gpio_base(pio1, 16) == PICO_OK);
+    uint start = pio_add_program(pio1, &wibble2_program);
+    pio_sm_exec(pio1, 0, pio_encode_jmp(start));
+    pio_sm_set_enabled(pio1, 0, true);
+    busy_wait_us_32(1);
+    pio_sm_set_enabled(pio1, 0, false);
+    hard_assert(pio_sm_get_pc(pio1, 0) < start);
+    start = pio_add_program(pio1, &wee2_program);
+    pio_sm_exec(pio1, 0, pio_encode_jmp(start));
+    pio_sm_set_enabled(pio1, 0, true);
+    busy_wait_us_32(1);
+    hard_assert(pio_sm_get_pc(pio1, 0) == start + 1);
+    puts("windows");
     for (;;) tight_loop_contents();
 }
