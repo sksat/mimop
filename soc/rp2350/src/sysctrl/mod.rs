@@ -474,6 +474,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 if s.resets.reset & RESET_USBCTRL == 0 && s.usb.write(addr, value, kind).is_err() {
                     s.rom.schedule_halt("unsupported: USBCTRL host mode");
                 }
+                if s.usb.needs_warning() {
+                    s.leniency.record(Leniency::UsbPhy)
+                }
                 if off == 0x74 {
                     if !s.usb.as_gpio() {
                         s.io_qspi.pins.bank.pads.external(0, 0)

@@ -5,6 +5,7 @@
 pub enum Leniency {
     MissingGpin,
     ClockGate,
+    UsbPhy,
     UartFallbackClock,
     TimerWithoutWatchdogTick,
     SysTickWithoutWatchdogTick,
@@ -21,6 +22,9 @@ impl Leniency {
         match self {
             Self::MissingGpin => {
                 "RTC stopped because CLK_GPIN has no host frequency. Use Rp2040System::set_gpin_hz"
+            }
+            Self::UsbPhy => {
+                "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
             Self::ClockGate => {
                 "Clock gates outside DMA, ADC, PIO, PWM, RTC, TIMER, UART, SPI, I2C and USB are unmodelled"
@@ -69,6 +73,7 @@ impl LeniencyBits {
             Leniency::UnreliableCount,
             Leniency::RoscStub,
             Leniency::ClockGate,
+            Leniency::UsbPhy,
             Leniency::MissingGpin,
         ]
         .into_iter()

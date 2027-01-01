@@ -168,6 +168,9 @@ impl<const MHZ: u64> Link<MHZ> {
         self.device.refresh();
         self.irq = self.device.irq();
     }
+    pub fn needs_warning(&self) -> bool {
+        self.device.needs_warning()
+    }
     pub fn as_gpio(&self) -> bool {
         self.device.registers[super::USB_MUXING] & super::USB_MUXING_USBPHY_AS_GPIO != 0
     }

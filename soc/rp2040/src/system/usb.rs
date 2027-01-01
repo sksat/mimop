@@ -51,6 +51,9 @@ impl Peripherals {
         {
             effects.cpu_flags |= HOST_MODE;
         }
+        if self.usb.needs_warning() {
+            self.leniency.record(crate::leniency::Leniency::UsbPhy)
+        }
         effects.batch_break = true;
         self.schedule_usb(now);
         true
