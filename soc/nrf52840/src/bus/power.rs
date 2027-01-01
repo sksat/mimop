@@ -13,6 +13,7 @@ pub(super) struct Power {
     state: State,
     gp: [u8; 2],
     ram: [u32; 9],
+    pub(super) gated: u32,
     vbus_edge: bool,
 }
 impl Default for Power {
@@ -21,12 +22,27 @@ impl Default for Power {
             state: State::On,
             gp: [0; 2],
             ram: [0xffff; 9],
+            gated: 0,
             vbus_edge: false,
         }
     }
 }
 impl Power {
-    pub(super) fn access(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+    pub(super) fn accessible(&self, i: usize, len: usize) -> bool {
+        if self.gated == 0 {
+            return true;
+        }
+        let section = |x: usize| {
+            if x < 65536 {
+                x / 4096
+            } else {
+                16 + (x - 65536) / 32768
+            }
+        };
+        i < 262144 && (section(i)..=section(i + len - 1)).all(|s| self.gated & (1 << s) == 0)
+    }
+
+    pub(super) fn access(&mut self, ram: &mut [u8], o: u32, w: Option<u32>) -> Option<u32> {
         match o {
             0x500 if w.is_some() => {
                 if w == Some(1) {
@@ -52,9 +68,15 @@ impl Power {
                         8 => *r & !v,
                         _ => return None,
                     };
-                    // System ON memory accesses bypass the peripheral bus.
-                    if new & mask != mask {
-                        return None;
+                    let shift = i * 2;
+                    self.gated = (self.gated & !(mask << shift)) | ((!new & mask) << shift);
+                    let lost = !new & !(new >> 16) & mask;
+                    for bit in 0..mask.count_ones() as usize {
+                        if lost & (1 << bit) != 0 {
+                            let len = if i == 8 { 32768 } else { 4096 };
+                            let start = i * 8192 + bit * len;
+                            ram[start..start + len].fill(0);
+                        }
                     }
                     *r = new;
                 }

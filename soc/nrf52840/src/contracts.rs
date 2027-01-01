@@ -681,7 +681,7 @@ fn retained_reset_sources_and_pending_detect() {
     assert!(!b.power_transition(false, 0));
     assert!(b.power_transition(true, 0));
     assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x50001);
-    assert!(b.write32(&(), c + 0x908, 1).is_err());
+    b.write32(&(), c + 0x908, 1).unwrap();
 }
 
 // PS v1.1 §§6.36.2, 6.36.4.9. The register reset value selects HALT=Pause.
@@ -2047,4 +2047,23 @@ fn high_voltage_supply() {
     b.write32(&(), 0x40000510, 0xd1f).unwrap();
     b.set_supply_mv(3000, Some(3900));
     assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
+}
+
+// PS §5.3.5 table 14. Retained sections are inaccessible until powered again.
+#[test]
+fn ram_on_sections() {
+    for (o, bit, a) in [(0x40000900, 2, 0x20001000), (0x40000980, 32, 0x20038000)] {
+        let mut b = Bus::default();
+        b.write32(&(), a, 123).unwrap();
+        b.write32(&(), o + 4, bit << 16).unwrap();
+        b.write32(&(), o + 8, bit).unwrap();
+        assert!(b.read32(&(), a).is_err());
+        assert!(b.write8(&(), a, 0).is_err());
+        b.write32(&(), a - 4, 42).unwrap();
+        b.write32(&(), o + 4, bit).unwrap();
+        assert_eq!(b.read32(&(), a).unwrap(), 123);
+        b.write32(&(), o + 8, bit | bit << 16).unwrap();
+        b.write32(&(), o + 4, bit).unwrap();
+        assert_eq!(b.read32(&(), a).unwrap(), 0);
+    }
 }

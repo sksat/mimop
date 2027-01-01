@@ -418,7 +418,10 @@ impl Bus {
                 return None;
             }
             CLOCK_POWER if matches!(o, 0x500 | 0x51c | 0x520 | 0x900..=0x988) => {
-                return self.power.access(o, w);
+                if o >= 0x900 && w.is_some() {
+                    self.irq_dirty |= 1 << 15;
+                }
+                return self.power.access(&mut self.ram, o, w);
             }
             CLOCK_POWER => {
                 let r = self.clock.access(self.now, o, w);
@@ -501,6 +504,9 @@ impl Bus {
     fn store(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
         let i =
             Self::sram_offset(address, data.len() as u32).ok_or(BusError::Unmapped { address })?;
+        if !self.power.accessible(i, data.len()) {
+            return Err(BusError::Unmapped { address });
+        }
         self.load_sram(i, data);
         Ok(())
     }
@@ -514,6 +520,9 @@ impl PollBus for Bus {
         let (memory, i) = if a < RAM {
             (&self.flash, a as usize)
         } else {
+            if !self.power.accessible((a - RAM) as usize, width) {
+                return None;
+            }
             (&self.ram, (a - RAM) as usize)
         };
         let mut bytes = [0; 4];
@@ -564,7 +573,7 @@ impl V7mBus for Bus {
         false
     }
     fn sram_bank_mut(&mut self, _: usize) -> Option<&mut [u8]> {
-        Some(&mut self.ram)
+        (self.power.gated == 0).then_some(&mut self.ram)
     }
 }
 impl ElfTarget for Bus {
