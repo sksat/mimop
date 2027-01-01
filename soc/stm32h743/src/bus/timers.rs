@@ -88,11 +88,11 @@ impl Stm32h743Bus {
             self.gpio[port].set_af_output(pin, None);
             self.dirty_ports |= 1 << port;
         }
-        for line in 0..8 {
-            let (port, pin, af) = if line < 3 {
-                (PortId::C, 6 + line, 1)
-            } else {
-                (PortId::A, 5 + line, 2)
+        for line in 0..10 {
+            let (port, pin, af) = match line {
+                0..=2 => (PortId::C, 6 + line, 1),
+                3..=7 => (PortId::A, 5 + line, 2),
+                _ => (PortId::G, line - 2, 2),
             };
             if self.alternate(port, pin, af) {
                 self.routes.hr.push((port as usize, pin, line));
@@ -362,7 +362,7 @@ impl Stm32h743Bus {
             return;
         }
         use PortId::*;
-        let pins = [(A, 15), (C, 11), (D, 4), (B, 3)].map(|(port, pin)| {
+        let pins = [(A, 15), (C, 11), (D, 4), (B, 3), (G, 10)].map(|(port, pin)| {
             self.alternate(port, pin, 2)
                 .then(|| self.gpio(port).pad_levels() & (1 << pin) != 0)
         });

@@ -325,3 +325,33 @@ fn filtered_fault_is_latched_until_rearmed() {
     assert_eq!(r(&mut b, H + 0x39c), 0);
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §§37.5.38, 37.5.44, 37.5.59 and STM32_open_pin_data
+// STM32H743ZITx / STM32H753ZITx. PG6, PG7 and PG10 use AF2.
+#[test]
+fn timer_e_and_fault_five_on_port_g() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    let pg = 0x5802_1800;
+    let e = H + 5 * 128;
+    for (a, v) in [
+        (R + 0xe0, 1 << 6),
+        (pg, 0x20a000),
+        (pg + 32, 0x22000000),
+        (pg + 36, 2 << 8),
+        (R + 0xf0, 1 << 29),
+        (e + 0x64, 0x200020),
+        (e + 0x68, 16),
+        (e + 0x3c, 1),
+        (e + 0x44, 1),
+        (H + 0x394, 0x300),
+        (H + 0x3d4, 3),
+    ] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(r(&mut b, pg + 16) & 0xc0, 0xc0);
+    b.gpio_mut(PortId::G).set_external(10, Some(true));
+    assert_eq!(r(&mut b, H + 0x388) & 16, 16);
+    assert_eq!(r(&mut b, pg + 16) & 0xc0, 0);
+    assert_eq!(b.take_unsupported(), None);
+}

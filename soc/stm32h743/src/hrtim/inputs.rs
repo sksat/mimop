@@ -48,11 +48,10 @@ impl Filter {
     }
 }
 impl Hrtim {
-    pub(crate) fn fault_inputs(&mut self, at: Tick, pins: [Option<bool>; 4]) {
+    pub(crate) fn fault_inputs(&mut self, at: Tick, pins: [Option<bool>; 5]) {
         self.sync(at);
-        for i in 0..5 {
+        for (i, level) in pins.into_iter().enumerate() {
             let cfg = self.flt[i / 4] >> (8 * (i % 4));
-            let level = pins.get(i).copied().flatten();
             let raw = cfg & 5 == 1 && level == Some(cfg & 2 != 0);
             self.fault_sample(i, raw);
         }

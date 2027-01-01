@@ -621,12 +621,12 @@ H743 and H753 HRTIM has a master and five timing units. CKPSC values 5–7
 divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves the phase after a stopped prescaler change unspecified. The model starts a new divider period. Compare and
 rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
 timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
-compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity
+compare and output events. PC6–8, PA8–12 and PG6–7 carry outputs A–E with polarity
 and complementary dead time. Synchronization and update events cannot drive the crossbar. Burst DMA walks the selected register bits in order and saves the cursor
-between writes (RM0433 §37.3.21, figure 334). FLT1–4 sample PA15, PC11, PD4
-and PB3 on AF2. A qualified fault can disable selected outputs until software
+between writes (RM0433 §37.3.21, figure 334). FLT1–5 sample PA15, PC11, PD4,
+PB3 and PG10 on AF2. A qualified fault can disable selected outputs until software
 rearms them. The model aligns samples to the clock grid and omits sub-clock
-delays. FLT5 has no pad route here (§§37.5.58–59).
+delays (§§37.5.58–59).
 
 The chopper times the initial pulse at zero carrier duty. The phase of the
 carrier after synchronization is unclear in figure 324. Nonzero duty and
@@ -644,9 +644,12 @@ drives HRTIM SYSFLT (RM0444 §8.1.2, RM0351 §9.2.8, RM0433 §12.3.6).
 An active source holds MOE clear. TIM1/8 report SBIF. The smaller timers
 report BIF where present. For G071 TIM15 the model follows the status
 register in RM0444 §25.4.13 despite the SBIF label in figure 261.
-Comparator, PVD, CSS, SRAM parity and DFSDM paths remain incomplete. G071 supports active-low bidirectional break on open-drain
-pads and software disarming. The complete set of alternate pad
-routes has not been verified. Separate OCREF_CLR sources are incomplete.
+The PVD lock protects the detector settings. Comparator, PVD, CSS,
+SRAM parity and DFSDM event paths remain incomplete. G071 supports active-low bidirectional break on open-drain
+pads and software disarming. TIM channels, ETR, break pads and LPTIM routes were checked
+against STM32_open_pin_data revision `45c04599` for the R packages and
+H743ZI/H753ZI. HRTIM external events and synchronization pins remain
+unsupported. Separate OCREF_CLR sources are incomplete.
 
 | Manual and connection tables | Instance-specific limits |
 |---|---|
