@@ -8,6 +8,9 @@ use mimop::{
 };
 
 pub trait Machine: DebugTarget {
+    fn probe_busy(&self) -> bool {
+        false
+    }
     fn dwt_trapped(&self) -> bool {
         false
     }
@@ -325,11 +328,11 @@ impl<S: Machine> DebugExecution for Target<S> {
         let end = self.system.tick().saturating_add(POLL_TICKS);
         while self.system.tick() < end
             && !self.reached_limit()
-            && !DebugTarget::is_halted(&self.system, 0)
+            && (self.system.probe_busy() || !DebugTarget::is_halted(&self.system, 0))
             && !self.system.failed()
         {
             let limit = end.min(self.limit);
-            if !self.regs.debug_enabled() {
+            if self.system.probe_busy() || !self.regs.debug_enabled() {
                 self.system.run(Tick(limit));
                 continue;
             }
@@ -346,7 +349,8 @@ impl<S: Machine> DebugExecution for Target<S> {
                 })
             }
         }
-        !self.reached_limit() && !DebugTarget::is_halted(&self.system, 0)
+        !self.reached_limit()
+            && (self.system.probe_busy() || !DebugTarget::is_halted(&self.system, 0))
     }
     fn warnings(&self) {
         for w in self.system.warnings() {

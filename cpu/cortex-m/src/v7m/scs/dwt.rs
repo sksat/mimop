@@ -47,6 +47,7 @@ impl Dwt {
         Ok(())
     }
     fn refresh(&mut self) {
+        self.hit = None;
         self.active = self.slots.iter().any(|s| s.function & 15 != 0);
     }
     pub fn watch(&mut self, a: u32, n: u32, function: u32, add: bool) -> bool {

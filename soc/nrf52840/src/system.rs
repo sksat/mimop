@@ -555,6 +555,9 @@ fn probe_contract() {
 
 use mimop_cortex_m::{bmp, debug::Ap};
 impl bmp::Machine for System {
+    fn probe_busy(&self) -> bool {
+        self.bus.erase_due.is_some()
+    }
     fn dwt_trapped(&self) -> bool {
         self.scs.dwt.hit().is_some()
     }
@@ -727,6 +730,7 @@ fn debugger_watch_contract() {
         assert_eq!(s.run_until_stop(Tick(5)), StopReason::Breakpoint(2));
         assert_eq!(s.scs.dwt.hit(), Some((0x20000000, f)));
         assert!(s.scs.dwt.watch(0x20000000, 4, f, false));
+        assert_eq!(s.scs.dwt.hit(), None);
     }
 }
 
@@ -773,4 +777,19 @@ fn debugger_does_not_trip_mwu() {
     assert_eq!(s.bus.next_event(), None);
     s.bus.read32(&(), 0x40008510).unwrap();
     assert_eq!(s.bus.next_event(), Some(Tick(2)));
+}
+
+// PS §4.8.2. CTRL-AP recovery runs independently of core debug halt.
+#[test]
+fn halted_probe_recovery() {
+    use mimop::debug::DebugTarget;
+    use mimop_cortex_m::bmp::{DapTarget, DebugExecution, Target};
+    let mut s = System::default();
+    s.halt(0);
+    let mut t = Target::new(s);
+    assert_eq!(t.ap_register(1, 4, Some(1)), Some(Ok(0)));
+    while t.poll() {}
+    assert_eq!(t.ap_register(1, 8, None), Some(Ok(0)));
+    assert_eq!(t.system().tick, Tick(169 * 64000));
+    assert_eq!(t.system().executed, 0);
 }
