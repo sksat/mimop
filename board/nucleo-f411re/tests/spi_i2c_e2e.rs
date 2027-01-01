@@ -36,3 +36,66 @@ fn fixture_devices() {
         "{err}"
     );
 }
+
+// RM0383 §20.4.2. I2S2ext receives on PB14 while I2S2 drives PB15 and both clocks.
+#[test]
+fn duplex_audio_restore() {
+    use mimop::components::audio::AudioSample;
+    let mut board = Board::new();
+    for invalid in [
+        "audio,ck=PB13,ws=PB12,sdout=PB14",
+        "audio,ck=PB13,ws=PB12,sdout=PB14,sdin=PC2",
+        "audio,ck=PB13,ws=PB12,sdout=PB15,sdin=PC3",
+    ] {
+        assert!(
+            board
+                .attach_bus_component(&invalid.parse().unwrap())
+                .is_err()
+        );
+    }
+    let spec = "audio,ck=PB13,ws=PB12,sdout=PB15,sdin=PB14,i2s=2";
+    board.attach_bus_component(&spec.parse().unwrap()).unwrap();
+    let b = board.soc_mut().bus_mut();
+    for (addr, v) in [
+        (0x40023830, 2),
+        (0x40023840, 1 << 14),
+        (0x40023820, 1 << 14),
+        (0x40023820, 0),
+        (0x40020400, 0xaa000000),
+        (0x40020424, 0x56550000),
+        (0x40023884, 8 | (100 << 6) | (2 << 24) | (2 << 28)),
+        (0x40023800, 0x04000083),
+        (0x4000341c, 0xd00),
+        (0x40003820, 32),
+        (0x4000381c, 0xe00),
+        (0x4000380c, 0x1357),
+    ] {
+        b.write32(&(), addr, v).unwrap();
+    }
+    b.extension_audio_port(SpiId::Two)
+        .unwrap()
+        .enqueue(AudioSample {
+            tick: Tick(0),
+            channel: 0,
+            value: 0x2345,
+        })
+        .unwrap();
+    for _ in 0..7 {
+        b.set_now(b.next_event().unwrap());
+    }
+    let mut copy = Board::new();
+    copy.restore_state(&board.save_state().unwrap()).unwrap();
+    for c in [&mut board, &mut copy] {
+        assert!(c.bus_components()[0].routed);
+        let b = c.soc_mut().bus_mut();
+        for _ in 7..32 {
+            b.set_now(b.next_event().unwrap());
+        }
+        assert_eq!(b.read32(&(), 0x4000340c).unwrap(), 0x2345);
+        assert_eq!(
+            b.audio_port(SpiId::Two).unwrap().take().unwrap().value,
+            0x1357
+        );
+    }
+    assert!(board.save_state().unwrap() == copy.save_state().unwrap());
+}

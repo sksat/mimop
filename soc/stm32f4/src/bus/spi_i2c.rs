@@ -77,6 +77,19 @@ impl SerialPorts {
                         && C::SPI.contains(&s)
                 })
             && (C::SPI.len() == 5 || self.extensions.iter().all(Option::is_none))
+            && self.extensions.iter().enumerate().all(|(n, ext)| {
+                let i = n + 1;
+                let route = self.spi[i].attached_audio().map_or(&[][..], |p| p.route());
+                let secondary = ext
+                    .as_ref()
+                    .and_then(|s| s.attached_audio())
+                    .map_or(&[][..], |p| p.route());
+                match duplex_route::<C>(i, route) {
+                    Ok(true) => secondary == route,
+                    Ok(false) => secondary.is_empty(),
+                    Err(_) => false,
+                }
+            })
             && SpiId::ALL
                 .into_iter()
                 .all(|id| C::SPI.contains(&id) || self.spi_ports[id.index()].is_empty())
@@ -89,6 +102,14 @@ impl SerialPorts {
         }
         for (new, old) in self.spi.iter_mut().zip(&mut old.spi) {
             new.inherit_audio(old);
+        }
+        for (new, previous) in self.extensions.iter_mut().zip(old.extensions.iter_mut()) {
+            if let Some(ext) = previous
+                && ext.attached_audio().is_some()
+            {
+                new.get_or_insert_with(|| Box::new(Spi::new()))
+                    .inherit_audio(ext);
+            }
         }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
@@ -227,6 +248,34 @@ impl SerialPorts {
         }
     }
 }
+fn duplex_route<C: F4Chip>(
+    i: usize,
+    route: &[(mimop::bus_component::BusSignal, u16)],
+) -> Result<bool, &'static str> {
+    use mimop::bus_component::BusSignal::{Sdin, Sdout};
+    use mimop_stm32_common::pin_functions::{i2s_af, i2s_ext_af};
+    let mut main = 0;
+    let mut extra = 0;
+    for &(signal, key) in route {
+        if matches!(signal, Sdin | Sdout) {
+            let id = i as u8 + 1;
+            if i2s_ext_af(C::PIN_SIGNALS, key, signal, id).is_some() {
+                extra += 1;
+            } else if i2s_af(C::PIN_SIGNALS, key, signal, id).is_some() {
+                main += 1;
+            } else {
+                return Err("invalid I2S data pad");
+            }
+        }
+    }
+    match (main, extra) {
+        (0, 0) if route.is_empty() => Ok(false),
+        (1, 0) => Ok(false),
+        (1, 1) => Ok(true),
+        _ => Err("I2S needs one primary SD and optionally one opposite extension SD"),
+    }
+}
+
 impl RestoreState for SerialPorts {
     fn validate_restored(&self) -> Result<(), StateError> {
         if self.audio.as_ref().is_some_and(|a| !a.sai.valid(2)) {
@@ -470,7 +519,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         route: Vec<(mimop::bus_component::BusSignal, u16)>,
     ) -> Result<(), String> {
         let s = &mut self.ports.spi[id.index()];
-        s.attach_audio(route)?;
+        if duplex_route::<C>(id.index(), &route)? {
+            let slot = &mut self.ports.extensions[id.index() - 1];
+            let ext = slot.get_or_insert_with(|| Box::new(Spi::new()));
+            s.attach_duplex(ext, route)?;
+            ext.route_extension(id.index(), &mut self.gpio, C::PIN_SIGNALS);
+        } else {
+            s.attach_audio(route)?;
+        }
         s.route_i2s(id.index(), &mut self.gpio, C::PIN_SIGNALS);
         Ok(())
     }

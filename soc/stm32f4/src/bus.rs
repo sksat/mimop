@@ -2188,8 +2188,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         {
                             if let Some(e) = ext {
                                 e.release_i2s(&mut self.gpio);
+                                e.reset();
+                                if e.attached_audio().is_none() {
+                                    *ext = None;
+                                }
                             }
-                            *ext = None;
                         }
                     }
                     PeripheralBlock::I2c(id) => self.ports.i2c[id.index()].reset(),

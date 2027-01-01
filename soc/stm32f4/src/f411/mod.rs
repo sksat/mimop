@@ -97,7 +97,13 @@ impl F4Chip for Stm32f411 {
         ) {
             return Some(af);
         }
-        af::bus_af(port, pin, signal, id)
+        mimop_stm32_common::pin_functions::i2s_ext_af(
+            Self::PIN_SIGNALS,
+            crate::gpio::pad_key((port, pin)),
+            signal,
+            id,
+        )
+        .or_else(|| af::bus_af(port, pin, signal, id))
     }
     fn usart_route(port: PortId, pin: usize, signal: af::Signal) -> Option<(UsartId, u32)> {
         af::route(port, pin, signal)

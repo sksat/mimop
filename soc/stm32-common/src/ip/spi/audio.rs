@@ -307,6 +307,13 @@ impl<I: Generation> Controller<I> {
         {
             return Err("this I2S controller requires exactly one SD direction".into());
         }
+        self.attach_audio_port(route)
+    }
+
+    fn attach_audio_port(
+        &mut self,
+        route: Vec<(mimop::bus_component::BusSignal, u16)>,
+    ) -> Result<(), String> {
         let mut p = AudioPort::default();
         p.set_route(route);
         match &mut self.active {
@@ -451,6 +458,19 @@ impl<I: Generation> Controller<I> {
 }
 
 impl Spi {
+    /// Commit both routes together so a busy extension cannot leave half a link.
+    pub fn attach_duplex(
+        &mut self,
+        ext: &mut Spi,
+        route: Vec<(mimop::bus_component::BusSignal, u16)>,
+    ) -> Result<(), String> {
+        let mut secondary = ext.clone();
+        secondary.attach_audio_port(route.clone())?;
+        self.attach_audio_port(route)?;
+        *ext = secondary;
+        Ok(())
+    }
+
     pub fn i2s_shared_clock(&mut self, ck: bool, ws: bool, now: Tick) {
         if let Shift::Audio(a) = &self.active {
             let sd = a.sd_input;
@@ -524,10 +544,18 @@ impl<I: Generation> Controller<I> {
             return;
         }
         let af = port.config(if n < 8 { AFRL } else { AFRH }) >> (4 * (n % 8)) & 15;
-        let signal: &[u8] = if extension { b"ext_SD" } else { b"SD" };
-        if crate::pin_functions::rows(table,key as u8).iter().any(|(_, f, names)| {
-            u32::from(*f) == af && names.iter().any(|name|matches!(name.as_bytes(),[b'I',b'2',b'S',id,b'_',suffix @ ..] if *id == b'1' + i as u8 && suffix == signal))
-        }) {
+        let lookup = if extension {
+            crate::pin_functions::i2s_ext_af
+        } else {
+            crate::pin_functions::i2s_af
+        };
+        if lookup(
+            table,
+            key as u16,
+            mimop::bus_component::BusSignal::Sdin,
+            i as u8 + 1,
+        ) == Some(af)
+        {
             a.sd_input = port.pad_levels() & (1 << n) != 0;
         }
     }
@@ -560,8 +588,18 @@ impl<I: Generation> Controller<I> {
                 };
                 let n = usize::from(key % 16);
                 let af = port.config(if n < 8 { AFRL } else { AFRH }) >> (4 * (n % 8)) & 15;
+                use mimop::bus_component::BusSignal::{Sdin, Sdout};
+                let extra = crate::pin_functions::i2s_ext_af(table, key, signal, i as u8 + 1);
+                if matches!(signal, Sdout | Sdin)
+                    && extension == extra.is_some()
+                    && (signal == Sdin) != (self.i2scfgr & RX != 0)
+                {
+                    return false;
+                }
                 port.config(MODER) >> (2 * n) & 3 == 2
-                    && crate::pin_functions::i2s_af(table, key, signal, i as u8 + 1) == Some(af)
+                    && extra
+                        .or_else(|| crate::pin_functions::i2s_af(table, key, signal, i as u8 + 1))
+                        == Some(af)
             });
         }
         if self.i2scfgr & ENABLE == 0 {

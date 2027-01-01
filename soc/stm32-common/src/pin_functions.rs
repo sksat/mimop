@@ -50,7 +50,7 @@ pub fn selected<P: GpioPortInstance>(table: &Signals, port: &GpioPort<P>, pin: u
     }
 }
 
-pub(crate) fn rows(table: &Signals, pin: u8) -> &Signals {
+fn rows(table: &Signals, pin: u8) -> &Signals {
     let start = table.partition_point(|row| row.0 < pin);
     let end = table.partition_point(|row| row.0 <= pin);
     &table[start..end]
@@ -71,6 +71,23 @@ pub fn i2s_af(
         Mck => "MCK",
         _ => return None,
     };
+    i2s_signal_af(table, key, id, suffix)
+}
+
+pub fn i2s_ext_af(
+    table: &Signals,
+    key: u16,
+    signal: mimop::bus_component::BusSignal,
+    id: u8,
+) -> Option<u32> {
+    use mimop::bus_component::BusSignal::*;
+    if !matches!(signal, Sdin | Sdout) {
+        return None;
+    }
+    i2s_signal_af(table, key, id, "ext_SD")
+}
+
+fn i2s_signal_af(table: &Signals, key: u16, id: u8, suffix: &str) -> Option<u32> {
     let digit = b'0'.checked_add(id)?;
     rows(table,u8::try_from(key).ok()?).iter().find(|r| r.2.iter().any(|name| {
         matches!(name.as_bytes(), [b'I',b'2',b'S',n,b'_',s @ ..] if *n == digit && s==suffix.as_bytes())
