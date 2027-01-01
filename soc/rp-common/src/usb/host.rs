@@ -64,6 +64,9 @@ impl<const F: u64> Link<F> {
     pub fn lose_host_status(&mut self) {
         self.port.run.lose_status = true;
     }
+    pub fn paired_host(&self) -> bool {
+        self.port.paired
+    }
     pub fn vbus_enabled(&self) -> bool {
         self.device.power()
     }

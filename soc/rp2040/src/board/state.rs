@@ -92,6 +92,10 @@ impl<W: Wiring> SaveState for Board<W> {
                 "Pico BOOTSEL input differs from SoC".into(),
             ));
         }
+        if mimop_rp_common::usb::Participant::link(&mut system).paired_host() != companion.is_some()
+        {
+            return Err(StateError::InvalidState("USB companion mismatch".into()));
+        }
         let companion = if let Some(saved) = companion {
             let device = Rp2040System::from_state(*saved, None)?;
             Some(Box::new(

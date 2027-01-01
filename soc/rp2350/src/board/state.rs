@@ -71,6 +71,10 @@ impl<W: Wiring> SaveState for Board<W> {
         if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }
+        if mimop_rp_common::usb::Participant::link(&mut system).paired_host() != companion.is_some()
+        {
+            return Err(StateError::InvalidState("USB companion mismatch".into()));
+        }
         let companion = if let Some(saved) = companion {
             let device = Rp2350System::from_state_with_rom(*saved, None)?;
             Some(Box::new(
