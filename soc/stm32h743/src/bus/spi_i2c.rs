@@ -1201,6 +1201,20 @@ impl Stm32h743Bus {
         if value.is_none() && off != crate::spi::reg::RXDR {
             return self.links.spi[id.index()].peek(off).unwrap_or(0);
         }
+        if lanes != u32::MAX
+            && matches!(
+                (off, value),
+                (crate::spi::reg::TXDR, Some(_)) | (crate::spi::reg::RXDR, None)
+            )
+            && lanes.count_ones() < u32::from(self.links.spi[id.index()].bits())
+        {
+            let register = if value.is_some() { "TXDR" } else { "RXDR" };
+            self.attention.set_unsupported(format!(
+                "unsupported STM32H743 {} {register} access narrower than data size",
+                id.name()
+            ));
+            return 0;
+        }
         self.links_dirty = true;
         self.deadline.set(None);
         self.links.events.invalidate(1 << id.index());

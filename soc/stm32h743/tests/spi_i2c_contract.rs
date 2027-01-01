@@ -1568,3 +1568,41 @@ fn software_suspend_requires_disable_after_restore() {
     assert!(!restored.step_one());
     assert!(restored.halt_reason().unwrap().contains("SPI6 CSTART"));
 }
+
+// RM0433 §§50.11.8–9. A forbidden access cannot consume a fraction of a frame.
+#[test]
+fn narrow_spi_access_preserves_fifo() {
+    use mimop_stm32h743::spi::bit::*;
+    for (id, bits) in [(SpiId::Spi6, 16), (SpiId::Spi1, 24), (SpiId::Spi1, 32)] {
+        let mut b = bus();
+        let a = id.base();
+        let (en, bit) = id.gate();
+        b.attach_spi_component(id, SpiComponent::Loopback, None);
+        w(&mut b, R + en, 1 << bit);
+        if id == SpiId::Spi1 {
+            pll(&mut b);
+            w(&mut b, R, 0x1050001);
+        }
+        w(&mut b, a + 8, bits - 1);
+        w(&mut b, a + 12, CFG2_MASTER | CFG2_SSOE);
+        w(&mut b, a + 4, 1);
+        w(&mut b, a, CR1_SPE | CR1_CSTART);
+        if bits == 16 {
+            b.write8(&(), a + 32, 0xab).unwrap();
+        } else {
+            b.write16(&(), a + 32, 0xabcd).unwrap();
+        }
+        assert!(b.take_unsupported().unwrap().contains("TXDR"));
+        w(&mut b, a + 32, 0x12345678);
+        b.sync(Tick(500));
+        assert_eq!(r(&mut b, a + 20) & SR_EOT, SR_EOT);
+        if bits == 16 {
+            b.read8(&(), a + 48).unwrap();
+        } else {
+            b.read16(&(), a + 48).unwrap();
+        }
+        assert!(b.take_unsupported().unwrap().contains("RXDR"));
+        assert_eq!(r(&mut b, a + 48), 0x12345678 & (u32::MAX >> (32 - bits)));
+        assert_eq!(b.take_unsupported(), None);
+    }
+}

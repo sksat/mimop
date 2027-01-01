@@ -328,10 +328,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     // RM0433 §§50.4.11 and 50.9.10. APB padding never enters the FIFO.
     fn fifo_access(&self, bytes: usize) -> usize {
-        if bytes == 4 && self.width() == 3 {
-            3
-        } else {
-            bytes
+        // RM0433 §§50.11.8–9. Never assemble a frame from forbidden narrow accesses.
+        match (bytes, self.width()) {
+            (4, 3) => 3,
+            (_, width) if bytes < width => 0,
+            _ => bytes,
         }
     }
 

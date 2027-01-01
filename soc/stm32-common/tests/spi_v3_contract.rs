@@ -448,6 +448,8 @@ fn dma_preload_and_halfword_frames() {
     s.write(TXDR, 0xab00, 0xff00, Tick(0));
     assert_eq!(s.next_event(), None);
     s.write(TXDR, 0x12, 255, Tick(0));
+    assert_eq!(s.next_event(), None);
+    s.write(TXDR, 0x12ab, 0xffff, Tick(0));
     s.write(TXDR, 0x34560000, 0xffff0000, Tick(0));
     let mut p = Trace::default();
     s.sync(Tick(32), &mut p);
@@ -456,6 +458,7 @@ fn dma_preload_and_halfword_frames() {
     assert_eq!(sr(&s) & SR_TXC, 0);
     s.sync(Tick(64), &mut p);
     assert_ne!(sr(&s) & SR_TXC, 0);
+    assert_eq!(s.read_lanes(RXDR, 255, Tick(64)), 0);
     assert_eq!(s.read(RXDR, Tick(64)), 0x345612ab);
 }
 
