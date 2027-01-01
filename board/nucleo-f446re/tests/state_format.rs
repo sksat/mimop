@@ -9,7 +9,7 @@ use mimop_nucleo_f446re::NucleoF446reWiring;
 use mimop_stm32f4::Wiring;
 
 fn check(board: &Board, expected: &str) {
-    assert_eq!(NucleoF446reWiring::SCHEMA_VERSION, 17);
+    assert_eq!(NucleoF446reWiring::SCHEMA_VERSION, 18);
     let bytes = board.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -25,7 +25,7 @@ fn check(board: &Board, expected: &str) {
 fn default_payload_hash() {
     check(
         &Board::new(),
-        "64f9dad3c4baa7a099539d4f607c244fd5bc67c4001d4d25d0b871580d8c9712",
+        "71f01b4755a18c0b609c70f603cc9d81b11a78925878f5a47f7bdccc0bebee93",
     );
 }
 
@@ -66,7 +66,7 @@ fn exercised_payload_round_trips_and_continues() {
     assert!(board.snapshot().tim[1].output(0).is_some());
     check(
         &board,
-        "a535d96cd58de4afd0d2c2f80ca9c13c2366c0e9f4e65cbf504f0ed20605bfae",
+        "e2670c4b17ecc0f7d37ee0ba89755802e9320f5868ff687f22ebaf1df2b105c6",
     );
     let bytes = board.save_state().unwrap();
     let mut restored = Board::new();

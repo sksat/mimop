@@ -7,7 +7,7 @@ use mimop_stm32f4::{
 mod stm32_glue;
 
 fn check(system: &System, expected: &str) {
-    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 17);
+    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 18);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -23,7 +23,7 @@ fn check(system: &System, expected: &str) {
 fn default_payload_hash() {
     check(
         &System::new(None),
-        "8d9678f6a52aecb28583eca835b6b9dd94e6d9cd4fb0194eacba4e5a5c470676",
+        "adbcaf891d41433942b799cafe23ae5b56e2069a9365646f929673509caefc67",
     );
 }
 
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
     system.run_until(mimop::time::Tick(100));
     check(
         &system,
-        "ee819ab9f5f1b1ae893181437e8def4d369f32946affb2dffb166f0dd38d0754",
+        "89707c1e3b2426865dc1601cdc6bb2cf23a0df325e17bb1559f2abaffc25f93b",
     );
 }
 
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
     );
     check(
         &system,
-        "32b791b9c0697852b03b440e662e320cd100d42f3b48f40a779ddaa0a46916f6",
+        "814a3d798ca1d0992b400febf2c281f63614dfdd8a8a18f8d97fb859a3822855",
     );
 }
 
@@ -112,6 +112,6 @@ fn glue_payload_hash() {
     assert_eq!(scs.nvic_priority[71], 0xb0);
     check(
         &system,
-        "034045a5fac4eaafc58a1fd1c08e1184344163165296e83b0b59b42efe00dde4",
+        "36c697e650355ecfbc06ca1d97593920eec5ab43180da4cf642318b26f6eb711",
     );
 }
