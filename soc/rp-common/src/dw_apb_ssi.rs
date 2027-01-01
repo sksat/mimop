@@ -579,6 +579,30 @@ mod tests {
     fn read(s: &mut DwApbSsi, f: &mut SpiNor, d: &mut [u8], reg: u32, now: u64) -> u32 {
         s.read_reg(reg, now, f, d, LineLevels::default())
     }
+    /// RP2040 §4.10.10.4.1. Header once, then data until TX FIFO empty.
+    #[test]
+    fn enhanced_transmit() {
+        for width in [1, 2] {
+            let (mut s, mut f, mut d) = setup(2);
+            write(&mut s, &mut f, &mut d, 6, 0);
+            s.advance(16, &mut f, &mut d, LineLevels::default());
+            for (reg, v) in [
+                (SSIENR, 0),
+                (CTRLR0, width << 21 | 7 << 16 | 1 << 8),
+                (SPI_CTRLR0, 2 << 8 | 6 << 2),
+                (SSIENR, 1),
+            ] {
+                s.write_reg(reg, v, 16, &mut f, &mut d, LineLevels::default());
+            }
+            for b in [2, 16, 42, 43] {
+                write(&mut s, &mut f, &mut d, b, 16);
+            }
+            s.advance(100, &mut f, &mut d, LineLevels::default());
+            assert_eq!(&d[16..18], &[42, 43]);
+            assert!(!s.own_ss_low());
+        }
+    }
+
     #[test]
     fn peek_reports_configured_and_identity_registers() {
         let (s, _, _) = setup(6);
