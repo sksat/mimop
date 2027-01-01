@@ -1,6 +1,6 @@
 import { outline, parseBoardView } from "@sksat/mimop-component-view";
 import { setNativeBoard } from "../nativeBoard";
-import { BOARDS } from "../boards";
+import { BOARDS, uartPortsForBoard } from "../boards";
 import { nativeToken, workbenchConnection, unconnected } from "../session/websocket";
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
@@ -212,6 +212,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   useEffect(() => {
     if (deferInit) return;
     const transport = factory();
+    let uartPorts = uartPortsForBoard(board);
     const pendingSaves = pendingSavesRef.current;
     transportRef.current = transport;
     // The transport starts here, so its first status is known only now.
@@ -271,6 +272,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           const view = inventory && (event.view ? parseBoardView(event.view) :
             outline(event.board, inventory.pins, inventory.leds, buttons));
           setNativeBoard(event.board, inventory, view, event.registered, requestBoard);
+          uartPorts = uartPortsForBoard(event.board);
           setJoinedBoard(event.board);
           setUsb(event.usb);
           if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {
@@ -531,7 +533,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           break;
         case "uart":
           if (typeof event.epoch !== "number") break;
-          if (terminals.uart[event.port]) terminals.uart[event.port].append(event.data);
+          if (uartPorts.includes(event.port) && terminals.uart[event.port]) terminals.uart[event.port].append(event.data);
           else console.warn(`useEmulatorWorker: dropped ${event.data.length} B of UART output for unhandled port ${event.port}`);
           break;
         case "rtt":
