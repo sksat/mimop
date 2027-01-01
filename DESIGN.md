@@ -1058,6 +1058,8 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 - サイクルカウントは条件依存: 分岐成立/不成立、skip 命令の次命令サイズ (16-bit vs 32-bit)、メモリアクセスで異なる。
 - **Decoder reserved bit narrowing**: BLD/BST/SBRC/SBRS の `1111_1xxd_dddd_0bbb` における bit 3、および BSET/BCLR の `1001_0100_xsss_1000` における bit 8 はいずれも ISA reference が `0` を要求する reserved bit。decoder mask は ISA 準拠で narrow に書かれており、bit が 1 の encoding は Unknown 扱い (decoder permissive ではない)。matcher の `CoverageGapReason::DecoderPermissive { reserved_bit }` annotation はこの種の gap を documented にするために用意されている (現状の AVR では該当 spec なし、将来 issue が出た際の枠組みとして保持)。
 
+DWEN が有効でロックビットが未設定なら RESET をデバッグ用に確保し、BREAK で停止する。CLKPR の分周変更は書き込み境界で反映する。
+
 CKDIV8 と CLKPR で CPU と同期周辺を分周する。WDT、EEPROM、SPM と外部入力の残り時間は周波数変更時に換算する。CKOUT 時は PB0 の両エッジを記録するため、ボードの 1 tick を半周期にする。
 
 #### SLEEP と復帰

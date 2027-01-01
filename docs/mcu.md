@@ -55,9 +55,9 @@ uses one of the missing features.
 
 | Errata | Revisions | |
 |---|---|:-:|
-| ATMEGA328P-OSC32K: CPU cannot start on a 32 kHz crystal. Asynchronous Timer2 warns | A, B | 🟡 |
-| ATMEGA328P-TWI-SETUP: Warn about short TWI slave transmit setup time | D | 🟡 |
-| ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | 🟡 |
+| ATMEGA328P-OSC32K: CPU cannot start on a 32 kHz crystal. Asynchronous Timer2 warns | A, B | ✅ |
+| ATMEGA328P-TWI-SETUP: Warn about short TWI slave transmit setup time | D | ✅ |
+| ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | ✅ |
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
@@ -834,16 +834,16 @@ Revisions A, B and D are selectable. D is the default. C was never released.
 
 | DS80000855 issue | Revisions | Behaviour |
 |---|---|---|
-| ATMEGA328P-OSC32K | A, B | 🟡 CKSEL 4 or 5 stops startup. Even on fixed silicon the UNO has no low-frequency system crystal. Asynchronous Timer2 warns once on a connected crystal and retains nominal frequency because Microchip gives no error magnitude. No workaround. |
-| ATMEGA328P-TWI-SETUP | D | 🟡 Above 2 MHz, consecutive slave transmitter writes to TWDR and TWCR clearing TWINT warn once. Insert a delay between writes. No minimum delay is specified, so the test uses adjacent two-cycle stores. No false START or STOP is injected. |
-| ATMEGA328P-ACME-MUX | A, B, D | 🟡 Setting ACME with MUX3 high disconnects the mux until ACME clears. The ADC and comparator use 0 mV for the undocumented floating level and warn once. Clear MUX3 before setting ACME. |
+| ATMEGA328P-OSC32K | A, B | ✅ CKSEL 4 or 5 stops startup. Even on fixed silicon the UNO has no low-frequency system crystal. Asynchronous Timer2 warns once on a connected crystal and retains nominal frequency because Microchip gives no error magnitude. No workaround. |
+| ATMEGA328P-TWI-SETUP | D | ✅ Above 2 MHz, consecutive slave transmitter writes to TWDR and TWCR clearing TWINT warn once. Insert a delay between writes. No minimum delay is specified, so the test uses adjacent two-cycle stores. No false START or STOP is injected. |
+| ATMEGA328P-ACME-MUX | A, B, D | ✅ Setting ACME with MUX3 high disconnects the mux until ACME clears. The ADC and comparator use 0 mV for the undocumented floating level and warn once. Clear MUX3 before setting ACME. |
 
 Arduino sketches built with PlatformIO run unmodified.
 
 | | |
 |---|:-:|
 | avr-gdb, flash load and data spaces, Z2/Z3/Z4 on instruction data accesses | ✅ |
-| debugWIRE | 🟡 DWEN with unprogrammed lock bits takes over RESET. Section 25 omits the wire command encoding and sleep clock list. |
+| debugWIRE | ✅ DWEN with unprogrammed lock bits takes over RESET. BREAK halts execution in this mode (§25.4). Section 25 omits the wire command encoding and sleep clock list. mimop has no wire transport and retains normal sleep clocks. |
 | Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ |
 | Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ |
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
@@ -854,8 +854,8 @@ Arduino sketches built with PlatformIO run unmodified.
 | ADC: all seven interrupt flag triggers | ✅ |
 | Analog comparator, external interrupts, watchdog | ✅ |
 | EEPROM | ✅ |
-| Flash writing with SPM, lock bits, boot fuses | 🟡 Section 27 gives no result for duplicate buffer loads, reserved signature reads or blocked RWW accesses. |
-| Clock fuses | 🟡 CLKPR takes effect at the write boundary. The ripple counter phase is unspecified. |
+| Flash writing with SPM, lock bits, boot fuses | ✅ mimop halts on duplicate buffer loads, reserved signature reads or blocked RWW accesses. Section 27 gives no result for these cases. |
+| Clock fuses | ✅ CLKPR takes effect at the write boundary. The ripple counter phase is unspecified. |
 | `SLEEP`, SMCR, BODS and PRR | ✅ |
 
 ### AVR timers and PWM

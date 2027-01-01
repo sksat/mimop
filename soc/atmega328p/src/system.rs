@@ -416,6 +416,11 @@ impl Atmega328pSystem {
         let z = self.cpu.z_reg();
         let now = self.current_tick.0;
         let cycles = match insn {
+            Break if self.debugwire_enabled() => {
+                self.halted = true;
+                self.halt_reason = Some("debugWIRE BREAK".into());
+                1
+            }
             Unknown { opcode: SPM } => {
                 let data = u16::from_le_bytes([self.cpu.r[0], self.cpu.r[1]]);
                 if let Err(reason) = self.flash_controller.spm(pc, z, data, now) {

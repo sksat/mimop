@@ -25,7 +25,7 @@ pub static REGISTRY: ErrataRegistry = ErrataRegistry {
             },
             source: "DS80000855 ATmega328P oscillator",
             fixed_by: "D",
-            model: ModelStatus::Partial("Timer2 warns and retains nominal frequency"),
+            model: ModelStatus::Modelled,
         },
         ErratumInfo {
             id: "ATMEGA328P-TWI-SETUP",
@@ -37,9 +37,7 @@ pub static REGISTRY: ErrataRegistry = ErrataRegistry {
             },
             source: "DS80000855 ATmega328P TWI",
             fixed_by: "Delay between TWDR and TWCR writes",
-            model: ModelStatus::Partial(
-                "warn on consecutive writes without injecting START or STOP",
-            ),
+            model: ModelStatus::Modelled,
         },
         ErratumInfo {
             id: "ATMEGA328P-ACME-MUX",
@@ -51,7 +49,7 @@ pub static REGISTRY: ErrataRegistry = ErrataRegistry {
             },
             source: "DS80000855 ATmega328P analog comparator",
             fixed_by: "Clear MUX3 before setting ACME",
-            model: ModelStatus::Partial("floating input reads as 0 mV"),
+            model: ModelStatus::Modelled,
         },
     ],
 };

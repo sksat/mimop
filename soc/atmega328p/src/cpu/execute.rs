@@ -760,7 +760,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             cpu.wdr_pending = true;
             ok(1)
         }
-        DecodedInsn::Break => ok(1), // Simplified: no debug break
+        DecodedInsn::Break => ok(1),
 
         DecodedInsn::Jmp { k } => {
             cpu.pc = k;

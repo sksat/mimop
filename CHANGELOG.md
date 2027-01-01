@@ -43,6 +43,7 @@ All crates in the workspace share one version and are released together.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
+  BREAK halts the CPU when debugWIRE is enabled and lock bits are unprogrammed.
   Application SPM has no effect. Timer2 runs asynchronously
   with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including

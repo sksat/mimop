@@ -15,11 +15,15 @@ pub enum AvrResetCause {
 }
 
 impl Atmega328pSystem {
+    pub(crate) fn debugwire_enabled(&self) -> bool {
+        let f = &self.flash_controller.fuses;
+        f.high & 0x40 == 0 && f.lock & 0x3f == 0x3f
+    }
+
     /// Pulse the RESET pin at the current boundary.
     pub fn external_reset(&mut self) {
         let f = &self.flash_controller.fuses;
-        let debugwire = f.high & 0x40 == 0 && f.lock & 0x3f == 0x3f;
-        if f.high & 0x80 == 0 || debugwire {
+        if f.high & 0x80 == 0 || self.debugwire_enabled() {
             return;
         }
         self.reset_with_cause(AvrResetCause::External);
@@ -428,4 +432,26 @@ fn debugwire_owns_reset_when_unlocked() {
     s.flash_controller.fuses.high &= !0x80;
     s.external_reset();
     assert_eq!(s.cpu.pc, 123);
+}
+
+// DS40002061B §§25.3–25.5. BREAK requires an enabled on-chip debugger.
+#[test]
+fn debugwire_software_breakpoint() {
+    for (high, lock, enabled) in [(0xff, 0xff, false), (0xbf, 0xfc, false), (0xbf, 0xff, true)] {
+        for batch in [false, true] {
+            let mut s = Atmega328pSystem::new();
+            s.flash_controller.fuses.high = high;
+            s.flash_controller.fuses.lock = lock;
+            s.load_flash(0, &[0x98, 0x95, 0xff, 0xcf]);
+            if batch {
+                s.run_until(mimop::time::Tick(10));
+            } else {
+                s.step_one();
+            }
+            assert_eq!(s.is_halted(), enabled);
+            if enabled {
+                assert_eq!(s.halt_reason(), Some("debugWIRE BREAK"));
+            }
+        }
+    }
 }
