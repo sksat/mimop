@@ -54,7 +54,7 @@ impl Fabric {
                     }
                     self.pd.reset = v & pd::GATE != 0;
                     if self.pd.reset {
-                        self.pd.ports = [0; 2];
+                        self.pd.clear();
                     }
                 }
                 return Ok((u32::from(self.usb_reset) * usbfs::GATE)
@@ -113,7 +113,12 @@ impl Fabric {
                 }
                 &mut self.rst1
             }
-            AHBPCENR if v & !(AHB_RESET | DMA1EN) == 0 => &mut self.ahb,
+            AHBPCENR if v & !(AHB_RESET | DMA1EN) == 0 => {
+                if w.is_some() && v & pd::GATE == 0 && self.pd.due() != u64::MAX {
+                    return Err("USB PD clock gated during frame".into());
+                }
+                &mut self.ahb
+            }
             APB2PCENR if v & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0 => {
                 if w.is_some() {
                     gate_deadline(&mut self.adc.pending, self.cycles, self.apb2, v, ADC);

@@ -1017,7 +1017,7 @@ CPU cycle when the divider changes.
 | Programmable protocol I/O (PIOC) | 🟡 | Partial RISC8B instruction set, Timer0, codec and indirect addressing |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
-| USB PD | 🟡 | BMC frames, DMA, interrupts, reset signalling and wake-up |
+| USB PD | 🟡 | Bit timing of status flags, input filter and wake-up |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
 three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and
@@ -1108,6 +1108,17 @@ resolved voltage with `set_cc_mv` and read the selected pull-up and drive
 mode with `cc_pullup_ua` and `cc_low_voltage_drive`. The comparator input
 reads its reset value when disabled. The RM does not specify its value at
 exactly the threshold. The model treats equality as high.
+
+`take_pd_bmc` and `receive_pd_bmc` exchange two line levels per bit, from
+preamble through EOP or reset. Ordered sets follow [AN1974](https://ww1.microchip.com/downloads/aemDocuments/documents/OTH/ApplicationNotes/ApplicationNotes/00001974A.pdf#page=3).
+TX_SEL follows RM §21.2.7 (0x50 and 0x44 for SOP′ and SOP″), which differs
+from ch32-hal's 0x05 and 0x11. The model follows ch32-hal for the clock
+divider (counter plus one) and RX DMA count (includes CRC). TX snapshots
+SRAM on start. RX validates the whole frame before scheduling SOP, byte
+and completion events on IRQ49. Hard and cable reset follow RM §3.1.
+RM §21 does not specify the filter width, when IF_RX_BIT reports one
+versus five bits, or wake input qualification. Bit flags are coalesced at
+SOP and byte boundaries. Intermediate half-byte and CRC status are incomplete.
 
 USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
 full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the

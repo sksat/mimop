@@ -2418,3 +2418,76 @@ fn css_break() {
     }
     assert_eq!(s.bus.access(0x40012c44, 2, None).unwrap(), 0xf000);
 }
+
+// RM §§21.1, 21.2.2–13, 21.2.18. Transfer SOP' through the PHY and DMA.
+#[test]
+fn pd_loopback() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.ram[..9].copy_from_slice(b"123456789");
+    let base = 0x40027000;
+    s.bus.access(0x40021004, 4, Some(0)).unwrap();
+    for (off, v) in [(0, 0x4f8008), (16, 0), (4, 0x95003)] {
+        s.bus.access(base + off, 4, Some(v)).unwrap();
+    }
+    s.run_until(120000).unwrap();
+    assert_eq!(s.bus.access(base + 9, 1, None).unwrap() & 128, 128);
+    let wire = s.take_pd_bmc(1).unwrap();
+    assert_eq!(wire.len(), 2 * (64 + 20 + 130 + 5));
+    assert!(
+        wire.chunks_exact(2)
+            .take(64)
+            .enumerate()
+            .all(|(i, p)| (p[0] != p[1]) == (i % 2 == 1))
+    );
+    for (off, v) in [(0, 0x77200a), (0, 0x772008), (16, 32), (4, 2)] {
+        s.bus.access(base + off, 4, Some(v)).unwrap();
+    }
+    s.receive_pd_bmc(1, &wire).unwrap();
+    s.run_until(137000).unwrap();
+    let count = s.bus.access(base + 10, 2, None).unwrap();
+    assert!((1..13).contains(&count));
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 77u32;
+    while s.now < 210000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 1800 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(&s.bus.ram[32..41], b"123456789");
+    assert_eq!(&s.bus.ram[41..45], &0xcbf43926u32.to_le_bytes());
+    assert_eq!(s.bus.access(base + 9, 1, None).unwrap() & 35, 34);
+    s.bus.access(base + 9, 1, Some(32)).unwrap();
+    assert_eq!(s.bus.access(base + 9, 1, None).unwrap() & 35, 2);
+}
+
+// RM §§3.1, 21.2.2, 21.2.7. Cable reset needs both enables.
+#[test]
+fn pd_reset_frames() {
+    for (selector, config, reset) in [(0x61, 24, false), (0x61, 0x4018, true), (0xa9, 24, true)] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        let base = 0x40027000;
+        s.bus.access(base, 2, Some(8)).unwrap();
+        s.bus.access(base + 4, 2, Some(selector << 8 | 3)).unwrap();
+        s.run_until(1500).unwrap();
+        let wire = s.take_pd_bmc(1).unwrap();
+        assert_eq!(wire.len(), 168);
+        s.bus.access(base + 9, 1, Some(128)).unwrap();
+        s.bus.access(base, 2, Some(config)).unwrap();
+        s.bus.access(base + 4, 2, Some(2)).unwrap();
+        s.receive_pd_bmc(1, &wire).unwrap();
+        s.run_until(3100).unwrap();
+        assert_eq!(
+            s.bus.access(0x40021024, 4, None).unwrap() & (1 << 28) != 0,
+            reset
+        );
+        if !reset {
+            assert_eq!(s.bus.access(base + 9, 1, None).unwrap(), 67);
+        }
+    }
+}

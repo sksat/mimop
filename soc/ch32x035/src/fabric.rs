@@ -197,6 +197,13 @@ impl Fabric {
     }
 
     pub(crate) fn peripheral_events(&mut self) -> Result<bool, String> {
+        if self.pd.due() <= self.cycles {
+            self.cache.disturbed = true;
+            if self.pd.event(self.cycles, &mut self.ram) {
+                self.watch.cause |= 1 << 28;
+                return Ok(true);
+            }
+        }
         if self.pioc.running() {
             self.pioc_event()?;
         }
@@ -219,6 +226,7 @@ impl Fabric {
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(45, self.usb_irq());
         p.line(47, self.pioc.irq());
+        p.line(49, self.ahb & pd::GATE != 0 && self.pd.irq());
         p.line(16, self.watch_irq());
         if self.exti.pulses != 0 {
             p.signal_event()
@@ -276,6 +284,7 @@ impl Fabric {
         self.last
             .saturating_add(timer.min(self.stk.next()))
             .min(self.usb_due)
+            .min(self.pd.due())
             .min(serial)
             .min(self.dma_due())
             .min(self.buses.due(self.apb2 & SPI != 0, self.apb1 & I2C != 0))
@@ -357,7 +366,7 @@ impl Fabric {
             0x40026004..=0x40026010 if n == 4 => return self.analog_access(a & 1023, w),
             0x40026c00..=0x40026c3f if n == 1 => return self.pioc_access(a as u8, w),
             0x40027000..=0x40027013 if self.ahb & pd::GATE != 0 && !self.pd.reset => {
-                return self.pd.access(a & 1023, n, w);
+                return self.pd.access(a & 1023, n, w, self.cycles, &self.ram);
             }
             0x40021000..=0x400210ff if n == 4 => return self.rcc(a - RCC, w),
             FLASH_ACTLR if v <= LATENCY_MAX => &mut self.actlr,
@@ -614,6 +623,7 @@ impl Fabric {
             && self.valid_clocks()
             && self.sync_tick <= self.now
             && self.adc.valid()
+            && self.pd.valid()
             && self.buses.valid()
             && self.watch.valid()
             && self.power.valid()
