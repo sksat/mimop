@@ -21,13 +21,18 @@ impl<W: Wiring> PinWiring for Board<W> {
     fn pad_key(p: u8) -> u16 {
         p.into()
     }
-    fn route_label(&self, _: u8, _: BusSignal, _: u8) -> Option<String> {
+    fn route_label(&self, _: u8, signal: BusSignal, id: u8) -> Option<String> {
+        use BusSignal::*;
+        if matches!(signal, Ck | Ws | Mck | Sdin | Sdout) && id != 1 {
+            return None;
+        }
         Some("PSEL".into())
     }
     fn route_error(&self, p: u8, s: BusSignal, id: u8) -> Option<String> {
         use BusSignal::*;
         let m = &self.system.bus.master[id as usize - 1];
         let connected = match s {
+            Ck | Ws | Mck | Sdin | Sdout => self.system.bus.audio_linked(s, p.into()),
             Sck | Mosi | Miso => {
                 matches!(m.mode, 1 | 7)
                     && m.pins[match s {
@@ -40,6 +45,21 @@ impl<W: Wiring> PinWiring for Board<W> {
             _ => self.system.bus.outputs().0 & (1 << p) != 0,
         };
         (!connected).then(|| "pin not driven or controller PSEL mismatch".into())
+    }
+    fn wired_audio(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        if id == 1 {
+            self.system.bus.attached_audio()
+        } else {
+            None
+        }
+    }
+    fn attach_audio_routed(&mut self, _id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        if self.system.bus.attached_audio().is_some() {
+            return Err("audio port is occupied".into());
+        }
+        self.system.bus.audio_port().set_route(route);
+        self.system.bus.refresh_audio();
+        Ok(())
     }
     fn wired_spi_port(&self, id: u8) -> &SpiPort {
         &self.system.bus.master[id as usize - 1].spi

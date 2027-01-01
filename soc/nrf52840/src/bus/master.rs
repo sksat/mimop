@@ -55,6 +55,8 @@ impl Bus {
     pub fn keep_components(&mut self, old: &mut Self) {
         self.serial_wires = std::mem::take(&mut old.serial_wires);
         self.wired = std::mem::take(&mut old.wired);
+        self.i2s.audio = old.i2s.audio.take();
+        self.refresh_audio();
         for (m, prev) in self.master.iter_mut().zip(old.master.iter_mut()) {
             m.spi = std::mem::take(&mut prev.spi);
             m.i2c = std::mem::take(&mut prev.i2c);

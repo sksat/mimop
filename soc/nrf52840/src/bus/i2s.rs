@@ -1,8 +1,18 @@
 use super::*;
+use mimop::bus_component::BusSignal;
 use mimop::components::audio::{AudioPort, AudioSample};
 
 impl Bus {
-    /// Capture SDOUT and supply samples when no SDIN pin is selected.
+    pub(crate) fn attached_audio(&self) -> Option<&AudioPort> {
+        self.i2s.audio.as_deref()
+    }
+    pub(crate) fn audio_linked(&self, signal: BusSignal, pin: u16) -> bool {
+        self.i2s.linked(signal, pin)
+    }
+    pub(crate) fn refresh_audio(&mut self) {
+        self.i2s.refresh();
+    }
+    /// An instance input supplies samples when no SDIN pin is selected.
     pub fn audio_port(&mut self) -> &mut AudioPort {
         self.i2s.audio.get_or_insert_with(Default::default)
     }
@@ -87,6 +97,24 @@ impl Default for I2s {
     }
 }
 impl I2s {
+    fn linked(&self, signal: BusSignal, pin: u16) -> bool {
+        use BusSignal::*;
+        let index = match signal {
+            Mck if self.mcken != 0 => 0,
+            Ck => 1,
+            Ws => 2,
+            Sdin if self.rxen != 0 => 3,
+            Sdout if self.txen != 0 => 4,
+            _ => return false,
+        };
+        self.enable != 0 && self.pins[index] == u32::from(pin)
+    }
+    fn refresh(&mut self) {
+        if let Some(mut port) = self.audio.take() {
+            port.refresh(|s, p| self.linked(s, p));
+            self.audio = Some(port);
+        }
+    }
     pub(crate) fn requests_hf(&self) -> bool {
         self.run.is_some()
     }
@@ -169,8 +197,11 @@ impl I2s {
                     value: (s.tx as i32) >> (32 - width),
                 });
             }
-            if self.rxen != 0 && disconnected {
-                s.rx = port.input(tick, channel) as u32;
+            if self.rxen != 0
+                && (disconnected || !port.route().is_empty())
+                && let Some(value) = port.try_input(tick, channel)
+            {
+                s.rx = value as u32;
             }
         }
         if self.rxen != 0 && (self.channels == 0 || self.channels == 1 + u32::from(s.right)) {
@@ -282,7 +313,7 @@ impl I2s {
         if self.run.is_some() && w.is_some() && !matches!(o, 4 | 0x538 | 0x540) {
             return None;
         }
-        match o {
+        let result = match o {
             0 | 4 if w.unwrap_or(0) <= 1 => {
                 if w == Some(1) {
                     if self.enable == 0 {
@@ -343,7 +374,11 @@ impl I2s {
                 register(&mut self.pins[((o - 0x560) / 4) as usize], w, !0)
             }
             _ => None,
+        };
+        if w.is_some() && matches!(o,0x500..=0x510|0x560..=0x570) {
+            self.refresh();
         }
+        result
     }
     pub fn valid(&self) -> bool {
         self.signal.valid(38)
