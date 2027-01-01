@@ -3,7 +3,7 @@ use mimop_stm32f103::system::Stm32f103System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 20);
+    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 21);
     let bytes = Stm32f103System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -11,14 +11,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "22ad5c4af741bacc071e3c7fb91874d9281c57e2c3436b008c18d212c43f195d",
+        hash, "5d9541314b061416e9d1cacfc4dd0ada5fbc7fd9cf9a7128ed8ac48696d14400",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F103_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 20);
+    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 21);
     let mut system = Stm32f103System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
@@ -33,7 +33,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "275592cb6e285f60d8271343e03ed239bc96618083be56078acb225cd37ac134",
+        hash, "5f40f6b9436d6f785256bd52694f45c04f146e543c2bccfb6be59eee043add0f",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F103_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -45,7 +45,7 @@ type System = Stm32f103System;
 
 #[test]
 fn glue_payload_hash() {
-    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 20);
+    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 21);
     let mut system = Stm32f103System::new(None);
     stm32_glue::enter_hardfault(&mut system);
     system.cpu_write32(0xe000_e008, 5).unwrap();
@@ -57,7 +57,7 @@ fn glue_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "4f7764349cb267dd0024fd1ce10f7f0c6a5abb7c2ff469ea81f19713d76899c2",
+        hash, "437edf1fb1de122078cb2fadd75b5b33b271b83c44cd7ac31e70344363ad21b1",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F103_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
