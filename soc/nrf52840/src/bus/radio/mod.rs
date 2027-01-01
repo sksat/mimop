@@ -5,9 +5,13 @@ use serde::{Deserialize, Serialize};
 
 mod coded;
 mod packet;
-pub(super) const MASK: u32 = 0x87ff4ff;
+pub(super) const MASK: u32 = 0x8fff4ff;
 
 impl Bus {
+    /// Select how to interpret the first four MAC octets. The PS omits both conventions.
+    pub fn configure_mhr_match(&mut self, compare_ones: bool, little_endian: bool) {
+        self.radio.mhr_format = Some((compare_ones, little_endian));
+    }
     /// Route a batch before the corresponding preambles reach this receiver.
     pub fn inject_air(&mut self, air: Medium) {
         self.radio.input.packets.extend(air.packets);
@@ -65,6 +69,9 @@ pub(super) struct Radio {
     cca: u32,
     peaks: u32,
     scan_start: u64,
+    pub(super) mhr_format: Option<(bool, bool)>,
+    mhr_pattern: u32,
+    mhr_mask: Option<u32>,
     devices: [u32; 17],
     dai: u32,
     counter: Option<u64>,
@@ -102,6 +109,9 @@ impl Default for Radio {
             cca: 0x052d0000,
             peaks: 0,
             scan_start: 0,
+            mhr_format: None,
+            mhr_pattern: 0,
+            mhr_mask: None,
             devices: [0; 17],
             dai: 0,
             counter: None,
@@ -531,6 +541,7 @@ impl Radio {
                 let output = std::mem::take(&mut self.output);
                 *self = Self {
                     power: 0,
+                    mhr_format: self.mhr_format,
                     input,
                     output,
                     ..Default::default()
@@ -593,6 +604,10 @@ impl Radio {
             (0x40c, None) => return Some(self.rxcrc),
             (0x548, None) => return Some(self.rssi),
             (0x550, None) => return Some(self.state),
+            (0x644, None) => return Some(self.mhr_pattern),
+            (0x648, None) => return Some(self.mhr_mask.unwrap_or_default()),
+            (0x644, Some(v)) if self.mhr_format.is_some() => self.mhr_pattern = v,
+            (0x648, Some(v)) if self.mhr_format.is_some() => self.mhr_mask = Some(v),
             (0x650, _) => return register(&mut self.fast, w, 1),
             (0x504..=0x53c | 0x544 | 0x554 | 0x560, _) => {
                 let mask = match o {

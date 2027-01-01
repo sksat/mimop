@@ -1323,14 +1323,21 @@ fn ieee_ack() {
     let mut b = setup(false);
     b.inject_air(air);
     next(&mut b);
+    // PS §§6.20.14.34, 67–68. The board supplies mask polarity and bit order.
+    b.configure_mhr_match(true, true);
+    writes(&mut b, R, &[(0x644, 0xff090021), (0x648, 0xffffff)]);
     // PS §6.20.12. PHR precedes MAC data and FCS never reaches the buffer.
     b.set_now(Tick(end - 5 * 32 * 64));
     assert_eq!(b.ram[..3], [6, 0x21, 0]);
+    assert_eq!(b.read32(&(), R + 0x15c).unwrap(), 0);
     b.ram[0] = 0x80;
     b.ram[16..20].copy_from_slice(&[5, 2, 0, 9]);
     b.write32(&(), R + 0x504, 0x20000010).unwrap();
     b.set_now(Tick(end + 192 * 64));
     assert_eq!(b.read32(&(), R + 0x130).unwrap(), 1);
+    assert_eq!(b.read32(&(), R + 0x15c).unwrap(), 1);
+    b.write32(&(), R + 0x15c, 0).unwrap();
+    assert_eq!(b.read32(&(), R + 0x15c).unwrap(), 0);
     assert_eq!(b.ram[0], 0x80);
     assert_eq!(b.ram[1..5], a.ram[1..5]);
     let ack = b.take_transmissions();

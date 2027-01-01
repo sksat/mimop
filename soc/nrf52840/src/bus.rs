@@ -309,6 +309,7 @@ impl Bus {
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.nvmc.tags = vec![u32::MAX; self.nvmc.tags.len()];
+        fresh.radio.mhr_format = self.radio.mhr_format;
         fresh.identity = self.identity;
         fresh.clock.trace = self.clock.trace;
         fresh.supply = self.supply;

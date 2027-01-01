@@ -270,6 +270,22 @@ impl Radio {
             out.push(s1_value)
         }
         let payload = &data[self.header()..self.header() + n];
+        if self.mode == 15
+            && self.transferred < 5
+            && n >= 4
+            && checkpoint.is_none_or(|now| now - p.start >= (prefix as u64 + 5) * 8 * self.bit())
+            && let (Some((ones, little)), Some(mask)) = (self.mhr_format, self.mhr_mask)
+        {
+            let octets = payload[..4].try_into().ok()?;
+            let mac = if little {
+                u32::from_le_bytes(octets)
+            } else {
+                u32::from_be_bytes(octets)
+            };
+            if (mac ^ self.mhr_pattern) & (if ones { mask } else { !mask }) == 0 {
+                self.signal.raise(1 << 23);
+            }
+        }
         // AAR can be triggered by BCMATCH before the packet completes.
         if let Some(now) = checkpoint {
             let lead = if matches!(self.mode, 5 | 6) {
