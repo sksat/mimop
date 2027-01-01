@@ -334,3 +334,182 @@ impl Sai {
         b.pins
     }
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Divider {
+    ratio: (u64, u64),
+    h7: bool,
+    phase: u128,
+    due: Option<Tick>,
+}
+impl Divider {
+    fn schedule(&mut self, b: &Block, t: Tick) {
+        let (num, den) = self.ratio;
+        let c = b.cfg[0];
+        if num == 0 || den == 0 || t.0 == u64::MAX || c & (EN | 2 | 3072) != EN {
+            self.due = None;
+            return;
+        }
+        if self.due.is_some() {
+            return;
+        }
+        let div = (c >> 20) & if self.h7 { 63 } else { 15 };
+        let mclk = c & (1 << 19) == 0 && b.protocol() == 0;
+        let prescale = if self.h7 {
+            div.max(1)
+        } else if mclk {
+            (div * 2).max(1)
+        } else {
+            1
+        };
+        let scale = if mclk {
+            (256 << ((c >> 26) & 1)) / u32::from(b.length())
+        } else {
+            1
+        };
+        let period = u128::from(num) * u128::from(prescale * scale);
+        let den = u128::from(den);
+        let ticks = period.saturating_sub(self.phase).div_ceil(den);
+        self.phase = self.phase + ticks * den - period;
+        self.due = Some(Tick(
+            t.0.saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX)),
+        ));
+    }
+}
+
+/// Shared clock fanout. A synchronous block never owns a periodic event.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Fabric {
+    devices: [Option<Box<Sai>>; 4],
+    clocks: [[Divider; 2]; 4],
+    enabled: [bool; 4],
+}
+impl Fabric {
+    pub fn valid(&self, count: usize) -> bool {
+        self.devices.iter().enumerate().all(|(i, d)| {
+            d.as_ref().is_none_or(|s| i < count && s.valid())
+                && self.clocks[i].iter().all(|c| {
+                    c.phase < u128::from(c.ratio.1.max(1))
+                        && (c.due.is_none()
+                            || self.enabled[i] && d.is_some() && c.ratio.0 > 0 && c.ratio.1 > 0)
+                })
+        })
+    }
+    pub fn gate(&mut self, i: usize, enabled: bool) {
+        self.enabled[i] = enabled;
+        if !enabled {
+            for c in &mut self.clocks[i] {
+                c.due = None;
+            }
+        }
+    }
+    pub fn reset(&mut self, i: usize) {
+        self.devices[i] = None;
+        self.clocks[i] = Default::default();
+        self.enabled[i] = false;
+    }
+    pub fn kernel(&mut self, i: usize, j: usize, ratio: (u64, u64), h7: bool, now: Tick) {
+        let c = &mut self.clocks[i][j];
+        if c.ratio != ratio {
+            *c = Divider {
+                ratio,
+                h7,
+                ..Default::default()
+            };
+        }
+        if self.enabled[i]
+            && let Some(s) = &self.devices[i]
+        {
+            c.schedule(&s.blocks[j], now);
+        }
+    }
+    pub fn irq(&self, i: usize) -> bool {
+        self.enabled[i] && self.devices[i].as_ref().is_some_and(|s| s.irq())
+    }
+    pub fn dma(&self, i: usize, j: usize, tx: bool) -> bool {
+        self.enabled[i]
+            && self.devices[i]
+                .as_ref()
+                .is_some_and(|s| s.blocks[j].rx() != tx && s.dma(j))
+    }
+    pub fn port(&mut self, i: usize, j: usize) -> &mut AudioPort {
+        self.devices[i].get_or_insert_with(Default::default).port(j)
+    }
+    pub fn next_event(&self) -> Option<Tick> {
+        self.clocks.iter().flatten().filter_map(|c| c.due).min()
+    }
+    pub fn write(
+        &mut self,
+        i: usize,
+        o: u32,
+        v: u32,
+        lanes: u32,
+        t: Tick,
+    ) -> Result<(), &'static str> {
+        if !self.enabled[i] {
+            return Ok(());
+        }
+        let s = self.devices[i].get_or_insert_with(Default::default);
+        s.write(o, v, lanes)?;
+        for (c, b) in self.clocks[i].iter_mut().zip(&s.blocks) {
+            c.schedule(b, t);
+        }
+        Ok(())
+    }
+    pub fn read(&mut self, i: usize, o: u32) -> u32 {
+        if !self.enabled[i] {
+            return 0;
+        }
+        self.devices[i].get_or_insert_with(Default::default).read(o)
+    }
+    pub fn strobe(&mut self, i: usize, j: usize, sd: bool, t: Tick) -> Pins {
+        if !self.enabled[i] {
+            return Pins::default();
+        }
+        let Some(source) = self.devices[i].as_mut() else {
+            return Pins::default();
+        };
+        let pins = source.clock(j, sd, t);
+        let exported = (source.global >> 4) == j as u32 + 1;
+        if source.blocks[j ^ 1].cfg[0] >> 10 & 3 == 1 {
+            source.clock(j ^ 1, false, t);
+        }
+        if exported {
+            for (k, dev) in self.devices.iter_mut().enumerate() {
+                if k == i || !self.enabled[k] {
+                    continue;
+                }
+                let Some(s) = dev else { continue };
+                if s.global & 3 != i as u32 {
+                    continue;
+                }
+                for a in 0..2 {
+                    if s.blocks[a].cfg[0] >> 10 & 3 == 2 {
+                        s.clock(a, false, t);
+                        if s.blocks[a ^ 1].cfg[0] >> 10 & 3 == 1 {
+                            s.clock(a ^ 1, false, t);
+                        }
+                    }
+                }
+            }
+        }
+        pins
+    }
+    pub fn sync(&mut self, now: Tick) {
+        while let Some(t) = self.next_event().filter(|t| *t <= now) {
+            for i in 0..4 {
+                for j in 0..2 {
+                    if self.clocks[i][j].due != Some(t) {
+                        continue;
+                    }
+                    self.strobe(i, j, false, t);
+                    let c = &mut self.clocks[i][j];
+                    c.due = None;
+                    if let Some(d) = &self.devices[i] {
+                        c.schedule(&d.blocks[j], t);
+                    }
+                }
+            }
+        }
+    }
+}

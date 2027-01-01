@@ -60,3 +60,26 @@ fn ac97_not_ready() {
     }
     assert_eq!(s.read(24) & 0x70010, 16);
 }
+
+// RM0433 Table 433 and §51.4.8. One kernel clock per bit, with two synchronous followers.
+#[test]
+fn cross_instance_sync() {
+    use mimop_stm32_common::ip::sai::Fabric;
+    let mut f = Fabric::default();
+    for (i, base, mode) in [(0, 4, 0), (0, 36, 0x403), (1, 4, 0x803)] {
+        f.gate(i, true);
+        f.write(i, base + 8, 15, !0, Tick(0)).unwrap();
+        f.write(i, base + 12, 65536, !0, Tick(0)).unwrap();
+        f.write(i, base, 0x90080 | mode, !0, Tick(0)).unwrap();
+    }
+    f.write(0, 0, 16, !0, Tick(0)).unwrap();
+    f.write(0, 32, 0x2345, !0, Tick(0)).unwrap();
+    f.kernel(0, 0, (2, 3), true, Tick(0));
+    f.sync(Tick(10));
+    assert_eq!(f.read(1, 24) & 8, 0);
+    f.sync(Tick(11));
+    assert_ne!(f.read(1, 24) & 8, 0);
+    assert_ne!(f.read(0, 56) & 8, 0);
+    f.gate(0, false);
+    assert_eq!(f.next_event(), None);
+}
