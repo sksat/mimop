@@ -52,12 +52,12 @@
 //! also releases SPINLOCK[(offset - 0x180) / 4]. Reads there are decoded
 //! correctly and never claim.
 //!
-//! TMDS is not yet
-//! implemented. The Cortex-M33 has hardware divide, so RP2040's SIO
+//! Each core has a TMDS encoder ([`crate::tmds::SioTmds`]). The Cortex-M33 has hardware divide, so RP2040's SIO
 //! divider has no RP2350 counterpart at all.
 
 #[cfg(test)]
 mod interp_tests;
+use crate::tmds::{SioTmds, TMDS_CTRL, TMDS_POP_DOUBLE_L2};
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::interp::{Interp, Shift};
 
@@ -246,6 +246,7 @@ pub struct Sio {
     #[serde(skip)]
     pub(crate) e1: bool,
     interp: [[Interp; 2]; 2],
+    tmds: [SioTmds; 2],
     pub(crate) interrupts: Interrupts,
 }
 
@@ -396,9 +397,13 @@ impl Sio {
         match off {
             0x80..=0xff => (self.peri_ns[id as usize] & (1 << ((off >> 6) & 1)) != 0) == ns,
             0x190 | 0x1a0..=0x1bc => !ns,
-            0x1c0..=0x1e4 => false,
+            TMDS_CTRL..=TMDS_POP_DOUBLE_L2 => (self.peri_ns[id as usize] & 1 << 5 != 0) == ns,
             _ => true,
         }
+    }
+
+    pub(crate) fn tmds_valid(&self) -> bool {
+        self.tmds.iter().all(SioTmds::valid)
     }
 
     pub(crate) fn ns_pending(&self) -> bool {
@@ -418,6 +423,7 @@ impl Sio {
                 claimed
             }
             0x180..=0x18c => self.ns_bell[(id ^ u32::from(off < 0x188)) as usize].into(),
+            TMDS_CTRL..=TMDS_POP_DOUBLE_L2 => self.tmds[id as usize].read(off),
             _ => 0,
         }
     }
@@ -437,6 +443,7 @@ impl Sio {
                     *bell &= !(v as u8);
                 }
             }
+            TMDS_CTRL..=TMDS_POP_DOUBLE_L2 => self.tmds[id as usize].write(off, v),
             _ => {}
         }
         false
@@ -512,6 +519,7 @@ impl Sio {
             SPINLOCK_ST => self.spinlocks,
             0x190 => self.peri_ns[core_id as usize],
             0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
+            TMDS_CTRL..=TMDS_POP_DOUBLE_L2 => self.tmds[core_id as usize].read(offset),
             _ => match spinlock_read_index(offset) {
                 Some(n) => self.claim_spinlock(n),
                 None => 0,
@@ -537,6 +545,7 @@ impl Sio {
             SPINLOCK_ST => self.spinlocks,
             0x190 => self.peri_ns[core_id as usize],
             0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
+            TMDS_CTRL..=TMDS_POP_DOUBLE_L2 => self.tmds[core_id as usize].peek(offset),
             // What a claim would return, without claiming.
             _ => match spinlock_read_index(offset) {
                 Some(n) if self.spinlocks & (1 << n) == 0 => 1 << n,
@@ -597,6 +606,7 @@ impl Sio {
                 if offset == 0x190 {
                     self.peri_ns[core_id as usize] = value & 0x23;
                 }
+                self.tmds[core_id as usize].write(offset, value);
                 if offset >= E2_ALIAS_BASE {
                     self.interrupts.advance(tick);
                     self.interrupts.write(core_id as usize, offset, value);

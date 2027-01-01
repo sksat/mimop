@@ -353,7 +353,7 @@ RP2350 の 3 ブロックは PIO version 1 である。命令と register が増
 
 **時刻と保存。** 入力の変化時刻と直前の値を保存し、同期器の 2 クロック分の遅れをサンプル時に求める。SM 停止中の分周位相と強制命令の待ちも復元する。
 
-**再現しないもの。** HSTX の coupled mode も無い。DMA が届く PIO の register は FIFO と PUTGET だけである。Appendix D に PIO 固有のエラッタは無い。
+**再現しないもの。**DMA が届く PIO の register は FIFO と PUTGET だけである。Appendix D に PIO 固有のエラッタは無い。
 
 **検証。** 1 命令ずつの単体テストのほか、proptest で次の一致を調べる。ランダムなプログラムと設定での `step` と `step_reference`、3 ブロックの処理順を入れ替えた参照実装との一致、CPU と DMA の FIFO access と PIO の IRQ を混ぜて `run_until` をランダムに区切った場合と `step_one` の一致である。`tests/pio_sdk.rs` は、無改変の pico-examples の `uart_rx_intr` (Pico 2)、pioasm で組み立てた version 1 のプログラム、RP2350B の board header で build した GPIO 32〜47 のプログラムを動かす。UART の TX は pad の波形を作らないので、`uart_rx_intr` のテストは UART1 が送った byte を GPIO3 の波形として与える。
 

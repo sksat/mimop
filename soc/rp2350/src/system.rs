@@ -1328,10 +1328,9 @@ pub struct Peripherals {
     #[serde(skip)]
     pio_config: pio_v1::PioConfig,
     pio_inputs: pio_v1::Inputs,
-    /// HSTX (raw path). Control registers at
-    /// `HSTX_CTRL_BASE`, FIFO at `HSTX_FIFO_BASE` (CPU + DMA), DREQ 52,
-    /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
-    /// (clk_hstx == clk_sys) — see `crate::hstx`.
+    /// HSTX. Control registers at `HSTX_CTRL_BASE`, FIFO at
+    /// `HSTX_FIFO_BASE` (CPU + DMA), DREQ 52, output on GPIO12..19 via
+    /// FUNCSEL 0.
     pub hstx: Hstx,
     /// PWM pad drive is constant until this quiet window's event deadline.
     #[serde(skip)]
@@ -4131,19 +4130,13 @@ impl Rp2350System {
 
         // HSTX: CPU → DMA → HSTX → PIO → GPIO resolve.
         // After DMA so a DREQ-paced FIFO push is visible to the shifter in
-        // the same tick. MVP clock model: clk_hstx == clk_sys, one HSTX
-        // cycle per tick. `is_active()` is derived from HSTX state (EN,
-        // shifter, expander, FIFO) so the idle path costs one check and
-        // re-arms by itself on a FIFO write or EN rising. Stall cycles are
-        // not observable (no trace sample, pads hold), so skipping them is
-        // exact. Pads only change on a shifted cycle → mark GPIO dirty only
-        // when the end-of-cycle level actually moved.
+        // the same tick, and before the PIO, whose outputs coupled mode
+        // takes from its registers. `is_active()` is derived from HSTX state
+        // so the idle path costs one check and re-arms by itself on a FIFO
+        // write or EN rising. Stall cycles are not observable (no trace
+        // sample, pads hold), so skipping them is exact.
         if self.periph.hstx.is_active() && off & gate::HSTX == 0 {
-            let before = self.periph.hstx.pad_n();
-            self.periph.hstx.step_cycle(self.current_tick);
-            if self.periph.hstx.pad_n() != before {
-                self.gpio_dirty = true;
-            }
+            self.step_hstx();
         }
 
         // PWM counter edges and DMA PWM writes must reach the pads in the
@@ -5510,6 +5503,23 @@ impl Rp2350System {
             dreq |= 1u64 << DREQ_HSTX;
         }
         dreq
+    }
+
+    fn step_hstx(&mut self) {
+        let now = self.current_tick;
+        let p = &mut self.periph;
+        p.refresh_uart_clock_if_due(now.0);
+        let before = p.hstx.pad_n();
+        for _ in 0..p.sysctrl.clocks.hstx_cycles(now.0) {
+            let pio = match p.hstx.coupled_pio() {
+                Some(0) => p.pio0.gpio_out(),
+                Some(1) => p.pio1.gpio_out(),
+                Some(2) => p.pio2.gpio_out(),
+                _ => 0,
+            };
+            p.hstx.step_cycle(now, (pio >> HSTX_FIRST_GPIO) as u8);
+        }
+        self.gpio_dirty |= p.hstx.pad_n() != before;
     }
 
     /// Sync the four DMA IRQ lines to the per-core NVIC.
@@ -11727,6 +11737,18 @@ mod tests {
         );
         sysbus_write32(&mut sys, ns + 0x80, 42);
         assert_eq!(sysbus_read32(&mut sys, ns + 0x80), 42);
+        for (owner, other, secure) in [(s, ns, 0), (ns, s, 1 << 5)] {
+            sysbus_write32(&mut sys, s + 0x190, secure | 1);
+            sysbus_write32(&mut sys, owner + 0x1c0, 1 << 28);
+            sysbus_write32(&mut sys, owner + 0x1c4, 0);
+            assert_eq!(sysbus_read32(&mut sys, owner + 0x1cc), 0x1004_0100);
+            assert_eq!(sysbus_read32(&mut sys, owner + 0x1cc), 0x3fff_ffff);
+            assert!(
+                test_bus(&mut sys, &mut BusEffects::default())
+                    .read32(&(), other + 0x1cc)
+                    .is_err()
+            );
+        }
         sysbus_write32(&mut sys, s + 0x10, 0x55);
         sysbus_write32(&mut sys, ns + 0x10, 0);
         assert_eq!(sysbus_read32(&mut sys, s + 0x10), 0x55);
@@ -14848,6 +14870,12 @@ mod tests {
         HSTX_CTRL_BASE + 0x04 + 4 * i
     }
 
+    /// clk_hstx from clk_sys. CLK_HSTX_DIV.INT = 0 divides by 4.
+    fn start_clk_hstx(sys: &mut Rp2350System, div: u32) {
+        sysbus_write32(sys, 0x4001_0058, (div & 3) << 16);
+        sysbus_write32(sys, 0x4001_0054, 1 << 11);
+    }
+
     /// CSR: EN, SHIFT, N_SHIFTS, CLKDIV=1, CLKPHASE=0, EXPAND_EN=0.
     fn hstx_csr(en: bool, shift: u32, n_shifts: u32) -> u32 {
         (en as u32) | (shift << 8) | (n_shifts << 16) | (1 << 28)
@@ -14995,7 +15023,7 @@ mod tests {
             .hstx
             .write_ctrl(0, hstx_csr(true, 16, 2), WriteKind::Normal);
         for t in 0..8 {
-            sys.periph.hstx.step_cycle(Tick(t));
+            sys.periph.hstx.step_cycle(Tick(t), 0);
         }
         let got = words_from_samples(&sys.periph.hstx.take_trace());
         assert_eq!(got, [0xDEAD_BEEF, 0xa5a5_a5a5, 0x1234_1234]);
@@ -15022,6 +15050,7 @@ mod tests {
     #[test]
     fn dma_paced_by_dreq_hstx_streams_buffer_to_output_samples() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         install_idle_b_dot_loop(&mut sys);
         sys.periph.hstx.enable_trace(1024);
 
@@ -15076,11 +15105,64 @@ mod tests {
         assert!(!sys.periph.hstx.is_active(), "idle after the buffer drains");
     }
 
+    #[test]
+    fn hstx_runs_at_the_rate_of_its_clock() {
+        for (div, spacing) in [(1, 1), (2, 2), (4, 4)] {
+            let mut sys = Rp2350System::new();
+            install_idle_b_dot_loop(&mut sys);
+            sys.periph.hstx.enable_trace(64);
+            sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 1, 8));
+            sysbus_write32(&mut sys, HSTX_FIFO_WR, 0xa5);
+            for _ in 0..20 {
+                assert!(sys.step_one());
+            }
+            assert!(sys.periph.hstx.take_trace().is_empty(), "clock off");
+            start_clk_hstx(&mut sys, div);
+            for _ in 0..40 {
+                assert!(sys.step_one());
+            }
+            let trace = sys.periph.hstx.take_trace();
+            assert_eq!(trace.len(), 8);
+            assert!(
+                trace
+                    .windows(2)
+                    .all(|w| w[1].tick.0 - w[0].tick.0 == spacing)
+            );
+        }
+    }
+
+    /// §12.11.6: outputs 12-19 of the PIO reach indices 24-31.
+    #[test]
+    fn coupled_hstx_repeats_a_pio_pin_one_cycle_later() {
+        use mimop::state::SaveState;
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        start_clk_hstx(&mut sys, 1);
+        arm_pio_set_pins_loop(&mut sys.periph.pio1, 13, 1, 1, Tick(0));
+        sys.periph.pio1.instr_mem[1] = 0xe200; // SET PINS, 0 [2]
+        set_funcsel(&mut sys, 12, FUNCSEL_HSTX);
+        sysbus_write32(&mut sys, hstx_bit(0), 25 | 25 << 8);
+        sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 0, 1) | 1 << 4 | 1 << 5);
+        let mut batched = sys.fork().unwrap();
+        let mut pio = vec![];
+        let mut pad = vec![];
+        for _ in 0..40 {
+            assert!(sys.step_one());
+            pio.push(sys.periph.pio1.gpio_out() >> 13 & 1 != 0);
+            pad.push(sys.resolved_gpio.is_output_high(12));
+        }
+        assert!(pio.contains(&true) && pio.contains(&false));
+        assert_eq!(pad[1..], pio[..39]);
+        batched.run_until(sys.current_tick);
+        assert_eq!(sys.save_state().unwrap(), batched.save_state().unwrap());
+    }
+
     /// Subsystem order CPU -> DMA -> HSTX: with HSTX enabled and starved, a
     /// word the DMA pushes in tick T is shifted out in the same tick T.
     #[test]
     fn dma_push_reaches_hstx_shifter_in_the_same_tick() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         install_idle_b_dot_loop(&mut sys);
         sys.periph.hstx.enable_trace(64);
         let src = 0x2000_3000u32;
@@ -15125,6 +15207,7 @@ mod tests {
     #[test]
     fn hstx_funcsel_drives_gpio12_to_19_with_end_of_cycle_n_level() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         park_core0_b_dot(&mut sys);
         for pin in 12..20 {
             set_funcsel(&mut sys, pin, FUNCSEL_HSTX);
@@ -15160,6 +15243,7 @@ mod tests {
     #[test]
     fn hstx_idle_fast_path_rearms_on_fifo_write_and_en_rise() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         park_core0_b_dot(&mut sys);
         sys.periph.hstx.enable_trace(64);
         sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x1);
@@ -17731,6 +17815,9 @@ impl Rp2350System {
         system.current_tick = state.current_tick;
         if !system.periph.sio.interrupts.valid(system.current_tick.0) {
             return Err(StateError::InvalidState("RP2350 SIO timer".into()));
+        }
+        if !system.periph.sio.tmds_valid() || !system.periph.sysctrl.clocks.hstx_valid() {
+            return Err(StateError::InvalidState("RP2350 TMDS or HSTX clock".into()));
         }
         system.halted = state.halted;
         system.halt_reason = state.halt_reason;

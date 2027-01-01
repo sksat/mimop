@@ -298,12 +298,12 @@ simultaneous reset causes are unspecified.
 | Interpolators, with blend and clamp mode | ✅ | ✅ |
 | Doorbells, RISC-V software interrupts and timer | · | ✅ |
 | Secure access to the Non-secure SIO mirror | · | ✅ |
-| TMDS encoder | · | ❌ |
+| TMDS encoder | · | ✅ |
 <!-- support:end -->
 
 At `0xd0020000` Secure code sees the Non-secure FIFO, spinlocks and
 doorbells. GPIO access follows the pin masks and interpolators follow
-`PERI_NONSEC`. TMDS remains unavailable in both views.
+`PERI_NONSEC`, as does the TMDS encoder of each core.
 
 ### RP2350 RISC-V
 
@@ -631,7 +631,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | SHA-256 | · | ✅ |
 | TRNG (deterministic numbers) | · | ✅ |
 | OTP | · | 🟡 |
-| HSTX | · | 🟡 |
+| HSTX | · | ✅ |
 | Bus priority and performance counters (BUSCTRL) | 🟡 | 🟡 |
 | NMI mask | ✅ | ✅ |
 | External GPIO synchronizer bypass (SYSCFG) | 🟡 | 🟡 |
@@ -679,7 +679,13 @@ Arm ADI. No built-in wire protocol engine drives SWDO. Powered-down memory retai
 is blocked through the 20 ns restoration interval. The datasheets warn
 of possible corruption without specifying the resulting data.
 
-OTP can be read but not programmed. HSTX lacks TMDS encoding.
+OTP can be read but not programmed.
+
+HSTX runs at the rate of `CLK_HSTX_CTRL` and `CLK_HSTX_DIV`. Firmware must
+start that clock, as the SDK does. When it is faster than `clk_sys`, GPIO
+traces show the last output of each system clock cycle. Either edge of
+`NUDGE` delays the divider by one input cycle. The datasheet does not say when the command expander resets
+the DC balance of its TMDS encoder. Here every raw command does.
 
 ## STM32
 

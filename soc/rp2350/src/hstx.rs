@@ -4,10 +4,9 @@
 //!
 //! [`Hstx`] is a self-contained state machine. [`Hstx::step_cycle`] advances
 //! exactly **one HSTX clock cycle**; it knows nothing about `clk_sys`. The
-//! system (`Rp2350System::step_one`) currently calls it at most once per
-//! system tick, i.e. `clk_hstx == clk_sys`. `CLK_HSTX_CTRL` (clock source /
-//! divider) is **not modelled**; a future clock-ratio model only has to
-//! change how often the system calls `step_cycle`.
+//! system calls it as often as `CLK_HSTX_CTRL` and `CLK_HSTX_DIV` ask for in
+//! one cycle of clk_sys (`Clocks::hstx_cycles`), and not at all while the
+//! clock is off. At more than one cycle per tick the pads show the last one.
 //!
 //! Per HSTX cycle, in order:
 //!
@@ -76,20 +75,25 @@
 //!   word came from the FIFO or from the expansion register (RAW_REPEAT /
 //!   RAW with `RAW_N_SHIFTS > 1`), so with `N_SHIFTS = 1` every command
 //!   costs one bubble cycle.
-//! * **TODO (TMDS step)**: `TMDS` (0x2), `TMDS_REPEAT` (0x3) and the
-//!   reserved opcodes are not implemented. Popping one moves the expander
-//!   to [`ExpanderState::Unsupported`]: it stops consuming the FIFO and
-//!   produces nothing until `CSR.EN` is cleared (a deterministic, idle
-//!   stall — following data words are never misread as commands).
-//!   `EXPAND_TMDS` and the `ENC_*` fields of `EXPAND_SHIFT` are R/W only.
+//! * `TMDS` (0x2) and `TMDS_REPEAT` (0x3) do the same with the `ENC_*` fields
+//!   and encode three lanes of colour data into each output word
+//!   (`EXPAND_TMDS`, [`crate::tmds`]). The datasheet does not say when the DC
+//!   balance starts over. Here a RAW command clears it, as DVI 1.0 §3.2.3 asks
+//!   for during blanking, and so does `CSR.EN` = 0.
+//! * Popping a reserved opcode moves the expander to
+//!   [`ExpanderState::Reserved`]: it stops consuming the FIFO and produces
+//!   nothing until `CSR.EN` is cleared.
+//!
+//! ## Coupled mode (§12.11.6)
+//!
+//! With `CSR.COUPLED_MODE` crossbar indices 24–31 select outputs 12–19 of the
+//! PIO in `COUPLED_SEL`. They reach the pads in every cycle while `EN` is set,
+//! whether or not the shift register holds data. `COUPLED_SEL` = 3 reads 0.
 //!
 //! ## Not modelled
 //!
-//! * PIO-to-HSTX coupled mode (`CSR.COUPLED_MODE`/`COUPLED_SEL` are R/W
-//!   only; crossbar indices 24–31 always select shift-register bits).
-//! * `CLK_HSTX_CTRL`, asynchronous-crossing latency of the control
-//!   registers, and pad output level of data pins before the first shift /
-//!   after `EN` drops (they hold the last driven value, initially 0).
+//! * Asynchronous-crossing latency of the control registers, and pad output level of data pins before the first
+//!   shift / after `EN` drops (they hold the last driven value, initially 0).
 //!
 //! ## Observation
 //!
@@ -103,6 +107,7 @@
 
 use std::collections::VecDeque;
 
+use crate::tmds::Lanes;
 use mimop::time::Tick;
 use mimop_rp_common::write_kind::WriteKind;
 
@@ -143,11 +148,14 @@ const STAT_WOF: u32 = 1 << 10;
 
 const CSR_EN: u32 = 1 << 0;
 const CSR_EXPAND_EN: u32 = 1 << 1;
+const CSR_COUPLED_MODE: u32 = 1 << 4;
 const BIT_INV: u32 = 1 << 16;
 const BIT_CLK: u32 = 1 << 17;
 
 const OP_RAW: u16 = 0x0;
 const OP_RAW_REPEAT: u16 = 0x1;
+const OP_TMDS: u16 = 0x2;
+const OP_TMDS_REPEAT: u16 = 0x3;
 const OP_NOP: u16 = 0xf;
 
 /// One recorded HSTX cycle. Bit `i` of `p` / `n` is output `i` (GPIO
@@ -176,6 +184,8 @@ pub struct HstxDatapathState {
     pub shreg_count: u8,
     pub clk_phase: u8,
     pub exp_repeat: bool,
+    pub exp_encode: bool,
+    pub exp_lanes: Lanes,
     /// `None` = infinite count.
     pub exp_remaining: Option<u16>,
     pub exp_data: u32,
@@ -188,28 +198,30 @@ pub struct HstxDatapathState {
 pub enum ExpanderState {
     /// Next FIFO word is a command.
     NeedCommand,
-    /// A RAW / RAW_REPEAT command was decoded; its first data word has
-    /// not been popped yet.
+    /// A data command was decoded; its first data word has not been popped
+    /// yet.
     NeedInitialData,
     /// Delivering words for the current command.
     Emitting,
-    /// An unimplemented opcode (TMDS / TMDS_REPEAT / reserved) was popped;
-    /// stalled until `CSR.EN` is cleared. TODO(TMDS step).
-    Unsupported,
+    /// A reserved opcode was popped; stalled until `CSR.EN` is cleared.
+    Reserved,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Expander {
     state: ExpanderState,
-    /// Current command is RAW_REPEAT (vs RAW).
+    /// Current command is RAW_REPEAT or TMDS_REPEAT.
     repeat: bool,
+    /// Current command is TMDS or TMDS_REPEAT.
+    encode: bool,
+    lanes: Lanes,
     /// Words still to deliver; `None` = infinite (count field 0).
     remaining: Option<u16>,
     /// Expansion shift register contents.
     data: u32,
     /// Expansion shift register holds usable data.
     data_valid: bool,
-    /// RAW: outputs already taken from the current data word.
+    /// Outputs already taken from the current data word.
     used: u8,
 }
 
@@ -218,6 +230,8 @@ impl Expander {
         Self {
             state: ExpanderState::NeedCommand,
             repeat: false,
+            encode: false,
+            lanes: Lanes::default(),
             remaining: None,
             data: 0,
             data_valid: false,
@@ -232,13 +246,17 @@ impl Expander {
         self.data_valid = false;
         self.used = 0;
         self.state = match op {
-            OP_RAW | OP_RAW_REPEAT => {
-                self.repeat = op == OP_RAW_REPEAT;
+            OP_RAW | OP_RAW_REPEAT | OP_TMDS | OP_TMDS_REPEAT => {
+                self.repeat = op & 1 != 0;
+                self.encode = op & 2 != 0;
+                if !self.encode {
+                    self.lanes = Lanes::default();
+                }
                 self.remaining = (count != 0).then_some(count);
                 ExpanderState::NeedInitialData
             }
             OP_NOP => ExpanderState::NeedCommand,
-            _ => ExpanderState::Unsupported,
+            _ => ExpanderState::Reserved,
         };
     }
 
@@ -295,6 +313,7 @@ impl Hstx {
         self.fifo.len() <= HSTX_FIFO_DEPTH
             && self.clk_phase < 2 * self.clkdiv()
             && self.shreg_count <= self.n_shifts()
+            && self.exp.lanes.valid()
     }
 
     /// Power-on / reset state.
@@ -352,15 +371,9 @@ impl Hstx {
         ((self.csr >> 24) & 0xf) as u8
     }
 
-    fn raw_shift(&self) -> u32 {
-        self.expand_shift & 0x1f
-    }
-
-    fn raw_n_shifts(&self) -> u8 {
-        match (self.expand_shift >> 8) & 0x1f {
-            0 => 32,
-            n => n as u8,
-        }
+    /// `RAW_*` or `ENC_*` half of EXPAND_SHIFT for the current command.
+    fn exp_shift(&self) -> u32 {
+        self.expand_shift >> if self.exp.encode { 16 } else { 0 }
     }
 
     // -- MMIO ---------------------------------------------------------------
@@ -506,12 +519,12 @@ impl Hstx {
         if !self.en() {
             return false;
         }
-        if self.shreg_valid {
+        if self.shreg_valid || self.coupled_mask() != 0 {
             return true;
         }
         if self.expand_en() {
             match self.exp.state {
-                ExpanderState::Unsupported => false,
+                ExpanderState::Reserved => false,
                 _ => !self.fifo.is_empty() || self.exp.has_buffered_word(),
             }
         } else {
@@ -519,9 +532,28 @@ impl Hstx {
         }
     }
 
+    /// The PIO behind crossbar indices 24–31, if coupled mode is on.
+    pub fn coupled_pio(&self) -> Option<usize> {
+        (self.csr & CSR_COUPLED_MODE != 0).then_some((self.csr >> 5) as usize & 3)
+    }
+
+    /// Outputs with a crossbar index that selects the PIO.
+    fn coupled_mask(&self) -> u8 {
+        if self.csr & CSR_COUPLED_MODE == 0 {
+            return 0;
+        }
+        (0..HSTX_PIN_COUNT)
+            .filter(|&i| {
+                let cfg = self.bit[i];
+                cfg & BIT_CLK == 0 && (cfg & 0x18 == 0x18 || cfg & 0x1800 == 0x1800)
+            })
+            .fold(0, |mask, i| mask | 1 << i)
+    }
+
     /// Advance exactly one HSTX cycle. `tick` only labels trace samples.
-    /// Returns whether the cycle made progress (shifted or consumed FIFO).
-    pub fn step_cycle(&mut self, tick: Tick) -> bool {
+    /// `pio` carries outputs 12–19 of the coupled PIO. Returns whether the
+    /// cycle made progress (shifted, consumed FIFO or showed PIO outputs).
+    pub fn step_cycle(&mut self, tick: Tick, pio: u8) -> bool {
         if !self.en() {
             return false;
         }
@@ -550,8 +582,12 @@ impl Hstx {
 
         // 2. Shift.
         let shifted = self.shreg_valid;
+        let coupled = self.coupled_mask();
         if shifted {
-            self.emit();
+            self.emit(0xff, pio);
+            self.shift_out();
+        } else if coupled != 0 {
+            self.emit(coupled, pio);
         }
 
         // 3. Expander command look-ahead: only while the shifter was busy
@@ -567,7 +603,7 @@ impl Hstx {
             self.exp.decode(cmd);
         }
 
-        let progressed = shifted || popped;
+        let progressed = shifted || popped || coupled != 0;
         if progressed && let Some(tr) = &mut self.trace {
             if tr.buf.len() == tr.cap {
                 tr.buf.pop_front();
@@ -582,9 +618,12 @@ impl Hstx {
         progressed
     }
 
-    /// Drive the pads from the current shift register value and clock
-    /// generator, then rotate / count / advance the clock.
-    fn emit(&mut self) {
+    /// Drive the `pins` from the crossbar and the clock generator.
+    fn emit(&mut self, pins: u8, pio: u8) {
+        let source = match self.coupled_pio() {
+            Some(_) => self.shreg & 0x00ff_ffff | u32::from(pio) << 24,
+            None => self.shreg,
+        };
         let period = 2 * self.clkdiv();
         let clk_p = self.clk_level(self.clk_phase);
         let clk_n = self.clk_level((self.clk_phase + 1) % period);
@@ -597,18 +636,18 @@ impl Hstx {
             } else {
                 let sel_p = cfg & 0x1f;
                 let sel_n = (cfg >> 8) & 0x1f;
-                (
-                    (self.shreg >> sel_p) & 1 != 0,
-                    (self.shreg >> sel_n) & 1 != 0,
-                )
+                ((source >> sel_p) & 1 != 0, (source >> sel_n) & 1 != 0)
             };
             p |= ((bp ^ inv) as u8) << i;
             n |= ((bn ^ inv) as u8) << i;
         }
-        self.pad_p = p;
-        self.pad_n = n;
+        self.pad_p = self.pad_p & !pins | p & pins;
+        self.pad_n = self.pad_n & !pins | n & pins;
+    }
 
-        self.clk_phase = (self.clk_phase + 2) % period;
+    /// Rotate the shift register, count and advance the clock generator.
+    fn shift_out(&mut self) {
+        self.clk_phase = (self.clk_phase + 2) % (2 * self.clkdiv());
         self.shreg = self.shreg.rotate_right(self.shift());
         self.shreg_count += 1;
         if self.shreg_count >= self.n_shifts() {
@@ -636,19 +675,31 @@ impl Hstx {
                 }
                 Some(self.expander_take_word())
             }
-            ExpanderState::Unsupported => None,
+            ExpanderState::Reserved => None,
         }
     }
 
     fn expander_take_word(&mut self) -> u32 {
-        let raw_shift = self.raw_shift();
-        let raw_n_shifts = self.raw_n_shifts();
+        let cfg = self.exp_shift();
+        let n_shifts = match (cfg >> 8) & 0x1f {
+            0 => 32,
+            n => n as u8,
+        };
+        let tmds = self.expand_tmds;
         let e = &mut self.exp;
-        let w = e.data;
-        e.data = e.data.rotate_right(raw_shift);
+        let w = if e.encode {
+            (0..3).fold(0, |word, lane| {
+                let cfg = tmds >> (8 * lane);
+                let aligned = e.data.rotate_right(cfg & 0x1f);
+                word | e.lanes.encode(lane, aligned, cfg >> 5) << (10 * lane)
+            })
+        } else {
+            e.data
+        };
+        e.data = e.data.rotate_right(cfg & 0x1f);
         if !e.repeat {
             e.used += 1;
-            if e.used >= raw_n_shifts {
+            if e.used >= n_shifts {
                 e.data_valid = false;
             }
         }
@@ -693,6 +744,8 @@ impl Hstx {
             shreg_count: self.shreg_count,
             clk_phase: self.clk_phase,
             exp_repeat: self.exp.repeat,
+            exp_encode: self.exp.encode,
+            exp_lanes: self.exp.lanes,
             exp_remaining: self.exp.remaining,
             exp_data: self.exp.data,
             exp_data_valid: self.exp.data_valid,

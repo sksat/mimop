@@ -129,6 +129,14 @@ endif()
 add_executable(pwm_dma_fade pwm_dma_fade.c)
 target_link_libraries(pwm_dma_fade pico_stdlib hardware_pwm hardware_dma)
 
+if(PICO_RP2350)
+  add_executable(dvi_out_hstx_encoder EXCLUDE_FROM_ALL
+    "${PICO_EXAMPLES_PATH}/hstx/dvi_out_hstx_encoder/dvi_out_hstx_encoder.c")
+  target_include_directories(dvi_out_hstx_encoder PRIVATE
+    "${PICO_EXAMPLES_PATH}/hstx/dvi_out_hstx_encoder/images")
+  target_link_libraries(dvi_out_hstx_encoder pico_stdlib hardware_dma pico_multicore)
+endif()
+
 if(PICO_BOARD STREQUAL "pico2")
   foreach(mode sleep dormant pstate)
     foreach(source gpio timer)

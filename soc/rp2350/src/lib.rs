@@ -38,6 +38,7 @@ pub mod sysexc;
 pub mod system;
 pub mod systick;
 pub mod timer;
+pub mod tmds;
 pub mod uart;
 
 pub mod semihosting;

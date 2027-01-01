@@ -240,6 +240,8 @@ impl SysCtrl {
         let hz = self.clk_peri_hz(now).unwrap_or(UART_REF_CLK_HZ);
         uart0.set_ref_clk_hz(hz);
         uart1.set_ref_clk_hz(hz);
+        self.clocks
+            .refresh_hstx(&self.pll_sys, &self.pll_usb, &self.xosc, now);
     }
     pub(crate) fn uart_clock_refresh_due(&self, now: u64) -> bool {
         self.uart_clock_refresh_at.is_some_and(|tick| now >= tick)

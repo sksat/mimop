@@ -152,7 +152,30 @@ pub struct Clocks {
     fc0_started_at: Option<u64>,
     fc0_result: u32,
     fc0_flags: u32,
+    hstx: HstxRate,
+    hstx_nudges: u8,
 }
+
+/// `source / sys / div` cycles of clk_hstx per cycle of clk_sys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct HstxRate {
+    source: u64,
+    sys: u64,
+    div: u64,
+    /// Input cycles by which the divider runs ahead.
+    lead: u64,
+}
+impl Default for HstxRate {
+    fn default() -> Self {
+        Self {
+            source: 0,
+            sys: 1,
+            div: 1,
+            lead: 0,
+        }
+    }
+}
+
 impl Default for Clocks {
     fn default() -> Self {
         Self {
@@ -167,6 +190,8 @@ impl Default for Clocks {
             fc0_started_at: None,
             fc0_result: 0,
             fc0_flags: 0,
+            hstx: HstxRate::default(),
+            hstx_nudges: 0,
         }
     }
 }
@@ -223,7 +248,11 @@ impl Clocks {
             return;
         }
         let i = (offset / 4) as usize;
+        let before = self.regs[i];
         self.regs[i] = (self.regs[i] & !MASKS[i]) | (kind.apply(self.regs[i], value) & MASKS[i]);
+        if offset == 0x54 && (before ^ self.regs[i]) & 1 << 20 != 0 {
+            self.hstx_nudges = (self.hstx_nudges + 1) % 12;
+        }
         if offset == 0x84 {
             self.resus.control(self.regs[i]);
         }
@@ -402,6 +431,56 @@ impl Clocks {
         }
     }
 
+    /// The rate that [`Self::hstx_cycles`] uses. A clk_sys source of unknown
+    /// frequency counts as 150 MHz.
+    pub(crate) fn refresh_hstx(&mut self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) {
+        let ctrl = self.read(0x54, now);
+        let stable = xosc.stable(now);
+        let clk_sys = self
+            .frequency_hz(Clock::Sys, sys, usb, xosc, now)
+            .unwrap_or(SYS_CLK_HZ)
+            .max(1);
+        let source = match (ctrl >> 5) & 7 {
+            _ if !clock_enabled(ctrl) => None,
+            0 => Some(clk_sys),
+            1 => sys.output_hz(stable),
+            2 => usb.output_hz(stable),
+            _ => None, // GPIN
+        };
+        let div = match (self.read(0x58, now) >> 16) & 3 {
+            0 => 4,
+            n => n.into(),
+        };
+        let delay = (ctrl >> 16 & 3) + u32::from(self.hstx_nudges);
+        self.hstx = HstxRate {
+            source: source.unwrap_or(0),
+            sys: clk_sys,
+            div,
+            lead: (div - u64::from(delay) % div) % div,
+        };
+    }
+
+    /// clk_hstx edges during the clk_sys cycle `now`.
+    pub(crate) fn hstx_cycles(&self, now: u64) -> u64 {
+        let HstxRate {
+            source,
+            sys,
+            div,
+            lead,
+        } = self.hstx;
+        if source == sys && div == 1 {
+            return 1;
+        }
+        // Output cycles repeat every `sys * div` cycles of clk_sys.
+        let start = now % (sys * div) * source / sys + lead;
+        let end = (now % (sys * div) + 1) * source / sys + lead;
+        end / div - start / div
+    }
+
+    pub(crate) fn hstx_valid(&self) -> bool {
+        self.hstx.sys != 0 && (1..=4).contains(&self.hstx.div) && self.hstx.lead < 4
+    }
+
     /// CPU/timers stay at the emulator's fixed 150 MHz; PL011 follows clk_peri.
     pub fn clk_peri_hz(&self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
         let ctrl = self.read(0x48, now);
@@ -434,6 +513,52 @@ fn div_frac16(source: u64, div: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hstx_cycles_follow_source_and_divider() {
+        let (pll, xosc) = (Pll::default(), Xosc::default());
+        let count = |c: &mut Clocks| {
+            c.refresh_hstx(&pll, &pll, &xosc, 0);
+            (0..120).map(|t| c.hstx_cycles(t)).sum::<u64>()
+        };
+        let mut c = Clocks::default();
+        assert_eq!(count(&mut c), 0, "off after reset");
+        c.write(0x54, 1 << 11, WriteKind::Normal, 0);
+        assert_eq!(count(&mut c), 120);
+        for (int, want) in [(2, 60), (3, 40), (0, 30)] {
+            c.write(0x58, int << 16, WriteKind::Normal, 0);
+            assert_eq!(count(&mut c), want);
+        }
+        c.hstx = HstxRate {
+            source: 150,
+            sys: 60,
+            div: 2,
+            lead: 0,
+        };
+        let cycles: Vec<u64> = (0..8).map(|t| c.hstx_cycles(t)).collect();
+        assert_eq!(cycles, [1, 1, 1, 2, 1, 1, 1, 2]);
+    }
+
+    #[test]
+    fn hstx_phase_and_nudge_delay_by_input_cycles() {
+        let (pll, xosc) = (Pll::default(), Xosc::default());
+        let edges = |c: &mut Clocks| {
+            c.refresh_hstx(&pll, &pll, &xosc, 0);
+            (0..8)
+                .filter(|&t| c.hstx_cycles(t) == 1)
+                .collect::<Vec<_>>()
+        };
+        let mut c = Clocks::default();
+        c.write(0x58, 0, WriteKind::Normal, 0);
+        c.write(0x54, 1 << 11, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [3, 7]);
+        c.write(0x54, 1 << 11 | 2 << 16, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [1, 5]);
+        c.write(0x54, 1 << 11 | 2 << 16 | 1 << 20, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [2, 6]);
+        c.write(0x54, 1 << 11 | 2 << 16, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [3, 7], "a falling edge counts too");
+    }
     #[test]
     fn resets_masks_selected_and_divider() {
         let mut c = Clocks::default();
