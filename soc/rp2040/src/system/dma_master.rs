@@ -121,14 +121,7 @@ impl Rp2040System {
                     // A trigger, including a self-trigger, observes retirement.
                     self.dma.commit_transfer(ch);
                     if controller_write {
-                        // Match SystemBus's subword read-modify-write, including aliases.
-                        let value = if size == 4 {
-                            value
-                        } else {
-                            let shift = (offset & 3) * 8;
-                            let mask = ((1u32 << (size * 8)) - 1) << shift;
-                            (self.dma.read_reg(offset & !3) & !mask) | ((value << shift) & mask)
-                        };
+                        let value = io_data(value, size);
                         self.dma
                             .write_sleeping(dst & !3, value, &mut blocked, self.current_tick);
                     } else {

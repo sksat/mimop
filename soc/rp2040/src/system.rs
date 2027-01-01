@@ -7439,6 +7439,15 @@ impl DebugTarget for Rp2040System {
 }
 
 // ---------------------------------------------------------------------------
+// RP2040 §2.1.4. IO slaves sample all 32 data lines.
+fn io_data(value: u32, width: u32) -> u32 {
+    match width {
+        1 => u32::from_le_bytes([value as u8; 4]),
+        2 => u32::from(value as u16) * 0x0001_0001,
+        _ => value,
+    }
+}
+
 // Only validated memory and PIO FIFO slots enter this path.
 struct LocalDmaBus<'a> {
     bus: &'a mut ArbitratedBus,
@@ -7488,36 +7497,14 @@ impl LocalDmaBus<'_> {
         if self.bus.write16(&MasterId::Dma, address, value).is_ok() {
             return true;
         }
-        // Native sub-word write for FIFO registers
-        if self.route_write_native(address, value as u32) {
-            return true;
-        }
-        // RMW fallback
-        let word_addr = address & !3;
-        if let Some(current) = self.route_read32(word_addr) {
-            let hw_idx = (address >> 1) & 1;
-            let mask = 0xFFFF << (hw_idx * 16);
-            let new_val = (current & !mask) | ((value as u32) << (hw_idx * 16));
-            return self.route_write32(word_addr, new_val);
-        }
-        false
+        self.route_write32(address & !3, io_data(value.into(), 2))
     }
 
     fn write8(&mut self, address: u32, value: u8) -> bool {
         if self.bus.write8(&MasterId::Dma, address, value).is_ok() {
             return true;
         }
-        if self.route_write_native(address, value as u32) {
-            return true;
-        }
-        let word_addr = address & !3;
-        if let Some(current) = self.route_read32(word_addr) {
-            let byte_idx = address & 3;
-            let mask = 0xFF << (byte_idx * 8);
-            let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
-            return self.route_write32(word_addr, new_val);
-        }
-        false
+        self.route_write32(address & !3, io_data(value.into(), 1))
     }
 
     fn route_read32(&mut self, address: u32) -> Option<u32> {
@@ -7547,16 +7534,6 @@ impl LocalDmaBus<'_> {
         };
         pio.write_reg(offset, value, write_kind, self.current_tick);
         true
-    }
-    fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        matches!(
-            decode_mmio(address),
-            MmioRegion::Pio {
-                offset: 0x10..=0x1c,
-                ..
-            }
-        ) && address.is_multiple_of(4)
-            && self.route_write32(address, value)
     }
 }
 // SystemBus — CPU's view of the bus fabric
@@ -7655,83 +7632,21 @@ impl<'a> SystemBus<'a> {
         }
     }
 
-    /// Native sub-word write for FIFO and side-effect registers.
-    ///
-    /// Certain registers (UART DR, PIO TXF) must NOT use read-modify-write
-    /// because their read path has side effects (e.g., read_dr pops the RX FIFO).
-    /// Returns `true` if the address was handled natively.
-    fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        let region = decode_mmio(address);
-        self.effects.batch_break |= !self.pio_access_stays_local(&region, true);
-        match region {
-            // UART DR: write the raw value (alias write_kind is ignored,
-            // matching the pre-decode behaviour of stripping the alias).
-            MmioRegion::Uart {
-                index, offset: 0, ..
-            } => {
-                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                uart.write(0x000, value);
-                true
-            }
-            // SSPDR: side-effect FIFO write (raw, no RMW).
-            _ if self.periph.clocks.off != 0
-                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
-            {
-                false
-            }
-            MmioRegion::Spi {
-                index,
-                offset: SPI_DR_OFFSET,
-                ..
-            } => {
-                let spi = if index == 0 {
-                    &mut self.periph.spi0
-                } else {
-                    &mut self.periph.spi1
-                };
-                spi.write(SPI_DR_OFFSET, value);
-                if !spi.shifting() {
-                    self.periph.sync_spi(self.current_tick.0);
-                    self.effects.gpio_dirty = true;
-                }
-                true
-            }
-            // IC_DATA_CMD: side-effect FIFO/command write (raw, no RMW).
-            MmioRegion::I2c {
-                index,
-                offset: IC_DATA_CMD,
-                ..
-            } => {
-                let i2c = if index == 0 {
-                    &mut self.periph.i2c0
-                } else {
-                    &mut self.periph.i2c1
-                };
-                i2c.write(IC_DATA_CMD, value);
-                self.periph.sync_i2c(self.current_tick.0);
-                true
-            }
-            // PIO TXF0-TXF3 (0x010..=0x01C)
-            MmioRegion::Pio {
-                index,
-                offset,
-                write_kind,
-            } if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 => {
-                let pio = if index == 0 {
-                    &mut self.periph.pio0
-                } else {
-                    &mut self.periph.pio1
-                };
-                pio.write_reg(offset, value, write_kind, self.current_tick);
-                true
-            }
-            _ => false,
+    fn write_narrow(&mut self, address: u32, value: u32, width: u32) -> Result<(), BusError> {
+        if address >= 0xe000_0000 {
+            return Err(BusError::AccessViolation { address });
         }
+        let word = address & !3;
+        let data = if usb::DPRAM.contains(&address) {
+            let shift = (address & 3) * 8;
+            let mask = (u32::MAX >> (32 - width * 8)) << shift;
+            (self.periph.usb.word(word).unwrap() & !mask) | (value << shift)
+        } else {
+            io_data(value, width)
+        };
+        self.route_write32(word, data)
+            .then_some(())
+            .ok_or(BusError::Unmapped { address })
     }
 
     /// CPU read policy over [`decode_mmio`]: full visibility, destructive
@@ -8018,7 +7933,7 @@ impl<'a> SystemBus<'a> {
                 } else {
                     &mut self.periph.uart1
                 };
-                let effective = if write_kind == WriteKind::Normal {
+                let effective = if write_kind == WriteKind::Normal || offset == 0 {
                     value
                 } else {
                     write_kind.apply(uart.read(offset), value)
@@ -8189,21 +8104,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if Self::is_memory_candidate(address) && self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
         }
-        // Try native sub-word write for FIFO/side-effect registers first.
-        if self.route_write_native(address, value as u32) {
-            return Ok(());
-        }
-        // Fallback: read-modify-write at word level for normal registers
-        let word_addr = address & !3;
-        if let Some(current) = self.route_read32(word_addr) {
-            let byte_idx = address & 3;
-            let mask = 0xFF << (byte_idx * 8);
-            let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
-            if self.route_write32(word_addr, new_val) {
-                return Ok(());
-            }
-        }
-        Err(mimop::bus::BusError::Unmapped { address })
+        self.write_narrow(address, value.into(), 1)
     }
 
     fn write16(
@@ -8216,21 +8117,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if Self::is_memory_candidate(address) && self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
         }
-        // Try native sub-word write for FIFO/side-effect registers first.
-        if self.route_write_native(address, value as u32) {
-            return Ok(());
-        }
-        // Fallback: read-modify-write at word level for normal registers
-        let word_addr = address & !3;
-        if let Some(current) = self.route_read32(word_addr) {
-            let hw_idx = (address >> 1) & 1;
-            let mask = 0xFFFF << (hw_idx * 16);
-            let new_val = (current & !mask) | ((value as u32) << (hw_idx * 16));
-            if self.route_write32(word_addr, new_val) {
-                return Ok(());
-            }
-        }
-        Err(mimop::bus::BusError::Unmapped { address })
+        self.write_narrow(address, value.into(), 2)
     }
 
     fn write32(
@@ -11977,8 +11864,7 @@ mod tests {
         assert!(bus.write8(&MasterId::Cpu0, 0xe000_e400, 1).is_err());
     }
 
-    /// CPU byte-store to UART DR must take the native sub-word path, NOT a
-    /// read-modify-write (whose read would pop the RX FIFO as a side effect).
+    /// RP2040 §2.1.4. A store must leave RX untouched.
     #[test]
     fn cpu_byte_write_to_uart_dr_does_not_rmw_pop_rx() {
         let mut sys = Rp2040System::new();
