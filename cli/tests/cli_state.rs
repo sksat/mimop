@@ -897,3 +897,44 @@ mmio = "strict"
         "{state:?}"
     );
 }
+
+/// RP2040 §2.6.3. The loop repeatedly reads CTR_ACC from SRAM.
+#[test]
+fn xip_counter_warning_and_saved_exact_mode() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("xip-counter-mode");
+    let fw = dir.path().join("counter.bin");
+    let state = dir.path().join("counter.state");
+    let mut code = vec![0x01, 0x49, 0x08, 0x68, 0xfd, 0xe7, 0, 0];
+    code.extend_from_slice(&0x1400_0010u32.to_le_bytes());
+    std::fs::write(&fw, code).unwrap();
+    let mut args = vec![
+        "run",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000100",
+        "--timeout",
+        "60tick",
+    ];
+    let check = |output: Output, warnings| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(
+            stderr.matches("--xip-cache-exact").count(),
+            warnings,
+            "{stderr}"
+        );
+    };
+    check(run(&args), 1);
+    args.extend(["--xip-cache-exact", "--save-state", state.to_str().unwrap()]);
+    check(run(&args), 0);
+    check(
+        run(&[
+            "run",
+            "--load-state",
+            state.to_str().unwrap(),
+            "--timeout",
+            "120tick",
+        ]),
+        0,
+    );
+}
