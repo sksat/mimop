@@ -78,6 +78,8 @@ struct Channel {
 struct Filter {
     r: [u32; 15],
     injected: u8,
+    regular: u8,
+    delayed: bool,
     cic: Cic,
 }
 impl Default for Filter {
@@ -90,6 +92,8 @@ impl Default for Filter {
         Self {
             r,
             injected: 0,
+            regular: 0,
+            delayed: false,
             cic: Default::default(),
         }
     }
@@ -98,6 +102,9 @@ impl Default for Filter {
 const REG: u32 = 1 << 14;
 const INJ: u32 = 1 << 13;
 impl Filter {
+    fn selected_regular(&self) -> u8 {
+        (self.r[0] >> 24 & 7) as u8
+    }
     fn start(&mut self, cmd: u32) {
         if self.r[0] & 1 == 0 {
             return;
@@ -113,10 +120,12 @@ impl Filter {
         }
         if cmd & 0x20000 != 0 && self.r[2] & REG == 0 {
             self.r[2] |= REG;
+            self.regular = self.selected_regular();
             if self.r[2] & INJ == 0 {
                 self.cic = Cic::default();
             }
         }
+        self.delayed |= self.r[2] & (REG | INJ) == (REG | INJ);
     }
     fn compare(&mut self, ch: usize, value: i32) {
         if self.r[1] & (1 << (16 + ch)) == 0 {
@@ -135,7 +144,7 @@ impl Filter {
     fn input(&mut self, ch: usize, x: i64, offset: u32) {
         let reg = usize::from(self.r[2] & INJ == 0);
         let channel = if reg == 1 {
-            self.r[0] >> 24 & 7
+            u32::from(self.regular)
         } else {
             self.injected.trailing_zeros()
         };
@@ -170,6 +179,9 @@ impl Filter {
             self.r[2] |= 4 << reg;
         }
         self.r[6 + reg] = word;
+        if reg == 1 && std::mem::take(&mut self.delayed) {
+            self.r[7] |= 1 << 4;
+        }
         self.r[2] |= 1 << reg;
         if reg == 0 {
             self.injected &= self.injected - 1;
@@ -179,9 +191,12 @@ impl Filter {
         } else if self.r[0] & (1 << 18) == 0 {
             self.r[2] &= !REG;
         }
-        if reg == 0 || self.r[0] & (1 << 29) == 0 {
+        // RCH writes select the next window, including a restart after an injection.
+        let next = self.selected_regular();
+        if reg == 0 || self.r[0] & (1 << 29) == 0 || self.regular != next {
             self.cic = Cic::default();
         }
+        self.regular = next;
     }
 }
 
@@ -232,13 +247,16 @@ impl Dfsdm {
             })
     }
     pub fn valid(&self) -> bool {
-        self.filters
+        self.filters.iter().all(|f| {
+            f.regular < 8
+                && (!f.delayed || f.r[2] & REG != 0)
+                && f.r[5] >> 29 <= 5
+                && f.cic.added <= 255
+                && f.cic.count < 5126
+        }) && self
+            .channels
             .iter()
-            .all(|f| f.r[5] >> 29 <= 5 && f.cic.added <= 255 && f.cic.count < 5126)
-            && self
-                .channels
-                .iter()
-                .all(|c| c.watchdog.count < 5126 && c.watchdog.added <= 255)
+            .all(|c| c.watchdog.count < 5126 && c.watchdog.added <= 255)
     }
     pub fn irq(&self, i: usize) -> bool {
         let r = &self.filters[i].r;
@@ -534,7 +552,14 @@ impl Dfsdm {
                 if cr & 1 == 0 {
                     f.r[2] &= !(REG | INJ);
                     f.injected = 0;
+                    f.delayed = false;
                     f.cic = Cic::default();
+                } else if f.r[0] & !cr & (1 << 18) != 0 {
+                    f.r[2] &= !REG;
+                    f.delayed = false;
+                    if f.r[2] & INJ == 0 {
+                        f.cic = Cic::default();
+                    }
                 }
                 f.r[0] = cr;
                 let cmd = v & lanes & 0x20002;

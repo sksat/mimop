@@ -34,7 +34,7 @@ const HSE_HZ: u32 = 8_000_000;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 20;
+    const SCHEMA_VERSION: u32 = 21;
     fn connect(_board: &mut Board<Self>) {}
 }
 

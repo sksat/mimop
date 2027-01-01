@@ -6,13 +6,13 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoH743zi2::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-h743zi2");
-    assert_eq!(header.schema_version, 31);
+    assert_eq!(header.schema_version, 32);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "fb1b035795271633e44c8232128b97f275831bbfd5e6751919671c661bb6038a",
+        hash, "30a0ba33d35f868a3f982d8de243f5503383f2052347e49db79e8c33a4fe3c77",
         "payload layout changed; bump board schema before updating this hash"
     );
 }
@@ -33,7 +33,7 @@ fn rejects_schema_thirteen_before_decoding_payload() {
     assert!(matches!(
         NucleoH743zi2::new().restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 31,
+            expected: 32,
             actual: 13
         })
     ));

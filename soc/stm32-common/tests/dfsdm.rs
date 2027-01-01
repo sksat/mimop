@@ -177,3 +177,51 @@ fn divided_internal_clock_pauses_with_gate() {
     d.write(0, 0, !0, false).unwrap();
     assert_eq!(d.deadline(), None);
 }
+
+// RM0351 §§24.4.16–17 and RM0433 §§30.4.16–17, FLTxCR1.RCH.
+#[test]
+fn regular_channel_latches_until_completion_and_stop_discards_history() {
+    let mut d = configured(0, 1, 2);
+    d.write(32, 0x2080, !0, false).unwrap();
+    d.parallel(0, 2);
+    d.write(0x100, 0x21040001, !0, false).unwrap();
+    d.parallel(1, 100);
+    assert!(!d.irq(0));
+    d.parallel(0, 3);
+    assert_eq!(d.read(0x11c), 5 << 8);
+    d.parallel(1, 4);
+    d.parallel(1, 5);
+    assert_eq!(d.read(0x11c), 9 << 8 | 1);
+    d.parallel(1, 6);
+    d.write(0x100, 0x21000001, !0, false).unwrap();
+    assert_eq!(d.read(0x108) & (1 << 14), 0);
+    d.parallel(1, 7);
+    assert!(!d.irq(0));
+}
+
+// RM0351 §24.4.17 and RM0433 §30.4.17, FLTxRDATAR.RPEND.
+#[test]
+fn interrupted_regular_restarts_once_on_selected_channel() {
+    for start_during_injection in [false, true] {
+        let mut d = configured(0, 1, 2);
+        d.write(32, 0x2080, !0, false).unwrap();
+        if start_during_injection {
+            d.write(0x100, 0, !0, false).unwrap();
+        }
+        d.parallel(0, 100);
+        d.write(0x100, 0x20040003, !0, false).unwrap();
+        d.parallel(0, 1);
+        d.write(0x100, 0x21060001, !0, false).unwrap();
+        let data = postcard::to_allocvec(&d).unwrap();
+        let mut d: Dfsdm = postcard::from_bytes(&data).unwrap();
+        d.parallel(0, 2);
+        assert_eq!(d.read(0x118), 3 << 8);
+        d.parallel(1, 3);
+        assert!(!d.irq(0));
+        d.parallel(1, 4);
+        assert_eq!(d.read(0x11c), 7 << 8 | 0x11);
+        d.parallel(1, 5);
+        d.parallel(1, 6);
+        assert_eq!(d.read(0x11c), 11 << 8 | 1);
+    }
+}
