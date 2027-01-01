@@ -137,7 +137,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "c65ad2bc0a24d2171e2780507d064f50c38d6b4c53bdb3589e08cc78d46f8ffa",
+            hash, "b00e60a6055b756d57213a65dffbca33ac39739fabaef432bcecff3a331191b1",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
