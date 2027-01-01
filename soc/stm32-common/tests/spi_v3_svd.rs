@@ -44,6 +44,10 @@ fn h743_masks_and_resets() {
                 CR1 => mask | 0x10200, // RM0433 §50.11.1, IOLOCK and CSTART.
                 IER => mask | 6,
                 CR2 => mask | 0xffff0000,
+                // RM0433 §§50.11.3, 50.11.10–13 override the inherited SPI1 fields.
+                TXCRC | RXCRC => 0,
+                CFG1 if i > 3 => mask & !((1 << 4) | (1 << 20)),
+                CRCPOLY | UDRDR if i > 3 => mask & 0xffff,
                 I2SCFGR if i > 3 => 0,
                 _ => mask,
             };
