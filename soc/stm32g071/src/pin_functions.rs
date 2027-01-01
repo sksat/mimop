@@ -320,4 +320,11 @@ pub static SIGNALS: &mimop_stm32_common::pin_functions::Signals = &[
     (57, 1, &["I2S1_WS", "SPI1_NSS"]),
     (57, 2, &["TIM1_BK2"]),
     (57, 16, &[]),
+    (80, 2, &["TIM14_CH1"]),
+    (80, 16, &[]),
+    (81, 0, &["RCC_OSC_EN"]),
+    (81, 2, &["TIM15_CH1N"]),
+    (81, 16, &[]),
+    (82, 0, &["RCC_MCO"]),
+    (82, 16, &[]),
 ];

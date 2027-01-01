@@ -399,4 +399,6 @@ pub static SIGNALS: &mimop_stm32_common::pin_functions::Signals = &[
     (50, 11, &["LCD_COM7", "LCD_SEG31", "LCD_SEG43"]),
     (50, 12, &["SDMMC1_CMD"]),
     (50, 16, &[]),
+    (112, 16, &[]),
+    (113, 16, &[]),
 ];

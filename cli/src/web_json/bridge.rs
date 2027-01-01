@@ -3468,6 +3468,13 @@ fn upper_gpio_round_trip() {
         ("nucleo-g071rb", &[82]),
     ] {
         let mut b = Emulator::new(id).unwrap();
+        if id == "nucleo-h743zi2" {
+            let caps: serde_json::Value =
+                serde_json::from_str(&b.input_capabilities_json()).unwrap();
+            assert_eq!(caps["pinFunctions"][64][0], "GPIO");
+            let state: serde_json::Value = serde_json::from_str(&b.gpio_snapshot_json()).unwrap();
+            assert_eq!(state["functions"][64], 2);
+        }
         for &pin in pins {
             b.drive_gpio(pin, Some(true)).unwrap();
         }

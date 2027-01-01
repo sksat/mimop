@@ -31,8 +31,7 @@ def pin_number(name):
     if not match:
         return None
     number = (ord(match[1]) - ord("A")) * 16 + int(match[2])
-    # Board pin numbers cover ports A to D.
-    return number if number < 64 else None
+    return number if number < 128 else None
 
 
 def children(node, tag):
