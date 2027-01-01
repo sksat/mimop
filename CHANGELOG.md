@@ -124,6 +124,7 @@ All crates in the workspace share one version and are released together.
   Wired Motorola transfers on those parts preserve the bit position on restore.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
+  F411, F446, G071 and L476 delay TI slave MISO release according to BR.
   F411 and F446 add I2S master and slave transfers, PLLI2S, I2S_CKIN, DMA and interrupts.
   F411 adds I2S2ext and I2S3ext. F446 can link the clocks of two I2S instances.
   F446 recovers SPDIFRX signals from GPIO with parity checks, channel status, DMA and interrupts.
@@ -144,7 +145,8 @@ All crates in the workspace share one version and are released together.
   frames on external clock edges with hardware or software slave selection.
   Wired SPI masters drive SCK and MOSI, sample MISO on clock edges and pulse NSS according to SSOM and MIDI.
   TI transfers use fixed bit order and a synchronization pulse before each word.
-  SPI1–3 support I2S_CKIN, I2S clock and data pins, full duplex, FIFO transfers and
+  TI slaves time MISO release from the last falling edge. SPI1–3 accept PC9 as the SPI or I2S kernel clock.
+  SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and
   timestamped samples through the Rust audio port. I2S honors bit order and resynchronizes variable-length slave slots on WS.
   SPDIFRX recovers biphase data from GPIO with channel status, DMAMUX and IRQ 97.
   SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.

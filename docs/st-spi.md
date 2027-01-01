@@ -35,7 +35,10 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   dummy bit (RM0383 Figs. 195–198 and 207, RM0444 §35.5.13). Queued v2
   transfers include the NSSP gap. With observed pads, v2 releases NSS
   half a cycle after the final trailing edge and preserves the high period
-  across a late refill and restore. Exact TI MISO release remains incomplete.
+  across a late refill and restore. TI slaves hold MISO for half a baud
+  period plus five peripheral cycles after the last sample. This is the
+  integer between the strict bounds in RM0383 Fig. 196, RM0390 §26,
+  RM0444 §35.5.13 and RM0351 §42.4.13.
 - H7 slaves shift on external SCK even with the kernel stopped (RM0433
   §50.6). Paired half-duplex controllers use only master MOSI and slave
   MISO, switching direction with SPE cleared (Fig. 613). The model checks
@@ -47,15 +50,20 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   frame start, frame end or NSS. The model exposes the flag on capture.
   RM0433 §50.5 Fig. 625 gives no exact cycle count for propagation or
   clearing. Overrun inhibits reception until cleared. Queued Motorola words
-  use SSOM and MIDI for the NSS pulse (Fig. 620). Some SUSP and CRC interactions, delays
-  after transmitter starvation and TI MISO release
-  (half a baud period plus two to four kernel clocks) need further work.
+  use SSOM and MIDI for the NSS pulse (Fig. 620). Some SUSP and CRC interactions and delays
+  after transmitter starvation need further work. TI slave MISO release
+  uses half a baud period plus three kernel clocks from the final falling
+  edge. RM0433 §50.5.1 permits two to four. The model uses the midpoint
+  even when several edges are processed together.
 - I2S supports Philips, left and right justified, PCM short and long, 16/24/32
   bits, master and slave, prescaling, MCK, DMA and interrupts. Clock sources
   include F4 PLLI2S, G071 SYSCLK/PLLP/HSI16 and the H7 SPI123 kernel mux.
   F411, F446, G071 and H7 can use I2S_CKIN. A rising input advances the
   divider. With the source stopped, the phase holds without a timer.
-  H7 SPI masters in non-audio mode still report I2S_CKIN as unsupported.
+  H7 SPI1–3 masters also accept PC9 in SPI mode. Both observed SCK
+  and TI slave MISO release advance on external kernel edges. Changing
+  sources during a transfer and switching away from a stopped external
+  source remain unverified (RM0433 RCC_D2CCIP1R.SPI123SEL).
   H7 I2S supports both bit orders, realigns at WS, flags early sync
   through TIFRE and detects late sync with FIXCH. Variable channel lengths
   exclude right-justified data (RM0433 §50.9). Slave stop uses SPE only
