@@ -1081,3 +1081,18 @@ fn psram_qpi_write_back() {
     q.maintain(&mut bus, 0x19000002);
     assert_eq!(q.read_alias::<1>(&mut bus, a), Some([42]));
 }
+
+#[test]
+fn exact_counters_include_bypass() {
+    // RP2350 §4.4.5. CTR_ACC includes uncached accesses, CTR_HIT excludes them.
+    let mut q = Qmi::default();
+    let mut bus = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    q.configure_cache(&mut bus, true, false);
+    for a in [0x10000000, 0x10000004, 0x14000000] {
+        assert!(q.read_alias::<4>(&mut bus, a).is_some());
+    }
+    assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 12), 1);
+    assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 16), 3);
+    q.write_xip_ctrl_mapped(&mut bus, 12, 42);
+    assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 12), 0);
+}

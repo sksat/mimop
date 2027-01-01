@@ -299,3 +299,15 @@ mod cache_tests {
         assert_eq!(q.ram_word(0x15ffe000).unwrap(), 42u32.to_le_bytes());
     }
 }
+
+#[test]
+fn exact_alias_lookup_allocation() {
+    // RP2040 §2.6.3.1 and §2.6.3.3. Nonallocating misses never become hits.
+    let mut q = Qspi::default();
+    q.configure_cache(true, false);
+    for alias in [0x11, 0x11, 0x10, 0x11, 0x12, 0x13, 0x10] {
+        q.exact_word(alias, 0, &[42; 8]);
+    }
+    assert_eq!(q.counter(12), 2);
+    assert_eq!(q.counter(16), 7);
+}
