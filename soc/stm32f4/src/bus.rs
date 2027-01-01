@@ -2186,13 +2186,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         self.ports.spi[id.index()].release_i2s(&mut self.gpio);
                         self.ports.spi[id.index()].reset();
                         if let Some(ext) = self.ports.extensions.get_mut(id.index().wrapping_sub(1))
+                            && let Some(e) = ext
                         {
-                            if let Some(e) = ext {
-                                e.release_i2s(&mut self.gpio);
-                                e.reset();
-                                if e.attached_audio().is_none() {
-                                    *ext = None;
-                                }
+                            e.release_i2s(&mut self.gpio);
+                            e.reset();
+                            if e.attached_audio().is_none() {
+                                *ext = None;
                             }
                         }
                     }
