@@ -373,7 +373,6 @@ fn unsupported_modes_and_limits() {
         (CFG1, 2, "DSIZE"),
         (CFG1, 7 | (8 << 5), "FTHLV"),
         (CFG1, 7 | CFG1_CRCEN, "CRC"),
-        (CR2, 65536, "TSER"),
     ] {
         let mut s = SpiV3::new(Caps::BASIC);
         s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(0));
@@ -654,4 +653,64 @@ fn autonomous_input_and_residual_dma() {
         assert_ne!(sr(&s) & SR_EOT, 0);
         assert_eq!(p.0.len(), 2);
     }
+}
+
+// RM0433 §50.11.2, SPI_SR.TSERF and SPI_IFCR.TSERFC.
+#[test]
+fn chained_reload_keeps_clock_and_interrupts_at_each_boundary() {
+    let mut s = setup(Caps::FULL, 7 | CFG1_TXDMAEN, CFG2_SSM, 2 | (2 << 16));
+    let mut p = Trace::default();
+    s.write(IER, IER_TSERFIE, !0, Tick(0));
+    s.write(CR2, 7 | (3 << 16), !0, Tick(0));
+    assert_eq!(s.peek(CR2), Some(2 | (2 << 16)));
+    s.write(TXDR, 0x0201, 0xffff, Tick(0));
+    s.write(TXDR, 0x0403, 0xffff, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.sync(Tick(31), &mut p);
+    assert_eq!(sr(&s) >> SR_CTSIZE_SHIFT, 1);
+    assert!(!s.irq_line());
+    s.validate_restored().unwrap();
+    s.sync(Tick(32), &mut p);
+    assert_eq!(s.peek(CR2), Some(2));
+    assert_eq!(sr(&s) >> SR_CTSIZE_SHIFT, 2);
+    assert_eq!(sr(&s) & (SR_EOT | SR_TSERF), SR_TSERF);
+    assert!(s.irq_line());
+    let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    s.validate_restored().unwrap();
+    s.write(CR2, 1 << 16, !0, Tick(33));
+    assert_eq!(s.peek(CR2), Some(2 | (1 << 16)));
+    assert!(!s.irq_line());
+    s.write(IFCR, IFCR_TXTFC, !0, Tick(33));
+    assert!(s.tx_dma_request());
+    s.write(TXDR, 5, 255, Tick(33));
+    s.sync(Tick(64), &mut p);
+    assert!(s.irq_line());
+    assert_eq!(s.peek(CR2), Some(1));
+    s.write(IFCR, IFCR_TSERFC, !0, Tick(64));
+    assert!(!s.irq_line());
+    s.sync(Tick(80), &mut p);
+    assert_eq!(p.0, [(1, 8), (2, 8), (3, 8), (4, 8), (5, 8)]);
+    assert_ne!(sr(&s) & SR_EOT, 0);
+    assert_eq!(s.next_event(), None);
+}
+
+// RM0433 §50.4.11, §50.5.3. Only the final segment ends with a CRC.
+#[test]
+fn reload_discards_padding_without_restarting_crc() {
+    let mut s = setup(
+        Caps::FULL,
+        7 | CFG1_CRCEN | (7 << 16),
+        CFG2_SSM,
+        1 | (1 << 16),
+    );
+    let mut p = Trace::default();
+    s.write(TXDR, 0xffffff01, !0, Tick(0));
+    s.write(TXDR, 0xffffff02, !0, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.sync(Tick(47), &mut p);
+    assert_eq!(p.0, [(1, 8), (2, 8)]);
+    assert_eq!(sr(&s) & (SR_TSERF | SR_EOT), SR_TSERF);
+    s.sync(Tick(48), &mut p);
+    assert_eq!(p.0[2], (0x1b, 8));
+    assert_eq!(sr(&s) & (SR_EOT | SR_CRCE), SR_EOT);
 }

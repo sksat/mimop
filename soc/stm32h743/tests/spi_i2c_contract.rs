@@ -640,3 +640,35 @@ fn routed_spi_frame_boundary() {
         assert_eq!(actual, previous);
     }
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(12))]
+    // RM0433 §50.4.11, §50.11.2. Restore with a word in the shifter.
+    #[test]
+    fn reload_replay(split in 1u64..16, end in 17u64..100, payload in proptest::prelude::any::<u32>()) {
+        use mimop_stm32h743::spi::bit::*;
+        let mut s = program(&[0xe7fe]);
+        let id = SpiId::Spi6;
+        let a = id.base();
+        s.attach_spi_component(id, SpiComponent::Loopback, None);
+        let b = s.bus_mut();
+        let (en, bit) = id.gate();
+        w(b, R + en, 1 << bit);
+        for (off, value) in [(8,7), (12,CFG2_MASTER | CFG2_SSOE), (4,2 | (2 << 16)),
+            (16,IER_TSERFIE), (0,CR1_SPE), (32,payload), (32,payload >> 16), (0,CR1_SPE | CR1_CSTART)] {
+            w(b, a + off, value);
+        }
+        s.run_until(Tick(split));
+        let mut slow = program(&[0xe7fe]);
+        slow.restore_state(&s.save_state().unwrap()).unwrap();
+        for t in [end, 120] {
+            s.run_until(Tick(t));
+            while slow.current_tick() < s.current_tick() {
+                assert!(slow.step_one());
+            }
+            assert!(slow.save_state().unwrap() == s.save_state().unwrap());
+        }
+        assert_eq!(r(s.bus_mut(), a+20) & (SR_EOT | SR_TSERF), SR_EOT | SR_TSERF);
+        assert_eq!(r(s.bus_mut(), a+48), payload);
+    }
+}

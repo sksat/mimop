@@ -256,7 +256,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     pub fn writable_mask(&self, offset: u32) -> u32 {
         // H743 SVD except CSTART, TXPIE/DXPIE (HAL commands/enables)
-        // and TSER (retain unsupported reload requests for diagnostics).
+        // and TSER (RM0433 §50.11.2).
         match offset {
             CR1 => 0xff01,
             CR2 | TXDR | CRCPOLY | TXCRC | RXCRC | UDRDR => !0,
@@ -317,8 +317,6 @@ impl<I: SpiV3Instance> SpiV3<I> {
             Some("SPI CRC configuration")
         } else if self.cfg2 & CFG2_SP_MASK > 1 << 19 {
             Some("SPI TI mode")
-        } else if self.cr2 & CR2_TSER_MASK != 0 {
-            Some("SPI TSER reload")
         } else if !(4..=self.id.capabilities().max_bits).contains(&self.bits()) {
             Some("SPI DSIZE")
         } else if self.packet() > self.capacity() {
@@ -418,11 +416,23 @@ impl<I: SpiV3Instance> SpiV3<I> {
     // CTSIZE includes the shifter. Deriving the fill count this way also
     // accounts for partial writes and preloading before CSTART.
 
+    fn extension(&self) -> u16 {
+        if self.cfg2 & CFG2_MASTER != 0 {
+            (self.cr2 >> CR2_TSER_SHIFT) as u16
+        } else {
+            0
+        }
+    }
+
+    fn pending_frames(&self) -> usize {
+        usize::from(self.remaining) + usize::from(self.extension())
+    }
+
     fn filled(&self) -> bool {
         self.size() != 0
             && self.remaining != 0
             && self.tx.len() / self.width() + usize::from(self.active.is_some())
-                >= usize::from(self.remaining)
+                >= self.pending_frames()
     }
 
     fn check_fill(&mut self) {
@@ -469,7 +479,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.rx_crc = if self.cr1 & CR1_RCRCI != 0 { ones } else { 0 };
             }
             if self.remaining != 0 {
-                self.tx.truncate(usize::from(self.remaining) * self.width());
+                self.tx.truncate(self.pending_frames() * self.width());
             }
             self.check_fill();
         }
@@ -483,6 +493,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
         let update = |old| merge(old, value, lanes, mask);
         match offset {
             CR1 => self.control(update(self.cr1)),
+            CR2 => {
+                if self.cr1 & CR1_SPE == 0 {
+                    self.cr2 = merge(self.cr2, value, lanes, CR2_TSIZE_MASK);
+                }
+                if lanes & CR2_TSER_MASK != 0 && self.cr2 & CR2_TSER_MASK == 0 {
+                    self.cr2 = merge(self.cr2, value, lanes, CR2_TSER_MASK);
+                    self.flags &= !SR_TSERF;
+                }
+            }
             IER => self.ier = update(self.ier),
             IFCR => self.flags &= !update(0),
             TXDR => {
@@ -492,8 +511,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 if self.tx.len() + width <= self.capacity() && !self.filled() {
                     let mut count = width;
                     if self.remaining != 0 {
+                        // A packed write discards padding at each TSIZE boundary (RM0433 §50.4.11).
                         let left = usize::from(self.remaining) - usize::from(self.active.is_some());
-                        count = count.min(left * self.width() - self.tx.len());
+                        let boundary = left * self.width();
+                        let limit = if self.tx.len() < boundary {
+                            boundary
+                        } else {
+                            boundary + usize::from(self.extension()) * self.width()
+                        };
+                        count = count.min(limit - self.tx.len());
                     }
                     self.tx.push_word(value >> lanes.trailing_zeros(), count);
                     self.check_fill();
@@ -505,7 +531,6 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.cfg1 = merge(self.cfg1, value, lanes, CFG1_TXDMAEN | CFG1_RXDMAEN)
             }
             _ if self.cr1 & CR1_SPE != 0 => return,
-            CR2 => self.cr2 = update(self.cr2),
             CFG1 => self.cfg1 = update(self.cfg1),
             CFG2 => self.cfg2 = update(self.cfg2),
             CRCPOLY => self.crc_poly = update(self.crc_poly),
@@ -860,6 +885,14 @@ impl<I: SpiV3Instance> SpiV3<I> {
             if self.remaining != 0 {
                 return;
             }
+            // Reload before CRC and EOT so NSS and clock phase span the whole message.
+            let extension = self.extension();
+            if extension != 0 {
+                self.remaining = extension;
+                self.cr2 = u32::from(extension);
+                self.flags |= SR_TSERF;
+                return;
+            }
             if self.cfg1 & CFG1_CRCEN != 0 {
                 self.crc_phase = true;
                 return;
@@ -893,7 +926,15 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.gated_at.is_some() != (!self.clock_enabled && self.active.is_some())
             || regs.iter().any(|&(r, v)| v & !self.writable_mask(r) != 0)
             || self.flags
-                & !(SR_EOT | SR_TXTF | SR_OVR | SR_MODF | SR_SUSP | SR_CRCE | SR_UDR | SR_TIFRE)
+                & !(SR_TSERF
+                    | SR_EOT
+                    | SR_TXTF
+                    | SR_OVR
+                    | SR_MODF
+                    | SR_SUSP
+                    | SR_CRCE
+                    | SR_UDR
+                    | SR_TIFRE)
                 != 0
             || self.tx.len() > self.capacity()
             || self.rx.len() > self.capacity()
@@ -902,7 +943,7 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.cr1 & CR1_CSUSP != 0 && self.active.is_none()
             || self.remaining != 0
                 && self.tx.len() + usize::from(self.active.is_some()) * self.width()
-                    > usize::from(self.remaining) * self.width()
+                    > self.pending_frames() * self.width()
             || self.cr1 & CR1_SPE == 0
                 && (self.remaining != 0 || self.cr1 & (CR1_CSTART | CR1_CSUSP) != 0)
             || self.active.as_ref().is_some_and(|f| {

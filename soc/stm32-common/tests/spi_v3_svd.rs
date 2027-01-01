@@ -39,7 +39,7 @@ fn h743_masks_and_resets() {
                 mask |= (!0u32 >> (32 - n("bitWidth"))) << n("bitOffset");
             }
             // SPI2..6 inherit SPI1. DS12110 omits I2S on SPI4..6.
-            // HAL writes CSTART and packet enables. Retain TSER to diagnose reload.
+            // HAL writes CSTART and packet enables. RM0433 §50.11.2 defines TSER.
             mask = match off {
                 CR1 => mask | 0x200,
                 IER => mask | 6,
