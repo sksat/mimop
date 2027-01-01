@@ -160,7 +160,10 @@ impl mimop_rp_common::usb::Participant<150> for Rp2350System {
     fn schedule_link(&mut self) {
         self.periph.schedule_usb(self.current_tick.0);
     }
-    fn ticks(&self) -> u64 {
+    fn time(&self) -> u64 {
+        self.current_tick.0
+    }
+    fn cycles(&self) -> u64 {
         self.current_tick.0
     }
     fn step_tick(&mut self) {

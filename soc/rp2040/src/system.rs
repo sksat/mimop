@@ -48,6 +48,8 @@ use crate::timer::Timer;
 use crate::uart::{UART_SIZE, UART0_BASE, UART1_BASE, Uart};
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
+/// Converts between clk_sys cycles and time.
+pub(crate) type SysClock = mimop_rp_common::sys_clock::SysClock<{ crate::timer::SYS_CLK_HZ }>;
 use crate::{psm::Psm, resets::Resets, vreg::Vreg};
 
 /// Boot parameters saved from `load_elf()` for debugger reset.
@@ -104,6 +106,10 @@ pub struct Peripherals {
     pub pll_sys: Pll,
     pub pll_usb: Pll,
     usb: usb::Link,
+    pub(crate) sys_clock: SysClock,
+    /// A tick has another length since the run loop converted its limit.
+    #[serde(skip)]
+    pub(crate) sys_clock_retimed: bool,
     pub watchdog: Watchdog,
     pub leniency: LeniencyBits,
     pub psm: Psm,
@@ -179,6 +185,8 @@ impl mimop::state::RestoreState for Peripherals {
             pll_sys,
             pll_usb,
             usb,
+            sys_clock: _,
+            sys_clock_retimed: _,
             watchdog,
             leniency,
             psm,
@@ -198,11 +206,15 @@ impl mimop::state::RestoreState for Peripherals {
         }
         check!(&qspi.io.bank);
         qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
+        if !self.sys_clock.valid() || !watchdog.valid() {
+            return Err(mimop::state::StateError::InvalidState("clocks".into()));
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {
         self.refresh_bus();
         self.sample_rosc();
+        self.clocks.sys_hz = self.sys_clock.hz();
         let Self {
             qspi,
             busctrl: _,
@@ -235,6 +247,8 @@ impl mimop::state::RestoreState for Peripherals {
             pll_sys,
             pll_usb,
             usb,
+            sys_clock: _,
+            sys_clock_retimed: _,
             watchdog,
             leniency,
             psm,
@@ -322,28 +336,57 @@ impl Peripherals {
     pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
         use mimop_rp_common::Dormant;
         self.sample_rosc();
+        let time = self.sys_clock.time(now);
         let hz = |id| {
             self.clocks
-                .source_hz(id, &self.pll_sys, &self.pll_usb, &self.xosc, now)
+                .source_hz(id, &self.pll_sys, &self.pll_usb, &self.xosc, time)
         };
         let (reference, sys) = (hz(8), hz(9));
         self.clocks.resus.watch(
             self.clocks.read(0x78),
-            now,
+            time,
             crate::timer::SYS_CLK_HZ,
             sys,
             reference,
         );
+        // A clock that will trip RESUS has no further edge until then.
+        let sys = sys.filter(|_| self.clocks.resus.due.is_none());
+        if self.sys_clock.select(now, sys) {
+            self.sys_clock_changed(now);
+        }
+        self.watchdog
+            .set_rates(now, self.sys_clock.hz(), reference.unwrap_or(0));
+        self.sync_tick_generator(now);
         self.clocks.irq = self.clocks.read(0xc4) != 0;
         if matches!(self.xosc.power, Dormant::Running | Dormant::ClockLost(_)) {
             self.xosc.power = if sys.is_some() {
                 Dormant::Running
             } else {
                 let resus = self.clocks.resus.due.unwrap_or(u64::MAX);
-                let crystal = self.xosc.stable_at().filter(|&t| t > now);
-                Dormant::ClockLost(resus.min(crystal.unwrap_or(u64::MAX)))
+                let crystal = self.xosc.stable_at().filter(|&t| t > time);
+                let next = resus.min(crystal.unwrap_or(u64::MAX));
+                Dormant::ClockLost(self.sys_clock.tick(next))
             };
         }
+    }
+
+    /// The boot ROM runs, so every clock starts in its reset state.
+    fn start_clocks_from_reset(&mut self, now: u64) {
+        self.sys_clock.start_from_reset();
+        self.watchdog.start_from_reset(now);
+        self.refresh_sys_clock(now);
+    }
+
+    fn sys_clock_changed(&mut self, now: u64) {
+        self.sys_clock_retimed = true;
+        self.clocks.sys_hz = self.sys_clock.hz();
+        self.update_uart_clock(now);
+    }
+
+    /// TIMER counts the ticks of the generator in the WATCHDOG (§4.7.2).
+    pub(crate) fn sync_tick_generator(&mut self, now: u64) {
+        self.timer
+            .set_reference(Tick(now), self.watchdog.generator());
     }
 
     fn external_rtc(&self) -> bool {
@@ -353,6 +396,7 @@ impl Peripherals {
             && matches!((ctrl >> 5) & 7, 4 | 5)
     }
     fn refresh_rtc(&mut self, now: u64) {
+        let now = self.sys_clock.time(now);
         let ctrl = self.clocks.read(0x6c);
         let startup = self.xosc.stable_at();
         let stable = startup.is_some();
@@ -390,16 +434,19 @@ impl Peripherals {
     #[cold]
     #[inline(never)]
     fn defer(&mut self, off: u64, now: u64, ticks: u64) {
+        let (start, time) = (self.sys_clock.time(now), self.sys_clock.span(now, ticks));
         gate::SERIAL.defer(
             off,
             ticks,
+            time,
             self.xosc.stable_at(),
             [&mut self.spi0, &mut self.spi1],
             &mut self.spi_bus,
             &mut self.i2c_bus,
+            |time| self.sys_clock.tick(time),
         );
         if off & gate::ADC != 0 {
-            self.adc.defer(ticks);
+            self.adc.defer(time);
         }
         if off & gate::PIO0 != 0 {
             self.pio0.defer(ticks);
@@ -408,7 +455,7 @@ impl Peripherals {
             self.pio1.defer(ticks);
         }
         if off & gate::RTC != 0 {
-            self.rtc.defer(now, ticks);
+            self.rtc.defer(start, time);
         }
         if off & gate::TIMER != 0 {
             // Only DORMANT stops clk_ref, and with it the tick generator.
@@ -416,10 +463,10 @@ impl Peripherals {
             self.timer.defer(now, ticks, true, dormant);
         }
         if off & gate::UART0 != 0 {
-            self.uart0.defer(now, ticks);
+            self.uart0.defer(start, time);
         }
         if off & gate::UART1 != 0 {
-            self.uart1.defer(now, ticks);
+            self.uart1.defer(start, time);
         }
     }
     fn sync_qspi(&mut self) {
@@ -486,18 +533,22 @@ impl Peripherals {
             &self.spi_bus,
             &self.i2c_bus,
             self.usb.due,
+            |time| self.sys_clock.tick(time),
         )
     }
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.xosc.stable_at();
         self.i2c_bus.set_spi_due(
-            self.spi0
-                .next_event(stable)
-                .min(self.spi1.next_event(stable))
-                .min(self.spi_bus.due()),
+            self.sys_clock.tick(
+                self.spi0
+                    .next_event(stable)
+                    .min(self.spi1.next_event(stable))
+                    .min(self.spi_bus.due()),
+            ),
         );
     }
     pub(crate) fn sync_spi(&mut self, now: u64) {
+        let now = self.sys_clock.time(now);
         let hz = if self.clocks.read(0x48) & 1024 != 0 {
             0
         } else {
@@ -535,7 +586,8 @@ impl Peripherals {
         );
     }
 
-    fn update_uart_clock(&mut self, now: u64) {
+    fn update_uart_clock(&mut self, tick: u64) {
+        let now = self.sys_clock.time(tick);
         let src = self.clocks.read(0x94);
         if src != 0 {
             let hz = self
@@ -546,7 +598,7 @@ impl Peripherals {
         let ctrl = self.clocks.read(0x48);
         self.uart_clock_refresh_at =
             if ctrl & (1 << 11) != 0 && matches!((ctrl >> 5) & 7, 1 | 2 | 4) {
-                self.xosc.stable_at().filter(|&tick| tick > now)
+                self.xosc.stable_at().filter(|&at| at > now)
             } else {
                 None
             };
@@ -556,11 +608,14 @@ impl Peripherals {
             .unwrap_or(UART_REF_CLK_HZ);
         self.uart0.set_ref_clk_hz(hz);
         self.uart1.set_ref_clk_hz(hz);
-        self.sync_spi(now);
+        self.sync_spi(tick);
     }
 
     fn refresh_uart_clock_if_due(&mut self, now: u64) {
-        if self.uart_clock_refresh_at.is_some_and(|tick| now >= tick) {
+        if self
+            .uart_clock_refresh_at
+            .is_some_and(|at| self.sys_clock.time(now) >= at)
+        {
             self.update_uart_clock(now);
         }
     }
@@ -676,9 +731,10 @@ pub(crate) struct StepEffects {
 impl StepEffects {
     // RTC MMIO ends the window. Only the first access may replay past ticks,
     // since a newly overdue divider must wait for step(now) in the tail.
-    fn sync_rtc(&mut self, rtc: &mut Rtc, now: Tick) {
+    fn sync_rtc(&mut self, periph: &mut Peripherals, now: Tick) {
         if std::mem::take(&mut self.rtc_lazy) {
-            rtc.advance_to(Tick(now.0.saturating_sub(1)));
+            let before = periph.sys_clock.time(now.0.saturating_sub(1));
+            periph.rtc.advance_to(Tick(before));
         }
     }
 }
@@ -3160,6 +3216,8 @@ impl Rp2040System {
                     errata.has(crate::errata::RP2040_E5),
                 ),
                 pll_usb: Pll::new(0x4002_c000),
+                sys_clock: SysClock::new(crate::clocks::ROSC_HZ),
+                sys_clock_retimed: false,
                 watchdog,
                 leniency: LeniencyBits::default(),
                 psm: Psm::new(),
@@ -3368,8 +3426,19 @@ impl Rp2040System {
             self.effects.batch_break = true;
         }
     }
+    /// Time in periods of the nominal clk_sys. `current_tick` counts cycles of the clk_sys that
+    /// the firmware selected.
+    #[inline]
+    pub fn time(&self) -> Tick {
+        Tick(self.periph.sys_clock.time(self.current_tick.0))
+    }
+
     /// Recompute the shared deadline after host code directly changes public timer state.
     pub fn refresh_system_deadline(&mut self) {
+        let generator = self.periph.watchdog.generator();
+        for core in [&mut self.core0, &mut self.core1] {
+            core.scs.systick.set_generator(generator);
+        }
         self.next_system_deadline = self.system_deadline();
     }
     fn system_deadline(&self) -> u64 {
@@ -3385,7 +3454,13 @@ impl Rp2040System {
         self.periph
             .watchdog
             .deadline()
-            .min(self.periph.clocks.resus.due.unwrap_or(u64::MAX))
+            .min(
+                self.periph
+                    .clocks
+                    .resus
+                    .due
+                    .map_or(u64::MAX, |due| self.periph.sys_clock.tick(due)),
+            )
             .min(self.core0.scs.systick.next_fire())
             .min(if self.core1.is_running() && !self.debug_halted[1] {
                 self.core1.scs.systick.next_fire()
@@ -3422,7 +3497,8 @@ impl Rp2040System {
         if self.periph.syscfg.fifo_nmi() {
             self.settle_fifo_lines();
         }
-        if self.periph.clocks.resus.expire(now) {
+        let time = self.time().0;
+        if self.periph.clocks.resus.expire(time) {
             self.periph.refresh_sys_clock(now);
         }
         if self.periph.clocks.irq {
@@ -3485,7 +3561,7 @@ impl Rp2040System {
                 &self.periph.pll_sys,
                 &self.periph.pll_usb,
                 &self.periph.xosc,
-                self.current_tick.0,
+                self.time().0,
             )
             .is_none()
             && (self.periph.uart0.is_enabled() || self.periph.uart1.is_enabled())
@@ -3593,13 +3669,15 @@ impl Rp2040System {
                 .flash_mut()
                 .load(0x1000_0000, &vec![0xff; flash_size]);
             self.bus.set_xip_gate(false);
+            self.periph.start_clocks_from_reset(self.current_tick.0);
             self.core0.cpu = crate::cpu::state::CpuState::default();
             self.core0.cpu.pc = rom.reset_pc();
             self.core0.cpu.sp_main = rom.initial_sp();
-            self.core0.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+            self.core0.scs = RpScs::new(self.periph.watchdog.generator().clone(), 0);
             self.refresh_protection();
             self.boot_params = None;
             self.flush_code_caches();
+            self.refresh_system_deadline();
         }
         Ok(())
     }
@@ -3647,7 +3725,7 @@ impl Rp2040System {
         // boot2 PUSH overwrite its own literal pool (bootrom.ld).
         self.core0.cpu.sp_main = 0x2004_1f00;
         self.core0.cpu.lr = 0;
-        self.core0.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+        self.core0.scs = RpScs::new(self.periph.watchdog.generator().clone(), 0);
         self.refresh_protection();
         self.core0.scs.write(0xE000_ED08, 0, self.current_tick.0);
         self.core0.invalidate_decode_cache();
@@ -3714,7 +3792,7 @@ impl Rp2040System {
         self.core1.cpu = crate::cpu::state::CpuState::default();
         self.core1.cpu.pc = entry & !1; // Clear Thumb bit (PC stores instruction address)
         self.core1.cpu.sp_main = sp;
-        self.core1.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+        self.core1.scs = RpScs::new(self.periph.watchdog.generator().clone(), 0);
         self.core1.scs.write(0xE000ED08, vtor, self.current_tick.0);
         self.refresh_protection();
         // A launched core starts with no pending event or sleep state.
@@ -3808,6 +3886,7 @@ impl Rp2040System {
         // Step subsystems due at current_tick directly in SubsystemId order
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
+        let time = self.time();
         #[cfg(feature = "profile")]
         self.profile.end_lazy_pwm_resolves(current_tick.0);
 
@@ -3830,26 +3909,26 @@ impl Rp2040System {
 
         // Wire transitions precede IRQ settle, so RX, TX, and RT changes
         // become visible to the NVIC on the same virtual tick.
-        if self.periph.uart0.next_wire_due() <= self.current_tick.0
-            || self.periph.uart1.next_wire_due() <= self.current_tick.0
+        if self.periph.uart0.next_wire_due() <= time.0
+            || self.periph.uart1.next_wire_due() <= time.0
         {
-            self.step_uart(self.current_tick.0);
+            self.step_uart(time.0);
         }
 
-        // ADC: due when a conversion completes at or before current_tick.
+        // ADC: due when a conversion completes now or earlier.
         if let Some(due) = self.periph.adc.next_due()
-            && due.0 <= current_tick.0
+            && due <= time
         {
-            self.periph.adc.step(current_tick);
+            self.periph.adc.step(time);
         }
 
         if let Some(due) = self.periph.rtc.next_due()
-            && due.0 <= current_tick.0
+            && due <= time
         {
             if std::mem::take(&mut self.effects.rtc_lazy) {
-                self.periph.rtc.advance_to(current_tick);
+                self.periph.rtc.advance_to(time);
             } else {
-                self.periph.rtc.step(current_tick);
+                self.periph.rtc.step(time);
             }
         }
 
@@ -3934,7 +4013,7 @@ impl Rp2040System {
         self.settle_spi_irqs();
         self.settle_i2c_irqs();
         self.settle_adc_irqs();
-        if self.periph.usb.due <= current_tick.0 {
+        if self.periph.usb.due <= time.0 {
             self.periph.step_usb(current_tick.0);
         }
         if self.periph.usb.irq && !gated(self, gate::USB) {
@@ -3991,9 +4070,28 @@ impl Rp2040System {
     /// run inline as needed. `step_one` stays
     /// the reference path; `tests/batch_equivalence.rs` checks both paths.
     pub fn run_until(&mut self, limit: Tick) {
+        self.run_while(limit, Tick(u64::MAX));
+    }
+
+    /// Run until the time has come or halt. The run ends at the first tick at or after it.
+    pub fn run_until_time(&mut self, time: Tick) {
+        self.run_while(Tick(u64::MAX), time);
+    }
+
+    /// Run until `last` or `time`, whichever comes first.
+    fn run_while(&mut self, last: Tick, time: Tick) {
+        let limit_at = |sys: &Self| Tick(last.0.min(sys.periph.sys_clock.tick(time.0)));
+        let mut limit = limit_at(self);
         if self.lenient_mmio.is_some() {
-            return self.run_until_lenient(limit);
+            while self.current_tick < limit && !self.halted {
+                if !(self.is_dormant() && self.wait_dormant(limit)) {
+                    self.step_one();
+                }
+                limit = limit_at(self);
+            }
+            return;
         }
+        self.periph.sys_clock_retimed = false;
         // After a refused window, take `step_one` for a growing number of
         // ticks before asking again. Repeated short DMA escapes use the same
         // backoff; a UART/SPI DR transfer can otherwise reopen a window on
@@ -4006,7 +4104,7 @@ impl Rp2040System {
             .periph
             .rtc
             .next_due()
-            .is_some_and(|due| due <= self.current_tick)
+            .is_some_and(|due| due <= self.time())
         {
             self.current_tick.0.saturating_add(1)
         } else {
@@ -4014,10 +4112,18 @@ impl Rp2040System {
         };
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
+            if self.periph.sys_clock_retimed {
+                self.periph.sys_clock_retimed = false;
+                limit = limit_at(self);
+                continue;
+            }
             // One test covers every stopped clock; the rest of the iteration
             // relies on it because only the window or step changes the gates.
             let stopped = self.is_dormant() | (self.periph.clocks.off != 0);
-            if stopped && self.is_dormant() && self.wait_dormant(limit) {
+            if stopped
+                && self.is_dormant()
+                && (self.wait_dormant(limit) || self.periph.sys_clock_retimed)
+            {
                 continue;
             }
             if self.current_tick.0 >= retry_at {
@@ -5028,8 +5134,7 @@ impl Rp2040System {
         #[cfg(feature = "profile")]
         self.profile.end_lazy_pwm_resolves(self.current_tick.0);
         self.periph.pwm.end_lazy(self.current_tick.0);
-        self.effects
-            .sync_rtc(&mut self.periph.rtc, self.current_tick);
+        self.effects.sync_rtc(&mut self.periph, self.current_tick);
         if spi_wired {
             self.periph
                 .spi_bus
@@ -5150,6 +5255,7 @@ impl Rp2040System {
             return None;
         }
         let now = self.current_tick.0;
+        let clock = &self.periph.sys_clock;
         // Bound the wait for the first poll hint. Once armed, the loop
         // checks hints itself and can amortize admission over longer runs.
         let cap = if self.poll_ff_armed {
@@ -5172,7 +5278,9 @@ impl Rp2040System {
         let serial = if GATED {
             self.periph.running_serial_due(off)
         } else {
-            self.periph.usb.due.min(self.periph.i2c_bus.due())
+            clock
+                .tick(self.periph.usb.due)
+                .min(self.periph.i2c_bus.due())
         };
         end = end.min(self.next_system_deadline).min(serial);
         let pio_irq_routed =
@@ -5193,20 +5301,20 @@ impl Rp2040System {
             end = end.min(pio_due);
         }
         if off & gate::UART0 == 0 {
-            end = end.min(self.periph.uart0.next_wire_due());
+            end = end.min(clock.tick(self.periph.uart0.next_wire_due()));
         }
         if off & gate::UART1 == 0 {
-            end = end.min(self.periph.uart1.next_wire_due());
+            end = end.min(clock.tick(self.periph.uart1.next_wire_due()));
         }
         if off & gate::ADC == 0
             && let Some(due) = self.periph.adc.next_due()
         {
-            end = end.min(due.0);
+            end = end.min(clock.tick(due.0));
         }
         if off & gate::RTC == 0
             && let Some(due) = self.periph.rtc.irq_deadline()
         {
-            end = end.min(due.0);
+            end = end.min(clock.tick(due.0));
         }
         if end <= now.saturating_add(1) {
             return None;
@@ -5241,17 +5349,6 @@ impl Rp2040System {
             || (p.adc.has_irq_enabled() && p.adc.debug_read(0x20) != 0)
             || (p.pwm.has_irq_enabled() && p.pwm.read(0xB0) != 0)
             || (p.rtc.has_irq_enabled() && p.rtc.debug_read(0x2C) != 0)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn run_until_lenient(&mut self, limit: Tick) {
-        while self.current_tick < limit && !self.halted {
-            if self.is_dormant() && self.wait_dormant(limit) {
-                continue;
-            }
-            self.step_one();
-        }
     }
 
     /// Run until `limit` tick or halt, calling `observer` after each step.
@@ -5648,7 +5745,8 @@ impl Rp2040System {
             };
             self.halt_reason = Some(format!(
                 "{detail} at core {core_id} PC={:#010x}, tick={}",
-                cpu.pc, self.current_tick.0
+                cpu.pc,
+                self.periph.sys_clock.time(self.current_tick.0)
             ));
             self.halted = true;
         }
@@ -5738,7 +5836,8 @@ impl Rp2040System {
                 {
                     self.halt_reason = Some(format!(
                         "SVC cannot preempt at core {core_id} PC={:#010x}, tick={}",
-                        core.cpu.pc, self.current_tick.0
+                        core.cpu.pc,
+                        self.periph.sys_clock.time(self.current_tick.0)
                     ));
                     self.halted = true;
                 }
@@ -5888,7 +5987,9 @@ impl Rp2040System {
                     cpu.pc = cpu.exc_return_pc;
                     self.halt_reason = Some(format!(
                         "MPU unstacking fault at {address:#010x} on core {core_id} PC={:#010x}, exception={}, tick={}",
-                        cpu.pc, cpu.ipsr, self.current_tick.0
+                        cpu.pc,
+                        cpu.ipsr,
+                        self.periph.sys_clock.time(self.current_tick.0)
                     ));
                     self.halted = true;
                     return;
@@ -5914,7 +6015,8 @@ impl Rp2040System {
                         if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
                             self.halt_reason = Some(format!(
                                 "exception return error: {e:?} at core {core_id} PC={:#010x}, tick={}",
-                                cpu.pc, self.current_tick.0
+                                cpu.pc,
+                                self.periph.sys_clock.time(self.current_tick.0)
                             ));
                             self.halted = true;
                         } else {
@@ -5924,7 +6026,10 @@ impl Rp2040System {
                     } else {
                         self.halt_reason = Some(format!(
                             "exception return bus error: {:?} at core {} PC={:#010x}, tick={}",
-                            e, core_id, cpu.pc, self.current_tick.0
+                            e,
+                            core_id,
+                            cpu.pc,
+                            self.periph.sys_clock.time(self.current_tick.0)
                         ));
                         self.halted = true;
                     }
@@ -6257,7 +6362,7 @@ impl Rp2040System {
                         "MPU stacking fault at {address:#010x} on core {core_id} PC={:#010x}, exception={}, tick={}",
                         cpu.pc,
                         exception.number(),
-                        self.current_tick.0
+                        self.periph.sys_clock.time(self.current_tick.0)
                     ));
                     self.halted = true;
                     self.effects.batch_break = true;
@@ -6280,7 +6385,7 @@ impl Rp2040System {
                             core_id,
                             cpu.pc,
                             exception.number(),
-                            self.current_tick.0
+                            self.periph.sys_clock.time(self.current_tick.0)
                         ));
                         self.halted = true;
                     }
@@ -6309,7 +6414,8 @@ impl Rp2040System {
             if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
                 self.halt_reason = Some(format!(
                     "InvalidState at core {core_id} PC={:#010x}, tick={}",
-                    core.cpu.pc, self.current_tick.0
+                    core.cpu.pc,
+                    self.periph.sys_clock.time(self.current_tick.0)
                 ));
                 self.halted = true;
             } else {
@@ -6678,7 +6784,7 @@ impl Rp2040System {
         p.io_bank0.sample_with_uart(
             pads.into(),
             self.resolved_gpio.input().into(),
-            self.current_tick.0,
+            p.sys_clock.time(self.current_tick.0),
             [&p.uart0, &p.uart1],
         );
     }
@@ -6731,8 +6837,8 @@ impl Rp2040System {
         if self.uart_stopped(index) {
             return UartRxAccept::ReceiverDisabled;
         }
-        let now = self.current_tick.0;
-        self.periph.refresh_uart_clock_if_due(now);
+        self.periph.refresh_uart_clock_if_due(self.current_tick.0);
+        let now = self.time().0;
         let uart = match index {
             0 => &mut self.periph.uart0,
             1 => &mut self.periph.uart1,
@@ -6753,8 +6859,8 @@ impl Rp2040System {
         if error == mimop::fault::UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
-        let now = self.current_tick.0;
-        self.periph.refresh_uart_clock_if_due(now);
+        self.periph.refresh_uart_clock_if_due(self.current_tick.0);
+        let now = self.time().0;
         let uart = match index {
             0 => &mut self.periph.uart0,
             1 => &mut self.periph.uart1,
@@ -6988,11 +7094,12 @@ impl Rp2040System {
     fn wait_dormant(&mut self, limit: Tick) -> bool {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
+        let time = self.time().0;
         let mut end = limit.0;
         let mut external = self.periph.external_rtc();
         if let Dormant::ClockLost(next) = self.periph.xosc.power {
             if next <= now {
-                self.periph.clocks.resus.expire(now);
+                self.periph.clocks.resus.expire(time);
                 self.periph.refresh_sys_clock(now);
                 self.refresh_system_deadline();
                 return false;
@@ -7012,12 +7119,13 @@ impl Rp2040System {
                         8,
                         0x77616b65,
                         mimop_rp_common::write_kind::WriteKind::Normal,
-                        now,
+                        time,
                     );
-                    self.periph.xosc.stable_at().unwrap_or(now + 1)
+                    self.periph.xosc.stable_at().unwrap_or(time + 1)
                 } else {
-                    now + crate::timer::SYS_CLK_HZ.div_ceil(6_000_000)
+                    time + crate::timer::SYS_CLK_HZ.div_ceil(crate::clocks::ROSC_HZ)
                 };
+                let ready = self.periph.sys_clock.tick(ready);
                 self.periph.xosc.power = Dormant::Starting(ready);
             }
         }
@@ -7026,17 +7134,19 @@ impl Rp2040System {
         }
         if external {
             if let Some(due) = self.periph.rtc.irq_deadline() {
-                end = end.min(due.0.max(now));
+                end = end.min(self.periph.sys_clock.tick(due.0).max(now));
             }
-            self.periph.rtc.advance_to(Tick(end));
+            self.periph
+                .rtc
+                .advance_to(Tick(self.periph.sys_clock.time(end)));
         }
         let n = end - now;
         self.periph
             .defer(if external { !gate::RTC } else { u64::MAX }, now, n);
-        self.periph.usb.defer(n);
-        self.core0.scs.systick.defer(n);
-        self.core1.scs.systick.defer(n);
-        self.periph.watchdog.defer(n);
+        self.periph.usb.defer(self.periph.sys_clock.span(now, n));
+        self.core0.scs.systick.defer(now, n);
+        self.core1.scs.systick.defer(now, n);
+        self.periph.watchdog.defer(now, n);
 
         self.current_tick = Tick(end);
         if self.periph.xosc.power == Dormant::Starting(end) {
@@ -7340,6 +7450,7 @@ impl DebugTarget for Rp2040System {
         let spi_bus = std::mem::take(&mut self.periph.spi_bus);
         let mut i2c_bus = std::mem::take(&mut self.periph.i2c_bus);
         let usb = std::mem::take(&mut self.periph.usb);
+        let old_clock = self.periph.sys_clock.clone();
         let ext_gpio = self.external_gpio_input;
         let board_gpio = self.board_gpio_input;
         let circuit_gpio = self.circuit_gpio_input;
@@ -7362,6 +7473,10 @@ impl DebugTarget for Rp2040System {
         self.image_loaded = image_loaded;
         self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
         self.periph.bootsel = bootsel;
+        self.periph.sys_clock.set_fixed(0, old_clock.fixed());
+        if self.periph.rom_flash {
+            self.periph.start_clocks_from_reset(0);
+        }
         self.periph.qspi.flash = flash_model;
         self.periph.qspi.reset_xip_ctrl();
         self.periph.sync_qspi();
@@ -7539,20 +7654,20 @@ impl DebugTarget for Rp2040System {
     }
 
     fn current_tick(&self) -> Tick {
-        self.current_tick
+        self.time()
     }
 
-    fn run_until_stop(&mut self, tick_limit: Tick) -> StopReason {
+    fn run_until_stop(&mut self, limit: Tick) -> StopReason {
         // NOTE: Currently single-threaded — `halt()` cannot be called while
         // this loop is running. Async halt (e.g., GDB Ctrl+C) requires an
         // atomic halt_requested flag, for a
         // (GDB RSP server with non-blocking I/O).
-        while self.current_tick < tick_limit && !self.halted {
+        while self.time() < limit && !self.halted {
             if self.is_dormant() {
                 if self.waiting_external() {
                     return StopReason::Dormant;
                 }
-                if self.wait_dormant(tick_limit) {
+                if self.wait_dormant(Tick(self.periph.sys_clock.tick(limit.0))) {
                     continue;
                 }
             }
@@ -7918,8 +8033,7 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                 Some(self.periph.pwm.read(offset))
             }
             MmioRegion::Rtc { offset, .. } => {
-                self.effects
-                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
+                self.effects.sync_rtc(self.periph, self.current_tick);
                 Some(self.periph.rtc.read(offset))
             }
             MmioRegion::Uart { index, offset, .. } => {
@@ -8080,7 +8194,8 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                         value,
                     )
                 };
-                self.periph.adc.write(self.current_tick, offset, effective);
+                let time = Tick(self.periph.sys_clock.time(self.current_tick.0));
+                self.periph.adc.write(time, offset, effective);
                 true
             }
             MmioRegion::Pwm { offset, write_kind } => {
@@ -8103,8 +8218,7 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                 true
             }
             MmioRegion::Rtc { offset, write_kind } => {
-                self.effects
-                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
+                self.effects.sync_rtc(self.periph, self.current_tick);
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -8113,7 +8227,8 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                 if offset == 12 && effective & 1 != 0 {
                     self.periph.refresh_rtc(self.current_tick.0);
                 }
-                self.periph.rtc.write(self.current_tick, offset, effective);
+                let time = Tick(self.periph.sys_clock.time(self.current_tick.0));
+                self.periph.rtc.write(time, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -12108,7 +12223,8 @@ mod tests {
         sys.current_tick = Tick(3_000);
         assert_ne!(sys.periph.xosc.read(4, sys.current_tick.0) & (1 << 31), 0);
         assert_eq!(sys.periph.pll_sys.output_hz(true), Some(125_000_000));
-        assert_eq!(sys.periph.watchdog.read(0x2c, sys.current_tick.0), 0x601);
+        // Running, and one cycle of clk_ref before the next tick.
+        assert_eq!(sys.periph.watchdog.read(0x2c, sys.current_tick.0), 0xe01);
     }
 
     #[test]

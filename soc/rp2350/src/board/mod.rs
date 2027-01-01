@@ -696,7 +696,10 @@ impl<W: Wiring> mimop_rp_common::usb::Participant<150> for Board<W> {
     fn schedule_link(&mut self) {
         self.system.schedule_link();
     }
-    fn ticks(&self) -> u64 {
+    fn time(&self) -> u64 {
+        self.system.current_tick.0
+    }
+    fn cycles(&self) -> u64 {
         self.system.current_tick.0
     }
     fn step_tick(&mut self) {

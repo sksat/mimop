@@ -689,7 +689,7 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
                 eprintln!(
                     "UF2 copied over USB: {} blocks by tick {}",
                     data.len() / 512,
-                    soc.current_tick.0
+                    soc.time().0
                 );
             }
         } else if firmware_path.ends_with(".elf") || is_elf(data) {

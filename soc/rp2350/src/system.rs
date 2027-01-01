@@ -1527,6 +1527,7 @@ impl Peripherals {
             &self.spi_bus,
             &self.i2c_bus,
             self.sysctrl.usb.due,
+            |time| time,
         )
     }
     pub(crate) fn refresh_spi_due(&mut self) {

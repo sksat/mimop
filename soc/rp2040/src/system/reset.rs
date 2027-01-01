@@ -37,7 +37,7 @@ impl Rp2040System {
     fn reset_with_cause(&mut self, cause: ResetCause) {
         match cause {
             ResetCause::RunPin => {
-                self.periph.watchdog.reset_run();
+                self.periph.watchdog.reset_run(self.current_tick.0);
                 self.periph.psm = Psm::new();
                 self.periph.vreg.reset_run();
                 self.apply_reset_domains(ALL_DOMAINS, ALL_RESETS, false);
@@ -90,6 +90,7 @@ impl Rp2040System {
             p.clocks = Clocks::new();
             p.clocks.gpin = external;
             p.uart_clock_refresh_at = None;
+            p.sys_clock.reset(crate::clocks::ROSC_HZ);
         }
         if domains & (1 << 3) != 0 {
             p.resets = Resets::new();
@@ -165,7 +166,7 @@ impl Rp2040System {
             self.effects.gpio_dirty = true;
         }
         if peripherals & (1 << 15) != 0 {
-            p.rtc.reset_at(now);
+            p.rtc.reset_at(Tick(p.sys_clock.time(now.0)));
         }
         if peripherals & (1 << 16) != 0 {
             p.spi0 = Spi::new();
@@ -192,6 +193,7 @@ impl Rp2040System {
             p.reset_usb(now.0);
         }
         if domains & ((1 << 1) | (1 << 2)) != 0 || peripherals & ((1 << 12) | (1 << 13)) != 0 {
+            p.refresh_sys_clock(now.0);
             p.update_uart_clock(now.0);
             p.schedule_usb(now.0);
         }

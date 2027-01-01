@@ -9,10 +9,7 @@ use mimop::components::gpio::runtime::ComponentState;
 /// Print a trace line after each step (RP2040).
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
     if regs {
-        eprint!(
-            "[{:>8}] PC=0x{:08X}  ",
-            sys.current_tick.0, sys.core0.cpu.pc
-        );
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.time().0, sys.core0.cpu.pc);
         for (i, r) in sys.core0.cpu.r[..13].iter().enumerate() {
             eprint!("r{i}={r:08X} ");
         }
@@ -21,7 +18,7 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
             sys.core0.cpu.sp_main, sys.core0.cpu.lr
         );
     } else {
-        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick.0, sys.core0.cpu.pc);
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.time().0, sys.core0.cpu.pc);
     }
 }
 

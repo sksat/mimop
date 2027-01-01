@@ -3,7 +3,7 @@ use mimop_rp2040::system::Rp2040System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 30);
+    assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 31);
     let bytes = Rp2040System::new().save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -11,14 +11,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "a9c801c216210e21906abf112cb8fba136ae09b4be90f069823ea0164c82f4a9",
+        hash, "d8943011283cd9bfcb4d8d75c49bfd916aefb02807db0a6cc278f3ea2c9cfe9e",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2040_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 30);
+    assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 31);
     let mut system = Rp2040System::new();
     let base = 0x2000_0100;
     system.bus.sram_mut().load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
@@ -30,14 +30,14 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "07f8214a9e18dc6dbe24d45399449742268392218c09b7a602ec9145bf6c2210",
+        hash, "27ba3632f49f2b79ac978e57e50c8ed390747b3daa7d35ac18b38e8abbc588f5",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2040_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn lenient_payload_hash() {
-    assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 30);
+    assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 31);
     let mut system = Rp2040System::new();
     system.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
     system
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "9d610b1e3526e6ed801743d5385f7ca50c60958824c382cb2db424ad8e4d0461",
+        hash, "6483608dd5a128b22e28b5a6f7702bfbe9fadbfec4592ca607fe5df8454af3fc",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2040_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

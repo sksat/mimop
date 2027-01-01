@@ -8,6 +8,7 @@ pub mod busctrl;
 pub mod clock_gates;
 pub mod dma;
 pub mod elf;
+pub mod sys_clock;
 pub mod syscfg;
 pub mod timer;
 pub use mimop::errata;

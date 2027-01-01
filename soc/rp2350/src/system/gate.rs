@@ -140,10 +140,12 @@ impl Peripherals {
         gate::SERIAL.defer(
             off,
             ticks,
+            ticks,
             self.sysctrl.xosc.stable_at(),
             [&mut self.spi0, &mut self.spi1],
             &mut self.spi_bus,
             &mut self.i2c_bus,
+            |time| time,
         );
         if off & ADC != 0 {
             self.adc.defer(ticks);

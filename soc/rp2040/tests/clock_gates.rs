@@ -155,7 +155,7 @@ fn watchdog_waits_while_its_clock_is_stopped() {
         s.periph.psm.write(8, 0x1_fffc, WriteKind::Normal);
         s.periph
             .watchdog
-            .write(0x2c, 12 | 1 << 9, WriteKind::Normal, 0);
+            .write(0x2c, 6 | 1 << 9, WriteKind::Normal, 0);
         s.periph.watchdog.write(4, 2_000, WriteKind::Normal, 0);
         s.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
         s.refresh_system_deadline();

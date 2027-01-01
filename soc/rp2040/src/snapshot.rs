@@ -179,7 +179,7 @@ impl SnapshotRecorder {
 
         self.snapshots.push(Snapshot {
             label: label.to_string(),
-            tick: sys.current_tick,
+            tick: sys.time(),
             dormant: sys.periph.xosc.power,
             sleep: sys.in_deep_sleep(),
             enabled: [sys.periph.clocks.read(0xb0), sys.periph.clocks.read(0xb4)],

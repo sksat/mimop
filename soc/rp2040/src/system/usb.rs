@@ -25,6 +25,7 @@ impl Peripherals {
     }
     pub(super) fn schedule_usb(&mut self, now: u64) {
         self.sample_usb_power();
+        let now = self.sys_clock.time(now);
         let link = &mut self.usb;
         let clock = link.cable
             && self.clocks.off & super::gate::USB == 0
@@ -35,7 +36,7 @@ impl Peripherals {
         link.schedule(now, clock, self.xosc.stable_at());
     }
     pub(super) fn step_usb(&mut self, now: u64) {
-        self.usb.step(now);
+        self.usb.step(self.sys_clock.time(now));
         self.schedule_usb(now);
     }
     pub(super) fn write_usb(
@@ -105,7 +106,7 @@ impl Rp2040System {
 }
 impl UsbHost for Rp2040System {
     fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
-        self.periph.usb.bus_event(self.current_tick.0, event)?;
+        self.periph.usb.bus_event(self.time().0, event)?;
         self.periph.schedule_usb(self.current_tick.0);
         Ok(())
     }
@@ -348,7 +349,10 @@ impl mimop_rp_common::usb::Participant<125> for Rp2040System {
     fn schedule_link(&mut self) {
         self.periph.schedule_usb(self.current_tick.0);
     }
-    fn ticks(&self) -> u64 {
+    fn time(&self) -> u64 {
+        Rp2040System::time(self).0
+    }
+    fn cycles(&self) -> u64 {
         self.current_tick.0
     }
     fn step_tick(&mut self) {
@@ -370,7 +374,7 @@ impl Rp2040System {
             if chip.status() != Status::Detached {
                 chip.set_bootsel(held);
             }
-            chip.run_until(Tick(chip.current_tick.0 + crate::timer::SYS_CLK_HZ / 1_000));
+            chip.run_until_time(Tick(chip.time().0 + crate::timer::SYS_CLK_HZ / 1_000));
             if chip.is_halted() {
                 return Err(chip.debug_summary());
             }

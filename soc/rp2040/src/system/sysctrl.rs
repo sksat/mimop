@@ -103,6 +103,7 @@ pub(super) fn read_timed(
             periph.qspi.read(
                 addr,
                 now,
+                periph.sys_clock.time(now),
                 bus.flash_storage_mut().as_mut_slice(),
                 periph.bootsel,
             )
@@ -128,7 +129,8 @@ pub(super) fn read_timed(
     }
     if super::usb::REGS.contains(&addr) {
         periph.sample_usb_power();
-        return Some(periph.usb.read(addr, now));
+        let time = periph.sys_clock.time(now);
+        return Some(periph.usb.read(addr, time));
     }
     match addr {
         0x4002_401c | 0x4006_0020 if periph.warn_count => {
@@ -172,7 +174,7 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return periph.usb.word(addr);
     }
     if super::usb::REGS.contains(&addr) {
-        return Some(periph.usb.clone().read(addr, now));
+        return Some(periph.usb.clone().read(addr, periph.sys_clock.time(now)));
     }
     if (0x4000_0000..0x4000_1000).contains(&addr) {
         return Some(match addr & 0xfff {
@@ -199,12 +201,14 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.vreg.read(addr & 0xfff));
     }
     if Clocks::contains(addr) {
-        return Some(periph.clocks.read_at(addr & 0xfff, now));
+        let time = periph.sys_clock.time(now);
+        return Some(periph.clocks.read_at(addr & 0xfff, time));
     }
     if Xosc::contains(addr) {
-        return Some(periph.xosc.read(addr & 0xfff, now));
+        let time = periph.sys_clock.time(now);
+        return Some(periph.xosc.read(addr & 0xfff, time));
     }
-    let stable = periph.xosc.stable(now);
+    let stable = periph.xosc.stable(periph.sys_clock.time(now));
     if periph.pll_sys.contains(addr) {
         return Some(periph.pll_sys.read(addr & 0xfff, stable));
     }
@@ -318,10 +322,12 @@ fn write_register(
                 value,
                 kind,
                 now,
+                periph.sys_clock.time(now),
                 bus.flash_storage_mut().as_mut_slice(),
             );
         } else {
-            periph.qspi.write(addr, value, kind, now, &mut []);
+            let time = periph.sys_clock.time(now);
+            periph.qspi.write(addr, value, kind, now, time, &mut []);
         }
         if periph.qspi.flash.modification_generation() != before {
             bus.mark_flash_modified();
@@ -442,6 +448,7 @@ fn write_register(
         if addr & 0xfff == 0x94 {
             let c = &mut periph.clocks;
             let src = c.read(0x94);
+            let now = periph.sys_clock.time(now);
             let hz = c.source_hz(src, &periph.pll_sys, &periph.pll_usb, &periph.xosc, now);
             if src != 0 && (hz.is_none() || c.read(0x80) == 0) {
                 periph.leniency.record(Leniency::FrequencyCounter);
@@ -449,7 +456,7 @@ fn write_register(
             c.start_count(now, hz);
         }
         if matches!(addr & 0xfff, 0x6c | 0x70) {
-            effects.sync_rtc(&mut periph.rtc, mimop::time::Tick(now));
+            effects.sync_rtc(periph, mimop::time::Tick(now));
             periph.refresh_rtc(now);
         }
         periph.update_uart_clock(now);
@@ -458,7 +465,8 @@ fn write_register(
         return true;
     }
     if Xosc::contains(addr) {
-        periph.xosc.write(addr & 0xfff, value, kind, now);
+        let time = periph.sys_clock.time(now);
+        periph.xosc.write(addr & 0xfff, value, kind, time);
         if matches!(addr & 0xfff, 0 | 12) && periph.clocks.read(0x6c) != 0 {
             periph.refresh_rtc(now);
         }
@@ -489,6 +497,11 @@ fn write_register(
     }
     if Watchdog::contains(addr) {
         periph.watchdog.write(addr & 0xfff, value, kind, now);
+        if addr & 0xfff == 0x2c {
+            periph.sync_tick_generator(now);
+            effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+            effects.batch_break = true;
+        }
         return true;
     }
     for stub in &mut periph.stubs {

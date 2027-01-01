@@ -7579,10 +7579,10 @@ fn bootsel_level_wakes_without_proc_irq() {
     s.set_bootsel(false);
     s.periph
         .qspi
-        .write(0x4001800c, 2 << 12, WriteKind::Normal, 0, &mut []);
+        .write(0x4001800c, 2 << 12, WriteKind::Normal, 0, 0, &mut []);
     s.periph
         .qspi
-        .write(0x4001804c, 1 << 4, WriteKind::Normal, 0, &mut []);
+        .write(0x4001804c, 1 << 4, WriteKind::Normal, 0, 0, &mut []);
     s.set_bootsel(false);
     s.refresh_system_deadline();
     s.periph.xosc.write(8, 0x636f6d61, WriteKind::Normal, 0);
