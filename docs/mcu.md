@@ -847,7 +847,7 @@ reports a broken operating condition.
 | USB isochronous transfers, remote wakeup | · | ❌ | ❌ | ❌ | ❌ |
 | USB DMA, high speed | · | · | · / ❌ | · | ❌ |
 | USB host | · | · | ❌ | ❌ | ❌ |
-| CAN | · | ❌ | · / ❌ | ❌ | ❌ |
+| CAN | · | ✅ | · / ✅ | ✅ | ❌ |
 | Ethernet | · | · | · | · | ✅ |
 | Ethernet PTP time stamps, IP filters, ARP offload, low-power idle and wake-up | · | · | · | · | ❌ |
 <!-- support:end -->

@@ -112,7 +112,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | DMA | · | ✅ | ✅ | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | ✅ | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡][support-serial-interfaces] | · | · |
-| CAN | · | · | · | · | [❌][support-serial-interfaces] | [· / ❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | · | · |
+| CAN | · | · | · | · | ✅ | · / ✅ | ✅ | [❌][support-serial-interfaces] | · | · |
 | External memory (QUADSPI, FMC) | · | · | · | · | · | [· / ❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | SDIO / SDMMC | · | · | · | · | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
 | Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | [· / ❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |

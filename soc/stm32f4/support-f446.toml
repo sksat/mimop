@@ -51,7 +51,7 @@ usb-device = "full"
 usb-isochronous = "missing"
 usb-dma = "missing"
 usb-host = "missing"
-can = "missing"
+can = "full"
 ethernet = "absent"
 ethernet-ptp = "absent"
 

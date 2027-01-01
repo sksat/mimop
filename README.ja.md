@@ -102,7 +102,7 @@ Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-fi
 | DMA | · | ✅ | ✅ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | ✅ | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡](docs/mcu.md#serial-interfaces) | · | · |
-| CAN | · | · | · | · | [❌](docs/mcu.md#serial-interfaces) | [· / ❌](docs/mcu.md#serial-interfaces) | [❌](docs/mcu.md#serial-interfaces) | [❌](docs/mcu.md#serial-interfaces) | · | · |
+| CAN | · | · | · | · | ✅ | · / ✅ | ✅ | [❌](docs/mcu.md#serial-interfaces) | · | · |
 | 外部メモリ (QUADSPI、FMC) | · | · | · | · | · | [· / ❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
 | SDIO / SDMMC | · | · | · | · | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | カメラとディスプレイ (DCMI、LTDC、LCD) | · | · | · | · | · | [· / ❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |

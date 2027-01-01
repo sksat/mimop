@@ -425,6 +425,36 @@ on port 1 of a hub:
 
 PORT is 0 for a device without a hub.
 
+## CAN
+
+The STM32F103, F446 and L476 boards have classical CAN controllers. `controllers` counts
+from 0, and the F446 has two.
+
+`mimop can` joins several boards to one cable. It reads a JSON file, whose paths are relative
+to the file, and prints each frame as a line of JSON:
+
+```json
+{
+  "boards": [
+    { "board": "nucleo-f446re", "firmware": "sender.elf", "controllers": [0] },
+    { "board": "nucleo-l476rg", "firmware": "receiver.elf", "controllers": [0] }
+  ],
+  "inject": [
+    { "at_ps": 5000000000, "bit_ps": 2000000, "frame": { "id": 291, "dlc": 1, "data": [42] } }
+  ],
+  "expect": [{ "id": 291, "dlc": 1, "data": [42] }],
+  "until_ps": 10000000000
+}
+```
+
+```sh
+mimop can bus.json --vcd bus.vcd
+```
+
+Times are in picoseconds: `bit_ps` 2000000 is 500 kbit/s. Injected frames come from a node
+outside the boards, which also acknowledges the boards. `expect` lists all delivered frames
+in order, and a difference fails the run. `--vcd` records the level of the bus.
+
 ## Ethernet
 
 The two Nucleo-H7 boards have an Ethernet port. The cable is unplugged unless you
