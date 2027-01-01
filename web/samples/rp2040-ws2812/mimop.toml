@@ -1,0 +1,16 @@
+format_version = 1
+name = "WS2812 matrix"
+description = "Send eight colours over PIO on GP16 to two rows of four LEDs."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "rp2040-ws2812.elf"
+
+[[components]]
+id = "pixels"
+type = "ws2812"
+width = 4
+height = 2
+order = "grb"
+pins = { pin = "GP16" }

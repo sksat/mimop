@@ -7758,7 +7758,8 @@ fn ws2812_strip_pio() {
     assert_eq!(
         frame.rgb888,
         (0..8u8)
-            .flat_map(|x| [x, 3 * x, 255 - x])
+            .map(|i| i * 36)
+            .flat_map(|x| [x, x.wrapping_mul(3), 255 - x])
             .collect::<Vec<_>>()
     );
 }

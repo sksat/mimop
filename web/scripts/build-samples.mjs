@@ -159,6 +159,16 @@ const catalog = [
     recipe: "rp2040-asm",
   },
   {
+    id: "rp2040-st7789",
+    source: [rp0 + "st7789_offset.s", rp0 + "minimal.ld"],
+    recipe: "rp2040-asm",
+  },
+  {
+    id: "rp2040-ws2812",
+    source: [rp0 + "ws2812_strip.c", rp0 + "ws2812_strip_startup.s", rp0 + "minimal.ld", rp0 + "pio_ws2812.c"],
+    recipe: "rp2040-c",
+  },
+  {
     id: "rp2040-uart-echo",
     source: [
       rp0 + "uart_dual_echo.c",

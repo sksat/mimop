@@ -1,0 +1,15 @@
+format_version = 1
+name = "ST7789 colour bars"
+description = "Draw red, green and blue bands over SPI on a 240×135 panel starting at row 53."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "rp2040-st7789.elf"
+
+[[components]]
+id = "screen"
+type = "st7789"
+height = 135
+y_offset = 53
+pins = { sck = "GP18", mosi = "GP19", dc = "GP16", cs = "GP17", rst = "GP20", bl = "GP21" }

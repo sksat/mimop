@@ -328,7 +328,7 @@ fn strip_scenario_resumes_mid_frame() {
     let result = run(&mut pico, Default::default(), |s| async move {
         assert_eq!(s.pixel(1), Some([0; 3]));
         s.sleep(ticks(43_000)).await?;
-        assert_eq!(s.pixel(1), Some([1, 3, 254]));
+        assert_eq!(s.pixel(1), Some([36, 108, 219]));
         assert_eq!(s.pixel(8), None);
         Ok(())
     });
@@ -358,4 +358,8 @@ fn spi_display_offset() {
     let frame = pico.framebuffer().unwrap();
     assert!(frame.display_on && frame.backlight);
     assert_eq!(&frame.rgb888[..6], &[0, 255, 0, 0, 0, 0]);
+    pico.run_until(Tick(4_000_000));
+    let rgb = pico.framebuffer().unwrap().rgb888;
+    assert_eq!(&rgb[720..723], &[255, 0, 0]);
+    assert_eq!(&rgb[rgb.len() - 3..], &[0, 0, 255]);
 }

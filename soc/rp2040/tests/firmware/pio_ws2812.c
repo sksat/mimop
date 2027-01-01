@@ -69,7 +69,11 @@ void reset_handler(void) {
     uint32_t t = 0;
     for (;;) {
         for (uint32_t i = 0; i < NUM_PIXELS; i++) {
+#ifdef SINGLE_FRAME
+            uint32_t x = i * 36;
+#else
             uint32_t x = (i + t) & 0xff;
+#endif
             uint32_t r = x;
             uint32_t g = (x * 3u) & 0xff;
             uint32_t b = 0xff - x;
