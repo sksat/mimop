@@ -218,6 +218,7 @@ impl Rp2350System {
         if peripherals & (1 << 20) != 0 {
             s.syscfg = Default::default();
         }
+        s.refresh_bus();
         if peripherals & (1 << 21) != 0 {
             s.sysinfo = sysctrl::Sysinfo::new(self.variant);
         }

@@ -172,6 +172,7 @@ impl Rp2040System {
         if peripherals & (1 << 18) != 0 {
             p.syscfg.reset();
         }
+        p.refresh_bus();
         if peripherals & (1 << 21) != 0 {
             p.timer.reset_at(now);
         }

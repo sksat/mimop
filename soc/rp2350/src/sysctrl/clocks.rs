@@ -140,6 +140,8 @@ pub const FC0_SLOW: u32 = 1 << 20;
 pub struct Clocks {
     pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     pub(crate) off: u64,
+    #[serde(skip)]
+    pub(crate) bus_until: u64,
     pub(crate) asleep: bool,
     pub(crate) restart: [u8; 2],
     pub(crate) dispatch: crate::system::gate::Dispatch,
@@ -155,6 +157,7 @@ impl Default for Clocks {
             regs: RESET,
             resus: Default::default(),
             off: 0,
+            bus_until: 0,
             asleep: false,
             restart: [0; 2],
             dispatch: false.into(),
@@ -165,6 +168,10 @@ impl Default for Clocks {
     }
 }
 impl Clocks {
+    pub(crate) fn poll_resus(&self) -> bool {
+        self.regs[0x84 / 4] & 256 != 0 || self.regs[0xc8 / 4] & 1 != 0
+    }
+
     pub fn read(&self, offset: u32, now: u64) -> u32 {
         if offset > 0xd0 || offset & 3 != 0 {
             return 0;

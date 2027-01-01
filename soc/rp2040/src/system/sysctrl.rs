@@ -267,6 +267,7 @@ pub(super) fn write(
         let before = periph.qspi.flash.modification_generation();
         if addr & !0xfff == 0x4003_0000 {
             periph.busctrl.write(addr & 0xfff, value, kind);
+            periph.refresh_bus();
             if periph.busctrl.active() || periph.busctrl.read(0) != 0 {
                 periph.leniency.record(Leniency::BusTiming);
             }
@@ -279,6 +280,7 @@ pub(super) fn write(
             if cfg.read(20) & 0x88 != 0 || cfg.read(8) != 0x10000000 {
                 periph.leniency.record(Leniency::DebugPins);
             }
+            periph.refresh_bus();
             effects.batch_break = true;
         } else if Tbman::contains(addr) {
             // PLATFORM is read-only.
@@ -385,6 +387,7 @@ pub(super) fn write(
         if asserted & (1 << 18) != 0 {
             periph.syscfg.reset();
         }
+        periph.refresh_bus();
         if asserted & ((1 << 6) | (1 << 9)) != 0 {
             periph.sync_qspi();
             effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
@@ -405,6 +408,7 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
+        periph.refresh_bus();
         effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
         if addr & 0xfff == 0x94 {
             let c = &mut periph.clocks;

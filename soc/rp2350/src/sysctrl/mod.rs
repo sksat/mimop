@@ -137,6 +137,7 @@ impl mimop::state::RestoreState for SysCtrl {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.refresh_bus();
         let Self {
             rom,
             clocks,
@@ -167,6 +168,16 @@ impl mimop::state::RestoreState for SysCtrl {
     }
 }
 impl SysCtrl {
+    // Keep ordinary transfers independent of dormant bus monitors and power controls.
+    pub(crate) fn refresh_bus(&mut self) {
+        self.clocks.bus_until =
+            if self.busctrl.active() || self.clocks.off & crate::system::gate::INFRA != 0 {
+                u64::MAX
+            } else {
+                self.syscfg.memory.until
+            };
+    }
+
     pub fn clk_peri_hz(&self, now: u64) -> Option<u64> {
         self.clocks
             .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
@@ -482,6 +493,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             sysinfo::BASE => {}
             0x4006_8000 => {
                 s.busctrl.write(off, value, kind);
+                s.refresh_bus();
                 if s.busctrl.active() || s.busctrl.read(0) != 0 {
                     s.leniency.record(crate::leniency::Leniency::BusTiming);
                 }
@@ -494,6 +506,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 if cfg.read(12) & 8 != 0 {
                     s.leniency.record(Leniency::DebugPins);
                 }
+                s.refresh_bus();
             }
             watchdog::BASE => s.watchdog.write(off, value, kind, now),
             psm::BASE => {
@@ -546,6 +559,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 return false;
             }
             s.clocks.write(off, value, kind, now);
+            s.refresh_bus();
             if (0xac..=0xb8).contains(&off) {
                 let shift = if matches!(off, 0xac | 0xb4) { 0 } else { 32 };
                 let mask = match off {

@@ -211,6 +211,7 @@ impl Rp2350System {
     pub(super) fn apply_gates(&mut self, sleep: bool) {
         let before = self.periph.sysctrl.clocks.off;
         self.periph.sysctrl.clocks.select(sleep);
+        self.periph.sysctrl.refresh_bus();
         if (before ^ self.periph.sysctrl.clocks.off) & USB != 0 {
             self.periph.schedule_usb(self.current_tick.0);
         }

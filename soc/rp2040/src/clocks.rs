@@ -122,6 +122,8 @@ pub struct Clocks {
     pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
     pub(crate) off: u64,
+    #[serde(skip)]
+    pub(crate) bus_until: u64,
     #[serde(with = "mimop::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
