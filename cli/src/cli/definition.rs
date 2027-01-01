@@ -1,5 +1,5 @@
 use super::{Arc, Factory, OnceLock};
-use mimop::definition::{Definition, BoardConfig};
+use mimop::definition::{BoardConfig, Definition};
 use std::path::Path;
 
 static FILE: OnceLock<(Arc<BoardConfig>, Factory)> = OnceLock::new();
@@ -197,11 +197,10 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         state_id: intern(format!("{id}-{digest}")),
         mcu: intern(mcu.into()),
         names,
-        leds: std::array::from_fn(|i|leds.get(i).copied()),
-        buttons:[None;4],
+        leds: std::array::from_fn(|i| leds.get(i).copied()),
+        buttons: [None; 4],
         vbus,
         pixel,
-
     })
 }
 

@@ -135,8 +135,7 @@ impl<W: Wiring> Board<W> {
     pub fn led_on(&self) -> bool {
         if let Some(c) = &self.config {
             let gpio = &self.system.resolved_gpio;
-            return c
-                .leds[0]
+            return c.leds[0]
                 .is_some_and(|(pin, low)| gpio.pin_oe(pin) && gpio.pin_out(pin) != low);
         }
         let gpio = &self.system.resolved_gpio;

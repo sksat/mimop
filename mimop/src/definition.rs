@@ -338,27 +338,26 @@ impl Definition {
     }
 }
 
-pub type StaticConfig = BoardConfig<&'static [(&'static str,u8)]>;
+pub type StaticConfig = BoardConfig<&'static [(&'static str, u8)]>;
 
 /// Generated profiles borrow their name tables. File-backed profiles own them.
 #[derive(Debug)]
-pub struct BoardConfig<N = Vec<(String,u8)>> {
+pub struct BoardConfig<N = Vec<(String, u8)>> {
     pub id: &'static str,
     pub state_id: &'static str,
     pub mcu: &'static str,
     pub names: N,
     pub leds: [Option<(u8, bool)>; 4],
-    pub buttons: [Option<u8>;4],
+    pub buttons: [Option<u8>; 4],
     pub vbus: Option<u8>,
     pub pixel: Option<(u8, u8)>,
-
 }
 
 impl<N> BoardConfig<N> {
-    pub const fn rgb(&self)->Option<[u8;3]> {
+    pub const fn rgb(&self) -> Option<[u8; 3]> {
         match self.leds {
-            [Some((r,true)),Some((g,true)),Some((b,true)),None]=>Some([r,g,b]),
-            _=>None
+            [Some((r, true)), Some((g, true)), Some((b, true)), None] => Some([r, g, b]),
+            _ => None,
         }
     }
 }

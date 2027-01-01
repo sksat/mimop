@@ -32,9 +32,17 @@ fn factory(id: &str) -> Option<&'static Factory> {
     }
     RUNNER.get()?.boards.get(id).map(AsRef::as_ref)
 }
-pub(crate) fn state_board(state_id:&str)->Option<&'static str>{
-    if let Some((c,_))=definition::installed() && state_id==c.state_id {return Some(c.id);}
-    RUNNER.get()?.boards.get_key_value(state_id).map(|(&id,_)|id)
+pub(crate) fn state_board(state_id: &str) -> Option<&'static str> {
+    if let Some((c, _)) = definition::installed()
+        && state_id == c.state_id
+    {
+        return Some(c.id);
+    }
+    RUNNER
+        .get()?
+        .boards
+        .get_key_value(state_id)
+        .map(|(&id, _)| id)
 }
 pub(crate) fn board_view(id: &str) -> Option<&'static mimop::board_view::BoardView> {
     factory(id)?.view.as_ref()

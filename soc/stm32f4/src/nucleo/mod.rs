@@ -55,7 +55,7 @@ pub trait NucleoProfile: Sized {
     const BUTTON_PIN: u8 = 45;
     fn connect(_board: &mut Nucleo64F4<Self>) {}
     type Chip: F4Chip;
-    const SIGNALS: &'static [(&'static str,u8)] = &[];
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const SCHEMA_VERSION: u32;
 }
@@ -749,7 +749,10 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some((_,pin))=B::SIGNALS.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())) {
+        if let Some((_, pin)) = B::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_uppercase();

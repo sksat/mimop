@@ -90,8 +90,8 @@ pub const FIXED_PINS: &[FixedPin] = &[
 ];
 
 pub trait Wiring: Sized {
-    const BUTTON:u8 = BUTTON_PIN;
-    const SIGNALS: &'static [(&'static str,u8)] = &[];
+    const BUTTON: u8 = BUTTON_PIN;
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const LED_PIN: u8;
     const SCHEMA_VERSION: u32 = 20;
@@ -761,7 +761,10 @@ impl<W: Wiring> BoardSignals for Board<W> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some((_,pin))=W::SIGNALS.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())) {
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_uppercase();
