@@ -21,7 +21,7 @@ pub trait Wiring: Sized {
     const USB: bool = false;
     const ID: &'static str;
     const LED_PIN: u8;
-    const DIGITAL: &'static [u8] = &[];
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const BUTTONS: [u8; 2] = [28, 49];
     const SCHEMA_VERSION: u32 = 4;
     fn connect(_board: &mut Board<Self>) {}

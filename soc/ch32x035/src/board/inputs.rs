@@ -238,8 +238,11 @@ impl<W: Wiring> BoardSignals for Board<W> {
     }
 
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some(d) = name.strip_prefix('D') {
-            return W::DIGITAL.get(d.parse::<usize>().ok()?).copied();
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
         }
         (0..52)
             .find(|&n| MASK >> n & 1 != 0 && self.pin_label(n) == name)

@@ -98,7 +98,7 @@ def rust(board, name):
 }}
 """
     out += "    const ID: &'static str = CONFIG.id;\n"
-    if info["mcu"].startswith("stm32") or info["id"] == "arduino-uno":
+    if info["mcu"].startswith("stm32") or info["mcu"] in ("atmega328p", "ch32x035"):
         out += "    const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;\n"
     if info["mcu"].startswith("rp"):
         out += "    const STATE_ID: &'static str = CONFIG.state_id;\n"
@@ -139,7 +139,6 @@ def rust(board, name):
         if info["id"].startswith("nucleo-"):
             out += "    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;\n"
         if info["mcu"] == "ch32x035":
-            out += f"""    const DIGITAL: &'static [u8] = &{[gpio[f'D{i}'] for i in range(18)]};\n"""
             out += f"""    const BUTTONS: [u8; 2] = {[gpio[b['signal']] for b in e['buttons']]};\n"""
         if "usb" in e:
             out += "    const USB: bool = true;\n"

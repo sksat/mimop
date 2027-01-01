@@ -64,7 +64,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
 };
 impl Wiring for XiaoCh32x035Wiring {
     const ID: &'static str = CONFIG.id;
-    const DIGITAL: &'static [u8] = &[0, 1, 2, 3, 51, 50, 26, 27, 5, 6, 7, 35, 16, 19, 20, 17, 22, 23];
+    const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     const BUTTONS: [u8; 2] = [28, 49];
     const USB: bool = true;
     const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;

@@ -391,3 +391,39 @@ fn scenario_runs_in_slices_on_the_connected_board() {
     }
     assert_eq!(n.outcome["passed"], true, "{}", n.outcome);
 }
+
+#[test]
+fn file_board_in_native_and_library_sessions() {
+    // ATmega328P §14.3.1, PB2 and PB3 on port B.
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/custom-board/board.toml"
+    );
+    let n = startup(None, Some(path)).unwrap();
+    let b = n.emu.scenario_board_ref();
+    assert_eq!(b.pin_by_name("lamp"), Some(3));
+    assert!(b.input_capabilities().buttons.contains(&"Key".into()));
+    let session = crate::cli::Cli::new().emulator(path).unwrap();
+    assert_eq!(session.board_name(), "status-board");
+}
+
+#[test]
+fn builtins_resolve_declared_signals() {
+    for id in crate::boards::BUILTINS {
+        let path = format!("../board/{id}/board.toml");
+        let d =
+            mimop::definition::Definition::parse(&path, &std::fs::read_to_string(&path).unwrap())
+                .unwrap();
+        let emu = Emulator::new(id).unwrap();
+        let board = emu.scenario_board_ref();
+        assert_eq!(
+            board.state_id(),
+            d.identity.state_id.as_deref().unwrap_or(id)
+        );
+        for signal in d.electrical.unwrap().signals {
+            for name in std::iter::once(signal.label).chain(signal.aliases) {
+                assert_eq!(board.pin_by_name(&name), Some(signal.gpio), "{id} {name}");
+            }
+        }
+    }
+}
