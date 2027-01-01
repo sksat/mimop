@@ -1,5 +1,5 @@
 import { nativeBoard } from "./nativeBoard";
-import { boards, BOARD_ART_BUTTONS as artButtons } from "@sksat/mimop-component-view/data";
+import { builtinBoards, uartPorts, BOARD_ART_BUTTONS as artButtons } from "@sksat/mimop-component-view/data";
 export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = artButtons;
 import type { Board, BuiltinBoard } from "./wasm";
 
@@ -8,7 +8,7 @@ export interface BoardInfo {
   displayName: string;
 }
 
-export const BOARDS: { id: BuiltinBoard; displayName: string }[] = boards.filter(board => board.id !== "pico-w");
+export const BOARDS: { id: BuiltinBoard; displayName: string }[] = builtinBoards.map(({id,displayName}) => ({id, displayName}));
 
 export function getBoardInfo(id: Board): BoardInfo {
   return BOARDS.find((b) => b.id === id) ?? {id,displayName:nativeBoard(id)?.view?.name ?? id};
@@ -35,22 +35,7 @@ export const MAX_UART_PORTS = 8;
  * `Board::drain_uart_tx` returns empty for every other index
  * there, so listing more ports would only render dead panes.
  */
-export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
-  pico: [0, 1],
-  pico2: [0, 1],
-  "xiao-rp2040": [0, 1],
-  "xiao-rp2350": [0, 1],
-  "xiao-ch32x035": [0],
-  "nrf52840-dk": [0, 1], "xiao-nrf52840": [0, 1],
-  "arduino-uno": [0],
-  "nucleo-f411re": [0],
-  "nucleo-l476rg": [0],
-  "nucleo-f446re": [0],
-  "nucleo-g071rb": [0],
-  "nucleo-h743zi2": [0],
-  "nucleo-h753zi": [0],
-  "blue-pill": [0, 1, 2],
-};
+export const BOARD_UART_PORTS: Record<Board, readonly number[]> = uartPorts;
 
 /**
  * WF-D: `BOARD_UART_PORTS` lookup for callers that hold an unvalidated
@@ -79,7 +64,7 @@ const STORAGE_KEY = "mimop:board";
 const URL_PARAM = "board";
 
 /** First entry of BOARDS is the default / fallback board. */
-const DEFAULT_BOARD: Board = BOARDS[0].id;
+const DEFAULT_BOARD: Board = "pico";
 
 export function isKnownBoard(value: string | null): value is BuiltinBoard {
   return BOARDS.some((b) => b.id === value);

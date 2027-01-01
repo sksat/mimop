@@ -14,17 +14,8 @@ export interface StateEnvelopeHeader {
   decompressedLen: number;
 }
 
-const boardIds: Record<string, Board> = {
-  "rp-pico": "pico", "rp-pico2": "pico2", "xiao-rp2040": "xiao-rp2040",
-  "xiao-rp2350": "xiao-rp2350", "arduino-uno": "arduino-uno", "nucleo-f411re": "nucleo-f411re",
-  "nucleo-f446re": "nucleo-f446re", "nucleo-g071rb": "nucleo-g071rb",
-  "nucleo-l476rg": "nucleo-l476rg",
-  "nucleo-h743zi2": "nucleo-h743zi2",
-  "nucleo-h753zi": "nucleo-h753zi",
-  "blue-pill": "blue-pill",
-  "xiao-ch32x035": "xiao-ch32x035",
-  "nrf52840-dk": "nrf52840-dk", "xiao-nrf52840": "xiao-nrf52840",
-};
+import { builtinBoards } from "@sksat/mimop-component-view/data";
+const boardIds: Record<string, Board> = Object.fromEntries(builtinBoards.map(b => [b.stateId, b.id]));
 
 const magic = new TextEncoder().encode("MIMOPSAV");
 

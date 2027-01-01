@@ -1,3 +1,4 @@
+export { builtinBoards, uartPorts } from "./board/generatedCatalog";
 // Board data for code that runs without a DOM, such as the emulator worker.
 export { boards, BOARD_ART_BUTTONS, type BoardId } from "./board/catalog";
 export { headerPins, type HeaderPin } from "./board/boardPins";

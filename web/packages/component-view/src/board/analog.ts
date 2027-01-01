@@ -1,15 +1,13 @@
 import type { BoardId as Board } from "./catalog";
 import { pinLabel } from "./pinLabel";
 import { padName } from "./nucleoHeaders";
-import { A_PINS } from "./pinTables";
+import { adcPads, builtinBoards } from "./generatedCatalog";
 import { STM32_PROFILES } from "./stm32";
 
 export function adcChannelGpio(board: Board, channel: number): number | undefined {
   if (!Number.isInteger(channel) || channel < 0) return undefined;
-  if (board === "nrf52840-dk" || board === "xiao-nrf52840") return [2, 3, 4, 5, 28, 29, 30, 31][channel];
-  if (board === "arduino-uno") return A_PINS[channel];
-  if (board === "pico" || board === "pico-w" || board === "pico2" || board === "xiao-rp2040" || board === "xiao-rp2350") return channel < 4 ? 26 + channel : undefined;
-  return STM32_PROFILES[board]?.adcChannelGpio[channel];
+  const part = board === "pico-w" ? "rp2040" : builtinBoards.find(b => b.id === board)?.mcu;
+  return part && adcPads[part][channel];
 }
 
 export function adcChannelLabel(board: Board, channel: number): string {

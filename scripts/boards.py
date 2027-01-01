@@ -138,6 +138,7 @@ def typescript(boards):
     out += 'import type { PinDef } from "./BoardParts";\n'
     out += 'import type { HeaderPosition } from "./nucleoHeaders";\n'
     out += "export const NUCLEO64_HEADERS = " + json.dumps(LAYOUT) + " as const;\n"
+    shared = {}
     for key, b in boards.items():
         name = key.upper().replace("-", "_")
         groups = render(b)
@@ -161,6 +162,11 @@ def typescript(boards):
             out += "} satisfies Record<string, HeaderPosition[]>;\n"
             if not groups:
                 continue
+        signature = json.dumps(groups)
+        if signature in shared:
+            out += f"export const {name}_PINS = {shared[signature]}_PINS;\n"
+            continue
+        shared[signature] = name
         kind = "Pins" if "bottomPins" in groups else 'Omit<Pins, "bottomPins">'
         out += f"export const {name}_PINS: {kind} = {{\n"
         for side, contacts in groups.items():
@@ -179,11 +185,80 @@ def typescript(boards):
     return out + f"export const picoRows = {{ startY: {look['first']}, spacing: {look['pitch']} }};\n"
 
 
+def catalogue(boards):
+    chips = {}
+    for path in sorted(ROOT.glob("soc/*/pads.toml")):
+        for part, data in tomllib.loads(path.read_text()).items():
+            if part in chips:
+                raise ValueError(f"{path}: duplicate {part}")
+            chips[part] = data
+    out = NOTICE + "export const builtinBoards = [\n"
+    buttons = {}
+    profiles = {}
+    for key, board in boards.items():
+        info = board["identity"]
+        part = info["mcu"]
+        chip = chips[part]
+        entry = dict(id=key, displayName=info["name"], stateId=info.get("state_id", key),
+                     family=chip["family"], mcu=part)
+        out += f"  {json.dumps(entry)},\n"
+        if rows := board["electrical"].get("buttons"):
+            buttons[key] = {r["name"]: pins(board)[r["signal"]] for r in rows}
+        if "bonded" in chip:
+            adc = chip["adc"]
+            profiles[key] = dict(adcChannelGpio=adc, ranges=chip["bonded"])
+            if key.startswith("nucleo"):
+                profiles[key]["arduinoAdcChannels"] = [adc.index(pins(board)[f"A{i}"]) for i in range(6)]
+    out += "] as const;\n"
+    out += "export const uartPorts = " + json.dumps({k: chips[b["identity"]["mcu"]]["ports"] for k,b in boards.items()}) + " as const;\n"
+    out += f"export const artButtons = {json.dumps(buttons)};\n"
+    out += "export const adcPads: Record<string, readonly (number | undefined)[]> = {\n"
+    for part, chip in chips.items():
+        out += f'  "{part}": {chip["adc"]},\n'.replace("-1", "undefined")
+    out += "};\n"
+    out += "export const padProfiles = {\n"
+    for key, profile in profiles.items():
+        ranges = profile.pop("ranges")
+        del profile["adcChannelGpio"]
+        out += f'  "{key}": {{ adcChannelGpio: adcPads["{boards[key]["identity"]["mcu"]}"], '
+        if profile:
+            out += f'arduinoAdcChannels: {profile["arduinoAdcChannels"]}, '
+        out += f'bonded: (pin: number) => Number.isInteger(pin) && {ranges}.some(([a,b]) => a <= pin && pin <= b) }},\n'
+    return out + "};\n"
+
+
+def registry(boards, names):
+    out = NOTICE + f"pub const BUILTINS: [&str; {len(boards)}] = [\n"
+    out += "".join(f'    "{k}",\n' for k in boards)
+    out += """];
+
+#[cfg(feature = "cli")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Board {
+    #[value(skip)]
+    Custom(&'static str),
+"""
+    for key, board in boards.items():
+        alias = ', alias = "bluepill"' if key == "blue-pill" else ""
+        out += f'    /// {board["identity"]["name"]}\n    #[value(name = "{key}"{alias})]\n    {names[key]},\n'
+    out += """}
+
+#[cfg(feature = "cli")]
+pub(crate) fn board_id(board: Board) -> &'static str {
+    match board {
+        Board::Custom(name) => name,
+"""
+    for key, board in boards.items():
+        out += f'        Board::{names[key]} => "{board["identity"].get("state_id", key)}",\n'
+    return out + "    }\n}\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     boards = {}
+    names = {}
     outputs = {}
     for path in sorted(ROOT.glob("board/*/board.toml")):
         board = tomllib.loads(path.read_text())
@@ -202,8 +277,11 @@ def main():
         boards[path.parent.name] = board
         src = path.parent / "src"
         name = re.search(r"pub (?:struct|enum) (\w+)Wiring", (src / "lib.rs").read_text())[1]
+        names[path.parent.name] = name
         outputs[src / "generated.rs"] = rust(board, name)
     outputs[WEB / "generatedPins.ts"] = typescript(boards)
+    outputs[WEB / "generatedCatalog.ts"] = catalogue(boards)
+    outputs[ROOT / "cli/src/boards.rs"] = registry(boards, names)
     for path, content in outputs.items():
         if args.check:
             if not path.exists() or path.read_text() != content:

@@ -1,0 +1,5 @@
+# ADC entries are linear GPIO numbers. -1 denotes an internal or unavailable channel.
+[ch32x035]
+family = "WCH"
+ports = [0]
+adc = []

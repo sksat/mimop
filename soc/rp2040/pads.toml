@@ -1,0 +1,5 @@
+# ADC entries are linear GPIO numbers. -1 denotes an internal or unavailable channel.
+[rp2040]
+family = "RP2040 and RP2350"
+ports = [0, 1]
+adc = [26, 27, 28, 29]

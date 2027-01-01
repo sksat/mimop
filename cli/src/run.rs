@@ -67,78 +67,13 @@ impl Board {
     }
 }
 
-/// Board selection for the emulator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Board {
-    #[value(skip)]
-    Custom(&'static str),
-    #[value(name = "nrf52840-dk")]
-    Nrf52840Dk,
-    #[value(name = "xiao-nrf52840")]
-    XiaoNrf52840,
-    /// Raspberry Pi Pico (RP2040)
-    Pico,
-    /// Seeed Studio XIAO RP2040
-    #[value(name = "xiao-rp2040")]
-    XiaoRp2040,
-    /// Raspberry Pi Pico 2 (RP2350)
-    Pico2,
-    /// Seeed Studio XIAO RP2350
-    #[value(name = "xiao-rp2350")]
-    XiaoRp2350,
-    /// Arduino UNO (ATmega328P)
-    #[value(name = "arduino-uno")]
-    ArduinoUno,
-    /// ST Nucleo-F411RE (STM32F411RE)
-    #[value(name = "nucleo-f411re")]
-    NucleoF411re,
-    /// ST Nucleo-F446RE (STM32F446RE)
-    #[value(name = "nucleo-f446re")]
-    NucleoF446re,
-    /// ST Nucleo-H743ZI2 (STM32H743ZI)
-    #[value(name = "nucleo-h743zi2")]
-    NucleoH743zi2,
-    /// ST Nucleo-H753ZI (STM32H753ZI)
-    #[value(name = "nucleo-h753zi")]
-    NucleoH753zi,
-    /// ST Nucleo-G071RB (STM32G071RB)
-    #[value(name = "nucleo-g071rb")]
-    NucleoG071rb,
-    /// ST Nucleo-L476RG (STM32L476RG)
-    #[value(name = "nucleo-l476rg")]
-    NucleoL476rg,
-    /// Blue Pill (STM32F103C8)
-    #[value(name = "blue-pill", alias = "bluepill")]
-    BluePill,
-    /// Seeed Studio XIAO CH32X035 (QingKe V4C)
-    #[value(name = "xiao-ch32x035")]
-    XiaoCh32x035,
-}
+pub use crate::boards::Board;
+pub(crate) use crate::boards::board_id;
 
 pub(crate) fn parse_board(name: &str) -> Result<Board, String> {
     crate::cli::registered(name)
         .map(Board::Custom)
         .map_or_else(|| Board::from_str(name, false), Ok)
-}
-pub(crate) fn board_id(board: Board) -> &'static str {
-    match board {
-        Board::Custom(name) => name,
-        Board::Pico => "rp-pico",
-        Board::XiaoRp2040 => "xiao-rp2040",
-        Board::Pico2 => "rp-pico2",
-        Board::XiaoRp2350 => "xiao-rp2350",
-        Board::ArduinoUno => "arduino-uno",
-        Board::NucleoF411re => "nucleo-f411re",
-        Board::NucleoF446re => "nucleo-f446re",
-        Board::NucleoH743zi2 => "nucleo-h743zi2",
-        Board::NucleoH753zi => "nucleo-h753zi",
-        Board::NucleoG071rb => "nucleo-g071rb",
-        Board::NucleoL476rg => "nucleo-l476rg",
-        Board::Nrf52840Dk => "nrf52840-dk",
-        Board::XiaoNrf52840 => "xiao-nrf52840",
-        Board::XiaoCh32x035 => "xiao-ch32x035",
-        Board::BluePill => "blue-pill",
-    }
 }
 
 /// RP2040 and RP2350 startup path.

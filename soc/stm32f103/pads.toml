@@ -1,0 +1,6 @@
+# ADC entries are linear GPIO numbers. -1 denotes an internal or unavailable channel.
+[stm32f103c8]
+family = "STM32"
+ports = [0, 1, 2]
+adc = [0, 1, 2, 3, 4, 5, 6, 7, 16, 17]
+bonded = [[0, 31], [45, 49]]

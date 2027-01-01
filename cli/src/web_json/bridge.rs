@@ -341,8 +341,8 @@ impl Emulator {
             "blue-pill" => Box::new(BluePill::new()),
             _ => {
                 return Err(crate::BuildError::Configuration(format!(
-                    "unknown board: \"{0}\". supported boards: \"nrf52840-dk\", \"xiao-nrf52840\", \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\"",
-                    name
+                    "unknown board: {name:?}. supported boards: {}",
+                    crate::boards::BUILTINS.map(|s|format!("{s:?}")).join(", ")
                 )));
             }
         };
@@ -393,11 +393,7 @@ impl Emulator {
         if header.decompressed_len > MAX_WEB_STATE_BYTES as u64 {
             return Err("web state exceeds 8 MiB decompressed limit".into());
         }
-        let expected = match self.name.as_str() {
-            "pico" => "rp-pico",
-            "pico2" => "rp-pico2",
-            other => other,
-        };
+        let expected = self.board.state_id();
         if header.id != expected {
             return Err(format!(
                 "state board '{}' does not match current board '{}' ({})",

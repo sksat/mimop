@@ -5,27 +5,11 @@ use mimop::scenario::runner::{RunConfig, Runner};
 use mimop_scenario_ts::dts::{self, BoardTypeInfo};
 use mimop_scenario_ts::ts;
 
-use crate::run::{self, Board, CliBoard, RunArgs};
+use crate::run::{self, CliBoard, RunArgs};
 
 pub fn types() -> String {
-    let boards = [
-        ("pico", Board::Pico),
-        ("xiao-rp2040", Board::XiaoRp2040),
-        ("pico2", Board::Pico2),
-        ("xiao-rp2350", Board::XiaoRp2350),
-        ("arduino-uno", Board::ArduinoUno),
-        ("nucleo-f411re", Board::NucleoF411re),
-        ("nucleo-f446re", Board::NucleoF446re),
-        ("nucleo-h743zi2", Board::NucleoH743zi2),
-        ("nucleo-h753zi", Board::NucleoH753zi),
-        ("nucleo-g071rb", Board::NucleoG071rb),
-        ("nucleo-l476rg", Board::NucleoL476rg),
-        ("xiao-ch32x035", Board::XiaoCh32x035),
-        ("nrf52840-dk", Board::Nrf52840Dk),
-        ("xiao-nrf52840", Board::XiaoNrf52840),
-        ("blue-pill", Board::BluePill),
-    ];
-    dts::generate(&boards.map(|(name, kind)| {
+    dts::generate(&crate::boards::BUILTINS.map(|name| {
+        let kind = run::parse_board(name).unwrap();
         let board =
             run::create_board(kind, None, &crate::errata_cmd::VariantArgs::default()).unwrap();
         BoardTypeInfo::from_board(name, board.as_ref())

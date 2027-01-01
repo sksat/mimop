@@ -5,13 +5,11 @@ import { getBoardInfo } from "../../boards";
 import { Icon } from "../Icon";
 import { BoardPicture } from "@sksat/mimop-component-view";
 
-const groups: { name: string; boards: Board[] }[] = [
-  { name: "RP2040 and RP2350", boards: ["pico", "pico2", "xiao-rp2040", "xiao-rp2350"] },
-  { name: "STM32", boards: ["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg", "nucleo-g071rb", "nucleo-h743zi2", "nucleo-h753zi", "blue-pill"] },
-  { name: "WCH", boards: ["xiao-ch32x035"] },
-  { name: "Nordic", boards: ["nrf52840-dk", "xiao-nrf52840"] },
-  { name: "AVR", boards: ["arduino-uno"] },
-];
+import { builtinBoards } from "@sksat/mimop-component-view/data";
+
+const groups = ["RP2040 and RP2350", "STM32", "WCH", "Nordic", "AVR"].map(name => ({
+  name, boards: builtinBoards.filter(b => b.family === name).map(b => b.id) as Board[],
+}));
 
 function Picture({ board }: { board: Board }) {
   const drawing = drawingFor(board);
