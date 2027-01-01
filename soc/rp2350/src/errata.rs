@@ -304,7 +304,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.7.2",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("OTP ECC not emulated"),
+        model: ModelStatus::Partial("guarded CPU reads, no SBPI programming"),
     },
     ErratumInfo {
         id: "RP2350-E18",

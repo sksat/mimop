@@ -28,7 +28,7 @@ pub struct RomMmio {
     pub glitch: Glitch,
 }
 impl RomMmio {
-    pub(super) fn schedule_halt(&mut self, reason: &'static str) {
+    pub(crate) fn schedule_halt(&mut self, reason: &'static str) {
         self.pending_action.halt_reason = Some(reason);
     }
     pub fn schedule_proc1_transition(&mut self, held: bool) {

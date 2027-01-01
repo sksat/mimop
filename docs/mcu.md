@@ -57,6 +57,8 @@ Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC
 
 RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on A2. Denied registers read zero and ignore writes. DMA filtering remains unsupported.
 
+RP2350-E17 checks both rows on guarded CPU reads of a single ECC row. The emulator corrects single-bit errors and faults on uncorrectable data. SBPI programming is unsupported.
+
 RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. E1 requires the unimplemented SIO interpolators. D.6.5 does not specify the incorrect mepc value for E31.
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33

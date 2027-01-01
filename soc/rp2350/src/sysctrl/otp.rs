@@ -21,6 +21,37 @@ impl Default for Otp {
     }
 }
 impl Otp {
+    // §13.6.1–2. Undo polarity repair before checking the shortened Hamming code.
+    pub(crate) fn ecc(&self, row: u16) -> Option<u16> {
+        let raw = self.rows.get(&row).copied().unwrap_or(0);
+        let code = if raw & 0xc00000 == 0xc00000 {
+            !raw
+        } else {
+            raw
+        } & 0x3fffff;
+        let columns = [0xad5b, 0x366d, 0xc78e, 0x07f0, 0xf800];
+        let syndrome = |word: u32| {
+            columns
+                .iter()
+                .enumerate()
+                .fold((word >> 16) & 31, |s, (i, m)| {
+                    s ^ (((word & m).count_ones() & 1) << i)
+                })
+        };
+        let error = syndrome(code);
+        if error == 0 {
+            return Some(code as u16);
+        }
+        if code.count_ones() & 1 == 0 {
+            return None;
+        }
+        if error.is_power_of_two() {
+            return Some(code as u16);
+        }
+        (0..16)
+            .find(|i| syndrome(1 << i) == error)
+            .map(|i| (code ^ (1 << i)) as u16)
+    }
     pub fn reset_control(&mut self) {
         self.regs = Self::default().regs;
     }

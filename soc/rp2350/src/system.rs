@@ -1285,6 +1285,8 @@ pub struct Peripherals {
     apb_active: bool,
     #[serde(skip)]
     e3: bool,
+    #[serde(skip)]
+    e17: bool,
     // Share the existing IRQ sampler guard with USB. APB activity requires
     // sampling every tick, otherwise sleep until a link event or forced IRQ.
     #[serde(skip)]
@@ -1349,6 +1351,7 @@ impl mimop::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             e3: _,
+            e17: _,
             irq_poll: _,
             window_due: _,
             apb_pads_dirty: _,
@@ -1395,6 +1398,7 @@ impl mimop::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             e3: _,
+            e17: _,
             irq_poll: _,
             window_due: _,
             apb_pads_dirty: _,
@@ -2988,6 +2992,7 @@ impl Rp2350System {
             bus,
             periph: Peripherals {
                 apb_active: false,
+                e17: errata.has(crate::errata::RP2350_E17),
                 e3: errata.has(crate::errata::RP2350_E3),
                 irq_poll: u64::MAX,
                 window_due: u64::MAX,
@@ -8373,6 +8378,22 @@ impl<'a, L> SystemBus<'a, L> {
         }
     }
 
+    fn guarded_otp(&mut self, address: u32, pair: bool) -> Result<u32, BusError> {
+        let row = ((address - 0x40138000) / 2) as u16;
+        let otp = &self.periph.sysctrl.rom.otp;
+        let lo = otp.ecc(row & !1);
+        let hi = otp.ecc(row | 1);
+        let both = pair || self.periph.e17;
+        if (both || row & 1 == 0) && lo.is_none() || (both || row & 1 != 0) && hi.is_none() {
+            self.periph
+                .sysctrl
+                .rom
+                .schedule_halt("unrecoverable guarded OTP ECC error");
+            self.effects.deferred.get_or_insert(Deferred::RomAction);
+            return Err(BusError::AccessViolation { address });
+        }
+        Ok((lo.unwrap_or_default() as u32) | ((hi.unwrap_or_default() as u32) << 16))
+    }
     #[inline(never)]
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
@@ -8383,6 +8404,12 @@ impl<'a, L> SystemBus<'a, L> {
         }
         if let Ok(v) = self.bus.read8(ctx, address) {
             return Ok(v);
+        }
+        if (0x40138000..0x4013a000).contains(&address) {
+            self.check_peripheral_access(ctx, address, false)?;
+            return self
+                .guarded_otp(address, false)
+                .map(|v| (v >> ((address & 3) * 8)) as u8);
         }
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let byte_idx = address & 3;
@@ -8468,6 +8495,12 @@ impl<'a, L> SystemBus<'a, L> {
             // must not paper over it (`read16_any` splits MemU accesses).
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
+        }
+        if (0x40138000..0x4013a000).contains(&address) {
+            self.check_peripheral_access(ctx, address, false)?;
+            return self
+                .guarded_otp(address, false)
+                .map(|v| (v >> ((address & 3) * 8)) as u16);
         }
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let hw_idx = (address >> 1) & 1;
@@ -8557,6 +8590,12 @@ impl<'a, L> SystemBus<'a, L> {
             Ok(v) => return Ok(v),
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
+        }
+        if (0x40138000..0x4013a000).contains(&address) {
+            self.check_peripheral_access(ctx, address, false)?;
+            return self
+                .guarded_otp(address, true)
+                .map(|v| (v >> ((address & 3) * 8)) as u32);
         }
         self.route_read32(ctx, address)
             .ok_or_else(|| self.rejected_access(address))
@@ -16673,6 +16712,7 @@ impl Rp2350System {
             pio_config: _,
             pio_inputs: _,
             e3: _,
+            e17: _,
             apb_active,
             apb_pads_dirty,
             quiet_pwm,
@@ -16861,6 +16901,7 @@ impl Rp2350System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
+        system.periph.e17 = system.errata.has(crate::errata::RP2350_E17);
         system.periph.e3 = system.errata.has(crate::errata::RP2350_E3);
         system.lenient_mmio = state
             .lenient_mmio

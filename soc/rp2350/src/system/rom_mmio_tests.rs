@@ -24,8 +24,8 @@ fn otp_data_apertures_read_rows_at_bus_width() {
 
     let mut sys = Rp2350System::new();
     sys.periph.sysctrl.rom.start_rom_boot();
-    sys.periph.sysctrl.rom.otp.preload_row(0, 0x12ab_cdef);
-    sys.periph.sysctrl.rom.otp.preload_row(1, 0x3456_789a);
+    sys.periph.sysctrl.rom.otp.preload_row(0, 0x18cdef);
+    sys.periph.sysctrl.rom.otp.preload_row(1, 0x3789a);
     let mut effects = BusEffects::default();
     let mut bus = test_bus(&mut sys, &mut effects);
 
@@ -306,5 +306,36 @@ fn invalid_pio_configurations_reach_the_bus_error_path() {
         let old = bus.read32(&(), addr).unwrap();
         assert!(bus.write32(&(), addr, value).is_err());
         assert_eq!(bus.read32(&(), addr).unwrap(), old);
+    }
+}
+
+// RP2350 §13.1.1, §13.6 and D.7.2. Double-bit errors are uncorrectable.
+#[test]
+fn e17_guarded_pair() {
+    use crate::errata::*;
+    for rev in REGISTRY.revisions {
+        for on in [true, false] {
+            let c = ErrataConfig::new(REGISTRY.variant(rev, "QFN60").unwrap()).with_override(
+                "RP2350-E17",
+                if on {
+                    Override::ForceOn
+                } else {
+                    Override::ForceOff
+                },
+            );
+            let mut sys = Rp2350System::with_errata(c).unwrap();
+            sys.periph.sysctrl.rom.otp.preload_row(0, 1);
+            sys.periph.sysctrl.rom.otp.preload_row(1, 3);
+            let mut effects = BusEffects::default();
+            let mut b = test_bus(&mut sys, &mut effects);
+            let base = 0x40138000;
+            assert_eq!(b.read16(&(), base).is_err(), on);
+            if !on {
+                assert_eq!(b.read16(&(), base), Ok(0));
+            }
+            assert!(b.read16(&(), base + 2).is_err());
+            assert!(b.read32(&(), base).is_err());
+            assert_eq!(b.read32(&(), base + 0x4004), Ok(3));
+        }
     }
 }
