@@ -1032,3 +1032,35 @@ fn auto_baud_intermediate_edges_and_rearm() {
         }
     }
 }
+
+// RM0444 §33.5.14 and RM0433 §48.5.14. A selected slave consumes
+// one FIFO entry on the first clock and repeats the last word on underrun.
+#[test]
+fn slave_fifo_pad_dma_and_underrun() {
+    let mut u = uart(Id::Full, 0, 0);
+    for (r, v) in [
+        (reg::CR2, bit::CR2_SLVEN | bit::CR2_DIS_NSS),
+        (reg::CR3, bit::CR3_DMAT | bit::CR3_EIE),
+        (reg::CR1, bit::CR1_FIFOEN | 9),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    for i in 0..8 {
+        u.write(reg::TDR, 0x85 + i, !0, Tick(0));
+    }
+    assert!(!u.tx_dma_request());
+    for frame in 0..9 {
+        for edge in 0..16 {
+            let t = Tick(4 * (frame * 16 + edge + 1));
+            let word = 0x85 + frame.min(7);
+            assert_eq!(u.tx_pad_at(t), Some(word & (1 << (edge / 2)) != 0));
+            u.slave_edge(t, true, edge % 2 == 0, false);
+            assert!(u.tx_dma_request());
+            assert_eq!(u.irq_line(), frame == 8);
+            if frame == 3 && edge == 6 {
+                u = postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+            }
+        }
+    }
+    assert_ne!(u.read(reg::ISR, Tick(580)) & bit::ISR_TC, 0);
+}

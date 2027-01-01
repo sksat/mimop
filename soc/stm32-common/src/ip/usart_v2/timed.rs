@@ -111,8 +111,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if self.timing.as_ref().is_some_and(|w| w.pulling_low) {
             return Some(false);
         }
-        if !self.tx_enabled() || self.regs[1] & bit::CR2_SLVEN != 0 {
+        if !self.tx_enabled() {
             return None;
+        }
+        if self.regs[1] & bit::CR2_SLVEN != 0 {
+            return self.slave_pad(false);
         }
         if self.timing.as_ref().is_some_and(|w| w.break_active) {
             return Some(false);
@@ -677,6 +680,33 @@ impl<I: UsartV2Instance> UsartV2<I> {
 }
 
 impl<I: UsartV2Instance> UsartV2<I> {
+    /// CPHA=0 presents the next bit before the capture edge. Looking at
+    /// the pad must not consume TDR or raise an underrun.
+    pub fn slave_pad(&self, nss: bool) -> Option<bool> {
+        let b = self.regs[1];
+        if !self.tx_enabled() || b & bit::CR2_SLVEN == 0 || nss && b & bit::CR2_DIS_NSS == 0 {
+            return None;
+        }
+        let (edges, last) = self
+            .timing
+            .as_ref()
+            .map_or((0, 0), |w| (w.slave_edges, w.slave_tx));
+        let phase = b & bit::CR2_CPHA != 0;
+        let slot = if phase && edges == 0 {
+            self.rx_word_mask().count_ones() - 1
+        } else {
+            u32::from(edges.saturating_sub(u8::from(phase))) / 2
+        };
+        let word = if edges == 0 && !phase && self.regs[7] & bit::ISR_UDR == 0 {
+            self.tx_fifo
+                .front()
+                .map_or(last, |&word| self.encode_word(word))
+        } else {
+            last
+        };
+        Some(word & (1 << slot) != 0)
+    }
+
     /// Apply an external CK transition with the levels of NSS and RX at that edge.
     pub fn slave_edge(&mut self, at: Tick, nss: bool, ck: bool, rx: bool) -> Option<bool> {
         if at < self.now {

@@ -125,6 +125,34 @@ impl Stm32h743Bus {
         self.drive_rts();
     }
 
+    pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
+        let p = port as usize;
+        for &(q, n, i, tx) in &self.routes.data {
+            let u = &self.usart[i];
+            if (p, pin) == (q, n) && tx != u.swapped() {
+                if u.config(usart::reg::CR2).unwrap_or_default() & usart::bit::CR2_SLVEN != 0 {
+                    let nss = self
+                        .routes
+                        .cts
+                        .iter()
+                        .any(|&(p, n, j)| i == j && self.gpio[p].pad_levels() & (1 << n) != 0);
+                    return u.slave_pad(nss);
+                }
+                return u.tx_pad_at(self.now);
+            }
+        }
+        for &(q, n, i) in &self.routes.ck {
+            if (p, pin) == (q, n) {
+                return self.usart[i].clock_level();
+            }
+        }
+        self.routes
+            .rts
+            .iter()
+            .find(|&&(q, n, _)| (p, pin) == (q, n))
+            .and_then(|&(_, _, i)| self.usart[i].rts_high())
+    }
+
     /// The VCP retains its fixed direction. External peers may also drive a shared TX pad.
     pub(super) fn slave_input(&mut self, port: usize, pin: usize) {
         let Some(&(_, _, i)) = self

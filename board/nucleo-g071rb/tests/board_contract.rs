@@ -296,3 +296,49 @@ fn half_duplex_resolved_readback() {
         assert_eq!(bus.read32(&(), 0x4000_4424).unwrap(), 0x36);
     }
 }
+
+// RM0444 §33.5.14. LBCL only controls the master's last clock.
+#[test]
+fn slave_tx_pad() {
+    use mimop_stm32g071::gpio::PortId;
+    const U: u32 = 0x40004400;
+    for mode in 0..8 {
+        let mut board = NucleoG071rb::new();
+        let drive = |b: &mut NucleoG071rb, pin, high| {
+            b.soc_mut()
+                .bus_mut()
+                .set_external(PortId::A, pin, Some(high))
+        };
+        let idle = mode & 4 != 0;
+        for (a, v) in [
+            (0x40021034, 1),
+            (0x4002103c, 1 << 17),
+            (0x50000000, 0xaa),
+            (0x50000020, 0x1111),
+            (U + 4, 1 | mode << 8),
+        ] {
+            board.soc_mut().bus_mut().write32(&(), a, v).unwrap();
+        }
+        drive(&mut board, 0, true);
+        drive(&mut board, 1, idle);
+        for (a, v) in [(U, 9), (U + 40, 0x65)] {
+            board.soc_mut().bus_mut().write32(&(), a, v).unwrap();
+        }
+        assert_eq!(board.gpio_output_state().output_enable & (1 << 2), 0);
+        drive(&mut board, 0, false);
+        for bit in 0..8 {
+            if mode & 2 != 0 {
+                drive(&mut board, 1, !idle);
+            }
+            let out = board.gpio_output_state();
+            assert_ne!(out.output_enable & (1 << 2), 0);
+            assert_eq!((out.output >> 2) & 1, (0x65 >> bit) & 1);
+            if mode & 2 == 0 {
+                drive(&mut board, 1, !idle);
+            }
+            drive(&mut board, 1, idle);
+        }
+        drive(&mut board, 0, true);
+        assert_eq!(board.gpio_output_state().output_enable & (1 << 2), 0);
+    }
+}

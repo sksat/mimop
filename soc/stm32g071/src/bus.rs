@@ -588,7 +588,7 @@ impl Stm32g071Bus {
         let nss = CTS_ROUTES
             .iter()
             .any(|&(j, p, n, af)| i == j && selected(p, n, af) && level(p, n));
-        if !nss
+        if (!nss || self.usart[i].config(reg::CR2).unwrap_or(0) & bit::CR2_DIS_NSS != 0)
             && !RTS_ROUTES
                 .iter()
                 .any(|&(j, q, m, _)| (i, p, n) == (j, q, m))
@@ -623,6 +623,17 @@ impl Stm32g071Bus {
                 USART_TX_ROUTES
             };
             if routes.contains(&(i, port, pin, af)) {
+                use crate::usart::{bit, reg};
+                if u.config(reg::CR2).unwrap_or_default() & bit::CR2_SLVEN != 0 {
+                    let nss = CTS_ROUTES.iter().any(|&(j, p, n, f)| {
+                        let g = &self.gpio[p];
+                        i == j
+                            && g.config(0) >> (n * 2) & 3 == 2
+                            && g.config(32 + 4 * (n / 8) as u32) >> (4 * (n % 8)) & 15 == f
+                            && g.pad_levels() & (1 << n) != 0
+                    });
+                    return u.slave_pad(nss);
+                }
                 return u.tx_pad_at(self.tick);
             }
         }

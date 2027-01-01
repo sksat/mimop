@@ -62,7 +62,7 @@ All crates in the workspace share one version and are released together.
   breaks, IrDA pulses and smartcard timing on F1 and F4, external clock input
   on supported v2 instances, and USART3 and USART4 on G071.
   F1 and F4 sample asynchronous data and LIN breaks on the remapped or alternate RX pin.
-  G071 and H7 accept external CK and NSS in USART slave mode. G071 also
+  G071 and H7 shift RX and TX on external CK with NSS in USART slave mode. G071 also
   exposes serial output levels in board snapshots.
   G0, L4 and H7 sample RX on asynchronous and synchronous transfers and respect
   the LPUART driver enable delays. LPUART samples retain the BRR fraction through the final stop vote.

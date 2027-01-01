@@ -174,3 +174,50 @@ fn attached_devices_round_trip() {
     assert_eq!(copy.spi_port(SpiId::Spi6).components()[0].cs, Some(19));
     assert_eq!(copy.i2c_port(I2cId::I2c4).components().len(), 1);
 }
+
+// RM0433 §48.5.14. LBCL only controls the master's last clock.
+#[test]
+fn slave_tx_pad() {
+    use mimop_stm32h743::gpio::PortId;
+    const U: u32 = 0x40004800;
+    for mode in 0..8 {
+        let mut board = NucleoH743zi2::new();
+        let drive = |b: &mut NucleoH743zi2, pin, high| {
+            b.soc_mut()
+                .bus_mut()
+                .gpio_mut(PortId::D)
+                .set_external(pin, Some(high))
+        };
+        let idle = mode & 4 != 0;
+        for (a, v) in [
+            (0x580244e0, 8),
+            (0x580244e8, 1 << 18),
+            (0x58020c24, 0x7777),
+            (0x58020c00, 0xaa << 16),
+            (U + 4, 1 | mode << 8),
+        ] {
+            board.soc_mut().bus_mut().write32(&(), a, v).unwrap();
+        }
+        drive(&mut board, 11, true);
+        drive(&mut board, 10, idle);
+        for (a, v) in [(U, 9), (U + 40, 0x65)] {
+            board.soc_mut().bus_mut().write32(&(), a, v).unwrap();
+        }
+        assert_eq!(board.gpio_output_state().output_enable & (1 << 56), 0);
+        drive(&mut board, 11, false);
+        for bit in 0..8 {
+            if mode & 2 != 0 {
+                drive(&mut board, 10, !idle);
+            }
+            let out = board.gpio_output_state();
+            assert_ne!(out.output_enable & (1 << 56), 0);
+            assert_eq!((out.output >> 56) & 1, (0x65 >> bit) & 1);
+            if mode & 2 == 0 {
+                drive(&mut board, 10, !idle);
+            }
+            drive(&mut board, 10, idle);
+        }
+        drive(&mut board, 11, true);
+        assert_eq!(board.gpio_output_state().output_enable & (1 << 56), 0);
+    }
+}
