@@ -43,7 +43,7 @@ impl Unit {
             (1, 15) => tr(Tim15),
             (0, 8) | (1, 10) => Trgo2(Tim8 as usize),
             (0, 10) | (1, 8) => Trgo2(Tim1 as usize),
-            (_, 16 | 17) => return Err("unsupported ADC HRTIM"),
+            (_, k @ 16..=17) => Hrtim(2 * (k as usize - 16) + j),
             (_, k @ 18..=20) => Lptim((k - 18) as usize),
             _ => return Err("reserved ADC trigger"),
         })
@@ -74,6 +74,13 @@ impl Adc {
     }
     pub fn timer_edges(&mut self, i: usize, e: Edges, now: Tick) {
         self.edges(now, |_, s| s.edges(i, e))
+    }
+    /// HRTIM emits a complete trigger pulse on a matching event.
+    pub fn hrtim_edges(&mut self, mask: u8, now: Tick) {
+        self.edges(now, |_, s| match s {
+            Source::Hrtim(i) if mask & (1 << i) != 0 => 3,
+            _ => 0,
+        });
     }
     pub(crate) fn lptim_mask(&self) -> u8 {
         self.sources().fold(0, |mask, s| match s {

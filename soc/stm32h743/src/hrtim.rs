@@ -98,6 +98,9 @@ impl Unit {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Hrtim {
     units: [Unit; 6],
+    adc: [u32; 4],
+    pub(crate) requests: u8,
+    pub(crate) pulses: u8,
     clock: u64,
     anchor: u64,
 }
@@ -133,6 +136,7 @@ impl Hrtim {
                 *e = u.advance(dt, self.clock);
             }
             self.units[0].regs[1] |= events[0] & 31;
+            self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
             let master = (events[0] & 15) << 8 | (events[0] & 8192) >> 6;
             let mut captures = 0;
             for (i, u) in self.units.iter_mut().enumerate().skip(1) {
@@ -146,20 +150,50 @@ impl Hrtim {
                     }
                 }
                 u.regs[1] |= e;
+                if e & (u.regs[3] >> 16) != 0 {
+                    self.requests |= 1 << i;
+                }
                 captures |= ((e & 3) << 2 | (e >> 9 & 3)) << (12 + 4 * (i - 1));
             }
+            if self.adc != [0; 4] {
+                self.adc_events(events);
+            }
             if captures != 0 {
-                for u in &mut self.units[1..] {
+                for (i, u) in self.units.iter_mut().enumerate().skip(1) {
                     for ch in 0..2 {
                         if u.regs[23 + ch] & captures != 0 {
                             u.capture(ch);
+                            if u.regs[3] & (1 << (23 + ch)) != 0 {
+                                self.requests |= 1 << i;
+                            }
                         }
                     }
                 }
             }
         }
     }
+    // RM0433 §§37.5.54–57 pack the five local event sets differently for each pair.
+    fn adc_events(&mut self, events: [u32; 6]) {
+        let master = events[0] & 15 | (events[0] >> 9 & 16);
+        let mut sources = [master; 2];
+        for (i, e) in events[1..].iter().enumerate() {
+            let rollover = e >> 13 & 1;
+            let local = (e >> 1 & 7) | rollover << 3;
+            sources[0] |=
+                (local | if i < 2 { rollover << 4 } else { 0 }) << [10, 15, 20, 24, 28][i];
+            sources[1] |= (local | if matches!(i, 2 | 3) { rollover << 4 } else { 0 })
+                << [10, 14, 18, 23, 28][i];
+        }
+        for (i, mask) in self.adc.iter().enumerate() {
+            if mask & sources[i % 2] != 0 {
+                self.pulses |= 1 << i;
+            }
+        }
+    }
     pub(crate) fn read(&self, off: u32) -> u32 {
+        if (0x3bc..=0x3c8).contains(&off) {
+            return self.adc[((off - 0x3bc) / 4) as usize];
+        }
         let i = (off / 128) as usize;
         let word = (off % 128 / 4) as usize;
         self.units
@@ -171,6 +205,13 @@ impl Hrtim {
     pub(crate) fn write(&mut self, off: u32, v: u32) -> Result<(), &'static str> {
         let i = (off / 128) as usize;
         let w = (off % 128 / 4) as usize;
+        if (0x3bc..=0x3c8).contains(&off) {
+            if v & 0x3e0 != 0 {
+                return Err("HRTIM external ADC event");
+            }
+            self.adc[((off - 0x3bc) / 4) as usize] = v;
+            return Ok(());
+        }
         if off == 0x384 {
             let enabled = self.units[0].regs[0] >> 16;
             for (j, u) in self.units.iter_mut().enumerate() {
@@ -224,10 +265,7 @@ impl Hrtim {
             1 => {}
             2 => u.regs[1] &= !(v & 0x3fff),
             3 => {
-                if v >> 16 != 0 {
-                    return Err("HRTIM DMA");
-                }
-                u.regs[3] = v & if i == 0 { 0x5f } else { 0x3fdf };
+                u.regs[w] = v & if i == 0 { 0x005f005f } else { 0x3fdf3fdf };
             }
             4 => u.regs[w] = v & 65535,
             5 | 7 | 9..=11 => {

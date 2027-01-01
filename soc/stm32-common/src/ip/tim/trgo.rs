@@ -24,6 +24,8 @@ pub enum Source {
     Exti11,
     /// Low-power timer output.
     Lptim(usize),
+    /// HRTIM ADC trigger index.
+    Hrtim(usize),
 }
 
 const TRGO2: usize = 6;
@@ -35,7 +37,7 @@ impl Source {
             Self::Trgo(i) => Some((i, None)),
             Self::Trgo2(i) => Some((i, Some(TRGO2))),
             Self::Cc(i, ch) => Some((i, Some(ch))),
-            Self::Exti11 | Self::Lptim(_) => None,
+            Self::Exti11 | Self::Lptim(_) | Self::Hrtim(_) => None,
         }
     }
     /// Edge mask in ADC EXTEN positions.

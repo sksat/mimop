@@ -526,6 +526,9 @@ impl Stm32h743Bus {
             {
                 due = due.min(t);
             }
+            if let Some(t) = self.hrtim.as_ref().and_then(|h| h.deadline()) {
+                due = due.min(t);
+            }
             let flash_due = self.flash_if.next();
             if let Some(t) = flash_due {
                 due = due.min(t);
@@ -565,6 +568,11 @@ impl Stm32h743Bus {
             if let Some(h) = self.hrtim.as_mut() {
                 self.lines_dirty |= h.deadline().is_some_and(|t| t <= due);
                 h.sync(due);
+                let pulses = std::mem::take(&mut h.pulses);
+                if pulses != 0 {
+                    self.adc.model.hrtim_edges(pulses, due);
+                    self.update_adc_deadlines(due);
+                }
             }
             self.sync_watchdogs(due);
             self.advance_adc(due);

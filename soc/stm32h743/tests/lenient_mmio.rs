@@ -10,9 +10,7 @@ fn strict_and_lenient() {
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
     assert_eq!(p.read(&mut m, 0x5100800c, 4, 0, 0), Some(0));
-    for a in [
-        0x58000418, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc,
-    ] {
+    for a in [0x58000418, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
         assert!(p.write(&mut m, a, 4, 123, 0, 0));

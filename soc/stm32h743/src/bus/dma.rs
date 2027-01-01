@@ -361,7 +361,15 @@ impl DmaPort for Stm32h743Bus {
             && stream.peripheral_size() == Some(4)
     }
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
-        let (id, mask) = timer(self.mux.selected_request(c * 8 + s)?)?;
+        let request = self.mux.selected_request(c * 8 + s)?;
+        if (95..=100).contains(&request) {
+            return Some(
+                self.hrtim
+                    .as_ref()
+                    .is_some_and(|h| h.requests & (1 << (request - 95)) != 0),
+            );
+        }
+        let (id, mask) = timer(request)?;
         Some(self.timer_requests.is_requested(id as usize, mask))
     }
     fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
@@ -372,6 +380,9 @@ impl DmaPort for Stm32h743Bus {
             .map(|(id, t)| t.dma_window(id.base()))
     }
     fn clear_timer_requests(&mut self) {
+        if let Some(h) = &mut self.hrtim {
+            h.requests = 0;
+        }
         if self.timer_requests.pending() {
             self.timer_requests.clear();
             self.deadline.set(None);

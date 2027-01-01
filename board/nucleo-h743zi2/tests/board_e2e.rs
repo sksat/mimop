@@ -133,11 +133,7 @@ fn hsem_policy() {
     };
     let mut lenient = b.fork().unwrap();
     b.run_until(Tick(100));
-    assert!(
-        b.halt_reason()
-            .unwrap()
-            .contains("unmodelled silicon HSEM")
-    );
+    assert!(b.halt_reason().unwrap().contains("unmodelled silicon HSEM"));
     lenient.set_mmio_policy(MmioPolicy::Lenient).unwrap();
     run(&mut lenient, 50000);
     assert_eq!(lenient.drain_uart_tx(0), b"L");

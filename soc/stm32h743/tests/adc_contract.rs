@@ -784,12 +784,18 @@ fn burst_requires_four_samples() {
     read_adc12(&mut a, DR, 204);
     assert!(!a.burst_request(0));
 }
-regular_start_halts!(
-    hrtim,
-    EXTEN_RISING | 16 << EXTSEL_POS,
-    0,
-    "unsupported ADC HRTIM"
-);
+// RM0433 tables 212–213. Regular groups see ADC1R/3R, injected groups ADC2R/4R.
+#[test]
+fn hrtim_regular_pulses() {
+    for i in 0..2 {
+        let mut a = adc_with_half_scale_input(EXTEN_RISING | (16 + i) << EXTSEL_POS, 0);
+        start_regular(&mut a, 120);
+        a.hrtim_edges(2 << (2 * i), Tick(121));
+        assert_eq!(a.next_event(), None);
+        a.hrtim_edges(1 << (2 * i), Tick(122));
+        assert_eq!(read_adc12(&mut a, DR, 146), 32768);
+    }
+}
 // RM0433 table 212. LPTIM1..3 can trigger conversions without a GPIO route.
 #[test]
 fn lptim_adc_selectors_are_independent() {

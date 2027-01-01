@@ -70,3 +70,30 @@ fn resume_six_running_counters() {
     }
     assert!(s.save_state().unwrap() == copy.save_state().unwrap());
 }
+
+// RM0433 table 125 and §37.5.4. Sticky MCMP1 does not suppress the next pulse.
+#[test]
+fn master_compare_requests_dma_twice() {
+    let mut s = program(&[0xe7fe]);
+    let stream = 0x4002_0010;
+    let mem = 0x2400_0000;
+    for (a, v) in [
+        (R + 0xd8, 1),
+        (R + 0xf0, 1 << 29),
+        (0x4002_0800, 95),
+        (H + 20, 16),
+        (H + 28, 5),
+        (H + 12, 1 << 16),
+        (stream + 4, 2),
+        (stream + 8, H + 28),
+        (stream + 12, mem),
+        (stream, 0x5411),
+        (H, 0x1000d),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(23));
+    assert_eq!(s.cpu_read32(stream + 4), Ok(0));
+    assert_eq!(s.cpu_read32(mem), Ok(5));
+    assert_eq!(s.cpu_read32(mem + 4), Ok(5));
+}
