@@ -214,7 +214,7 @@ export function createHandler(
     const config = parseBootConfig(emu.config_json());
     display = config.components.some(s => s.startsWith("st7789,"));
     interactive = display || config.components.some(s => /^(joystick|button),/.test(s));
-    hasBusComponents = config.components.some(s => !/^(led|joystick|button),/.test(s));
+    hasBusComponents = config.components.some(s => !/^(led|joystick|button|ws2812),/.test(s));
     post({ type: "boot_config", epoch: generation, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
   }
   function pollMmioWarnings() {

@@ -1,4 +1,4 @@
-import { Display, Joystick, PushButton, Led, readPinState } from "@sksat/mimop-component-view";
+import { PixelStrip, Display, Joystick, PushButton, Led, readPinState } from "@sksat/mimop-component-view";
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { BoardInputProps } from "../components/board/adapter";
 import type { GpioSnapshot } from "../session/protocol";
@@ -107,7 +107,10 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
     if (isControl(spec)) {
       const values = fieldsOf(spec);
       name = values.name;
-      if (kind === "led") {
+      if (kind === "ws2812") {
+        name = "WS2812";
+        body = <PixelStrip width={Number(values.width || 1)} rgb={gpio?.ws2812 ?? []} />;
+      } else if (kind === "led") {
         const pin = config.controlPins?.[values.pin];
         const { out, oe } = readPinState(gpio, pin);
         const pads = pin !== undefined && pin >=64 ? gpio?.padUpper?.[(pin>>5)-2] : pin !== undefined && pin >= 32 ? gpio?.padHi : gpio?.padLo;

@@ -1,4 +1,4 @@
-export const isControl = (spec: string) => /^(led|button|joystick),/.test(spec);
+export const isControl = (spec: string) => /^(led|button|joystick|ws2812),/.test(spec);
 export const MAX_CONTROLS = 8;
 export const MAX_BUS_COMPONENTS = 8;
 export const MAX_SPEC_LENGTH = 128;

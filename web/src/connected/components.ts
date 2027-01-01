@@ -7,7 +7,7 @@ import { isControl } from "./specs";
 
 const isRp = (board: Board) => board.startsWith("pico") || board.startsWith("xiao-rp");
 
-export type ComponentId = "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom" | "sram" | "nor" | "nand" | "sdram";
+export type ComponentId = "ws2812" | "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom" | "sram" | "nor" | "nand" | "sdram";
 interface Option { value: string; label: string }
 export interface ComponentKind {
   id: ComponentId;
@@ -40,6 +40,10 @@ const KINDS: ComponentKind[] = [
   { id: "led", title: "LED", detail: "Lights when the pin is high", signals: ["pin"], options: [NAME] },
   { id: "joystick", title: "5-way joystick", detail: "Four directions and a center press, one pin each",
     signals: ["up", "down", "left", "right", "press"], options: [NAME, ACTIVE] },
+  { id: "ws2812", title: "RGB LEDs", detail: "WS2812 strip or matrix, up to 1024 pixels", signals: ["pin"], options: [
+    { id: "width", label: "Width (default 1)" }, { id: "height", label: "Height (default 1)" },
+    { id: "order", label: "Colour order", choices: [{ value: "grb", label: "GRB" }, { value: "rgb", label: "RGB" }] },
+  ] },
   { id: "st7789", title: "Color display", detail: "ST7789, SPI", signals: ["sck", "mosi", "dc", "cs", "rst", "bl"], options: [
     { id: "width", label: "Width (default 240)" }, { id: "height", label: "Height (default 240)" },
     { id: "x_offset", label: "X offset (default 0)" }, { id: "y_offset", label: "Y offset (default 0)" },
@@ -124,7 +128,7 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
   const shared = (signal: string, name: string) => BUS.has(signal) && uses.get(name)?.signal === signal;
   const free = (signal: string, name: string) => !uses.has(name) || shared(signal, name);
   const fits = (signal: string, { gpio }: HeaderPin) =>
-    control ? gpio !== undefined && (kind.id === "led" || canDrive(gpio)) : !isRp(board) || !BUS.has(signal) || rpBlock(signal, gpio!) !== undefined;
+    control ? gpio !== undefined && (kind.id === "led" || kind.id === "ws2812" || canDrive(gpio)) : !isRp(board) || !BUS.has(signal) || rpBlock(signal, gpio!) !== undefined;
   const pins = Object.fromEntries(kind.signals.map(signal => [signal, header.filter(pin => fits(signal, pin)).map(({ name, aliases }): PinChoice => ({
     name,
     label: aliases.length ? `${name} (${aliases.join(", ")})` : name,
@@ -179,7 +183,7 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
   const head = kind.id === "eeprom" ? `${values.model}@${values.address}` : kind.id;
   const fields = kind.signals.map(signal => `${signal}=${values[signal]}`);
   if (values.bank && values.size) fields.push(`bank=${values.bank}`, `size=${values.size}`);
-  if (kind.id === "st7789") {
+  if (kind.id === "st7789" || kind.id === "ws2812") {
     for (const { id } of kind.options) if (values[id]) fields.push(`${id}=${values[id]}`);
   }
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);

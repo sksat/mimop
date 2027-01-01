@@ -607,6 +607,7 @@ impl Emulator {
                 .filter(|d| matches!(d, ComponentSpec::Bus(_)))
                 .count()
                 == MAX_BUS_COMPONENTS
+                && !line.starts_with("ws2812,")
                 && !line.starts_with("led,")
                 && !line.starts_with("button,")
                 && !line.starts_with("joystick,")
@@ -1199,6 +1200,9 @@ impl Emulator {
         let oe_lo = (snap.output_enable & 0xFFFF_FFFF) as u32;
         let mut s = String::with_capacity(96);
         s.push('{');
+        if let Some(frame) = self.board.strip_frame() {
+            s.push_str(&format!("\"ws2812\":{},", serde_json::json!(frame.rgb888)));
+        }
         let functions = selected_pin_functions(self.board.as_ref());
         if !functions.is_empty() {
             s.push_str(&format!("\"functions\":{},", serde_json::json!(functions)));
@@ -2860,6 +2864,16 @@ mod tests {
             fast_period < slow_period / 2,
             "slow={slow_period}, fast={fast_period}"
         );
+    }
+
+    #[test]
+    fn ws2812_snapshot() {
+        let elf = require_elf!(BLINK_ELF);
+        let mut sys = Emulator::new("pico").unwrap();
+        sys.set_components("ws2812,pin=GP16,width=2").unwrap();
+        sys.load_elf(elf).unwrap();
+        let gpio: serde_json::Value = serde_json::from_str(&sys.gpio_snapshot_json()).unwrap();
+        assert_eq!(gpio["ws2812"], serde_json::json!([0, 0, 0, 0, 0, 0]));
     }
 
     #[test]

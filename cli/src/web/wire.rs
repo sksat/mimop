@@ -330,6 +330,9 @@ pub fn state(
         v["gpio"]["upper"] = json!([high.output as u32, high.output >> 32]);
         v["gpio"]["upperEnable"] = json!([high.output_enable as u32, high.output_enable >> 32]);
     }
+    if let Some(frame) = b.strip_frame() {
+        v["gpio"]["ws2812"] = json!(frame.rgb888);
+    }
     let functions = crate::web_json::selected_pin_functions(b);
     if !functions.is_empty() {
         v["gpio"]["functions"] = json!(functions);

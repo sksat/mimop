@@ -12,6 +12,7 @@ export function componentExamples(board: Board): string[] {
     case "xiao-rp2350":
       return [
         "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21",
+        ...(board === "pico" || board === "xiao-rp2040" ? ["ws2812,pin=GP16,order=grb"] : []),
         "w25q16,sck=GP2,mosi=GP3,miso=GP4,cs=GP5",
         "24c02@0x50,scl=GP7,sda=GP6",
         "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",

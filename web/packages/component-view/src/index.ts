@@ -5,7 +5,7 @@ export { boards, type BoardId } from "./board/catalog.js";
 export { headerPins, type HeaderPin } from "./board/boardPins.js";
 export { pinLabel } from "./board/pinLabel.js";
 export { Display } from "./Display.js";
-export { Led } from "./Led.js";
+export { Led, PixelStrip } from "./Led.js";
 export { Joystick, PushButton } from "./Pad.js";
 export { outline, type InventoryPin } from "./board/generatedView.js";
 export { parseBoardView, type BoardView } from "./board/view.js";

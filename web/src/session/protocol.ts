@@ -123,6 +123,7 @@ export interface LedRgb {
 export interface GpioSnapshot {
   /** Bit mask over `InputCapabilities.pinFunctions[pin]` for each pin. */
   functions?: number[];
+  ws2812?: number[];
   padLo?: number;
   padHi?: number;
   padUpper?: number[];

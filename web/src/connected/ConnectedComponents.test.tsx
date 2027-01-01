@@ -105,3 +105,11 @@ it("tells repeated components apart", () => {
   expect(v.getByText("Arrows · Enter / Space")).toBeInTheDocument();
   expect(v.getByText("WASD · F")).toBeInTheDocument();
 });
+
+it("names each WS2812 pixel with its colour", () => {
+  const view = render(<ConnectedComponents board="pico" componentStatus={[]} running
+    input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }} canvas={{ current: null }}
+    config={{ components: ["ws2812,pin=GP16,width=2,height=1,order=grb"] }}
+    gpio={{ pinCount: 30, outputLo: 0, outputEnableLo: 0, ws2812: [0, 0, 0, 255, 128, 0] }} />);
+  expect(view.getByRole("img", { name: "Pixel 2, #ff8000" })).toBeTruthy();
+});

@@ -158,6 +158,7 @@ impl Component {
                         | "active"
                         | "width"
                         | "height"
+                        | "order"
                         | "spi"
                         | "i2c"
                         | "i2s"
