@@ -121,3 +121,255 @@ fn tied_payload_collision() {
     assert!(bits.len() < 45);
     assert_eq!(&bits[bits.len() - 14..bits.len() - 8], &[false; 6]);
 }
+
+fn fd_frame(id: u32, extended: bool, brs: bool, data: &[u8]) -> CanFrame {
+    let sizes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
+    CanFrame {
+        id,
+        extended,
+        remote: false,
+        fd: true,
+        brs,
+        esi: false,
+        dlc: sizes.iter().position(|&n| n == data.len()).unwrap() as u8,
+        data: data.to_vec(),
+    }
+}
+
+/// A receiver written from ISO 11898-1:2015 §10.4, independent of the encoder.
+fn decode(bits: &[bool]) -> CanFrame {
+    struct Reader<'a>(&'a [bool], usize, Vec<bool>, u32);
+    impl Reader<'_> {
+        /// One bit after removing the stuff bit before it.
+        fn bit(&mut self) -> bool {
+            let run = self.2.iter().rev().take(5).collect::<Vec<_>>();
+            if run.len() == 5 && run.iter().all(|v| *v == run[0]) {
+                assert_ne!(self.0[self.1], *run[0], "stuff error at {}", self.1);
+                self.2.push(self.0[self.1]);
+                self.1 += 1;
+                self.3 += 1;
+            }
+            let v = self.0[self.1];
+            self.2.push(v);
+            self.1 += 1;
+            v
+        }
+        fn field(&mut self, n: usize) -> u32 {
+            (0..n).fold(0, |a, _| a << 1 | u32::from(self.bit()))
+        }
+    }
+    let mut r = Reader(bits, 0, vec![], 0);
+    assert!(!r.bit(), "SOF");
+    let base = r.field(11);
+    let substitute = r.bit();
+    let extended = r.bit();
+    let id = if extended {
+        assert!(substitute, "SRR");
+        let low = r.field(18);
+        assert!(!r.bit(), "RRS");
+        base << 18 | low
+    } else {
+        assert!(!substitute, "RRS");
+        base
+    };
+    assert!(r.bit(), "FDF");
+    assert!(!r.bit(), "res");
+    let (brs, esi) = (r.bit(), r.bit());
+    let dlc = r.field(4) as usize;
+    let size = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64][dlc];
+    let data: Vec<u8> = (0..size).map(|_| r.field(8) as u8).collect();
+
+    // The CRC field has a fixed stuff bit before every fourth bit.
+    let width = if size > 16 { 21 } else { 17 };
+    let mut covered = r.2.clone();
+    let mut at = r.1;
+    let mut field = vec![];
+    for i in 0..4 + width {
+        if i % 4 == 0 {
+            assert_ne!(bits[at], bits[at - 1], "fixed stuff bit at {at}");
+            at += 1;
+        }
+        field.push(bits[at]);
+        at += 1;
+    }
+    let count = field[..3].iter().fold(0, |a, &v| a << 1 | u32::from(v));
+    let gray = [0b000, 0b001, 0b011, 0b010, 0b110, 0b111, 0b101, 0b100];
+    assert_eq!(count, gray[r.3 as usize % 8], "stuff count {}", r.3);
+    assert!(field[..4].iter().filter(|v| **v).count() % 2 == 0, "parity");
+    // Divide the message, with the initial one in front of it, by the polynomial.
+    covered.extend(&field);
+    let terms: &[usize] = if width == 21 {
+        &[21, 20, 13, 11, 7, 4, 3, 0]
+    } else {
+        &[17, 16, 14, 13, 11, 6, 4, 3, 1, 0]
+    };
+    covered[0] ^= true;
+    for i in 0..covered.len() - width {
+        if covered[i] {
+            for t in terms {
+                covered[i + width - t] ^= true;
+            }
+        }
+    }
+    assert!(covered.iter().all(|v| !v), "CRC");
+    assert_eq!(bits[at..], [&[true, false][..], &[true; 8]].concat());
+    CanFrame {
+        id,
+        extended,
+        remote: false,
+        fd: true,
+        brs,
+        esi,
+        dlc: dlc as u8,
+        data,
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn fd_frames_decode(
+        id in 0u32..1 << 29,
+        extended: bool,
+        brs: bool,
+        esi: bool,
+        size in proptest::sample::select(vec![0usize, 1, 7, 8, 12, 16, 20, 24, 32, 48, 64]),
+        bytes in proptest::collection::vec(proptest::sample::select(vec![0u8, 0xff, 0x0f, 0x83, 0x55]), 64),
+    ) {
+        let f = CanFrame {
+            esi,
+            ..fd_frame(if extended { id } else { id >> 18 }, extended, brs, &bytes[..size])
+        };
+        f.validate().unwrap();
+        proptest::prop_assert_eq!(decode(&f.bits()), f);
+    }
+}
+
+fn fd_bus(nodes: usize) -> (CanBus, Vec<Node>) {
+    let mut b = CanBus::default();
+    let nodes = (0..nodes)
+        .map(|_| {
+            let n = b.attach(Timing::new(80), false);
+            b.set_fd(
+                n,
+                Some(Fd {
+                    data: Timing::new(16),
+                    iso: true,
+                    exceptions: true,
+                }),
+            );
+            n
+        })
+        .collect();
+    (b, nodes)
+}
+
+// The rate changes at the sample points of BRS and of the CRC delimiter.
+#[test]
+fn bit_rate_switch() {
+    let (mut b, n) = fd_bus(2);
+    let f = fd_frame(0x123, false, true, &[0x55; 64]);
+    b.inject(n[0], 0, f.clone()).unwrap();
+    let e = b.run_until(1_000_000).pop().unwrap();
+    assert_eq!((e.kind, &e.receivers[..]), (Kind::Delivered, &n[1..]));
+    assert!(e.in_data_phase());
+    let wave = e.waveform();
+    let brs = wave.iter().position(|w| w.0 != 80).unwrap();
+    assert_eq!(
+        brs, 16,
+        "SOF, ID, RRS, IDE, FDF, res; no stuff bits in 0x123"
+    );
+    assert_eq!(wave[brs].0, 60 + 4);
+    let end = wave.iter().rposition(|w| w.0 != 80).unwrap();
+    assert_eq!(wave[end], (12 + 20, true));
+    assert_eq!(
+        wave.len() - end,
+        10,
+        "ACK slot, ACK delimiter and EOF follow"
+    );
+    assert!(wave[brs + 1..end].iter().all(|w| w.0 == 16));
+    assert_eq!(e.end, wave.iter().map(|w| w.0).sum::<u64>());
+    assert!(vcd(&[e]).contains("#1280\n1!"), "BRS");
+
+    let now = b.idle_at();
+    b.inject(n[0], now, CanFrame { brs: false, ..f }).unwrap();
+    let e = b.run_until(10_000_000).pop().unwrap();
+    assert!(e.waveform().iter().all(|w| w.0 == 80) && !e.in_data_phase());
+}
+
+// A classical node, a node with another data rate and a node with the older format
+// destroy the frame at different places.
+#[test]
+fn nodes_that_reject_fd_frames() {
+    let f = fd_frame(0x123, false, true, &[0; 8]);
+    let end = |fd: Option<Fd>| {
+        let (mut b, n) = fd_bus(3);
+        b.set_fd(n[2], fd);
+        b.inject(n[0], 0, f.clone()).unwrap();
+        let e = b.run_until(1_000_000).pop().unwrap();
+        (e.kind, e.error_after.unwrap(), e.in_data_phase())
+    };
+    let good = Fd {
+        data: Timing::new(16),
+        iso: true,
+        exceptions: true,
+    };
+    assert_eq!(end(None), (Kind::Error(Fault::Form), 15, false));
+    let (kind, at, fast) = end(Some(Fd {
+        data: Timing::new(32),
+        ..good
+    }));
+    assert!(kind == Kind::Error(Fault::Stuff) && at > 17 && fast);
+    let (kind, at, _) = end(Some(Fd { iso: false, ..good }));
+    assert_eq!((kind, at), (Kind::Error(Fault::Crc), f.bits().len() - 7));
+}
+
+#[test]
+fn reserved_bit_after_fdf() {
+    let f = fd_frame(0x123, false, false, &[1]);
+    let (mut b, n) = fd_bus(3);
+    b.reserve_next();
+    b.inject(n[0], 0, f.clone()).unwrap();
+    let e = b.run_until(1_000_000).pop().unwrap();
+    assert!(e.reserved && e.receivers.is_empty());
+    assert_eq!(e.kind, Kind::Error(Fault::Ack));
+    b.set_fd(
+        n[2],
+        Some(Fd {
+            data: Timing::new(16),
+            iso: true,
+            exceptions: false,
+        }),
+    );
+    b.reserve_next();
+    let now = b.idle_at();
+    b.inject(n[0], now, f.clone()).unwrap();
+    let e = b.run_until(2_000_000).pop().unwrap();
+    assert_eq!(
+        (e.kind, e.error_after),
+        (Kind::Error(Fault::Form), Some(16))
+    );
+    let now = b.idle_at();
+    b.inject(n[0], now, f).unwrap();
+    assert_eq!(b.run_until(3_000_000).pop().unwrap().kind, Kind::Delivered);
+}
+
+// ISO 11898-1:2015 §10.5.2.5: without the stuff count, the CRC field is shorter.
+#[test]
+fn bosch_format() {
+    let (mut b, n) = fd_bus(2);
+    for &n in &n {
+        b.set_fd(
+            n,
+            Some(Fd {
+                data: Timing::new(16),
+                iso: false,
+                exceptions: true,
+            }),
+        );
+    }
+    let f = fd_frame(0x123, false, false, &[1]);
+    b.inject(n[0], 0, f.clone()).unwrap();
+    let e = b.run_until(1_000_000).pop().unwrap();
+    assert_eq!(e.kind, Kind::Delivered);
+    assert_eq!(e.levels().len() + 5, f.bits().len());
+}

@@ -488,7 +488,13 @@ impl Cell {
         self.levels.clear();
         self.msr &= !0x300;
         let before = self.esr();
-        match e.kind {
+        let unread = !tx && !e.receivers.contains(&node);
+        let kind = match e.kind {
+            // A silent controller cannot stop a CAN FD frame, but it cannot read it either.
+            Kind::Delivered if unread => Kind::Error(Fault::Form),
+            kind => kind,
+        };
+        match kind {
             Kind::Delivered => {
                 self.lec = 0;
                 if tx {
@@ -550,7 +556,7 @@ impl BxCan {
                     && c.current.is_none_or(|i| i < 3 && c.pending(i))
                     && c.rx.iter().all(|q| q.len() <= 3)
                     && c.log.len() <= 256
-                    && c.levels.len() <= 180
+                    && c.levels.len() <= MAX_BITS as usize
                     && (1..=16).contains(&c.divider)
                     && c.tec <= 263
                     && c.rec <= 255
@@ -773,6 +779,8 @@ impl CanHost for BxCan {
         let c = &self.cells[n];
         let enabled = c.normal() && c.pins && (!c.loopback() || c.ready() && !c.silent());
         PortState {
+            hz: None,
+            fd: None,
             timing: c.timing(),
             enabled,
             silent: c.silent(),

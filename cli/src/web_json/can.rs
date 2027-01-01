@@ -43,6 +43,8 @@ fn first_controller() -> Vec<usize> {
 struct Injection {
     at: String,
     bitrate: std::num::NonZeroU32,
+    /// The bit rate after the switch in a frame with `brs`.
+    data_bitrate: Option<std::num::NonZeroU32>,
     frame: FrameSpec,
 }
 /// The length of the data decides the DLC, except in a remote frame.
@@ -54,20 +56,34 @@ struct FrameSpec {
     extended: bool,
     #[serde(default)]
     remote: bool,
+    #[serde(default)]
+    fd: bool,
+    #[serde(default)]
+    brs: bool,
+    #[serde(default)]
+    esi: bool,
     dlc: Option<u8>,
     #[serde(default)]
     data: Vec<u8>,
 }
 impl FrameSpec {
     fn frame(self) -> Result<CanFrame, String> {
-        let f = CanFrame {
-            remote: self.remote,
-            dlc: self.dlc.unwrap_or(self.data.len().min(15) as u8),
-            ..CanFrame::data(self.id, self.extended, &[])?
+        let length = self.data.len();
+        let dlc = match length {
+            0..=8 => length,
+            12 | 16 | 20 | 24 => 6 + length / 4,
+            32 | 48 | 64 => 11 + length / 16,
+            _ => return Err(format!("{length} bytes of data do not fit a CAN frame")),
         };
         let f = CanFrame {
+            id: self.id,
+            extended: self.extended,
+            remote: self.remote,
+            fd: self.fd || self.brs || self.esi,
+            brs: self.brs,
+            esi: self.esi,
+            dlc: self.dlc.unwrap_or(dlc as u8),
             data: self.data,
-            ..f
         };
         f.validate()?;
         Ok(f)
@@ -89,7 +105,14 @@ fn run_spec(s: &mut CanSession, spec: Spec) -> Result<Vec<Event>, String> {
         if bitrate > 1_000_000 {
             return Err(format!("bitrate {bitrate}: CAN has at most 1000000 bit/s"));
         }
-        let node = s.bus.source(1_000_000_000_000 / u64::from(bitrate), at);
+        let data = input.data_bitrate.map_or(bitrate, |r| r.get());
+        if !(bitrate..=8_000_000).contains(&data) {
+            return Err(format!(
+                "data_bitrate {data}: must be from the bitrate to 8000000 bit/s"
+            ));
+        }
+        let length = |rate: u32| 1_000_000_000_000 / u64::from(rate);
+        let node = s.bus.source(length(bitrate), length(data), at);
         s.bus.inject(node, at, input.frame.frame()?)?;
     }
     let events = s.run_until(picoseconds(&spec.until)?)?;
@@ -122,7 +145,11 @@ pub(crate) fn command(path: &std::path::Path, vcd: Option<&std::path::Path>) -> 
         std::fs::write(out, mimop::can::vcd(&trace)).map_err(|e| e.to_string())?;
     }
     for e in trace {
-        println!("{}", serde_json::to_string(&e).map_err(|e| e.to_string())?)
+        let mut line = serde_json::to_value(&e).map_err(|e| e.to_string())?;
+        if let Some(line) = line.as_object_mut() {
+            line.retain(|key, _| !["timing", "fd", "reserved"].contains(&key.as_str()));
+        }
+        println!("{line}")
     }
     Ok(())
 }
@@ -162,6 +189,12 @@ mod tests {
         assert!(frame(r#"{"id":1,"data":[1,2,3,4,5,6,7,8,9]}"#).is_err());
         assert!(frame(r#"{"id":1,"data":[1],"dlc":2}"#).is_err());
         assert!(frame(r#"{"id":4096}"#).is_err());
+        for (size, dlc) in [(8, 8), (12, 9), (24, 12), (32, 13), (48, 14), (64, 15)] {
+            let json = serde_json::json!({"id": 1, "brs": true, "data": vec![1; size]});
+            let f = frame(&json.to_string()).unwrap();
+            assert!(f.fd && f.dlc == dlc, "{size}");
+        }
+        assert!(frame(r#"{"id":1,"fd":true,"data":[1,2,3,4,5,6,7,8,9]}"#).is_err());
     }
 
     #[test]
@@ -172,6 +205,7 @@ mod tests {
             r#"{"until":"5ms","injects":[]}"#,
             r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":0,"frame":{"id":1}}]}"#,
             r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":1000001,"frame":{"id":1}}]}"#,
+            r#"{"until":"5ms","inject":[{"at":"1ms","bitrate":500000,"data_bitrate":250000,"frame":{"id":1}}]}"#,
             r#"{"until":"5ms","expect":[{"id":1}]}"#,
         ] {
             assert!(run(&mut s, json).is_err(), "{json}");
