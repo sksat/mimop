@@ -1067,7 +1067,7 @@ fn three_byte_fifo_depth_and_residual_flags() {
     for bits in 17..=24 {
         let mut s = setup(
             Caps::FULL,
-            bits - 1 | CFG1_TXDMAEN | CFG1_RXDMAEN,
+            (bits - 1) | CFG1_TXDMAEN | CFG1_RXDMAEN,
             CFG2_SSM,
             0,
         );
