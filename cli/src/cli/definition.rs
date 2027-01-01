@@ -242,6 +242,19 @@ mod tests {
     };
 
     #[test]
+    fn documented_rp_board() {
+        let src = include_str!("../../../docs/boards.md")
+            .split_once("```toml\nversion = 1")
+            .unwrap()
+            .1;
+        let src = format!("version = 1{}", src.split_once("```").unwrap().0);
+        assert!(src.lines().count() < 30);
+        let (config, _) = load("tiny.toml", &src).unwrap();
+        assert_eq!(config.leds[0], Some((25, false)));
+        assert_eq!(config.pin("LED"), Some(25));
+    }
+
+    #[test]
     fn combined_pad_label_uses_one_gpio() {
         let src = include_str!("../../../examples/custom-board/board.toml");
         let combined = src.replace(r#"pads = ["Status""#, r#"pads = ["Status/lamp""#);

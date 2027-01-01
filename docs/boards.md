@@ -266,14 +266,52 @@ flash size, it must match the model.
 | `rp2040` | QFN56 | 12 MHz | 2097152 | GP0–GP29 are 0–29. |
 | `rp2350` | QFN60 | 12 MHz | 4194304 | GP0–GP29 are 0–29. |
 
-Set `version = 1`. Give the board a unique `identity.id` and a display
-`identity.name`. In `electrical.signals`, give each GPIO one `label` and list
-its other names in `aliases`. Names are case insensitive for input. Use the
-exact label for references in the file. For example, two header pads can both
-refer to `signal = "A4"` while one displays `label = "SDA"`. Each pad has a
-positive `position` within its connector. Use `rail = "GND"` for ground.
+Save this complete file as `tiny.toml` and run
+`mimop run fw.elf --board ./tiny.toml`. It uses the default RP2040 package,
+clock and flash size. GP25 drives the LED.
 
-An entry in `electrical.leds` names a signal and sets `active_low`. The pin must
+```toml
+version = 1
+
+[identity]
+id = "tiny"
+name = "Tiny RP2040"
+mcu = "rp2040"
+
+[electrical]
+aliases = { GP25 = ["LED"] }
+leds = [{ signal = "LED" }]
+
+[[connectors]]
+id = "J1"
+side = "left"
+at = { x = 2, y = 4 }
+pitch = 2.54
+pads = ["GP0", "GP1", "GND", "3V3"]
+
+[look]
+size = { width = 20, height = 16 }
+background = { kind = "outline", color = "#176b50" }
+leds = [{ index = 0, color = "#ff8030", shape = "circle", at = { x = 12, y = 8 } }]
+```
+
+Choose a unique `identity.id`. The MCU supplies the pad names and GPIO numbers.
+List any disconnected pads in `unused = ["GP23"]` under `[electrical]`.
+Each key in `[electrical.aliases]` is the primary label. If the board prints
+a different name, put the MCU pad first in the list. For example,
+`D13 = ["PB5", "SCK"]` on an UNO gives all three names to one signal.
+Use exact spelling in the file. Input names are case insensitive.
+
+List `pads` in physical order. Positions start at 1 and count up. To count
+down from 40, set `first = 40` and `reverse = true` on the connector.
+Use `unnumbered = true` to hide the numbers. A token can be a rail such as
+`GND`, a signal, or several names for the same signal such as `"D13/SCK"`.
+Two contacts can refer to the same signal. For example, `"A4"` and `"SDA"`
+can appear on different headers. Built-in artwork uses the rail or the last
+function in the token for colour. Use a table for extra data, for example
+`{ pin = "A4/SDA", color = "adc" }` or a custom `label`.
+
+An entry in `electrical.leds` names a signal. Set `active_low = true` for an active-low LED. The pin must
 be an output to light the LED. RP2040 also accepts three active-low channels in
 red, green and blue order and an optional `usb.vbus` sense signal. On RP boards
 `pixel` names power and data signals. The runner reports the line levels but
@@ -310,8 +348,7 @@ Cli::new().board(Panel::ID, Board::<Panel>::new)
 ### Draw the board
 
 Use the same file format for either kind of board. When Rust supplies the wiring,
-omit `[electrical]` and specify the linear `gpio` on each signal pad. Put the
-display name in `[identity]`. In `[look]`, set `size = { width = 32, height = 45 }`.
+omit `[electrical]` and give the MCU and display name in `[identity]`. In `[look]`, set `size = { width = 32, height = 45 }`.
 Distances are millimetres from the top left, increasing right and down. Use
 `background = { kind = "outline", color = "#176b50" }` or set `kind = "image"`
 and supply `data` as a base64 PNG or SVG data URL (up to 349524 base64 characters).
@@ -320,7 +357,7 @@ The whole file must fit in 512 KiB. Colours use six hexadecimal digits after #.
 | Table | Fields |
 | --- | --- |
 | `[[connectors]]` | Give each header an `id` and set `side` to `left` or `right`. |
-| `[[connectors.pads]]` | Set `position`, a `signal` or `rail`, and the centre `at = { x = 2, y = 5 }`. |
+| `pads` | For a vertical row, set the first centre `at` and spacing `pitch` on the connector. For irregular spacing, give each pad its own centre, e.g. `{ pin = "GP0", at = { x = 2, y = 5 } }`. |
 | `[[look.leds]]` | Set the zero-based `index`, `color`, `shape` (circle or square) and centre `at`. |
 | `[[look.buttons]]` | Set the input `name` or use `RESET`. Supply the top left `at` and `size`. |
 | `[[look.connectors]]` | Set `kind` to `usb` or `rj45` for a supported socket. Supply the top left `at` and `size`. |
