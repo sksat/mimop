@@ -81,7 +81,8 @@ pub struct Qmi {
     stream_fifo: std::collections::VecDeque<u32>,
     parked_flash: Option<FlatMemory>,
     read_path: ReadPath,
-    cache_ram: FlatMemory,
+    cache: mimop_rp_common::xip::XipCache,
+    flash_pin: bool,
 }
 
 impl Default for Qmi {
@@ -110,7 +111,8 @@ impl Default for Qmi {
             stream_fifo: Default::default(),
             parked_flash: None,
             read_path: ReadPath::Plain,
-            cache_ram: FlatMemory::new(0x13ff_c000, 0x4000, false),
+            cache: Default::default(),
+            flash_pin: false,
         }
     }
 }
@@ -134,9 +136,8 @@ impl Qmi {
         };
         if !storage_valid
             || self.read_path != self.classify_read_path()
-            || self.cache_ram.base() != 0x13ff_c000
-            || self.cache_ram.size() != 0x4000
-            || self.cache_ram.is_read_only()
+            || !self.cache.valid()
+            || self.flash_pin != self.cache.has_flash_pin()
         {
             return Err("QMI flash or cache geometry is invalid".into());
         }
@@ -155,27 +156,58 @@ impl Qmi {
         self.sync_xip(bus);
     }
 
+    fn way(&self) -> Option<bool> {
+        (self.xip_ctrl & 512 != 0).then_some(false)
+    }
+
+    fn allowed(&self, address: u32) -> bool {
+        match address >> 26 {
+            5 => self.xip_ctrl & 16 == 0,
+            7 => self.xip_ctrl & 64 == 0,
+            _ => true,
+        }
+    }
+
     pub fn read_cache_ram<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
-        let offset = address.checked_sub(0x13ff_c000)? as usize;
-        self.cache_ram
-            .as_slice()
-            .get(offset..offset.checked_add(N)?)?
-            .try_into()
-            .ok()
+        if address >> 26 != 4 || self.xip_ctrl & 9 != 1 {
+            return None;
+        }
+        let bytes = self.cache.lookup(address & 0x3ffffff, self.way())?;
+        let start = (address & 7) as usize;
+        bytes.get(start..start + N)?.try_into().ok()
     }
 
     pub fn write_cache_ram<const N: usize>(&mut self, address: u32, bytes: [u8; N]) -> bool {
-        let Some(offset) = address.checked_sub(0x13ff_c000).map(|v| v as usize) else {
+        if address >> 26 != 4 || self.xip_ctrl & 9 != 1 {
+            return false;
+        }
+        let a = address & 0x3ffffff;
+        let Some(mut line) = self.cache.lookup(a, self.way()) else {
             return false;
         };
-        let Some(end) = offset.checked_add(N) else {
-            return false;
-        };
-        let Some(dst) = self.cache_ram.as_mut_slice().get_mut(offset..end) else {
+        if address >> 24 < 0x12 && self.xip_ctrl & (1024 << ((address >> 24) & 1)) == 0 {
+            return true;
+        }
+        let start = (address & 7) as usize;
+        let Some(dst) = line.get_mut(start..start + N) else {
             return false;
         };
         dst.copy_from_slice(&bytes);
-        true
+        self.generation = self.generation.wrapping_add(1);
+        self.cache.store(a, line, self.way())
+    }
+
+    pub(crate) fn maintain(&mut self, bus: &mut SimpleBus, address: u32) {
+        if self.xip_ctrl & 8 != 0 {
+            return;
+        }
+        self.cache.maintain(address & 0x3ffffff, self.way());
+        if self.flash_pin || address & 7 == 7 {
+            self.flash_pin = self.cache.has_flash_pin();
+        }
+        self.cache_maintenance();
+        self.refresh_read_path();
+        self.sync_xip(bus);
     }
     pub fn with_capacity(bytes: usize) -> Self {
         let mut qmi = Self::default();
@@ -238,12 +270,19 @@ impl Qmi {
     }
 
     pub(crate) fn alias_readable(&self, bus: &SimpleBus, address: u32, width: u32) -> bool {
+        if !self.allowed(address) {
+            return false;
+        }
+        if self.read_cache_ram::<1>(address).is_some() {
+            return true;
+        }
         if self.xip_blocked() {
             return false;
         }
         let offset = address & 0x00ff_ffff;
         match address >> 24 {
-            0x11 | 0x15 | 0x1d => true,
+            0x11 | 0x15 => self.translate_address(address).is_some(),
+            0x1d => true,
             0x10 | 0x14 | 0x1c => {
                 (offset + width) as usize <= self.flash_size(bus)
                     && (address >> 24 == 0x1c
@@ -258,6 +297,9 @@ impl Qmi {
         bus: &mut SimpleBus,
         address: u32,
     ) -> Option<[u8; N]> {
+        if !self.allowed(address) {
+            return None;
+        }
         if let Some(bytes) = self.read_cache_ram(address) {
             return Some(bytes);
         }
@@ -280,6 +322,9 @@ impl Qmi {
             return None;
         }
         if m1 {
+            if translated {
+                self.translate_address(address)?;
+            }
             // Pico 2 has no second QSPI device; undriven read data is high.
             return Some([0xff; N]);
         }
@@ -343,7 +388,7 @@ impl Qmi {
     }
 
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
-        if self.read_path() == ReadPath::Plain {
+        if self.read_path() == ReadPath::Plain && !(self.flash_pin && self.xip_ctrl & 9 == 1) {
             if let Some(flash) = self.parked_flash.take() {
                 *bus.xip_mut() = flash;
             }
@@ -398,7 +443,6 @@ impl Qmi {
     }
 
     pub fn cache_maintenance(&mut self) {
-        // The cache is not modelled; instruction bytes are read live.
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -524,7 +568,11 @@ impl Qmi {
             4 if self.direct_enabled() => self.shift_direct(value, undriven, storage),
             4 if self.tx.len() < 4 => self.tx.push_back(value),
             0x0c..=0x50 if offset.is_multiple_of(4) => {
-                self.registers[(offset / 4) as usize] = value;
+                self.registers[(offset / 4) as usize] = if offset >= 0x34 {
+                    value & 0x07ff0fff
+                } else {
+                    value
+                };
                 self.generation = self.generation.wrapping_add(1);
             }
             _ => {}
@@ -918,4 +966,20 @@ mod tests {
         assert_eq!(q.read_path(), ReadPath::Slow);
         assert_ne!(q.xip_read::<1>(0, &mut data), [0x42]);
     }
+}
+
+#[test]
+fn physical_pin_and_bypass() {
+    // RP2350 §4.4.1.3. Pinning does not copy data from downstream.
+    let mut q = Qmi::default();
+    let mut bus = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    bus.xip_mut().load(0x10000000, &[7]);
+    q.maintain(&mut bus, 0x1bffc007);
+    assert!(q.write_cache_ram(0x13ffc000, [21]));
+    q.maintain(&mut bus, 0x18000007);
+    assert_eq!(q.read_alias::<1>(&mut bus, 0x10000000), Some([21]));
+    assert_eq!(q.read_alias::<1>(&mut bus, 0x14000000), Some([7]));
+    assert_eq!(q.read_alias::<1>(&mut bus, 0x13ffc000), None);
+    q.maintain(&mut bus, 0x18000002);
+    assert_eq!(bus.xip().read8(0x10000000), Some(7));
 }

@@ -56,6 +56,12 @@ impl XipCache {
         Some(self.bytes(self.index(a, way)?))
     }
 
+    pub fn has_flash_pin(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|t| t.pinned && t.address.is_some_and(|a| a < 0x1000000))
+    }
+
     pub fn pinned(&self, a: u32, way: Option<bool>) -> bool {
         self.index(a, way).is_some_and(|i| self.tags[i].pinned)
     }

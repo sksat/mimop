@@ -8485,7 +8485,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
-                qmi.cache_maintenance();
+                qmi.maintain(self.bus, address);
                 return Ok(());
             }
         }
@@ -8576,7 +8576,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
-                qmi.cache_maintenance();
+                qmi.maintain(self.bus, address);
                 return Ok(());
             }
         }
@@ -8652,7 +8652,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
-                qmi.cache_maintenance();
+                qmi.maintain(self.bus, address);
                 return Ok(());
             }
         }
@@ -8795,14 +8795,13 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         }
         if kind == BusAccessKind::Read
             && let Some(qmi) = self.periph.qmi.as_ref()
-            && ((0x13ff_c000..0x1400_0000).contains(&address)
-                || qmi.alias_readable(self.bus, address, mimop::bus::width_bytes(width)))
+            && qmi.alias_readable(self.bus, address, mimop::bus::width_bytes(width))
         {
             return Ok(());
         }
         if kind == BusAccessKind::Write
-            && self.periph.qmi.is_some()
-            && ((0x13ff_c000..0x1400_0000).contains(&address)
+            && let Some(qmi) = self.periph.qmi.as_ref()
+            && (qmi.read_cache_ram::<1>(address).is_some()
                 || (0x1800_0000..0x1c00_0000).contains(&address))
         {
             return Ok(());
