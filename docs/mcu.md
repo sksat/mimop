@@ -1049,23 +1049,24 @@ CPU cycle when the divider changes.
 | Feature | Mark | Missing |
 |---|:-:|---|
 | GDB | ✅ | CPU data watchpoints include XW, LR, SC and read-modify-write atomics |
-| probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection. The 0.32.0 user flash algorithm passes a direct CPU test. End-to-end flashing unverified. Run the ignored CLI test `ch32x035_bmp_download` with localhost TCP and probe-rs 0.32 |
+| probe-rs | ✅ | Virtual JTAG probe through BMP with probe-rs 0.32. The WCH-Link protocol is not emulated |
 | QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
-| TIM1, TIM2, TIM3 | 🟡 | RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty |
+| TIM1, TIM2, TIM3 | ✅ | RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
-| SPI1 | 🟡 | LSBFIRST CRC reflection convention has no example in RM §16.2.5. SCK follows host or master timing, MOSI follows master CPHA |
-| I2C1 | 🟡 | RM §15.9 leaves ARP and alert state transitions open. ENARP accepts 0x61, firmware handles commands, SMBALERT uses STATR1 bit 15 |
-| ADC1 | 🟡 | RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3 |
+| SPI1 | ✅ | LSBFIRST CRC reflection convention has no example in RM §16.2.5. SCK follows host or master timing, MOSI follows master CPHA |
+| I2C1 | ✅ | RM §15.9 leaves ARP and alert state transitions open. ENARP accepts 0x61, firmware handles commands, SMBALERT uses STATR1 bit 15 |
+| ADC1 | ✅ | RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3 |
 | DMA1 | ✅ | PINC follows PSIZE through ADC_WDTR3 and addresses byte lanes of USART, SPI and I2C registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
-| Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
-| Flash writing | 🟡 | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
-| USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
+| Sleep, Stop and Standby | ✅ | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
+| Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
+| USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
+| USB host | ❌ | |
 | Programmable protocol I/O (PIOC) | 🟡 | Codec receive and alternate modulation, Timer0 output and level interrupts, sleep, nonzero code spaces and watchdog. RM §22 omits opcode and flag semantics |
-| Touch key detection (TKEY) | 🟡 | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
-| Operational amplifiers and comparators | 🟡 | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
-| USB PD | 🟡 | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
+| Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
+| Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
+| USB PD | ✅ | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
 three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and

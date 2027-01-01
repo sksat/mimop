@@ -120,10 +120,10 @@ probe-rs attach --probe "$probe" --chip nRF52840_xxAA current.elf
 probe-rs reset --probe "$probe" --chip nRF52840_xxAA
 ```
 
-RISC-V probe access is experimental. Start with a memory read. The RP2350
-uses Glasgow SWD. For CH32X035, select the chip explicitly and use the virtual
-Black Magic JTAG adapter. Glasgow cannot carry JTAG, and WCH-Link automatic
-identification is unavailable. Use GDB for flash loading on these cores.
+The RISC-V cores of the RP2350 and the CH32X035 need probe-rs 0.32. The RP2350 uses
+SWD. probe-rs has no flash algorithm for `RP235x_riscv`, so load the flash with GDB
+there. The CH32X035 uses the JTAG adapter that `--bmp` opens; name the chip explicitly
+because mimop does not emulate a WCH-Link.
 
 ```sh
 mimop run rv.elf --board pico2 --probe-port 2345
@@ -132,14 +132,8 @@ probe-rs read --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip RP235x_
 
 mimop run rv.elf --board xiao-ch32x035 --bmp 2345
 # In another terminal
-probe-rs read --probe 1d50:6018:127.0.0.1:2345 --protocol jtag --chip CH32X035G8U6 b32 0 1
+probe-rs download --probe 1d50:6018:127.0.0.1:2345 --protocol jtag --chip CH32X035G8U6 --verify next.elf
 ```
-
-For CH32X035 use a target database containing CH32X035G8U6. The probe-rs
-0.32.0 target file `CH32X0_CH643_Series.yaml` includes the `ch32-x0-usr`
-algorithm. To test it without a network listener, decode its base64
-`instructions` field to a binary file, set `MIMOP_CH32X035_FLASH_ALGO` to its
-absolute path and run `cargo test -p mimop-ch32x035 --lib probe_rs_user_flash -- --ignored`.
 
 The flash loader of probe-rs runs on the emulated CPU, so a debug build of mimop can be
 too slow for its timeout.

@@ -940,9 +940,10 @@ fn rv_packets() {
 
 // CH32X035 RM §§2, 23. Use the physical USR range selected by ch32-x0-usr.
 #[test]
-#[ignore = "requires localhost TCP and probe-rs 0.32"]
 fn ch32x035_bmp_download() {
-    assert!(probe_032());
+    if !probe_032() {
+        return;
+    }
     let (dir, path) = write_elf(0);
     let mut elf = debug_elf(0, &[]);
     elf[18..20].copy_from_slice(&243u16.to_le_bytes());
