@@ -248,7 +248,9 @@ impl Radio {
             if let Some(count) = (available as usize).checked_sub(self.header()) {
                 out.extend(&payload[..count.min(n)]);
                 let i = Bus::sram_offset(self.ptr, out.len() as u32)?;
-                ram[i..i + out.len()].copy_from_slice(&out);
+                let fresh = out.get(self.transferred..)?;
+                ram[i + self.transferred..i + out.len()].copy_from_slice(fresh);
+                self.transferred = out.len();
             }
             return Some(());
         }
@@ -272,7 +274,9 @@ impl Radio {
             out.push((i16::from(p.level) + 92).clamp(0, 255) as u8)
         }
         let i = Bus::sram_offset(self.ptr, out.len() as u32)?;
-        ram[i..i + out.len()].copy_from_slice(&out);
+        let fresh = out.get(self.transferred..)?;
+        ram[i + self.transferred..i + out.len()].copy_from_slice(fresh);
+        self.transferred = out.len();
         Some(())
     }
 }

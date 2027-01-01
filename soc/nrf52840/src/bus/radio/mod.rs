@@ -53,6 +53,7 @@ pub(super) struct Radio {
     selected: usize,
     waiting: bool,
     ptr: u32,
+    transferred: usize,
     deferred_tx: Option<u64>,
     matched: u32,
     ok: bool,
@@ -89,6 +90,7 @@ impl Default for Radio {
             selected: 0,
             waiting: false,
             ptr: 0,
+            transferred: 0,
             deferred_tx: None,
             matched: 0,
             ok: false,
@@ -118,7 +120,7 @@ impl Radio {
             && self
                 .pending
                 .iter()
-                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10 | 15 | 17 | 20))
+                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10 | 15 | 17 | 20 | 31))
     }
     fn scan(&mut self, now: u64, event: u32) -> Option<()> {
         if self.mode != 15
@@ -298,6 +300,7 @@ impl Radio {
         self.cancel(2);
         self.cancel(3);
         self.cancel(20);
+        self.cancel(31);
         self.waiting = true;
         let mut best = None;
         for (i, p) in self.input.packets.iter().enumerate() {
@@ -339,7 +342,21 @@ impl Radio {
             self.selected = i;
             self.mode = self.input.packets[i].mode;
             self.matched = index as u32;
+            self.transferred = 0;
             self.frame(start, duration, n);
+            let lead = if matches!(self.mode, 5 | 6) {
+                376 * 64
+            } else {
+                n as u64 * 8 * self.bit()
+            };
+            self.next_byte(start + lead);
+        }
+    }
+    fn next_byte(&mut self, now: u64) {
+        if let Some(t) = now.checked_add(8 * self.bit())
+            && self.pending.iter().any(|&(end, e)| e == 2 && t < end)
+        {
+            self.queue(t, 31)
         }
     }
     fn start(&mut self, now: u64, ram: &[u8], crypto: &Accelerator) -> Option<()> {
@@ -387,6 +404,11 @@ impl Radio {
         while let Some(i) = self.pending.iter().position(|e| e.0 == now) {
             let (_, event) = self.pending.remove(i);
             self.schedule();
+            if event == 31 {
+                self.receive(ram, self.prefix(self.matched as usize).len(), Some(now))?;
+                self.next_byte(now);
+                continue;
+            }
             if event != 17 && (event != 1 || self.mode != 15) {
                 self.signal.raise(1 << event);
             }
