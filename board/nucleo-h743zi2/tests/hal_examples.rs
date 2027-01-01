@@ -742,3 +742,19 @@ fn half_duplex() {
         b"H"
     );
 }
+
+// RM0433 §§50.9.7–9. A packed stereo pair is drained before CSUSP takes effect.
+#[test]
+fn bus_i2s() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.i2s);
+    b.soc_mut().bus_mut().audio_port(Spi1).unwrap();
+    run(&mut b, 10000);
+    let port = b.soc_mut().bus_mut().audio_port(Spi1).unwrap();
+    let left = port.take().unwrap();
+    let right = port.take().unwrap();
+    assert_eq!((left.channel, left.value), (0, -2));
+    assert_eq!((right.channel, right.value), (1, 0x1234));
+    assert_eq!(right.tick.0 - left.tick.0, 64);
+    assert!(port.take().is_none());
+}
