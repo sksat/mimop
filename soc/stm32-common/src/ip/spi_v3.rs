@@ -907,6 +907,20 @@ impl<I: SpiV3Instance> SpiV3<I> {
     pub fn slave_pads(&mut self, nss: bool, clock: bool, data: bool) -> Option<bool> {
         self.slave_pads_at(Tick(0), nss, clock, data)
     }
+    /// With a pin clock the gated countdown is in kernel cycles.
+    pub fn clock_miso_release(&mut self) -> bool {
+        if !self.clock_enabled
+            && let Some(left) = &mut self.slave.release
+        {
+            left.0 = left.0.saturating_sub(1);
+            if left.0 == 0 {
+                self.slave.release = None;
+                self.slave.drive = None;
+                return true;
+            }
+        }
+        false
+    }
     pub fn release_miso(&mut self, now: Tick) -> bool {
         if self.clock_enabled && self.slave.release.is_some_and(|t| t <= now) {
             self.slave.release = None;

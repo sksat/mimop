@@ -1304,30 +1304,48 @@ fn half_duplex_pads() {
 // RM0433 §50.5.1 Fig. 624. Choose the midpoint of the documented resynchronization interval.
 #[test]
 fn ti_miso_release() {
-    for br in [0, 2, 5] {
-        use mimop_stm32h743::{gpio::PortId, spi::bit::*};
-        let mut b = bus();
-        w(&mut b, R + 0xe0, 1);
-        w(&mut b, R + 0x50, 4 << 12);
-        w(&mut b, R + 0xf0, 4096);
-        w(&mut b, GPIOA_BASE, 0xaa00);
-        w(&mut b, GPIOA_BASE + 32, 0x55550000);
-        w(&mut b, SPI1_BASE + 8, 7 | br << CFG1_MBR_SHIFT);
-        w(&mut b, SPI1_BASE + 12, 1 << CFG2_SP_SHIFT);
-        w(&mut b, SPI1_BASE, CR1_SPE);
-        w(&mut b, SPI1_BASE + 32, 1);
-        b.gpio_mut(PortId::A).set_external(5, Some(false));
-        for bit in 0..9 {
-            let mut p = b.gpio_mut(PortId::A);
-            p.set_external(4, Some(bit == 0));
-            p.set_external(5, Some(true));
-            p.set_external(5, Some(false));
+    for external in [false, true] {
+        for br in [0, 2, 5] {
+            use mimop_stm32h743::{gpio::PortId, spi::bit::*};
+            let mut b = bus();
+            w(&mut b, R + 0xe0, 5);
+            w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+            w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+            w(&mut b, R + 0x50, if external { 3 << 12 } else { 4 << 12 });
+            w(&mut b, R + 0xf0, 4096);
+            w(&mut b, GPIOA_BASE, 0xaa00);
+            w(&mut b, GPIOA_BASE + 32, 0x55550000);
+            w(&mut b, SPI1_BASE + 8, 7 | br << CFG1_MBR_SHIFT);
+            w(&mut b, SPI1_BASE + 12, 1 << CFG2_SP_SHIFT);
+            w(&mut b, SPI1_BASE, CR1_SPE);
+            w(&mut b, SPI1_BASE + 32, 1);
+            b.gpio_mut(PortId::A).set_external(5, Some(false));
+            for bit in 0..9 {
+                let mut p = b.gpio_mut(PortId::A);
+                p.set_external(4, Some(bit == 0));
+                p.set_external(5, Some(true));
+                p.set_external(5, Some(false));
+            }
+            let due = (1u64 << br) + 3;
+            let cycle = |b: &mut Bus| {
+                b.gpio_mut(PortId::C).set_external(9, Some(false));
+                b.gpio_mut(PortId::C).set_external(9, Some(true));
+            };
+            b.sync(Tick(due - 1));
+            if external {
+                b.sync(Tick(100));
+                for _ in 1..due {
+                    cycle(&mut b);
+                }
+            }
+            assert_ne!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
+            if external {
+                cycle(&mut b);
+            } else {
+                b.sync(Tick(due));
+            }
+            assert_eq!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
         }
-        let due = (1u64 << br) + 3;
-        b.sync(Tick(due - 1));
-        assert_ne!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
-        b.sync(Tick(due));
-        assert_eq!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
     }
 }
 
@@ -1369,4 +1387,27 @@ fn spi_ckin_prescaler_restore() {
         }
         assert!(s.save_state().unwrap() == restored.save_state().unwrap());
     }
+}
+
+// RM0433 §50.4.8. External kernel edges also drive the SPI pad divider.
+#[test]
+fn spi_ckin_observed() {
+    use mimop_stm32h743::gpio::PortId::{A, C};
+    let mut b = bus();
+    w(&mut b, R + 0xe0, 5);
+    w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+    w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+    w(&mut b, GPIOA_BASE, 0xaa00);
+    w(&mut b, GPIOA_BASE + 32, 0x55550000);
+    w(&mut b, R + 0x50, 3 << 12);
+    w(&mut b, R + 0xf0, 4096);
+    b.gpio_mut(A).set_external(6, Some(true));
+    frame(&mut b, SPI1_BASE);
+    for n in 0..16 {
+        b.gpio_mut(C).set_external(9, Some(false));
+        assert_eq!(b.gpio(A).pad_levels() & 32 != 0, n % 2 == 1);
+        b.gpio_mut(C).set_external(9, Some(true));
+        assert_eq!(b.gpio(A).pad_levels() & 32 != 0, n % 2 == 0);
+    }
+    assert_eq!(r(&mut b, SPI1_BASE + 48) & 255, 255);
 }

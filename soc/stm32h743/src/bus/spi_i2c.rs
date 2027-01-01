@@ -636,27 +636,30 @@ impl Stm32h743Bus {
         self.dirty_ports |= dirty;
     }
 
+    fn release_spi_pads(&mut self, i: usize) {
+        let peer = self
+            .links
+            .wire
+            .as_ref()
+            .filter(|w| w.connected_slave() == Some(i))
+            .and_then(|w| (0..6).find(|&k| w.observes(k)));
+        for (p, n) in [
+            self.routes.spi[i].miso,
+            peer.and_then(|k| self.routes.spi[k].miso),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.gpio[p].set_af_output(n, None);
+            self.dirty_ports |= 1 << p;
+        }
+    }
     pub(super) fn sync_spi(&mut self, i: usize) {
         let now = self.now;
         self.links.events.invalidate(1 << i);
         self.links.dirty |= 1 << i;
         if self.links.spi[i].release_miso(now) {
-            let peer = self
-                .links
-                .wire
-                .as_ref()
-                .filter(|w| w.connected_slave() == Some(i))
-                .and_then(|w| (0..6).find(|&k| w.observes(k)));
-            for (p, n) in [
-                self.routes.spi[i].miso,
-                peer.and_then(|k| self.routes.spi[k].miso),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                self.gpio[p].set_af_output(n, None);
-                self.dirty_ports |= 1 << p;
-            }
+            self.release_spi_pads(i);
         }
         if self.links.spi[i].is_audio() {
             let data = self.routes.spi[i]
@@ -917,6 +920,13 @@ impl Stm32h743Bus {
                     changed |= a.sai.kernel_cycle(i, &mut self.gpio, self.now);
                 }
             }
+            // Settle prior holds before a master can start another one on this edge.
+            for id in SpiId::ALL.into_iter().take(3) {
+                if self.rcc.spi_ckin(id) && self.links.spi[id.index()].clock_miso_release() {
+                    self.release_spi_pads(id.index());
+                    changed = true;
+                }
+            }
             for id in SpiId::ALL.into_iter().take(3) {
                 if !self.rcc.spi_ckin(id) {
                     continue;
@@ -1014,6 +1024,9 @@ impl Stm32h743Bus {
                 spi.set_kernel_ratio(n, d, self.now);
             }
             spi.set_clock_enabled(ratio.is_some(), self.now);
+            if self.rcc.spi_ckin(id) && !spi.is_audio() {
+                spi.set_kernel_ratio(1, 1, self.now);
+            }
         }
         for id in I2cId::ALL {
             let i2c = &mut self.links.i2c[id.index()];
