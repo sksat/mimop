@@ -219,7 +219,13 @@ impl GpioMut<'_> {
             self.bus.slave_input(self.index, pin);
         }
         if changed && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin) {
-            let high = self.bus.gpio[self.index].pad_levels() & (1 << pin) != 0;
+            // The receiver combines the peer with its own TX on each edge.
+            // A release must survive a simultaneous low from this transmitter.
+            let mut peer = self.bus.gpio[self.index].clone();
+            if self.bus.usart(id).single_wire() {
+                peer.set_af_output(pin, None);
+            }
+            let high = peer.pad_levels() & (1 << pin) != 0;
             let now = self.bus.now;
             self.bus.usart_mut(id).rx_pad(high, now);
         }
