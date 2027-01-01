@@ -27,11 +27,13 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
 
 - SPI slave selection follows external pad changes. Deselecting discards a
   partial word. The model does not cover all changes to direction or CRC
-  during a transfer, pad release delays, late observers, passive probes or
-  automatic inter-board routing. Wired v1/v2 masters drive GPIO on half
-  cycles when a controller or external input was connected at configuration.
-  A passive GPIO reader alone does not request clock events. Both paths
-  count the leading TI sync pulse and the short v2 word
+  during a transfer or all pad release delays. On all generations,
+  `bus.observe_spi_transfer(id)` requests the next edge of an active master
+  transfer without driving MISO. An attached frame device still exchanges
+  the word on its final edge. An ordinary GPIO read alone does not switch
+  on edge scheduling. Attaching an external MISO drive mid-word preserves
+  earlier samples using the undriven bus default. The v1/v2 paths count
+  the leading TI sync pulse and the short v2 word
   dummy bit (RM0383 Figs. 195–198 and 207, RM0444 §35.5.13). Queued v2
   transfers include the NSSP gap. With observed pads, v2 releases NSS
   half a cycle after the final trailing edge and preserves the high period
@@ -43,7 +45,9 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   §50.6). Paired half-duplex controllers use only master MOSI and slave
   MISO, switching direction with SPE cleared (Fig. 613). The model checks
   polynomial degree against DSIZE. A suspend before the CRC preserves the
-  pending checksum and the zero transfer count.
+  pending checksum and the zero transfer count. In-flight TXCRC and RXCRC
+  reads show the last completed word. RM0433 §§50.11.11–12 warn that these
+  reads may be incorrect during communication.
 - H7 adds observed master pad edges and slave TI synchronization. For the
   unpredictable start-of-frame underrun the frame API returns no response.
   The pad path uses the configured underrun pattern. UDRDET captures at
@@ -95,12 +99,31 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   parity, data and status. Jitter tolerance and exact buffer timing still
   need validation. Some unmodeled options lack an explicit diagnostic.
 
+## Board links
+
+The Rust call `master.run_linked_spi_until(tx_id, &mut peer, rx_id, limit)`
+connects two MB1364 boards for an active, internally clocked transfer.
+Configure the alternate functions on both boards first. The runner checks
+the current SPI or I2S roles, routes the data pins in the selected directions,
+and advances to the next master deadline. Save both boards at the same
+boundary and repeat the call with the same IDs after restore.
+
+The runner requires equal CPU clock rates and aligned ticks, one NSS or WS
+pin per side and signals on ports A–D. It supports hardware NSS Motorola
+full duplex and I2S with matching data directions. It returns an error for
+an absent clock or diverging board times. It does not connect independent
+clock grids, multiplex several peers or carry sub-tick edges. Other boards
+can use the public GPIO output levels and enables to supply their own wires.
+
 ## Verification
 
-- Two H743 Nucleo boards exchange bytes in all four SPI modes using the
-  GPIO API. The test delivers the last clock before releasing NSS at the
-  same tick. Philips I2S replay drives WS and SD before CK and restores
-  both boards mid-slot. These tests supply the wires in Rust.
+- The MB1364 runner exchanges bytes in all four Motorola modes, delivers
+  the last clock before releasing NSS, and reproduces both snapshots after
+  a seven-edge split. Philips I2S replay drives WS and SD before CK, allows
+  unused data pins to remain unconfigured and rejects two transmitters.
+- All six parts test late MISO and passive probes. Driving MISO low after
+  the fifth half cycle gives three high samples and five low samples.
+  The probe tests also check that loopback still returns the original byte.
 - All 76 common SPI generation contracts and ten SAI contracts passed.
   Tests cover SPDIF clock recovery, retries and acquisition restore,
   F446 and H743 idle timeouts, H743 SAI master and slave edges, and F4

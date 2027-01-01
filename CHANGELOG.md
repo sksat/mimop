@@ -122,6 +122,7 @@ All crates in the workspace share one version and are released together.
   G071 honors the IWDG Stop and Standby option bits.
   F103, F411, F446, G071 and L476 drive observed SPI master pins and sample external slave clocks and NSS.
   Wired Motorola transfers on those parts preserve the bit position on restore.
+  SPI probes and GPIO inputs can join a transfer mid-word. Board GPIO snapshots expose peripheral output enables.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
   F411, F446, G071 and L476 delay TI slave MISO release according to BR.
@@ -137,6 +138,8 @@ All crates in the workspace share one version and are released together.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
+  MB1364 boards can exchange SPI and I2S through their configured pads on a shared tick grid.
+  SPI probes preserve attached frame devices and the phase of an active transfer.
   SPI masters can extend transfers through TSER and signal each reload with TSERF.
   SPI slaves follow external SCK with the kernel clock stopped. Half-duplex pairs share one data wire.
   Suspending before the CRC preserves the checksum and transfer count.
