@@ -19,6 +19,7 @@ pub mod exclusive;
 mod flash_elf;
 pub mod hstx;
 pub mod image_def;
+mod itm;
 pub mod leniency;
 #[doc(hidden)]
 pub mod lenient_reset_values;

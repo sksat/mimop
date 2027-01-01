@@ -68,7 +68,13 @@ impl Target {
             return Some(StopReason::Breakpoint(pc));
         }
         c.skip = None;
-        let enabled = c.regs.read_demcr() & DEMCR_TRCENA != 0;
+        let enabled = (if i == 0 {
+            &self.sys.scs0
+        } else {
+            &self.sys.scs1
+        })
+        .itm
+        .trace;
         let sleep = self.sys.is_asleep(i);
         let armed = enabled && !sleep && c.dwt.armed();
         let access = if armed {
@@ -376,6 +382,11 @@ impl Target {
     }
     fn word(&self, i: usize, a: u32) -> u32 {
         let c = &self.cores[i];
+        let scs = if i == 0 {
+            &self.sys.scs0
+        } else {
+            &self.sys.scs1
+        };
         match a {
             0xd0000000 => i as u32,
             0x4010_0000..=0x4010_00ec => {
@@ -402,18 +413,14 @@ impl Target {
                 c.regs.read_dhcsr(c.halted, sleeping)
             }
             DFSR_ADDR => c.dfsr,
-            DEMCR_ADDR => c.regs.read_demcr(),
+            0xe0000000..=0xe0000fff => scs.itm.read(a & 4095),
+            DEMCR_ADDR => c.regs.read_demcr() | scs.read(0xdfc),
             DCRDR_ADDR => c.regs.read_dcrdr(),
             FP_CTRL_ADDR => 0x10000080 | c.fp as u32,
             FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize],
             0xe000ee08 => c.dscsr | 1 << 16,
             0xe0001000..=0xe0001058 => c.dwt.read(a & 4095),
-            0xe000e000..=0xe000efb8 => (if i == 0 {
-                &self.sys.scs0
-            } else {
-                &self.sys.scs1
-            })
-            .read(a & 4095),
+            0xe000e000..=0xe000efb8 => scs.read(a & 4095),
             0xe00ff000 => 0xfff0f003,
             0xe00ff004 => 0xfff01003,
             0xe00ff008 => 0xfff02003,
@@ -425,6 +432,11 @@ impl Target {
     }
     fn write_word(&mut self, i: usize, a: u32, v: u32) {
         let c = &mut self.cores[i];
+        let scs = if i == 0 {
+            &mut self.sys.scs0
+        } else {
+            &mut self.sys.scs1
+        };
         match a {
             0x400d801c..=0x400d8028 => self
                 .sys
@@ -450,7 +462,8 @@ impl Target {
                 if v & !(DEMCR_VC_CORERESET | DEMCR_TRCENA) != 0 {
                     eprintln!("warning: only reset vector catch and TRCENA are supported in DEMCR")
                 }
-                c.regs.write_demcr(v)
+                scs.write(0xdfc, v);
+                c.regs.write_demcr(v & !DEMCR_TRCENA)
             }
             DCRDR_ADDR => c.regs.write_dcrdr(v),
             DHCSR_ADDR if v >> 16 == 0xa05f => {
@@ -484,14 +497,14 @@ impl Target {
             FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize] = v,
             0xe000ee08 => c.dscsr = v & 3,
             0xe000e000..=0xe000efff => {
-                (if i == 0 {
-                    &mut self.sys.scs0
-                } else {
-                    &mut self.sys.scs1
-                })
-                .write(a & 4095, v);
+                scs.write(a & 4095, v);
             }
-            0xe0000000..=0xe0000fff | 0xe0040000..=0xe0041fff => {
+            0xe0000000..=0xe0000fff => {
+                if !scs.itm.write(a & 4095, v, 4) {
+                    eprintln!("warning: unsupported ITM write or host recording full at {a:#x}");
+                }
+            }
+            0xe0040000..=0xe0041fff => {
                 eprintln!("warning: unsupported trace write at {a:#x}")
             }
             _ => {}
@@ -695,6 +708,52 @@ impl Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // RP2350 §3.7.5 tables 128–131. Stimulus packet size follows the bus transfer.
+    #[test]
+    fn itm_stimulus() {
+        use mimop::state::SaveState;
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        let port = 0xe000000c;
+        t.write_word(1, DEMCR_ADDR, DEMCR_TRCENA);
+        t.write_word(1, 0xe0000e00, 8);
+        t.write_word(1, 0xe0000e80, 0x120001);
+        assert_eq!(t.word(0, 0xe0000e80), 0);
+        assert_eq!(t.word(1, 0xe0000e80), 0x120001);
+        assert_eq!(t.word(1, port), 1);
+        assert!(t.write(1, port, &[42]));
+        assert!(t.write(1, port + 4, &[10]));
+        assert_eq!(t.sys.scs1.take_itm_packets(), [0x19, 42]);
+        let saved = t.sys.save_state().unwrap();
+        let mut u = Target::new(Rp2350System::new(), u64::MAX);
+        u.sys.restore_state(&saved).unwrap();
+        assert_eq!(u.word(1, DEMCR_ADDR), DEMCR_TRCENA);
+        assert!(u.write(1, port, &[1, 2]));
+        u.write_word(1, port, 0x06050403);
+        u.write_word(1, DEMCR_ADDR, 0);
+        u.write_word(1, port, 0);
+        assert_eq!(
+            u.sys.scs1.take_itm_packets(),
+            [0x1a, 1, 2, 0x1b, 3, 4, 5, 6]
+        );
+    }
+    // RP2350 table 128. The CPU and MEM-AP see one stimulus port per core.
+    #[test]
+    fn itm_stimulus_thumb_store() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        DebugTarget::write_memory(&mut t, 0x20000000, &[8, 0x70, 8, 0x80, 8, 0x60, 0xfe, 0xe7]);
+        t.write_register(0, 15, 0x20000000);
+        t.write_register(0, 0, 0x04030201);
+        t.write_register(0, 1, 0xe0000000);
+        t.write_word(0, DEMCR_ADDR, DEMCR_TRCENA);
+        t.write_word(0, 0xe0000e00, 1);
+        t.write_word(0, 0xe0000e80, 1);
+        t.sys.run_until(Tick(6));
+        assert_eq!(
+            t.sys.scs0.take_itm_packets(),
+            [1, 1, 2, 1, 2, 3, 1, 2, 3, 4]
+        );
+    }
+
     // RP2350 §2.1.5. MEM-AP and SBA retain transfer size and alias bits.
     #[test]
     fn narrow_debug_store() {

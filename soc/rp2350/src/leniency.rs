@@ -57,7 +57,7 @@ impl Leniency {
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
             Self::FirmwareTrace => {
-                "Firmware programming of the Arm debug and trace units is unsupported"
+                "Unsupported Arm debug or trace configuration, or ITM host recording full"
             }
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"

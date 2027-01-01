@@ -246,6 +246,12 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
   M-mode trigger traps and full Debug-mode privilege behavior are missing.
   The probe-rs 0.32 target file assigns no flash algorithm to
   `RP235x_riscv`. Use GDB for loading.
+* To record software ITM packets, enable DEMCR.TRCENA, ITM_TCR.ITMENA
+  and the desired ITM_TER0 ports. Drain `scs0.take_itm_packets()` or
+  `scs1.take_itm_packets()` before the 64 KiB host recording fills.
+  Snapshots preserve configuration and omit the host recording.
+  Timestamps, synchronization, unprivileged port selection, backpressure
+  and stream formatting are unavailable. TRACEBUSID only reads back.
 * Non-secure code and bank selection remain unavailable. Do not rely on
   emulator debug access to enforce OTP restrictions. Trace capture needs
   external TPIU samples. See [MCU coverage](mcu.md) for the trace limits.

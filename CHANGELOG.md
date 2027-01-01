@@ -61,8 +61,9 @@ All crates in the workspace share one version and are released together.
   reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
 - RP2040 and RP2350 support GDB data watches on common Thumb transfers.
   RP2040 debugger writes reach the peripheral bus. RP2350 adds Arm probe
-  watches, reset catch on both cores, local CTI events and trace FIFO DMA
-  for supplied samples. Hazard3 gains atomic watches, group halt, SBA
+  watches, reset catch on both cores, local CTI events, ITM software
+  packets and trace FIFO DMA for supplied samples. RP2350 saved states
+  use schema 30. Hazard3 gains atomic watches, group halt, SBA
   peripheral reads, execute triggers and a program buffer subset.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.

@@ -52,6 +52,7 @@
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Scs {
+    pub(crate) itm: crate::itm::Itm,
     /// Secure attribution registers are visible only for RomFlash cores.
     #[serde(default)]
     pub sau: Option<crate::security::Sau>,
@@ -338,6 +339,7 @@ impl Default for Scs {
         Self {
             sau: None,
             ns_mpu: crate::mpu::Mpu::new(),
+            itm: Default::default(),
             vtor: 0,
             aircr_prigroup: 0,
             scr: 0,
@@ -368,6 +370,11 @@ impl Default for Scs {
 }
 
 impl Scs {
+    /// Drain the host recording of software ITM packets. Recordings are excluded from snapshots.
+    pub fn take_itm_packets(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.itm.packets)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -706,6 +713,7 @@ impl Scs {
             return sau.read(offset);
         }
         match offset {
+            0xdfc => u32::from(self.itm.trace) << 24,
             // INTLINESNUM counts 32-IRQ groups minus one.
             OFFSET_ICTR => (crate::nvic::NUM_IRQS as u32 - 1) / 32,
             OFFSET_ICSR => {
@@ -796,6 +804,7 @@ impl Scs {
                     self.sysresetreq = true;
                 }
             }
+            0xdfc => self.itm.trace = value & (1 << 24) != 0,
             OFFSET_SCR => self.scr = value & scr::WRITABLE,
             OFFSET_CCR => self.ccr = ccr::RESET | (value & ccr::WRITABLE),
             OFFSET_SHPR1 => self.shpr1 = value & SHPR1_MASK,

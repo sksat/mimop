@@ -7881,6 +7881,7 @@ impl<'a, L> SystemBus<'a, L> {
                     .unwrap_or_else(|| local.scs.read(offset)),
             ),
             MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
+            MmioRegion::Ppb if address < 0xe0001000 => Some(local.scs.itm.read(address & 4095)),
             MmioRegion::Ppb if address == 0xe002_e004 => {
                 Some(local.scs.read(crate::scs::OFFSET_ICTR))
             }
@@ -8039,6 +8040,9 @@ impl<'a, L> SystemBus<'a, L> {
                 if local.nvic.write_reg(offset, value) {
                     return true;
                 }
+                if offset == 0xdfc && value & !(1 << 24) != 0 {
+                    self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
+                }
                 let handled = local.scs.write(offset, value);
                 // AIRCR (§3.7.5) requests a warm reset of this core only.
                 if offset == 0xd0c && local.scs.sysresetreq {
@@ -8055,7 +8059,11 @@ impl<'a, L> SystemBus<'a, L> {
                 if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
                 {
                     local.scs.ns_mpu.write(address - 0xe002_ed90, value);
-                } else if matches!(address,0xe0000000..=0xe0002fff|0xe0040000..=0xe0042fff) {
+                } else if address < 0xe0001000 {
+                    if !local.scs.itm.write(address & 4095, value, 4) {
+                        self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
+                    }
+                } else if matches!(address,0xe0001000..=0xe0002fff|0xe0040000..=0xe0042fff) {
                     self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
                 }
                 true
@@ -8331,6 +8339,19 @@ impl<'a, L> SystemBus<'a, L> {
             }
             0x5010_0000..=0x5010_0fff => merge(self.periph.sysctrl.usb.word(word).unwrap()),
             0x400e_0000..=0x400e_03ff => merge(self.periph.sysctrl.bootram.read(word & 0xfff)),
+            0xe0000000..=0xe000007c if address == word => {
+                if !self
+                    .local
+                    .core_mut(ctx)
+                    .scs
+                    .itm
+                    .write(word & 127, value, width)
+                {
+                    self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
+                }
+                self.effects.mmio_accessed = true;
+                return Ok(());
+            }
             // PPB set/clear and W1C writes must leave unrelated bits inactive.
             0xe000_e100..=0xe000_e2ff | 0xe000_ed28..=0xe000_ed2f => value << shift,
             0xe000_e000..=0xe000_efff => {
@@ -8922,6 +8943,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         }
         if kind == BusAccessKind::Write
             && width != AccessWidth::Word
+            && address & !0x7c != 0xe0000000
             && matches!(decode_mmio(address), MmioRegion::Ppb)
         {
             return Err(BusError::AccessViolation { address });
@@ -11329,7 +11351,7 @@ mod tests {
     #[test]
     fn firmware_trace_warning() {
         let mut sys = Rp2350System::new();
-        sysbus_write32(&mut sys, 0xe0000e80, 1);
+        sysbus_write32(&mut sys, 0xe0000e80, 3);
         assert!(sys.leniencies().contains(&Leniency::FirmwareTrace));
     }
 

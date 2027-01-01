@@ -544,12 +544,13 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | Arm debug port (FPB, DWT and reset catch) | 🟡 | 🟡 |
 | Trace capture FIFO and DREQ 53 | · | 🟡 |
 | CTI | · | 🟡 |
-| Trace generation (ETM, ITM, DWT packets, funnel, TPIU) | · | ❌ |
+| ITM software stimulus packets | · | 🟡 |
+| Trace generation (ETM, DWT packets, funnel, TPIU) | · | ❌ |
 
 The RP2350 Arm probe models local CTI application triggers and routes halt
 and DWT events to debug request, restart and interrupt outputs. Cross-core
 channels, ETM connections, firmware programming of the probe units and
-trace generation are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
+internal TPIU output are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
 BUSCTRL remains unsupported. The SYSCFG registers that lack
 support keep the written value.
 

@@ -123,7 +123,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | USB PD | · | · | · | ❌ | · | · | · | · | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
-| Trace (ITM, ETM) | · | · | ❌ | · | ❌ | ❌ | ❌ | ❌ | · | [🟡][mcu-nrf52840] |
+| Trace (ITM, ETM) | · | · | [🟡][mcu-rp2040-and-rp2350] | · | ❌ | ❌ | ❌ | ❌ | · | [🟡][mcu-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -508,6 +508,7 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
 [mcu-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
 [mcu-usb-device]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#usb-device
+[mcu-rp2040-and-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2040-and-rp2350
 [mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
 [mcu-timers]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs
 [mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
