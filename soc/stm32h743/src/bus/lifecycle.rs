@@ -7,6 +7,12 @@ impl Stm32h743Bus {
         self.memory[0][offset..offset + bytes.len()].copy_from_slice(bytes);
     }
 
+    pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
+        if (200..205).contains(&ch) {
+            return self.adc.comp.pads[(ch - 200) as usize];
+        }
+        self.adc.model.internal_voltage(ch)
+    }
     pub(crate) fn fresh(&self) -> Self {
         let (hz, bypass) = self.rcc.input();
         let mut fresh = Self::with_config(crate::Config {
@@ -16,6 +22,7 @@ impl Stm32h743Bus {
             hse_bypass: bypass,
             lse_hz: self.rcc.lse_hz,
         });
+        fresh.adc.comp.pads = self.adc.comp.pads;
         fresh.adc.model.inherit_pads(&self.adc.model);
         fresh
     }

@@ -532,6 +532,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
         self.system.bus().analog_output_millivolts(pin)
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        if channel >= 200 {
+            return self.system.bus().auxiliary_voltage(channel);
+        }
         self.host_adc
             .get(channel.checked_sub(1)? as usize)
             .copied()

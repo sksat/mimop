@@ -126,6 +126,9 @@ impl Adc {
             self.inputs.dac.output(1, true, v).unwrap_or(0) / 4096,
         ]
     }
+    pub(crate) fn internal_voltage(&self, ch: u8) -> Option<u32> {
+        self.inputs.internal.get(ch)
+    }
     pub(crate) fn set_internal(&mut self, ch: u8, mv: Option<u32>, now: Tick) {
         self.sync(now);
         self.inputs.internal.set(ch, mv);

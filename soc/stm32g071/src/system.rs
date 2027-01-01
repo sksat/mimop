@@ -837,6 +837,7 @@ impl Stm32g071System {
     pub fn load_elf(&mut self, data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut staged = Stm32g071Bus::new(self.hse_hz);
         let loaded = crate::elf::load_elf(&mut staged, data)?;
+        staged.inherit_analog(&self.bus);
         self.bus = staged;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();

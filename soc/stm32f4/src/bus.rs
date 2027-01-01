@@ -875,6 +875,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes)
     }
 
+    pub(crate) fn inherit_analog(&mut self, old: &Self) {
+        self.adc.internal = old.adc.internal;
+        self.adc.host = old.adc.host;
+    }
+    pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
+        self.adc.internal.get(ch)
+    }
     /// Rebuild MCU state while retaining already routed output and external wire inputs.
     pub(crate) fn rebuilt_for_reset(
         &mut self,
@@ -893,8 +900,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         fresh.flash_if.reload(&self.flash_if);
         fresh.flash = std::mem::take(&mut self.flash);
-        fresh.adc.internal = self.adc.internal;
-        fresh.adc.host = self.adc.host;
+        fresh.inherit_analog(self);
         fresh.set_adc_vref_mv(self.adc.vref_mv);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();

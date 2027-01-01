@@ -62,3 +62,18 @@ fn dac_observation_does_not_replace_host_stimulus() {
     assert_eq!(b.analog_output_millivolts(5), None);
     assert_eq!(b.host_adc_millivolts(4), Some(250));
 }
+
+// RM0444 §15.4. Internal reference selection is independent of ELF loading.
+#[test]
+fn host_reference_survives_loading_and_reset() {
+    let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "adc") else {
+        return;
+    };
+    let mut board = NucleoG071rb::new();
+    board.set_adc_voltage(251, 1.650).unwrap();
+    board.load_elf(&elf).unwrap();
+    board.reset().unwrap();
+    assert_eq!(board.host_adc_millivolts(251), Some(1650));
+    board.run_until(Tick(7100));
+    assert_eq!(board.drain_uart_tx(0), [0, 0, 0, 8]);
+}

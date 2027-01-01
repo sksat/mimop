@@ -276,6 +276,17 @@ impl Stm32l476Bus {
         bus.sample_exti(true);
         bus
     }
+    pub(crate) fn inherit_analog(&mut self, old: &Self) {
+        self.adc.internal = old.adc.internal;
+        self.comp.pads = old.comp.pads;
+        self.adc.inputs = old.adc.inputs;
+    }
+    pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
+        if (200..205).contains(&ch) {
+            return self.comp.pads[(ch - 200) as usize];
+        }
+        self.adc.internal.get(ch)
+    }
     pub(crate) fn rebuilt_for_reset(
         &mut self,
         lse_present: bool,
@@ -285,9 +296,7 @@ impl Stm32l476Bus {
         let mut bus = Self::with_oscillators(lse_present, self.rcc.hse_hz);
         bus.watchdog_options = self.watchdog_options;
         bus.adc.reset(now);
-        bus.adc.internal = self.adc.internal;
-        bus.comp.pads = self.comp.pads;
-        bus.adc.inputs = self.adc.inputs;
+        bus.inherit_analog(self);
         bus.inherit_usb(self);
         bus.rcc.inherit(&self.rcc, cause);
         if self.power.shutdown() {

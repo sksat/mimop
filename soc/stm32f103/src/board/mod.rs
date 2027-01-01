@@ -748,6 +748,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
         self.host_drive
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        if channel >= 200 {
+            return self.system.bus().auxiliary_voltage(channel);
+        }
         self.host_adc.get(channel as usize).copied().flatten()
     }
     fn uart_tx_line_config(&self, port: u8) -> Option<UartLineConfig> {

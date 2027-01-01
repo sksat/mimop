@@ -63,6 +63,14 @@ pub struct Internal {
     pub battery: Option<u32>,
 }
 impl Internal {
+    pub fn get(&self, channel: u8) -> Option<u32> {
+        match channel {
+            250 => self.temperature,
+            251 => self.reference,
+            252 => self.battery,
+            _ => None,
+        }
+    }
     pub fn set(&mut self, channel: u8, mv: Option<u32>) {
         let slot = match channel {
             250 => &mut self.temperature,

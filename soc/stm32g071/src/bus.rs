@@ -495,6 +495,16 @@ impl Stm32g071Bus {
         self.irq_dirty = u16::MAX;
         self.next_due.set(None);
     }
+    pub(crate) fn inherit_analog(&mut self, old: &Self) {
+        self.comp.pads = old.comp.pads;
+        self.adc.inherit_voltages(&old.adc);
+    }
+    pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
+        if (200..205).contains(&ch) {
+            return self.comp.pads[(ch - 200) as usize];
+        }
+        self.adc.internal.get(ch)
+    }
     /// SRAM and externally driven wires survive SYSRESETREQ (RM0444 reset domain).
     pub(crate) fn rebuilt_for_reset(
         &mut self,
@@ -521,8 +531,7 @@ impl Stm32g071Bus {
             fresh.pwr[4] = self.pwr[4] | 256;
         }
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
-        fresh.comp.pads = self.comp.pads;
-        fresh.adc.inherit_voltages(&self.adc);
+        fresh.inherit_analog(self);
         for port in PortId::ALL {
             for (pin, level) in self.gpio[port.index()]
                 .external_inputs()

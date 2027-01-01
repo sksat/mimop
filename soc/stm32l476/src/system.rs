@@ -84,6 +84,7 @@ impl Stm32l476System {
         let mut staged = Stm32l476Bus::with_oscillators(self.lse_present, self.bus.rcc().hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         staged.inherit_usb(&mut self.bus);
+        staged.inherit_analog(&self.bus);
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
         // The warnings describe the previous image; the policy stays.

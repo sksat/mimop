@@ -312,6 +312,13 @@ impl Stm32f103Bus {
         bus.refresh_rcc();
         bus
     }
+    pub(crate) fn inherit_analog(&mut self, old: &Self) {
+        self.internal = old.internal;
+        self.analog = old.analog;
+    }
+    pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
+        self.internal.get(ch)
+    }
     // A core reset preserves firmware and host-side wires, including queued input.
     pub(crate) fn rebuilt_for_reset(
         &mut self,
@@ -320,8 +327,7 @@ impl Stm32f103Bus {
         cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
-        fresh.internal = self.internal;
-        fresh.analog = self.analog;
+        fresh.inherit_analog(self);
         fresh.inherit_usb(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);

@@ -218,6 +218,7 @@ impl Stm32f103System {
         let mut staged = Stm32f103Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         staged.inherit_usb(&mut self.bus);
+        staged.inherit_analog(&self.bus);
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
         self.op_limit_policy = op_limit_policy;

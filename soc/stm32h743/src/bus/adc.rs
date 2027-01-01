@@ -7,7 +7,7 @@ const BANKS: [Bank; 2] = [Adc12, Adc3];
 pub(super) struct Port {
     pub(super) model: Adc,
 
-    comp: mimop_stm32_common::ip::comp::Pair,
+    pub(super) comp: mimop_stm32_common::ip::comp::Pair,
     comp_flags: u32,
     comp_af: u32,
     #[serde(skip)]
