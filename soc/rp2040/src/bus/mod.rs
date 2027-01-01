@@ -374,7 +374,7 @@ impl ArbitratedBus {
         self.code_lines.unmark(start, end);
     }
 
-    fn mark_all_stale(&mut self) {
+    pub(crate) fn mark_all_stale(&mut self) {
         self.traces = Default::default();
         self.stale = StaleCode::All;
         self.attention |= 1;

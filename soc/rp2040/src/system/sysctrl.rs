@@ -49,9 +49,22 @@ pub(super) fn read_timed(
             periph.qspi.ram_word(addr)?.try_into().ok()?,
         ));
     }
-    if (0x11..=0x13).contains(&(addr >> 24)) {
-        let flash = bus.flash();
-        return flash.read32(flash.base() + (addr & 0xffffff) % flash.size() as u32);
+    if (0x10..=0x13).contains(&(addr >> 24)) {
+        if periph.rom_flash && periph.qspi.readiness() != XipReadiness::Ready {
+            return None;
+        }
+        let offset = (addr & 0xffffff) % bus.flash().size() as u32;
+        if addr >> 24 <= 0x11
+            && let Some(word) = periph.qspi.cached_word(offset)
+        {
+            return Some(word);
+        }
+        if addr >> 24 == 0x12 && periph.qspi.stale() {
+            periph.qspi.invalidate(0x10000000 + offset);
+            bus.mark_all_stale();
+            bus.set_xip_gate(!periph.qspi.stale());
+        }
+        return bus.flash().read32(0x10000000 + offset);
     }
     if let Some(v) = periph.qspi.stream.read(addr, bus.flash()) {
         return Some(v);
@@ -78,7 +91,9 @@ pub(super) fn read_timed(
         }
         periph.sync_qspi();
         if periph.rom_flash {
-            bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
+            bus.set_xip_gate(
+                periph.qspi.readiness() == XipReadiness::Ready && !periph.qspi.stale(),
+            );
         }
         return Some(value);
     }
@@ -191,7 +206,16 @@ pub(super) fn write(
         return true;
     }
     if (0x10..=0x13).contains(&(addr >> 24)) {
-        return periph.qspi.invalidate(addr);
+        let stale = periph.qspi.stale();
+        let accepted = periph.qspi.invalidate(addr);
+        if stale && accepted {
+            bus.mark_all_stale();
+            bus.set_xip_gate(
+                (!periph.rom_flash || periph.qspi.readiness() == XipReadiness::Ready)
+                    && !periph.qspi.stale(),
+            );
+        }
+        return accepted;
     }
     if addr >> 24 == 0x15 {
         let Some(word) = periph.qspi.ram_word(addr) else {
@@ -204,6 +228,7 @@ pub(super) fn write(
         return true;
     }
     if flash_register(periph, addr) {
+        let stale = periph.qspi.stale();
         let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
             || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
         let before = periph.qspi.flash.modification_generation();
@@ -227,8 +252,14 @@ pub(super) fn write(
         }
         periph.sync_qspi();
         effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
-        if periph.rom_flash {
-            bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
+        if stale != periph.qspi.stale() {
+            bus.mark_all_stale();
+        }
+        if periph.rom_flash || stale || periph.qspi.stale() {
+            bus.set_xip_gate(
+                (!periph.rom_flash || periph.qspi.readiness() == XipReadiness::Ready)
+                    && !periph.qspi.stale(),
+            );
         }
         effects.batch_break = true;
         return true;
@@ -314,7 +345,9 @@ pub(super) fn write(
             effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
         }
         if periph.rom_flash && asserted & ((1 << 6) | (1 << 9) | (1 << 18)) != 0 {
-            bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
+            bus.set_xip_gate(
+                periph.qspi.readiness() == XipReadiness::Ready && !periph.qspi.stale(),
+            );
         }
         if addr & 0xfff == 0 {
             periph.leniency.record(Leniency::ResetsAccessUngated);

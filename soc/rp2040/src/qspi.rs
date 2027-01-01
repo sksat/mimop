@@ -19,6 +19,7 @@ pub struct Qspi {
     pads: [u32; 7],
     cache: mimop_rp_common::xip::XipCache,
     ready_at: u64,
+    warned_stale: bool,
     xip_ctrl: [u32; 9],
 }
 
@@ -27,12 +28,17 @@ impl Default for Qspi {
         Self {
             stream: Default::default(),
             ssi: DwApbSsi::default(),
-            flash: SpiNor::default(),
+            flash: {
+                let mut f = SpiNor::default();
+                f.changed_lines = Some(Default::default());
+                f
+            },
             io: QspiIo::new(6, &PAD_RESET),
             source: Default::default(),
             pads: PAD_RESET,
             cache: Default::default(),
             ready_at: 0,
+            warned_stale: false,
             xip_ctrl: [3, 0, 3, 0, 0, 0, 0, 0, 0],
         }
     }
@@ -84,8 +90,35 @@ impl Qspi {
         let start = (addr & 0x3ffc) as usize;
         Some(&mut self.cache.ram()[start..start + 4])
     }
+    pub(crate) fn stale(&self) -> bool {
+        self.xip_ctrl[0] & 9 == 1
+            && self
+                .flash
+                .changed_lines
+                .as_ref()
+                .is_some_and(|lines| !lines.is_empty())
+    }
+    pub(crate) fn cached_word(&mut self, addr: u32) -> Option<u32> {
+        if !self.stale() {
+            return None;
+        }
+        let line = self.flash.changed_lines.as_ref()?.get(&(addr & !7))?;
+        if !std::mem::replace(&mut self.warned_stale, true) {
+            eprintln!(
+                "stale XIP read at {:#010x}, flush after modifying flash",
+                0x10000000 + addr
+            );
+        }
+        let start = (addr & 4) as usize;
+        Some(u32::from_le_bytes(
+            line[start..start + 4].try_into().unwrap(),
+        ))
+    }
     pub(crate) fn invalidate(&mut self, addr: u32) -> bool {
         if addr >> 24 == 0x10 {
+            if let Some(lines) = &mut self.flash.changed_lines {
+                lines.remove(&(addr & 0xfffff8));
+            }
             self.cache.maintain((addr & 0xfffff8) | 2, None);
             true
         } else {
@@ -95,6 +128,7 @@ impl Qspi {
 
     pub fn reset_xip_ctrl(&mut self) {
         self.cache.flush();
+        self.flash.changed_lines = Some(Default::default());
         self.ready_at = 0;
         self.xip_ctrl = [3, 0, 3, 0, 0, 0, 0, 0, 0];
         self.stream = Default::default();
@@ -232,6 +266,7 @@ impl Qspi {
                 let index = (offset / 4) as usize;
                 if index == 1 && kind.apply(0, value) & 1 != 0 {
                     self.cache.flush();
+                    self.flash.changed_lines = Some(Default::default());
                     self.ready_at = now.saturating_add(1025);
                 } else if index == 0 {
                     self.xip_ctrl[0] = kind.apply(self.xip_ctrl[0], value) & 0xb;
