@@ -312,21 +312,23 @@ impl Stm32g071Bus {
 
     #[inline]
     pub(crate) fn read_memory_fast(&self, address: u32, size: usize) -> Option<u32> {
-        let flash = Self::memory_offset(address & !m::FLASH_BASE, 0, m::FLASH_SIZE, size);
-        let (bytes, offset) = if let Some(offset) = flash {
-            (&self.flash[..], offset)
+        if address & (size as u32 - 1) != 0 {
+            return None;
+        }
+        let i = (address & !m::FLASH_BASE) as usize;
+        let (bytes, offset) = if i < m::FLASH_SIZE {
+            (&self.flash[..], i)
         } else {
-            (
-                &self.sram[..],
-                Self::memory_offset(address, m::SRAM_BASE, m::SRAM_SIZE, size)?,
-            )
+            let i = address.wrapping_sub(m::SRAM_BASE) as usize;
+            if i >= m::SRAM_SIZE {
+                return None;
+            }
+            (&self.sram[..], i)
         };
         Some(match size {
             1 => u32::from(bytes[offset]),
-            2 => u32::from(u16::from_le_bytes(
-                bytes[offset..offset + 2].try_into().unwrap(),
-            )),
-            4 => u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()),
+            2 => u32::from(u16::from_le_bytes(bytes.as_chunks::<2>().0[offset / 2])),
+            4 => u32::from_le_bytes(bytes.as_chunks::<4>().0[offset / 4]),
             _ => unreachable!(),
         })
     }
