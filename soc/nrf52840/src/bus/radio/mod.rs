@@ -46,6 +46,10 @@ impl Bus {
         if let Some(tx) = &mut r.tx
             && !tx.exported
         {
+            if !self.power.accessible(tx.next, tx.end - tx.next) {
+                self.failure = Some("RADIO EasyDMA preview in unpowered RAM".into());
+                return air;
+            }
             tx.exported = true;
             let mut bytes = tx.bytes.clone();
             bytes.extend_from_slice(&self.ram[tx.next..tx.end]);

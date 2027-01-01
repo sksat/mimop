@@ -2754,3 +2754,18 @@ fn sleeping_uart_keeps_pof() {
     b.set_supply_mv(2500, None);
     assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
 }
+
+// PS §5.3.5 table 14 also applies to the peer's preview of pending DMA.
+#[test]
+fn radio_preview_requires_power() {
+    let mut b = Bus::default();
+    writes(
+        &mut b,
+        0x40001000,
+        &[(0x504, 0x20000000), (0x518, 0x30202), (0x200, 1), (0, 1)],
+    );
+    next(&mut b);
+    b.write32(&(), 0x40000908, 1).unwrap();
+    assert!(b.take_transmissions().packets.is_empty());
+    assert!(b.failure.is_some());
+}

@@ -226,7 +226,7 @@ impl System {
             || self.bus.watching()
             || check_fetch
             || watching
-            || self.cpu.pc() >= 0x12000000
+            || (0x12000000..0x1a000000).contains(&self.cpu.pc())
         {
             until.min(Tick(self.tick.0 + 1))
         } else {

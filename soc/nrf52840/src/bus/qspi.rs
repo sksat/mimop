@@ -466,7 +466,7 @@ impl Qspi {
     pub(super) fn advance_edge(&mut self, now: u64) {
         self.edge = (now < self.wire.end).then(|| now + self.half());
     }
-    fn pins_at(&self, now: u64, ram: &[u8]) -> (u64, u64, u64, u64) {
+    fn pins_at(&self, now: u64, bus: &Bus) -> (u64, u64, u64, u64) {
         let mut dir = 0;
         let mut level = 0;
         let mut input = 0;
@@ -541,8 +541,13 @@ impl Qspi {
                     4 if n < w.count as usize => {
                         self.flash.as_ref().unwrap().read(w.addr as usize + n)
                     }
-                    8 if n < w.count as usize => ram
+                    8 if n < w.count as usize => bus
+                        .ram
                         .get(self.write[1].wrapping_sub(super::RAM) as usize + n)
+                        .filter(|_| {
+                            bus.power
+                                .accessible(self.write[1].wrapping_sub(super::RAM) as usize + n, 1)
+                        })
                         .copied()
                         .unwrap_or(0),
                     0x634 if n < 8 => self.data[n / 4].to_le_bytes()[n % 4],
@@ -573,7 +578,7 @@ impl Bus {
         if self.qspi.enabled == 0 {
             return (0, 0, 0, 0);
         }
-        self.qspi.pins_at(self.now, &self.ram)
+        self.qspi.pins_at(self.now, self)
     }
     pub(crate) fn xip_wait(&mut self, pc: u32, now: u64) -> Option<u64> {
         let q = &mut self.qspi;
