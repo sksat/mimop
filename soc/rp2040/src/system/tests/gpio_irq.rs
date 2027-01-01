@@ -195,7 +195,9 @@ fn thumb_pull_up_button_and_gpio_irq() {
     load_instructions(
         &mut s,
         0x20000100,
-        &[0x6008, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813],
+        &[
+            0x6008, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813,
+        ],
     );
     s.core0.cpu.r[0] = 0x48;
     s.core0.cpu.r[1] = 0x4001_c00c;
