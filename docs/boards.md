@@ -175,23 +175,10 @@ Pins are numbered as on the XIAO nRF52840.
 
 ## Run firmware on your own board
 
-Build a CLI with your wiring when a stock board has the right MCU but different pins.
-[The custom board example](../examples/custom-board/src/main.rs) uses an STM32F411
-with its LED on PA1. From the repository root, run
+A board is a small Rust type. Implement the `Wiring` trait of its MCU, for example
+`mimop_stm32f4::Wiring` for an STM32F411, and register the board with the command line
+interface: `Cli::new().board(Panel::ID, Board::<Panel>::new).run()`. The result is your
+own mimop command with `--board panel`. The installed mimop binary keeps its own board list.
 
-```sh
-cd examples/custom-board
-cargo test --locked
-cargo run --locked -- run firmware.elf --board panel --steps 1000
-```
-
-Implement `mimop::stm32f4::Wiring` and pass `Board::<Panel>::new` to
-`Cli::new().board(Panel::ID, Board::<Panel>::new)`. Use a unique ID for saved
-states. GPIO numbers start at 0 for PA0, 16 for PB0 and 32 for PC0. Use
-`Wiring::connect` for connections that need a live board. It runs on a fresh
-board and after firmware replaces the peripherals.
-
-Call `cli.emulator("panel")` to use the same constructor in Rust. After loading
-firmware, [attach SPI and I2C targets](connecting.md#components-written-in-rust).
-The example tests that execution after restoring a checkpoint produces the same
-state as uninterrupted execution. The installed mimop binary keeps its own board list.
+[The custom board example](../examples/custom-board/README.md) explains each step, lists the
+crate for each MCU and shows how to test firmware on the board.
