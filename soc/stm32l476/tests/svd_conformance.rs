@@ -407,11 +407,16 @@ fn apb2_timer_masks() {
                 masks[off as usize / 4] |= svd_mask(r);
             }
         }
+        // RM0351 §§30.4 and 32.6–7 include UIFREMAP and the advanced output fields.
+        masks[CR1 as usize / 4] |= 1 << 11;
         // RM0351 specifies a full REP field and a second TIM15 channel missing in the SVD.
         if matches!(base, TIM1_BASE | TIM8_BASE) {
+            masks[CR2 as usize / 4] |= 0xf5_0000;
+            masks[SR as usize / 4] |= 0x3_0000;
+            masks[CCER as usize / 4] |= 0x33_0000;
             masks[RCR as usize / 4] = 0xffff;
             // RM0351 §§30.4.3, 32.6.3 place SMS[3] at bit 16.
-            masks[SMCR as usize / 4] |= 1 << 16;
+            masks[SMCR as usize / 4] |= 1 << 16 | 8;
             masks[SR as usize / 4] |= 1 << 8;
             masks[EGR as usize / 4] |= 1 << 8;
             masks[BDTR as usize / 4] = 0x3ffffff;

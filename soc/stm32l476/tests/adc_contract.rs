@@ -95,8 +95,6 @@ fn dma_routes() {
 #[test]
 fn active_use_only() {
     for (off, v) in [
-        (12, 1 << 10 | 8 << 6),
-        (12, 1 << 10 | 10 << 6),
         (12, 1 << 14),
         (12, 1 << 16),
         (12, 1 << 23),
@@ -291,4 +289,18 @@ fn gated_adc_does_not_replay_past_updates() {
     b.set_now(Tick(310));
     write(&mut b, RCC_BASE + 0x4c, 1 << 13);
     assert_eq!(b.next_event(), Some(Tick(384)));
+}
+
+// RM0351 §18.4.18. Both advanced timers have a second master output.
+#[test]
+fn trgo2_is_an_armed_external_source() {
+    for sel in [8, 10] {
+        let mut b = ready(A);
+        write(&mut b, A + 48, 64);
+        write(&mut b, A + 12, 1 << 10 | sel << 6);
+        write(&mut b, A + 8, REG | 5);
+        b.sync(Tick(101));
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(b.read32(&(), A + 8).unwrap() & 4, 4);
+    }
 }
