@@ -265,10 +265,13 @@ impl Stm32h743Bus {
 
     pub(crate) fn core_lockup(&mut self, now: Tick) {
         if self.break_locks & 64 != 0 {
+            self.lockup_break = true;
             self.system_break(true, now);
         }
     }
-    pub(super) fn system_break(&mut self, active: bool, now: Tick) {
+    pub(super) fn system_break(&mut self, memory_fault: bool, now: Tick) {
+        // Clearing an ECC flag must not release a break that lockup still holds.
+        let active = memory_fault || self.lockup_break;
         for id in [
             TimId::Tim1,
             TimId::Tim8,

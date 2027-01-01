@@ -173,6 +173,7 @@ pub struct Stm32g071Bus {
     pwr: [u32; 20],
     syscfg: u32,
     syscfg2: u32,
+    lockup_break: bool,
     dbgmcu: [u32; 4],
     #[serde(rename = "halt")]
     attention: BusAttention,
@@ -446,6 +447,7 @@ impl Stm32g071Bus {
             pwr,
             syscfg: 0,
             syscfg2: 0,
+            lockup_break: false,
             dbgmcu: [0x460, 0, 0, 0],
             attention: BusAttention::default(),
             tick: Tick(0),
@@ -1358,7 +1360,7 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
+            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};lockup_break={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
             self.serial,
             self.gpio,
             self.usart,
@@ -1372,6 +1374,7 @@ impl Stm32g071Bus {
             self.pwr,
             self.syscfg,
             self.syscfg2,
+            self.lockup_break,
             self.dbgmcu,
             self.pin_tx,
             self.programmer,
@@ -1389,6 +1392,7 @@ impl Stm32g071Bus {
         if self.syscfg2 & 1 == 0 {
             return;
         }
+        self.lockup_break = true;
         self.system_break(true, now);
     }
     pub(crate) fn flash_break(&mut self, now: Tick) {
@@ -1396,7 +1400,9 @@ impl Stm32g071Bus {
             self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
         }
     }
-    fn system_break(&mut self, active: bool, now: Tick) {
+    fn system_break(&mut self, memory_fault: bool, now: Tick) {
+        // Clearing an ECC flag must not release a break that lockup still holds.
+        let active = memory_fault || self.lockup_break;
         for id in [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen] {
             self.tim[id.index()].system_break(active, now);
             self.invalidate_timer(id.index());

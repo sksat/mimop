@@ -39,6 +39,7 @@ impl Stm32l476Bus {
         if self.syscfg.read(0x1c) & 1 == 0 {
             return;
         }
+        self.lockup_break = true;
         self.system_break(true, now);
     }
     pub(crate) fn flash_break(&mut self, now: Tick) {
@@ -46,7 +47,9 @@ impl Stm32l476Bus {
             self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
         }
     }
-    fn system_break(&mut self, active: bool, now: Tick) {
+    fn system_break(&mut self, memory_fault: bool, now: Tick) {
+        // Clearing an ECC flag must not release a break that lockup still holds.
+        let active = memory_fault || self.lockup_break;
         for id in [
             TimId::One,
             TimId::Eight,

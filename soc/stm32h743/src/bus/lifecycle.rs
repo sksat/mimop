@@ -46,6 +46,7 @@ impl Stm32h743Bus {
         self.reset_rtc();
         self.pwr.system_reset(standby);
         self.break_locks = 0;
+        self.lockup_break = false;
         self.cccsr = 0;
         self.pmcr = syscfg::pmcr_reset(self.package);
         self.reset_adc();

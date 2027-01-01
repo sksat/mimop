@@ -119,7 +119,7 @@ fn lockup_break_bypasses_bke() {
     for (a, v) in [
         (R + 0xf4, 2),
         (R + 0xf0, 1),
-        (0x58000418, 64),
+        (0x58000418, 64 | (1 << 15)),
         (0x40010044, 0x8000),
     ] {
         s.cpu_write32(a, v).unwrap();
@@ -130,6 +130,12 @@ fn lockup_break_bypasses_bke() {
         "{:?}",
         s.halt_reason()
     );
+    assert_eq!(s.cpu_read32(0x40010044), Ok(0));
+    // Clearing an ECC flag must not release the lockup break.
+    assert!(s.bus_mut().report_ram_error(0x24000000, RamError::Double));
+    for (a, v) in [(D1 + 0x24, 0), (0x40010010, 0), (0x40010044, 0x8000)] {
+        s.cpu_write32(a, v).unwrap();
+    }
     assert_eq!(s.cpu_read32(0x40010044), Ok(0));
 }
 

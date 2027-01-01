@@ -437,7 +437,8 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
         s.bus_mut().load_flash(12, &[0; 4]);
         s.cpu_mut().r[1] = 0x6000_0000;
         s.cpu_write32(0x4002_1040, 0x70801).unwrap();
-        s.cpu_write32(0x4001_0018, u32::from(connected)).unwrap();
+        s.cpu_write32(0x4001_0018, if connected { 9 } else { 0 })
+            .unwrap();
         let ids = [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen];
         for id in ids {
             s.cpu_write32(id.base() + reg::BDTR, 0x8000).unwrap();
@@ -463,7 +464,7 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
             assert_eq!(s.current_tick(), fast.current_tick());
             assert_eq!(s.halt_reason(), fast.halt_reason());
         }
-        for sys in [&s, &fast] {
+        for sys in [&mut s, &mut fast] {
             assert!(sys.halt_reason().unwrap().contains("lockup"));
             for id in ids {
                 let t = &sys.bus().tim[id.index()];
@@ -471,6 +472,14 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
                 assert_eq!(t.break_irq(), connected);
                 let flag = if id == TimId::One { 8192 } else { 128 };
                 assert_eq!(t.peek(reg::SR) & 0x2180, if connected { flag } else { 0 });
+            }
+            // Clearing an ECC flag must not release the lockup break.
+            assert!(sys.inject_flash_ecc(0x0800_0008, true));
+            sys.cpu_write32(0x4002_2018, 1 << 31).unwrap();
+            for id in ids {
+                sys.cpu_write32(id.base() + reg::BDTR, 0x8000).unwrap();
+                let moe = sys.bus().tim[id.index()].peek(reg::BDTR) & 0x8000 != 0;
+                assert_eq!(moe, !connected);
             }
         }
     }
