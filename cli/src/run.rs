@@ -244,6 +244,13 @@ pub struct RunArgs {
     #[arg(long, value_parser=parse_board)]
     pub board: Option<Board>,
 
+    /// Track clean RP-series XIP fills and cache counters.
+    #[arg(long, conflicts_with = "load_state")]
+    pub xip_cache_exact: bool,
+    /// Halt on a stale cached flash read.
+    #[arg(long, conflicts_with = "load_state")]
+    pub xip_strict: bool,
+
     /// Timer2 TOSC1 source on a modified UNO (crystal or external frequency in Hz)
     #[arg(long, conflicts_with = "load_state")]
     pub timer2_clock: Option<String>,
@@ -763,6 +770,7 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
                 firmware_file.display()
             ));
         }
+        soc.configure_xip_cache(args.xip_cache_exact, args.xip_strict);
         Ok(())
     }
 
@@ -842,9 +850,14 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
     }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
-            return load_rp2350_rom_flash(self.soc_mut(), data, args);
+            load_rp2350_rom_flash(self.soc_mut(), data, args)?;
+            self.soc_mut()
+                .configure_xip_cache(args.xip_cache_exact, args.xip_strict);
+            return Ok(());
         }
         BoardTrait::load_elf(self, data).map_err(|e| format!("failed to load firmware: {}", e))?;
+        self.soc_mut()
+            .configure_xip_cache(args.xip_cache_exact, args.xip_strict);
         if args.verbose {
             eprintln!("{} ELF loaded: {} bytes", W::ID, data.len());
         }
@@ -1658,6 +1671,14 @@ fn execute_inner(
     } else {
         args.board.unwrap_or(Board::Pico)
     };
+    if (args.xip_cache_exact || args.xip_strict)
+        && !matches!(
+            board,
+            Board::Pico | Board::Pico2 | Board::XiaoRp2040 | Board::XiaoRp2350
+        )
+    {
+        return Err("XIP cache options require an RP2040 or RP2350".into());
+    }
     if board != Board::ArduinoUno && args.timer2_clock.is_some() {
         return Err("--timer2-clock requires --board arduino-uno".into());
     }

@@ -82,6 +82,10 @@ pub struct Board {
     pub package: Option<String>,
     pub timer2_clock: Option<String>,
     #[serde(default)]
+    pub xip_cache_exact: bool,
+    #[serde(default)]
+    pub xip_strict: bool,
+    #[serde(default)]
     pub errata: Vec<String>,
     pub boot: Option<String>,
     pub position: Option<Position>,

@@ -66,6 +66,8 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     args.board = Some(board);
     args.firmware = Some(project.firmware);
     args.load_addr = args.load_addr.or(config.load_addr);
+    args.xip_cache_exact |= config.xip_cache_exact;
+    args.xip_strict |= config.xip_strict;
     args.timer2_clock = args.timer2_clock.take().or(config.timer2_clock);
     args.variant.package = args.variant.package.take().or(config.package);
     args.variant.revision = args.variant.revision.take().or(config.revision);
