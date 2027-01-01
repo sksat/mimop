@@ -481,12 +481,14 @@ impl<I: TimInstance> Tim<I> {
     }
 
     pub(super) fn capture_unsupported(&self) -> Option<&'static str> {
-        // TIM2 ITR1_RMP only feeds the slave-mode trigger, which is rejected on its own.
-        // A TI remap matters only to a capture that reads the remapped TI.
         let remapped_source =
-            self.id.capabilities().ti_remap.and_then(|(mask, source)| {
-                (self.get(reg::OR) & mask != 0).then_some(source as usize)
-            });
+            self.id
+                .capabilities()
+                .ti_remap
+                .and_then(|(shift, choices, source)| {
+                    let selection = self.get(reg::OR) >> shift & 3;
+                    (choices & (1 << selection) != 0).then_some(source as usize)
+                });
         if let Some(source) = remapped_source
             && (0..self.id.capabilities().channels as usize)
                 .any(|ch| self.input_source(ch) == Some(source))

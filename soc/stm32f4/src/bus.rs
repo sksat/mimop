@@ -1412,6 +1412,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             for pin in 0..16 {
                 if let Some((timer, source)) = self.timer_routes[index][pin]
                     && self.tim[timer].uses_input(source)
+                    // SPDIFRX_FRAME_SYNC has no producer on the emulated F446.
+                    && !(timer == TimId::Eleven.index() && C::NAME == "Stm32f446"
+                        && self.tim[timer].peek(crate::tim::reg::OR) == 1)
                 {
                     self.capture_pin_masks[index] |= 1 << pin;
                 }

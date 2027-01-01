@@ -190,7 +190,7 @@ impl TimId {
             Self::Five | Self::Five446 => TimCapabilities {
                 counter_bits: 32,
                 or: 0xc0,
-                ti_remap: Some((0xc0, 3)),
+                ti_remap: Some((6, 0b1110, 3)),
                 ..GENERAL
             },
             Self::Nine | Self::Twelve => TimCapabilities {
@@ -211,7 +211,7 @@ impl TimId {
             Self::Ten | Self::Thirteen | Self::Fourteen => ONE_CHANNEL,
             Self::Eleven => TimCapabilities {
                 or: 3,
-                ti_remap: Some((3, 0)),
+                ti_remap: Some((0, 0b0100, 0)),
                 ..ONE_CHANNEL
             },
         }

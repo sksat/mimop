@@ -106,9 +106,8 @@ pub struct TimCapabilities {
     pub dmar: u32,
     /// Implemented OR bits; 0 when the register is absent.
     pub or: u32,
-    /// OR bits that replace a GPIO TI source by an internal signal, and that source
-    /// (RM0383 §13.4.21, §14.5.13).
-    pub ti_remap: Option<(u32, u8)>,
+    /// Two-bit OR field shift, bitmap of unsupported selections and affected TI index.
+    pub ti_remap: Option<(u8, u8, u8)>,
 }
 impl TimCapabilities {
     const fn width(self) -> u32 {
