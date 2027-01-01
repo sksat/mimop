@@ -4,6 +4,7 @@ mod irq;
 use irq::Dirty;
 use mimop_stm32_common::boundary::{Deadlines, earliest, sample_lines};
 use timers::{TimerCache, TimerSet};
+mod can;
 mod power;
 mod rtc;
 mod serial;
@@ -52,6 +53,7 @@ pub struct Stm32l476Bus {
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) lptim: mimop_stm32_common::ip::lptim::Lptim,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
+    pub(crate) can: Box<mimop_stm32_common::ip::bxcan::BxCan>,
     usb: Box<Link<Device>>,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     adc: crate::adc::Adc,
@@ -208,6 +210,7 @@ impl Stm32l476Bus {
             crc: Default::default(),
             lptim: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
+            can: Box::new(mimop_stm32_common::ip::bxcan::BxCan::new(1)),
             usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::L4),
             rcc,
@@ -413,6 +416,7 @@ impl Stm32l476Bus {
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.lptim.deadline())
             .chain(self.usb.due)
+            .chain(self.can.due())
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
             .chain(self.adc.next_event())
@@ -448,6 +452,10 @@ impl Stm32l476Bus {
             let flash_due = self.programmer.deadline() == Some(t);
             let dma_due = self.dma_deadline() == Some(t) || flash_due;
             self.now = t;
+            if self.can.due() == Some(t) {
+                self.can.service(t.0);
+                self.can_changed();
+            }
             if self.usb.due == Some(t) {
                 if self.usb.step_with_sof() && self.timer_requests.usb_sof(&mut self.tim, t) {
                     self.invalidate_linked_timers();
@@ -498,6 +506,7 @@ impl Stm32l476Bus {
             }
             if clock_event {
                 self.schedule_usb();
+                self.schedule_can();
                 self.dirty.rcc = true;
                 self.refresh_serial();
                 if self.clocks() != clocks {
@@ -624,6 +633,7 @@ impl Stm32l476Bus {
     }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         self.debug_hold = hold;
+        self.schedule_can();
         self.sync_watchdogs(at);
     }
     fn route_lptim(&mut self, at: Tick) {
@@ -862,6 +872,9 @@ impl Stm32l476Bus {
 }
 impl RestoreState for Stm32l476Bus {
     fn validate_restored(&self) -> Result<(), StateError> {
+        if !self.can.valid(1) {
+            return Err(mimop::state::StateError::InvalidState("bxCAN".into()));
+        }
         self.usb.host.validate_restored()?;
         if !self.rtc.clock.valid(self.now)
             || !self.rtc.rtc.valid()
@@ -924,6 +937,7 @@ impl RestoreState for Stm32l476Bus {
         }
         self.usb.host.rebuild_caches();
         self.schedule_usb();
+        self.can_changed();
         self.links.rebuild_port_caches();
         self.refresh_links();
         self.rebuild_timer_cache();

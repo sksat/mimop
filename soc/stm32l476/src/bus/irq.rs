@@ -53,6 +53,9 @@ impl Stm32l476Bus {
     pub(crate) fn sample_io_lines(&mut self, nvic: &mut Nvic) {
         let dirty = std::mem::take(&mut self.dirty);
         if dirty.usb {
+            for (i, high) in self.can.irqs(0).into_iter().enumerate() {
+                nvic.set_line(19 + i, high);
+            }
             nvic.set_line(67, self.usb_enabled() && self.usb.device.irq());
         }
         if dirty.exti {

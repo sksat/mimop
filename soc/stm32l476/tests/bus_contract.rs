@@ -42,7 +42,7 @@ fn gpio_reset_and_ascr() {
 #[test]
 fn named_halts_and_lenient_storage() {
     for (addr, name) in [
-        (CAN1_BASE, "peripheral CAN1"),
+        (CRS_BASE, "peripheral CRS"),
         (FLASH_INTERFACE_BASE + 0x1c, "register FLASH"),
     ] {
         let mut s = common::program(&[0x6008, 0xe7fe]);
@@ -160,11 +160,11 @@ fn lenient_resets_warnings_and_bit_band_survive_restore() {
     s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x1c;
     assert!(s.step_one());
     assert_eq!(s.cpu().r[0], 0);
-    s.cpu_write32(0x4200_0000 + 32 * (CAN1_BASE - 0x4000_0000) + 4, 1)
+    s.cpu_write32(0x4200_0000 + 32 * (CRS_BASE - 0x4000_0000) + 4, 1)
         .unwrap();
     let mut b = common::program(&[0xe7fe]);
     b.restore_state(&s.save_state().unwrap()).unwrap();
-    assert_eq!(b.cpu_read32(CAN1_BASE), Ok(0x10002));
+    assert_eq!(b.cpu_read32(CRS_BASE), Ok(0x2002));
     assert_eq!(b.lenient_mmio_warnings().len(), 1);
     assert_eq!(b.lenient_mmio_warnings(), s.lenient_mmio_warnings());
 }

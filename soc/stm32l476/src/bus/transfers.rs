@@ -26,6 +26,7 @@ enum Target {
     Iwdg,
     Lptim(usize),
     Wwdg,
+    Can(u32),
     Usb(u32),
     Dbg(usize),
     Gpio(PortId),
@@ -45,7 +46,7 @@ impl Target {
         let off = address & 0x3fc;
         match self {
             // RM0351 §§5.4, 11.6, 14.5, 30–38, 39.9, 40.8, 42.6.
-            Dma(_) => WordOnly,
+            Dma(_) | Can(_) => WordOnly,
             // RM0351 §3.7.3 requires one word per key.
             FlashIf if off == 8 => WordOnly,
             Gpio(_) => Register::gpio(address),
@@ -66,6 +67,9 @@ impl Stm32l476Bus {
     }
 
     fn decode(a: u32) -> Option<Target> {
+        if a.wrapping_sub(0x40006400) < 1024 {
+            return Some(Target::Can(a - 0x40006400));
+        }
         if a.wrapping_sub(m::OTG_FS_GLOBAL_BASE) < 65536 {
             return Some(Target::Usb(a - m::OTG_FS_GLOBAL_BASE));
         }
@@ -240,6 +244,7 @@ impl Stm32l476Bus {
                 self.lptim.read(i, off, self.now)
             }
             Target::Iwdg => self.iwdg.read(off),
+            Target::Can(o) => self.can_access(o, None),
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
             Target::Rcc => self.rcc.read(off),
@@ -343,13 +348,19 @@ impl Stm32l476Bus {
             }
             Target::Lptim(i) => self.write_lptim(i, off, v, lanes),
             Target::Iwdg => self.write_iwdg(off, v, lanes),
+            Target::Can(o) => {
+                self.can_access(o, Some(v));
+            }
             Target::Usb(a) => {
                 self.usb_access(a, lanes, Some(v));
             }
             Target::Wwdg => self.write_wwdg(off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
             Target::Dbg(0) => {}
-            Target::Dbg(i) => self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]),
+            Target::Dbg(i) => {
+                self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]);
+                self.schedule_can();
+            }
             Target::FlashIf => {
                 self.dirty.flash = true;
                 if let Some(reason) = self.programmer.write(
@@ -442,6 +453,9 @@ impl Stm32l476Bus {
         }
         if matches!(target, Target::Rcc | Target::Pwr | Target::Gpio(_)) {
             self.schedule_usb();
+            if !matches!(target, Target::Gpio(_)) || matches!(off, 0 | 0x20 | 0x24) {
+                self.schedule_can();
+            }
         }
         self.deadline.set(None);
         Ok(())
