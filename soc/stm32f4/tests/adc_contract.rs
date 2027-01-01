@@ -865,3 +865,16 @@ fn injected_restore_matches_step_one() {
         assert_eq!(s.save_state().unwrap(), slow.save_state().unwrap());
     }
 }
+
+// RM0383 §§11.10–11.11. VBAT/4 takes priority over temperature on IN18.
+#[test]
+fn configurable_battery() {
+    let mut b = Stm32f411Bus::new(None);
+    write(&mut b, RCC + 0x44, 1 << 8);
+    b.set_analog_input(252, Some(2640));
+    write(&mut b, ADC + 0x304, 3 << 22);
+    write(&mut b, ADC + 0x34, 18);
+    start(&mut b, 1 | 1 << 30);
+    b.set_now(Tick(30));
+    assert_eq!(read(&mut b, ADC + 76), 819);
+}

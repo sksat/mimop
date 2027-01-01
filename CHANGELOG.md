@@ -110,7 +110,9 @@ All crates in the workspace share one version and are released together.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
   G071 adds three ADC watchdogs with interrupts and delayed outputs to TIM1 ETR.
   G071 adds bidirectional break, timer input selection, UIFREMAP and TIM1 grouped PWM with TRGO2.
-  F411 and F446 support triggered and automatic injected ADC conversions.
+  F411 and F446 support triggered and automatic injected ADC conversions and
+  configurable internal voltages. F446 adds ADC2, ADC3, dual and triple
+  conversion, and two DAC outputs with software and timer triggers.
   F411 and F446 capture internal triggers and route cyclic timer links. F446 adds
   TIM6–8 and TIM12–14 with interrupts, DMA where available, pins and debug freeze.
   L476 supports injected ADC queues, differential inputs, offsets, oversampling,

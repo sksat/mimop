@@ -119,6 +119,7 @@ enum Target {
     Pwr(u32),
     Tim(usize, u32),
     Dma(usize, u32),
+    Dac(u32),
     Adc(u32),
     FactoryCalibration(usize),
 }
@@ -142,7 +143,7 @@ impl Target {
             Usart(..) if C::USART_HALFWORD => ApbHalf,
             Spi(..) | I2c(..) | Iwdg(_) | Wwdg(_) => ApbHalf,
             Tim(..) if !matches!(off, 0x24 | 0x2c | 0x34..=0x40) => ApbHalf,
-            Tim(..) | Usart(..) | Rtc | Pwr(_) | Syscfg(_) | Exti(_) | Adc(_) => Apb,
+            Tim(..) | Usart(..) | Rtc | Pwr(_) | Syscfg(_) | Exti(_) | Dac(_) | Adc(_) => Apb,
             _ => Native,
         }
     }
@@ -172,8 +173,12 @@ fn poll_register<C: F4Chip>(
         return None;
     }
     match target {
-        Target::Adc(o) if o & !3 == crate::adc::reg::SR => Some(PollRegister::AdcSr),
-        Target::Adc(o) if o & !3 != crate::adc::reg::DR && o & !3 != crate::adc::reg::CSR => {
+        Target::Adc(o) if o & 0xfc == crate::adc::reg::SR => Some(PollRegister::AdcSr),
+        Target::Adc(o)
+            if o & !3 != crate::adc::reg::CDR
+                && o & 0xfc != crate::adc::reg::DR
+                && o & !3 != crate::adc::reg::CSR =>
+        {
             Some(PollRegister::Static)
         }
         Target::Tim(i, o) if o & !3 == crate::tim::reg::SR => Some(PollRegister::TimSr(i)),
@@ -278,7 +283,10 @@ pub struct Stm32f4Bus<C: F4Chip> {
     tim: [Tim; 14],
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<14>,
     dma: [Dma; 2],
+    dac: mimop_stm32_common::ip::dac::Dac,
     adc: Adc,
+    multi: crate::adc::multi::Multi,
+    extra_adc: Vec<Adc>,
     #[serde(skip)]
     adc_irq_dirty: bool,
     #[serde(skip)]
@@ -490,7 +498,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             && self.usart.iter().all(Usart::valid_saved_state)
             && self.dma.iter().all(Dma::valid_saved_state)
             && self.ports.valid_instances::<C>()
-            && self.adc.valid_saved_state()
+            && self.dac.valid(self.now, dac_trigger)
+            && self.multi.valid()
+            && self.extra_adc.len() == Self::EXTRA_ADCS
+            && self.adcs().all(Adc::valid_saved_state)
     }
     fn refresh_cs(&mut self) {
         for (i, gpio) in self.gpio.iter().enumerate() {
@@ -569,7 +580,7 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
             PollRegister::Spi(i) => self.ports.spi[i].next_event(),
             PollRegister::Usart(i) => self.usart[i].next_event(),
             PollRegister::Dma => self.next_event(),
-            PollRegister::AdcSr => self.adc.next_event(),
+            PollRegister::AdcSr => self.adcs().filter_map(Adc::next_event).min(),
             PollRegister::FlashStatus => self.flash_if.deadline(),
             PollRegister::GpioIdr(i) => self.timer_output_deadline_for_port(i),
             PollRegister::Static => None,
@@ -601,7 +612,8 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
                 ),
                 Target::FlashIf(o) => self.flash_if.read(o & !3),
                 Target::Dma(i, o) => self.dma[i].read(o & !3),
-                Target::Adc(o) => self.adc.peek(o & !3),
+                Target::Dac(o) => self.dac.read(o & !3),
+                Target::Adc(o) => self.peek_adc(o & !3),
                 _ => unreachable!(),
             }
         };
@@ -812,7 +824,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 t
             }),
             dma: std::array::from_fn(|_| Dma::new()),
+            dac: Default::default(),
             adc: Adc::new(),
+            multi: Default::default(),
+            extra_adc: vec![Adc::new(); Self::EXTRA_ADCS],
             adc_irq_dirty: true,
             adc_irq_active: false,
             next_adc_event: std::cell::Cell::new(None),
@@ -867,8 +882,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         fresh.flash_if.reload(&self.flash_if);
         fresh.flash = std::mem::take(&mut self.flash);
+        fresh.adc.internal = self.adc.internal;
         fresh.adc.host = self.adc.host;
-        fresh.adc.vref_mv = self.adc.vref_mv;
+        fresh.set_adc_vref_mv(self.adc.vref_mv);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();
         for port in PortId::ALL {
@@ -932,25 +948,108 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .then(|| read_bytes(bytes, offset, width))
     }
 
-    fn adc_timers(&self, index: usize) -> impl Iterator<Item = Option<usize>> + use<C> {
-        [self.adc.trigger(), self.adc.injected_trigger()]
-            .into_iter()
+    const EXTRA_ADCS: usize = if C::ADC1_SIZE == 0x100 { 2 } else { 0 };
+
+    fn adcs(&self) -> impl Iterator<Item = &Adc> {
+        std::iter::once(&self.adc).chain(&self.extra_adc)
+    }
+
+    fn adc_register(offset: u32) -> (usize, u32) {
+        if Self::EXTRA_ADCS != 0 && offset < 0x300 {
+            ((offset >> 8) as usize, offset & 0xfc)
+        } else {
+            (0, offset & !3)
+        }
+    }
+
+    fn converter(&mut self, i: usize) -> &mut Adc {
+        if i == 0 {
+            &mut self.adc
+        } else {
+            &mut self.extra_adc[i - 1]
+        }
+    }
+
+    fn peek_adc(&self, offset: u32) -> u32 {
+        if offset == crate::adc::reg::CDR {
+            return self.multi.peek();
+        }
+        if offset == crate::adc::reg::CSR {
+            return self
+                .adcs()
+                .enumerate()
+                .fold(0, |v, (i, a)| v | (a.peek(0) << (8 * i)));
+        }
+        let (i, reg) = Self::adc_register(offset);
+        self.adcs().nth(i).unwrap().peek(reg)
+    }
+
+    fn advance_adcs(&mut self, tick: Tick) {
+        let volts = self.analog_voltages();
+        for (i, adc) in std::iter::once(&mut self.adc)
+            .chain(&mut self.extra_adc)
+            .enumerate()
+        {
+            let regular = Self::EXTRA_ADCS != 0 && adc.regular_due(tick);
+            adc.advance(
+                tick,
+                |ch| match (i, ch) {
+                    // ADC3 PF3..10 are not bonded on the RE package.
+                    (2, 4..=9 | 14..=15) | (1.., 16..) => 0,
+                    _ => volts.get(ch as usize).copied().unwrap_or(0),
+                },
+                |_| {},
+            );
+            if regular
+                && let Err(reason) = self.multi.collect(
+                    adc.peek(crate::adc::reg::CCR),
+                    i,
+                    adc.peek(crate::adc::reg::DR),
+                )
+            {
+                self.attention.set_unsupported(reason.into());
+            }
+        }
+    }
+    fn propagate_adc(&mut self) {
+        if Self::EXTRA_ADCS != 0 {
+            self.multi
+                .propagate(&mut self.adc, &mut self.extra_adc, self.now);
+        }
+    }
+
+    fn adc_timers(&self, index: usize) -> impl Iterator<Item = Option<usize>> + '_ {
+        self.adcs()
+            .flat_map(|a| [a.trigger(), a.injected_trigger()])
             .flatten()
             .filter_map(move |src| {
                 let (i, ch) = src.timer()?;
                 (i == index).then_some(ch)
             })
+            .chain(self.dac.timers().filter(move |&i| i == index).map(|_| None))
     }
     fn adc_timer_edges(&mut self, i: usize, e: mimop_stm32_common::ip::tim::trgo::Edges) {
-        let regular = self
-            .adc
-            .trigger()
-            .is_some_and(|src| self.adc.external(src.edges(i, e), self.now));
-        let injected = self
-            .adc
-            .injected_trigger()
-            .is_some_and(|src| self.adc.inject_edge(src.edges(i, e), self.now));
-        if regular || injected {
+        let mut changed = false;
+        if e.trgo() & 1 != 0 && self.dac.timers().any(|j| j == i) {
+            if let Err(reason) = self.dac.signal(
+                mimop_stm32_common::ip::dac::Trigger::Timer(i),
+                self.now,
+                self.rcc.clocks().apb1_div,
+            ) {
+                self.attention.set_unsupported(reason.into());
+            }
+            changed = true;
+        }
+        for adc in std::iter::once(&mut self.adc).chain(&mut self.extra_adc) {
+            changed |= adc
+                .trigger()
+                .is_some_and(|src| adc.external(src.edges(i, e), self.now));
+            changed |= adc
+                .injected_trigger()
+                .is_some_and(|src| adc.inject_edge(src.edges(i, e), self.now));
+        }
+        if changed {
+            self.propagate_adc();
             self.invalidate_adc_deadline();
         }
     }
@@ -963,16 +1062,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn sync_adc_before_pad_change(&mut self) {
-        if self.adc.next_event().is_none() {
+        if self.adcs().all(|a| a.next_event().is_none()) {
             return;
         }
         self.set_now(self.now);
-        let volts = self.analog_voltages();
-        self.adc.advance(
-            self.now,
-            |ch| volts.get(ch as usize).copied().unwrap_or(0),
-            |_| {},
-        );
+        self.advance_adcs(self.now);
     }
 
     fn invalidate_usarts(&mut self, mask: u8) {
@@ -1050,17 +1144,22 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 .set(self.timer_requests.deadline(self.now));
         }
         if self.adc_deadline_dirty.replace(false) {
-            let sample = self.adc.pending_sample().and_then(|(ch, tick)| {
-                let (port, pin) = match ch {
-                    0..=7 => (PortId::A, ch as usize),
-                    8..=9 => (PortId::B, (ch - 8) as usize),
-                    10..=15 => (PortId::C, (ch - 10) as usize),
-                    _ => return None,
-                };
-                self.timer_routes[port.index()][pin].map(|_| tick)
-            });
-            self.next_adc_event
-                .set(sample.or_else(|| self.adc.next_event()));
+            let next = self
+                .adcs()
+                .filter_map(|adc| {
+                    let sample = adc.pending_sample().and_then(|(ch, tick)| {
+                        let (port, pin) = match ch {
+                            0..=7 => (PortId::A, ch as usize),
+                            8..=9 => (PortId::B, (ch - 8) as usize),
+                            10..=15 => (PortId::C, (ch - 10) as usize),
+                            _ => return None,
+                        };
+                        self.timer_routes[port.index()][pin].map(|_| tick)
+                    });
+                    sample.or_else(|| adc.next_event())
+                })
+                .min();
+            self.next_adc_event.set(earliest(next, self.dac.deadline()));
         }
         let next = earliest(
             earliest(
@@ -1188,12 +1287,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             if self.next_adc_event.get() == Some(due) {
-                let volts = self.analog_voltages();
-                self.adc.advance(
-                    due,
-                    |ch| volts.get(ch as usize).copied().unwrap_or(0),
-                    |_| {},
-                );
+                if self.dac.deadline() == Some(due) {
+                    if due.0 > 0 {
+                        self.advance_adcs(Tick(due.0 - 1));
+                    }
+                    self.dac.sync(due);
+                }
+                self.advance_adcs(due);
                 self.invalidate_adc_deadline();
                 self.service_dma();
             }
@@ -1251,7 +1351,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         for t in &mut self.tim {
             t.resume_clock(now);
         }
+        self.dac.freeze(dt);
         self.adc.freeze(dt);
+        for adc in &mut self.extra_adc {
+            adc.freeze(dt);
+        }
         if self.rtc.clock.next.is_some_and(|t| t <= now) {
             self.sync_rtc();
         }
@@ -1652,6 +1756,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn analog_voltages(&self) -> [u32; 19] {
         let mut values = [0; 19];
         for (ch, item) in values.iter_mut().enumerate().take(16) {
+            if (4..=5).contains(&ch)
+                && let Some(mv) = self.dac.voltage(ch - 4, false, self.adc.vref_mv)
+            {
+                *item = mv;
+                continue;
+            }
             if let Some(mv) = self.adc.host[ch] {
                 *item = mv;
                 continue;
@@ -1679,11 +1789,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         // RM0383 §11.10–11.11: F411 has VREFINT on IN17; temperature and
         // VBAT/4 share IN18, with VBATE taking priority. IN16 is unconnected.
         if self.adc.peek(crate::adc::reg::CCR) & (1 << 23) != 0 {
-            values[17] = 1210;
-            values[18] = 760;
+            values[17] = self.adc.internal.reference.unwrap_or(1210);
+            values[18] = self.adc.internal.temperature.unwrap_or(760);
         }
         if self.adc.peek(crate::adc::reg::CCR) & (1 << 22) != 0 {
-            values[18] = 825;
+            values[18] = self.adc.internal.battery.unwrap_or(3300) / 4;
         }
         values
     }
@@ -1691,6 +1801,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     /// Set external analog voltage for ADC1 channel 0–15.
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
         if channel >= 16 {
+            self.sync_adc_before_pad_change();
+            self.adc.internal.set(channel, millivolts);
             return;
         }
         self.sync_adc_before_pad_change();
@@ -1704,6 +1816,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.sync_adc_before_pad_change();
         self.adc.vref_mv = millivolts;
+        for adc in &mut self.extra_adc {
+            adc.vref_mv = millivolts;
+        }
         for value in self.adc.host.iter_mut().flatten() {
             *value = (*value).min(millivolts);
         }
@@ -1717,7 +1832,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn sample_adc_irq(&mut self) -> bool {
         if self.adc_irq_dirty {
             self.adc_irq_dirty = false;
-            self.adc_irq_active = self.adc.irq();
+            let active = self.adcs().any(Adc::irq);
+            self.adc_irq_active = active;
         }
         self.adc_irq_active
     }
@@ -1879,22 +1995,29 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn finish_exti_sample(&mut self, old_pending: u32, previous: [(u8, bool); 2]) -> bool {
         let [(port, level), (jport, jlevel)] = self.exti.adc_lines();
         let [previous, jprevious] = previous;
-        if jport == jprevious.0
-            && jlevel != jprevious.1
-            && self.adc.exti15(
-                mimop_stm32_common::ip::tim::trgo::pad_edge(jprevious.1, jlevel),
-                self.now,
-            )
-        {
-            self.invalidate_adc_deadline();
+        let mut changed = false;
+        for adc in std::iter::once(&mut self.adc).chain(&mut self.extra_adc) {
+            if jport == jprevious.0
+                && jlevel != jprevious.1
+                && adc.exti15(
+                    mimop_stm32_common::ip::tim::trgo::pad_edge(jprevious.1, jlevel),
+                    self.now,
+                )
+            {
+                changed = true;
+            }
+            if port == previous.0
+                && adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
+                && adc.external(
+                    mimop_stm32_common::ip::tim::trgo::pad_edge(previous.1, level),
+                    self.now,
+                )
+            {
+                changed = true;
+            }
         }
-        if port == previous.0
-            && self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
-            && self.adc.external(
-                mimop_stm32_common::ip::tim::trgo::pad_edge(previous.1, level),
-                self.now,
-            )
-        {
+        if changed {
+            self.propagate_adc();
             self.invalidate_adc_deadline();
         }
         self.exti_irq_dirty |= self.exti.read(0x14) != old_pending;
@@ -1971,6 +2094,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.sync_rtc();
         self.rcc.write(offset, value, lanes);
+        if Self::EXTRA_ADCS != 0 {
+            if self.rcc.read(0x20) & (1 << 29) != 0 {
+                self.dac = Default::default();
+            }
+            self.dac.enabled(self.enabled(Target::Dac(0)), self.now);
+        }
         if offset == crate::rcc::reg::BDCR && self.rcc.read(crate::rcc::reg::BDCR) & 65536 != 0 {
             let old = self.rtc_lines();
             *self.rtc = Default::default();
@@ -2032,10 +2161,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Tim(index, address - base));
             }
         }
-        if (m::ADC1_BASE..m::ADC1_BASE + C::ADC1_SIZE).contains(&address)
-            || (C::ADC1_SIZE < 0x400
-                && (m::ADC_COMMON_BASE..m::ADC_COMMON_BASE + 0x100).contains(&address))
-        {
+        if Self::EXTRA_ADCS != 0 && (0x40007400..0x40007438).contains(&address) {
+            return Some(Target::Dac(address - 0x40007400));
+        }
+        if (m::ADC1_BASE..m::ADC1_BASE + 0x400).contains(&address) {
             return Some(Target::Adc(address - m::ADC1_BASE));
         }
         if (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address) {
@@ -2123,6 +2252,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn enabled(&self, target: Target) -> bool {
+        if matches!(target, Target::Dac(_)) {
+            return self.rcc.read(0x40) & (1 << 29) != 0 && self.rcc.read(0x20) & (1 << 29) == 0;
+        }
+        if Self::EXTRA_ADCS != 0
+            && let Target::Adc(o @ 0x100..=0x2ff) = target
+        {
+            return self.rcc.read(0x44) & (1 << (8 + (o >> 8))) != 0
+                && !self.rcc.in_reset(PeripheralId::Adc1);
+        }
         Self::id(target).is_none_or(|id| self.enabled_mask & (1 << id as u32) != 0)
     }
 
@@ -2207,9 +2345,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         }
                     }
                     PeripheralBlock::Adc1 => {
+                        let internal = self.adc.internal;
                         let host = self.adc.host;
                         let vref = self.adc.vref_mv;
                         self.adc = Adc::new();
+                        self.multi = Default::default();
+                        self.extra_adc.fill(Adc::new());
+                        self.adc.internal = internal;
                         self.adc.host = host;
                         self.adc.vref_mv = vref;
                         self.invalidate_adc_deadline();
@@ -2236,12 +2378,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.refresh_timer_clocks();
         self.rebuild_capture_routes(self.timer_routes);
-        let volts = self.analog_voltages();
-        self.adc.advance(
-            self.now,
-            |ch| volts.get(ch as usize).copied().unwrap_or(0),
-            |_| {},
-        );
+        self.advance_adcs(self.now);
+        for (i, a) in self.extra_adc.iter_mut().enumerate() {
+            a.vref_mv = self.adc.vref_mv;
+            a.set_clock(clocks.apb2_div as u64, self.now);
+            a.set_clock_enabled(
+                self.rcc.read(0x44) & (1 << (9 + i)) != 0 && !self.rcc.in_reset(PeripheralId::Adc1),
+                self.now,
+            );
+        }
         self.adc.set_clock(clocks.apb2_div as u64, self.now);
         self.adc.set_clock_enabled(
             self.rcc.clock_enabled(PeripheralId::Adc1) && !self.rcc.in_reset(PeripheralId::Adc1),
@@ -2416,23 +2561,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 v
             }
             Target::Dma(index, offset) => self.dma[index].read(offset & !3),
+            Target::Dac(o) => self.dac.read(o & !3),
             Target::Adc(offset) => {
-                let before = (
-                    self.adc.irq(),
-                    self.adc.next_event(),
-                    self.adc.dma_request(),
-                );
-                let value = self.adc.read(offset & !3);
-                if before
-                    != (
-                        self.adc.irq(),
-                        self.adc.next_event(),
-                        self.adc.dma_request(),
-                    )
-                {
+                let (i, reg) = Self::adc_register(offset);
+                if reg == crate::adc::reg::CDR {
+                    self.multi.read()
+                } else if reg == crate::adc::reg::DR {
+                    let value = self.converter(i).read(reg);
                     self.invalidate_adc_deadline();
+                    value
+                } else {
+                    self.peek_adc(offset & !3)
                 }
-                value
             }
         };
         Ok(if WORD {
@@ -2573,24 +2713,35 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 self.service_dma();
             }
-            Target::Adc(offset) => {
-                let volts = self.analog_voltages();
-                self.adc.advance(
-                    self.now,
-                    |ch| volts.get(ch as usize).copied().unwrap_or(0),
-                    |_| {},
-                );
-                let old = [self.adc.trigger(), self.adc.injected_trigger()];
-                if let Some(reason) = self.adc.write_with_tim8(
-                    offset & !3,
-                    value,
-                    lanes,
-                    self.now,
-                    C::TIMER_COUNT > 8,
-                ) {
+            Target::Dac(o) => {
+                let div = self.rcc.clocks().apb1_div;
+                for i in self.dac.timers() {
+                    self.tim_events.invalidate(1 << i);
+                }
+                if let Err(reason) =
+                    self.dac
+                        .write(o & !3, value, self.now, div, 0x3fff3fff, dac_trigger)
+                {
                     self.attention.set_unsupported(reason.into());
                 }
-                let new = [self.adc.trigger(), self.adc.injected_trigger()];
+                for i in self.dac.timers() {
+                    self.tim[i].sync(self.now);
+                    self.tim_events.invalidate(1 << i);
+                }
+                self.invalidate_adc_deadline();
+            }
+            Target::Adc(offset) => {
+                self.advance_adcs(self.now);
+                let (unit, offset) = Self::adc_register(offset);
+                let now = self.now;
+                let adc = self.converter(unit);
+                let old = [adc.trigger(), adc.injected_trigger()];
+                let failure =
+                    adc.write_with_tim8(offset & !3, value, lanes, now, C::TIMER_COUNT > 8);
+                let new = [adc.trigger(), adc.injected_trigger()];
+                if let Some(reason) = failure {
+                    self.attention.set_unsupported(reason.into());
+                }
                 if old != new {
                     for (i, _) in old
                         .into_iter()
@@ -2603,9 +2754,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     }
                 }
                 if offset & !3 == crate::adc::reg::CCR {
+                    if self.adc.peek(offset) & 31 == 0 {
+                        self.multi = Default::default();
+                    }
+                    for a in &mut self.extra_adc {
+                        a.write_with_tim8(offset, value, lanes, self.now, true);
+                        a.set_clock(self.rcc.clocks().apb2_div as u64, self.now);
+                    }
                     self.adc
                         .set_clock(self.rcc.clocks().apb2_div as u64, self.now);
                 }
+                self.propagate_adc();
                 self.invalidate_adc_deadline();
                 self.service_dma();
             }
@@ -2681,7 +2840,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Tim(index, offset) => {
-                let before = self.adc_timers(index).next().map(|_| {
+                let triggered = self.adc_timers(index).next().is_some();
+                let before = triggered.then(|| {
                     self.tim[index].sync(self.now);
                     self.tim[index].trigger_levels()
                 });
@@ -2775,7 +2935,10 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         direction: u32,
     ) -> Option<u32> {
         if C::dma_request_adc(controller, stream, channel, direction) {
-            return Some(m::ADC1_BASE + crate::adc::reg::DR);
+            if channel == 0 && self.adc.multi_dma() {
+                return Some(m::ADC1_BASE + crate::adc::reg::CDR);
+            }
+            return Some(m::ADC1_BASE + 256 * channel + crate::adc::reg::DR);
         }
         C::dma_request_usart(controller, stream, channel, direction)
             .map(|u| UsartId::ALL[u].base() + crate::usart::reg::DR)
@@ -2794,7 +2957,16 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         // A gated or held-in-reset USART drives no request: it ignores the
         // DMA's DR access, so a level request would never drop.
         if C::dma_request_adc(controller, stream, channel, direction) {
-            return Some(self.enabled(Target::Adc(0)) && self.adc.dma_request());
+            if channel == 0 && self.adc.multi_dma() {
+                return Some(self.enabled(Target::Adc(0)) && self.multi.pending());
+            }
+            return Some(
+                self.enabled(Target::Adc(256 * channel))
+                    && self
+                        .adcs()
+                        .nth(channel as usize)
+                        .is_some_and(Adc::dma_request),
+            );
         }
         if let Some(req) = C::dma_request_spi_i2c(controller, stream, channel, direction) {
             return Some(self.port_request(req, direction));
@@ -2832,7 +3004,7 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     fn transfer_complete(&mut self, controller: usize, stream: usize) {
         let s = &self.dma[controller].streams[stream];
         if C::dma_request_adc(controller, stream, s.channel(), s.direction()) {
-            self.adc.dma_complete();
+            self.converter(s.channel() as usize).dma_complete();
         } else {
             use crate::dma_map::SerialRequest;
             match C::dma_request_spi_i2c(controller, stream, s.channel(), s.direction()) {
@@ -3004,7 +3176,10 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             usart_events: _,
             reset: _,
             pad_edges: _,
+            dac: _,
             adc: _,
+            multi: _,
+            extra_adc: _,
             adc_irq_dirty: _,
             adc_irq_active: _,
             next_adc_event: _,
@@ -3080,7 +3255,10 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             usart_events: _,
             reset: _,
             pad_edges: _,
+            dac: _,
             adc: _,
+            multi: _,
+            extra_adc: _,
             adc_irq_dirty: _,
             adc_irq_active: _,
             next_adc_event: _,
@@ -3303,4 +3481,17 @@ mod irq_cache_tests {
         bus.restore_caches();
         assert_eq!(bus.irq_sample_mask(), IRQ_ALL);
     }
+}
+
+fn dac_trigger(cr: u32) -> Option<mimop_stm32_common::ip::dac::Trigger> {
+    use crate::tim::TimId::*;
+    use mimop_stm32_common::ip::dac::Trigger::*;
+    if cr & 4 == 0 {
+        return Some(Direct);
+    }
+    Some(match cr >> 3 & 7 {
+        7 => Software,
+        6 => return None,
+        n => Timer([Six, Eight, Seven, Five, Two, Four][n as usize] as usize),
+    })
 }

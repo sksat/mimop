@@ -1,6 +1,7 @@
 //! STM32F411/F446 ADC1 (RM0383 §11, RM0390 §13).
 //! t_STAB is zero. Inputs are sampled at the end of SMP; floating pads resolve
 //! to zero in this deterministic model. Voltage codes use round(mV*4095/VDDA).
+pub(crate) mod multi;
 use crate::merge;
 use mimop::time::Tick;
 use mimop_stm32_common::ip::tim::trgo::Source;
@@ -34,6 +35,7 @@ pub mod reg {
     pub const SQR2: u32 = 0x30;
     pub const SQR3: u32 = 0x34;
     pub const DR: u32 = 0x4c;
+    pub const CDR: u32 = 0x308;
     pub const CCR: u32 = 0x304;
     pub const CSR: u32 = 0x300;
 }
@@ -82,6 +84,7 @@ pub struct Adc {
     regs: [u32; 20],
     ccr: u32,
     pub(crate) vref_mv: u32,
+    pub(crate) internal: mimop_stm32_common::ip::adc::Internal,
     pub(crate) host: [Option<u32>; 16],
     clock_div: u64,
     phase: u64,
@@ -98,6 +101,8 @@ pub struct Adc {
     injected: bool,
     injected_rank: u8,
     resume_regular: bool,
+    starts: u8,
+    skip_injected: bool,
     dma_pending: bool,
     dma_stopped: bool,
 }
@@ -112,6 +117,7 @@ impl Adc {
             regs,
             ccr: 0,
             vref_mv: 3300,
+            internal: Default::default(),
             host: [None; 16],
             clock_div: 2,
             phase: 0,
@@ -128,12 +134,15 @@ impl Adc {
             injected: false,
             injected_rank: 0,
             resume_regular: false,
+            starts: 0,
+            skip_injected: false,
             dma_pending: false,
             dma_stopped: false,
         }
     }
     pub fn valid_saved_state(&self) -> bool {
-        self.vref_mv > 0
+        self.internal.valid()
+            && self.vref_mv > 0
             && self.clock_div > 0
             && self.phase < self.clock_div
             && self.position < 16
@@ -148,7 +157,7 @@ impl Adc {
                 .iter()
                 .enumerate()
                 .all(|(i, v)| *v & !MASKS[i] == 0)
-            && self.ccr & !0x00c3_ef00 == 0
+            && self.ccr & !0x00c3_ef1f == 0
             && self.host.iter().flatten().all(|v| *v <= self.vref_mv)
     }
     pub fn writable_mask(offset: u32) -> u32 {
@@ -188,6 +197,12 @@ impl Adc {
             || sr & bit::EOC != 0 && cr & (1 << 5) != 0
             || sr & bit::JEOC != 0 && cr & (1 << 7) != 0
             || sr & bit::OVR != 0 && cr & (1 << 26) != 0
+    }
+    pub(crate) fn multi_dma(&self) -> bool {
+        self.ccr & 31 != 0 && self.ccr & 0xc000 != 0
+    }
+    pub(crate) fn regular_due(&self, at: Tick) -> bool {
+        !self.injected && self.next_event() == Some(at)
     }
     pub fn dma_request(&self) -> bool {
         self.dma_pending && !self.dma_stopped && self.regs[2] & bit::DMA != 0
@@ -294,7 +309,18 @@ impl Adc {
             return None;
         }
         if offset == reg::CCR {
-            self.ccr = merge(self.ccr, value, lanes, 0x00c3_ef00) & 0x00c3_ef00;
+            let mask = if has_tim8 { 0x00c3_ef1f } else { 0x00c3_ef00 };
+            let ccr = merge(self.ccr, value, lanes, mask) & mask;
+            if ccr & 31 != 0 && !matches!(ccr & 15, 1 | 2 | 5 | 6 | 7 | 9) {
+                return Some("unsupported: reserved ADC multimode");
+            }
+            if ccr & 31 != 0 && ccr >> 14 & 3 == 1 && ccr & 16 == 0 {
+                return Some("unsupported: dual ADC DMA mode 1");
+            }
+            if (ccr ^ self.ccr) & 31 != 0 {
+                self.skip_injected = false;
+            }
+            self.ccr = ccr;
             return None;
         }
         if offset > reg::DR {
@@ -414,6 +440,10 @@ impl Adc {
         if self.injected {
             return;
         }
+        self.starts |= 2;
+        if self.skip_injected {
+            return;
+        }
         self.resume_regular = self.running;
         self.injected = true;
         self.last_tick = now;
@@ -431,6 +461,7 @@ impl Adc {
         if self.injected && self.resume_regular {
             return;
         }
+        self.starts |= 1;
         if self.regs[1] & (1 << 11) == 0 {
             self.position = 0;
         }

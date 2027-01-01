@@ -80,8 +80,6 @@ fn memory_boundaries() {
 #[test]
 fn unmodelled_blocks_and_common_adc() {
     for (addr, name, reset) in [
-        (0x4001_2124, "ADC2", 0xfff),
-        (0x4001_2224, "ADC3", 0xfff),
         (0x4002_4000, "BKPSRAM", 0),
         (0xa000_1000, "QUADSPI", 0),
         (0x4004_0e00, "OTG_HS_PWRCLK", 0),
@@ -295,7 +293,7 @@ fn routes() {
                     );
                     assert_eq!(
                         Chip::dma_request_adc(controller, stream, channel, dir),
-                        matches!(key, (1, 0 | 4, 0, 0))
+                        matches!(key, (1, 0 | 4, 0, 0) | (1, 2 | 3, 1, 0) | (1, 0 | 1, 2, 0))
                     );
                 }
             }

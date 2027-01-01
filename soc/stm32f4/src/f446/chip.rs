@@ -131,6 +131,9 @@ impl F4Chip for Stm32f446 {
     }
     fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool {
         dma_map::dma_request_adc(controller, stream, channel, direction)
+            || controller == 1
+                && direction == 0
+                && matches!((channel, stream), (1, 2 | 3) | (2, 0 | 1))
     }
     fn dma_request_usart(
         controller: usize,
