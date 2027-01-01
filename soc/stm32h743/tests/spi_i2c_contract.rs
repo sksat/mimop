@@ -1461,3 +1461,25 @@ fn passive_probe_preserves_frame_component() {
     b.sync(Tick(16));
     assert_eq!(r(&mut b, SPI1_BASE + 48) & 255, 0x65);
 }
+
+// RM0433 §50.4.6 Fig. 613 and §50.11.1. HDDIR matters only in half duplex.
+#[test]
+fn half_duplex_direction_requires_disable() {
+    use mimop_stm32h743::spi::bit::{CFG2_COMM_MASK, CR1_HDDIR, CR1_SPE};
+    let a = SpiId::Spi6.base();
+    for comm in [0, CFG2_COMM_MASK] {
+        let mut s = program(&[0xe7fe]);
+        s.cpu_write32(R + 244, 1 << 5).unwrap();
+        s.cpu_write32(a + 8, 7).unwrap();
+        s.cpu_write32(a + 12, comm).unwrap();
+        for value in [CR1_SPE, 0, CR1_HDDIR, CR1_HDDIR | CR1_SPE] {
+            s.cpu_write32(a, value).unwrap();
+            assert!(s.step_one());
+        }
+        s.cpu_write32(a, CR1_SPE).unwrap();
+        assert_eq!(s.step_one(), comm == 0);
+        if comm != 0 {
+            assert!(s.halt_reason().unwrap().contains("SPI6 HDDIR"));
+        }
+    }
+}

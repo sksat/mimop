@@ -1207,6 +1207,24 @@ impl Stm32h743Bus {
         self.links.dirty |= 1 << id.index();
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
+            use crate::spi::{
+                bit::{CFG2_COMM_MASK, CR1_HDDIR, CR1_SPE},
+                reg::{CFG2, CR1},
+            };
+            // RM0433 §50.4.6 requires a disabled peripheral for a direction change.
+            if off == CR1 && lanes & CR1_HDDIR != 0 && !spi.is_audio() {
+                let old = spi.peek(CR1).unwrap();
+                if (old ^ v) & CR1_HDDIR != 0
+                    && old & (v | !lanes) & CR1_SPE != 0
+                    && spi.peek(CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK
+                {
+                    self.attention.set_unsupported(format!(
+                        "unsupported STM32H743 {} HDDIR change while enabled",
+                        id.name()
+                    ));
+                    return 0;
+                }
+            }
             spi.write(off, v, lanes, now);
             if let Some(reason) = spi.unsupported() {
                 self.attention
