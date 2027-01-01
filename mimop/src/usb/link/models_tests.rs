@@ -233,3 +233,52 @@ fn restore(p: &Peer) -> Peer {
     assert!(saved.valid_port());
     saved
 }
+
+fn cbw(op: u8, len: u32, input: bool) -> [u8; 31] {
+    let mut b = [0; 31];
+    b[..4].copy_from_slice(b"USBC");
+    b[4] = 9;
+    b[8..12].copy_from_slice(&len.to_le_bytes());
+    b[12] = if input { 128 } else { 0 };
+    b[14] = 10;
+    b[15] = op;
+    b[23] = 1;
+    b
+}
+fn bulk_out(p: &mut Peer, b: &[u8]) -> Answer {
+    let k = Kind::Out(p.rx, Packet::new(b).unwrap());
+    send(p, 2, k, true)
+}
+fn clear_halt(p: &mut Peer, ep: u8) {
+    control(p, [2, 1, 0, 0, ep, 0, 0, 0]);
+}
+#[test]
+fn invalid_cbw_recovery() {
+    let good = cbw(0, 0, false);
+    for (size, index, value) in [
+        (30, 0, b'U'),
+        (31, 0, 0),
+        (31, 13, 1),
+        (31, 14, 0),
+        (31, 14, 17),
+    ] {
+        let mut p = Peer::storage(1).unwrap();
+        enumerate(&mut p);
+        let mut bad = good;
+        bad[index] = value;
+        assert_eq!(bulk_out(&mut p, &bad[..size]), Answer::Stall);
+        p = restore(&p);
+        assert_eq!(send(&mut p, 2, Kind::In, true), Answer::Stall);
+        for ep in [2, 130] {
+            clear_halt(&mut p, ep);
+        }
+        assert_eq!(bulk_out(&mut p, &good), Answer::Stall);
+        control(&mut p, [33, 255, 0, 0, 0, 0, 0, 0]);
+        clear_halt(&mut p, 2);
+        p = restore(&p);
+        assert_eq!(bulk_out(&mut p, &good), Answer::Stall);
+        assert_eq!(send(&mut p, 2, Kind::In, true), Answer::Stall);
+        clear_halt(&mut p, 130);
+        assert_eq!(bulk_out(&mut p, &good), Answer::Ack);
+    }
+}

@@ -178,6 +178,7 @@ impl Peer {
             [128, 6, 0, 2, ..] if self.disk.is_some() => storage::CONFIG.to_vec(),
             [128, 6, 0, 2, ..] if !self.ports.is_empty() => hub::CONFIG.to_vec(),
             [161, 254, 0, 0, 0, 0, 1, 0] if self.disk.is_some() => vec![0],
+            [2, 1, 0, 0, 2 | 130, 0, 0, 0] if self.disk.is_some() => vec![],
             [33, 255, 0, 0, 0, 0, 0, 0] if self.disk.is_some() => vec![],
             [160 | 163 | 35, ..] if !self.ports.is_empty() => match self.hub_request(s) {
                 Some(b) => b,
@@ -353,13 +354,14 @@ impl UsbDevicePort for Peer {
             (_, _) if !self.configured => Answer::Stall,
             (1, Kind::In) if !self.ports.is_empty() => self.interrupt(),
             (_, _) if !self.ports.is_empty() => Answer::Stall,
+            (2, _) if self.disk.as_ref().is_some_and(|d| d.halted()) => Answer::Stall,
             (2, Kind::In) if self.disk.is_some() => self
                 .disk
                 .as_ref()
                 .and_then(|d| d.input())
                 .map_or(Answer::Nak, |p| Answer::Data(self.tx, p)),
             (2, Kind::Out(pid, p)) if self.disk.is_some() => {
-                if pid != self.rx || self.disk.as_ref().unwrap().accepts(p.bytes()) {
+                if pid != self.rx || self.disk.as_mut().unwrap().check_out(p.bytes()) {
                     Answer::Ack
                 } else {
                     Answer::Stall
@@ -417,7 +419,17 @@ impl UsbDevicePort for Peer {
                 Some([33, 34, v, ..]) => self.lines = v,
                 Some([33, 255, ..]) => {
                     if let Some(d) = &mut self.disk {
-                        d.reset()
+                        d.bulk_reset()
+                    }
+                }
+                Some([2, 1, 0, 0, ep, ..]) => {
+                    if let Some(d) = &mut self.disk {
+                        d.clear_halt(ep);
+                        if ep == 2 {
+                            self.rx = Pid::Data0
+                        } else {
+                            self.tx = Pid::Data0
+                        }
                     }
                 }
                 Some([35, r, f, _, n, ..]) => {

@@ -7,7 +7,18 @@ pub(super) const CONFIG: &[u8] = &[
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Recovery {
+    #[default]
+    Ready,
+    Reset,
+    Both,
+    In,
+    Out,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Disk {
+    recovery: Recovery,
     blocks: u32,
     sectors: BTreeMap<u32, Vec<u8>>,
     csw: Option<[u8; 13]>,
@@ -46,7 +57,8 @@ impl Peer {
 }
 impl Disk {
     pub(super) fn valid(&self) -> bool {
-        (1..=4096).contains(&self.blocks)
+        (!self.halted() || self.csw.is_none())
+            && (1..=4096).contains(&self.blocks)
             && self
                 .sectors
                 .iter()
@@ -70,7 +82,35 @@ impl Disk {
             ..Self::default()
         }
     }
-    pub(super) fn accepts(&self, b: &[u8]) -> bool {
+    pub(super) fn bulk_reset(&mut self) {
+        let recovering = self.recovery != Recovery::Ready;
+        self.reset();
+        if recovering {
+            self.recovery = Recovery::Both;
+        }
+    }
+    pub(super) fn clear_halt(&mut self, ep: u8) {
+        use Recovery::*;
+        self.recovery = match (&self.recovery, ep) {
+            (Both, 2) => In,
+            (Both, 130) => Out,
+            (In, 130) | (Out, 2) => Ready,
+            _ => return,
+        }
+    }
+    pub(super) fn halted(&self) -> bool {
+        self.recovery != Recovery::Ready
+    }
+    pub(super) fn check_out(&mut self, b: &[u8]) -> bool {
+        if self.accepts(b) {
+            return true;
+        }
+        if self.csw.is_none() {
+            self.recovery = Recovery::Reset;
+        }
+        false
+    }
+    fn accepts(&self, b: &[u8]) -> bool {
         if self.csw.is_some() {
             return self.write && self.left != 0 && b.len() == 64.min(self.left as usize);
         }
