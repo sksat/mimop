@@ -36,12 +36,20 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
 
 #[test]
 fn pin_names_follow_bonded_pads() {
-    let b = NucleoG071rb::new();
-    for pin in ["PD7", "PD10", "PD15", "gpio55", "gpio63", "PF0", "PF2"] {
+    let mut b = NucleoG071rb::new();
+    for pin in ["PD7", "PD10", "PD15", "gpio55", "gpio63", "PF3"] {
         assert_eq!(b.pin_by_name(pin), None, "{pin}");
     }
     for (pin, index) in [("PD0", 48), ("PD6", 54), ("PD8", 56), ("PD9", 57)] {
         assert_eq!(b.pin_by_name(pin), Some(index), "{pin}");
+    }
+    // DS12232, Pinouts and pin description, LQFP64 column.
+    for index in 80..83 {
+        let name = format!("PF{}", index - 80);
+        assert_eq!(b.pin_by_name(&name), Some(index));
+        assert_eq!(b.pin_label(index), name);
+        b.drive_gpio(index, Some(true)).unwrap();
+        assert_ne!(b.external_gpio_upper().level & (1 << (index - 64)), 0);
     }
 }
 
