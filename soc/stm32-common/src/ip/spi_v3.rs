@@ -456,7 +456,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     /// A packed DMA beat must fit atomically even when FTHLV is smaller.
     pub fn tx_dma_request_for(&self, width: usize) -> bool {
-        self.tx_dma_request() && self.tx_fits(self.fifo_access(width))
+        // TXP guarantees room for one frame. Let the bus diagnose undersized beats.
+        self.tx_dma_request() && (width <= self.width() || self.tx_fits(self.fifo_access(width)))
     }
 
     pub fn rx_dma_request(&self) -> bool {

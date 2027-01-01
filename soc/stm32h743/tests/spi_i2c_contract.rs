@@ -1606,3 +1606,25 @@ fn narrow_spi_access_preserves_fifo() {
         assert_eq!(b.take_unsupported(), None);
     }
 }
+
+// RM0433 §§50.4.14 and 50.11.8. Enabling the stream before SPI must not hide an invalid beat.
+#[test]
+fn narrow_spi_dma_reports_invalid_beat() {
+    for (id, tx, d3) in [(SpiId::Spi1, 38, false), (SpiId::Spi6, 12, true)] {
+        let mut b = bus();
+        let a = id.base();
+        let (en, bit) = id.gate();
+        w(&mut b, R + en, 1 << bit);
+        w(&mut b, R + 0xd8, 1);
+        w(&mut b, R + 0xe0, 1 << 21);
+        transfer(&mut b, d3, 1, tx, a + 32, MEM, 1, true);
+        w(&mut b, a + 8, 0x800f);
+        w(&mut b, a + 12, CFG2_MASTER | CFG2_SSOE);
+        w(&mut b, a, 1);
+        b.sync(Tick(100));
+        assert!(
+            b.take_unsupported().is_some_and(|msg| msg.contains("TXDR")),
+            "{id:?}"
+        );
+    }
+}
