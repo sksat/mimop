@@ -132,8 +132,12 @@ impl Target {
             self.sys.halted = false;
             self.sys.halt_reason = None;
             self.cores[0].halted = true;
-        } else if self.cores[0].regs.read_demcr() & 1 != 0 {
-            self.stop(0, DFSR_VCATCH)
+        } else {
+            for i in 0..2 {
+                if self.cores[i].regs.read_demcr() & DEMCR_VC_CORERESET != 0 {
+                    self.stop(i, DFSR_VCATCH)
+                }
+            }
         }
     }
 }
@@ -219,7 +223,7 @@ impl DebugTarget for Target {
             self.write_word(self.selected, a, u32::from_le_bytes(b.try_into().unwrap()));
             return 4;
         }
-        self.sys.write_memory(a, b)
+        self.sys.debug_store(self.selected as u8, a, b)
     }
     fn set_breakpoint(&mut self, a: u32) -> Option<BreakpointId> {
         self.breaks.insert(a);
@@ -257,6 +261,9 @@ impl DebugTarget for Target {
 }
 impl DebugExecution for Target {
     fn poll(&mut self) -> bool {
+        if self.rescue >> 31 != 0 {
+            return false;
+        }
         let start = self.current_tick();
         self.run_until_stop(Tick((start.0 + 256).min(self.limit)));
         self.current_tick() != start
@@ -296,13 +303,19 @@ impl DapTarget for Target {
     fn root_access(&mut self, a: u64, write: Option<u32>) -> u32 {
         if a == 0x80000 {
             if let Some(v) = write {
-                if v >> 31 != 0 && self.rescue == 0 {
+                if v & 0x7f != 0 {
+                    eprintln!("warning: unsupported RP-AP power or JTAG controls {v:#x}")
+                }
+                if v >> 31 == 0 && self.rescue >> 31 != 0 {
                     DapTarget::reset(self);
                     self.sys.periph.sysctrl.rom.powman.rescue();
                 }
-                self.rescue = v & 0x80000000;
+                self.rescue = v & 0xc0000000;
             }
             return self.rescue;
+        }
+        if write.is_some() && (0x80004..0x80f00).contains(&a) {
+            eprintln!("warning: unsupported RP-AP write {a:#x}")
         }
         match a {
             0 => 0x2003,
@@ -320,18 +333,18 @@ impl DapTarget for Target {
         self.halt(0)
     }
     fn read(&mut self, i: u8, a: u32, b: &mut [u8]) -> bool {
-        if i >= 2 {
+        if i >= 2 || self.rescue >> 31 != 0 {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
             b.copy_from_slice(&self.word(i as usize, a).to_le_bytes());
             true
         } else {
-            self.sys.read_memory(a, b) == b.len()
+            self.sys.debug_read(i, a, b) == b.len()
         }
     }
     fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
-        if i >= 2 {
+        if i >= 2 || self.rescue >> 31 != 0 {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
@@ -595,10 +608,18 @@ impl Rp2350System {
         self.debug_store(1, a, b)
     }
     pub fn probe_read(&mut self, a: u32, b: &mut [u8]) -> usize {
+        self.debug_read(1, a, b)
+    }
+    fn debug_read(&mut self, core: u8, a: u32, b: &mut [u8]) -> usize {
         if a < 0x40000000 {
             return self.read_memory(a, b);
         }
         let mut effects = BusEffects::default();
+        let (nvic, scs) = if core == 0 {
+            (&mut self.nvic0, &mut self.scs0)
+        } else {
+            (&mut self.nvic1, &mut self.scs1)
+        };
         let mut bus = SystemBus {
             bus: &mut self.bus,
             periph: &mut self.periph,
@@ -606,9 +627,9 @@ impl Rp2350System {
             monitor: &mut self.global_monitor,
             tick: self.current_tick,
             local: CoreBusBinding {
-                nvic: &mut self.nvic1,
-                scs: &mut self.scs1,
-                core_id: 1,
+                nvic,
+                scs,
+                core_id: core.into(),
                 arm_privileged: Some(true),
                 irq_mask: Default::default(),
             },
@@ -621,7 +642,7 @@ impl Rp2350System {
             _ => return 0,
         };
         let Ok(v) = v else { return 0 };
-        self.handle_deferred_side_effects(1, effects.deferred, false);
+        self.handle_deferred_side_effects(core.into(), effects.deferred, false);
         self.gpio_dirty |= effects.gpio_dirty;
         b.copy_from_slice(&v.to_le_bytes()[..b.len()]);
         b.len()
@@ -786,7 +807,11 @@ mod tests {
     #[test]
     fn rescue() {
         let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        // RP2350 §3.5.8. The flag is sampled on release.
         t.root_access(0x80000, Some(1 << 31));
+        assert_eq!(t.sys.periph.sysctrl.rom.powman.read(0x2c) & 16, 0);
+        assert!(!t.poll());
+        assert_eq!(t.root_access(0x80000, Some(0)), 0);
         assert_ne!(t.sys.periph.sysctrl.rom.powman.read(0x2c) & 16, 0);
         for (i, v) in [0xb007c0d3u32, 0xb007c0d3 ^ 0x4ff83f2d, 2, 0xb007c0d3]
             .into_iter()
@@ -800,9 +825,12 @@ mod tests {
         t.sys
             .load_flash_bytes(0x10000000, &[0, 64, 0, 32, 65, 0, 0, 16])
             .unwrap();
+        t.write_word(1, DEMCR_ADDR, 1);
         t.write_word(0, DEMCR_ADDR, 1);
         t.write_word(0, 0xe000ed0c, 0x05fa0004);
         assert_eq!(t.read_register(0, 15), Some(0x10000040));
         assert!(t.is_halted(0));
+        assert!(t.is_halted(1));
+        assert_eq!(t.word(1, DFSR_ADDR), DFSR_VCATCH);
     }
 }
