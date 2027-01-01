@@ -327,6 +327,26 @@ fn check_part(part: Part) {
                 assert_eq!(r(&mut b, a + 20), 0xffdf);
             }
             continue;
+        } else if n == "DFSDM" {
+            assert_eq!(part.decode(a), None);
+            // RM0433 §§30.7–8 use a 0x20 channel stride, unlike the SVD.
+            w(&mut b, R + 0xf0, 1 << 28);
+            for i in 0..8 {
+                assert_eq!(r(&mut b, a + 32 * i), 0);
+            }
+            for i in 0..4 {
+                assert_eq!(r(&mut b, a + 0x108 + 128 * i), 0xff0000);
+                assert_eq!(r(&mut b, a + 0x110 + 128 * i), 1);
+            }
+            continue;
+        } else if matches!(n, "COMP1" | "VREFBUF" | "OPAMP") {
+            assert_eq!(part.decode(a), None);
+            let (enr, bit) = match n {
+                "COMP1" => (0xf4, 14),
+                "VREFBUF" => (0xf4, 15),
+                _ => (0xec, 4),
+            };
+            w(&mut b, R + enr, 1 << bit);
         } else if n.starts_with("RAMECC") || n == "DAC" {
             assert_eq!(part.decode(a), None);
             if n == "DAC" {
@@ -406,16 +426,9 @@ fn check_part(part: Part) {
         for reg in source.descendants().filter(|d| d.has_tag_name("register")) {
             let k = field(reg, "name").unwrap();
             let o = number(reg, "addressOffset");
-            if n == "DAC" && matches!(o, 0x38 | 0x40..=0x4c) {
+            if n == "OPAMP" && o % 16 != 0 {
                 r(&mut b, a + o);
-                halt(
-                    &mut b,
-                    if o == 0x38 {
-                        "calibration"
-                    } else {
-                        "sample-and-hold"
-                    },
-                );
+                halt(&mut b, "OPAMP trim");
                 continue;
             }
             // RM0433 §§3.2, 3.4.6 reserve FDRH on 32-bit RAM.
@@ -452,7 +465,12 @@ fn check_part(part: Part) {
                 o
             };
             // RM0433 §25.6 supersedes the six older SVD defaults per converter.
-            let expected = if n.starts_with("TIM") && o == 44 {
+            // RM0433 §§26.7.15, 27. Factory trim is device-specific.
+            let expected = if n == "DAC" && o == 0x38 {
+                0x0010_0010
+            } else if n == "VREFBUF" && o == 4 {
+                32
+            } else if n.starts_with("TIM") && o == 44 {
                 if matches!(n, "TIM2" | "TIM5") {
                     u32::MAX
                 } else {
@@ -592,7 +610,10 @@ fn check_part(part: Part) {
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
     let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
     let ramecc_registers = 3 + 12 * 5 + 2;
-    let dac_registers = 15;
+    let dac_registers = 20;
+    let comp_registers = 5;
+    let opamp_registers = 2;
+    let vref_registers = 2;
     let rtc_registers = 19 + 32;
     let crc_registers = 5;
     let lptim_registers = 5 * 9;
@@ -601,6 +622,9 @@ fn check_part(part: Part) {
             - security_registers
             - ramecc_registers
             - dac_registers
+            - comp_registers
+            - opamp_registers
+            - vref_registers
             - rtc_registers
             - crc_registers
             - lptim_registers,

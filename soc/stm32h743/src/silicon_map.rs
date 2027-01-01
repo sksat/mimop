@@ -173,6 +173,7 @@ impl crate::Part {
             }
             "AXI" if crate::axi::decode(address - b.base).is_some() => None,
             "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
+            "OPAMP" | "DFSDM" | "COMP1" | "VREFBUF" => None,
             "CRC" | "RTC" | "DAC" | "RAMECC1" | "RAMECC2" | "RAMECC3" | "MDMA" | "LPUART1"
             | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "QUADSPI" | "CRYP"
             | "HASH" | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" | "WWDG"
