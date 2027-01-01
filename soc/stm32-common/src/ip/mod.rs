@@ -7,10 +7,12 @@
 //! SoC crates own instance identities and capability tables, base addresses, RCC identities,
 //! IRQ/DMA request wiring, clocks, and bus decode.
 pub mod adc;
+pub mod comp;
 pub mod crc;
 pub mod cryp;
 mod crypto;
 pub mod dac;
+pub mod dfsdm;
 pub mod dma;
 pub mod dma_channel;
 pub mod dma_cselr;
