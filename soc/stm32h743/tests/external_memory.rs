@@ -331,3 +331,32 @@ fn static_bank_timing() {
     // One address clock, DATLAT+2, four data clocks at CLKDIV+1.
     assert_eq!(s.current_tick().0 - before, (1 + 3 + 4) * 3);
 }
+
+// RM0433 §22.6.1 and PM0253 §2.2. Multi-access preflight must preserve device state.
+#[test]
+fn external_probe_and_unaligned_load() {
+    use mimop::bus::{AccessWidth, BusAccessKind};
+    let mut s = program(&[0x4801, 0x6801, 0xe7fe, 0, 1, 0x6000]);
+    let b = s.bus_mut();
+    let mut bytes = vec![0; 4096];
+    bytes[1..5].copy_from_slice(&42u32.to_le_bytes());
+    b.attach_fmc(1, ExternalMemory::sram(bytes)).unwrap();
+    init(b);
+    w(b, FMC, 0x80000001);
+    assert!(
+        b.probe(&(), BANK, AccessWidth::Word, BusAccessKind::Read)
+            .is_ok()
+    );
+    assert!(
+        b.probe(&(), BANK, AccessWidth::Word, BusAccessKind::Write)
+            .is_err()
+    );
+    w(b, FMC, 0x80001001);
+    assert!(
+        b.probe(&(), BANK, AccessWidth::Word, BusAccessKind::Write)
+            .is_ok()
+    );
+    assert!(s.step_one());
+    assert!(s.step_one());
+    assert_eq!(s.cpu().reg.r[1], 42);
+}

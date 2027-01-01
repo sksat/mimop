@@ -177,6 +177,9 @@ impl Stm32h743Bus {
         if offset < 128 * 1024 {
             return Ok(Some((m::DTCM, offset as usize)));
         }
+        if address >= 0x4000_0000 {
+            return Ok(None);
+        }
         Ok(m::window(address, len))
     }
 

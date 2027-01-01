@@ -1756,6 +1756,9 @@ impl BusAccessor<()> for Stm32h743Bus {
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
+        if m::fmc_external(address).is_some() {
+            return self.probe_fmc(address, width, kind);
+        }
         if kind == BusAccessKind::Read {
             return self.check(address, width).map(|_| ());
         }

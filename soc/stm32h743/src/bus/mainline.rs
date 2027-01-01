@@ -196,11 +196,12 @@ impl V7mBus for Stm32h743Bus {
     const BIT_BAND: bool = false;
     const BOOT_VECTOR_BASE: u32 = m::FLASH_BASE;
     fn ordinary_memory(address: u32) -> bool {
-        m::window(address, 1).is_some()
+        address < 0x4000_0000 && m::window(address, 1).is_some()
     }
 
     fn normal_memory(address: u32, n: u32) -> bool {
         m::window(address, n).is_some()
+            || (0x6000_0000..0x8000_0000).contains(&address) && n <= 0x8000_0000 - address
     }
 
     fn set_now(&mut self, now: Tick) {

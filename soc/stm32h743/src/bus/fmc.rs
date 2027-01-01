@@ -216,15 +216,37 @@ impl Stm32h743Bus {
     pub fn nand_image(&self) -> Option<&[u8]> {
         Some(self.nand.as_ref()?.chip.bytes())
     }
-    fn nand_access(
-        &mut self,
+    pub(super) fn probe_fmc(
+        &self,
         address: u32,
         width: AccessWidth,
-        write: Option<u32>,
-    ) -> Result<u32, BusError> {
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        if !address.is_multiple_of(mimop::bus::width_bytes(width)) {
+            return Err(BusError::Alignment { address, width });
+        }
+        let control = self.fmc.read(0).unwrap();
+        if !self.rcc.fmc_enabled() || control >> 31 == 0 {
+            return Err(BusError::Unmapped { address });
+        }
+        if address >> 28 == 8 {
+            return self.probe_nand(address);
+        }
+        let map = control >> 24 & 3;
+        let write = (kind == BusAccessKind::Write).then_some(0);
+        if address >> 28 == if map == 1 { 12 } else { 6 } {
+            self.parallel_bank(address, write)?;
+        } else {
+            self.sd_bank(address, write, map)?;
+        }
+        Ok(())
+    }
+
+    fn probe_nand(&self, address: u32) -> Result<(), BusError> {
         let pcr = self.fmc.read(0x80).unwrap();
         let fault = || BusError::Unmapped { address };
-        if address & 0x4000000 != 0
+        if self.nand.is_none()
+            || address & 0x4000000 != 0
             || pcr & 4 == 0
             || pcr >> 4 & 3 > 1
             || pcr >> 17 & 7 > 5
@@ -233,6 +255,17 @@ impl Stm32h743Bus {
         {
             return Err(fault());
         }
+        Ok(())
+    }
+
+    fn nand_access(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+        write: Option<u32>,
+    ) -> Result<u32, BusError> {
+        self.probe_nand(address)?;
+        let fault = || BusError::Unmapped { address };
         let section = address >> 16 & 3;
         let n = if section == 0 {
             mimop::bus::width_bytes(width)
