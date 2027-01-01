@@ -536,6 +536,9 @@ impl mimop::debug::DebugMachine for Rp2350System {
             Err(self.halt_reason().unwrap_or("CPU stopped").into())
         }
     }
+    fn read_modify_write(&self, _: u8, raw: u32) -> bool {
+        mimop_riscv::debug_read_modify_write(raw)
+    }
     fn access(&self, c: u8, raw: u32) -> Option<(u32, u32, bool)> {
         mimop_riscv::debug_access(raw, |i| self.reg(c, i.into()).unwrap_or(0))
     }
