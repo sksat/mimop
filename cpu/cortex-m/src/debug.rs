@@ -330,7 +330,7 @@ pub fn thumb_data_register(raw: u32) -> Option<u16> {
     Some(match op {
         0x5000..=0x8fff => op & 7,
         0x4800..=0x4fff | 0x9000..=0x9fff => op >> 8 & 7,
-        0xf800..=0xf8ff | 0xf900..=0xf9ff => (raw >> 28) as u16,
+        0xf800..=0xf9ff => (raw >> 28) as u16,
         _ => return None,
     })
 }
