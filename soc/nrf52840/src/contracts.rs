@@ -1815,3 +1815,153 @@ fn ccm_rate_override() {
     next(&mut b);
     assert_eq!(b.read32(&(), C + 0x504).unwrap(), 0);
 }
+
+// PS v1.1 §6.4: lengths 1-4 fail the MIC check, and empty packets always pass it.
+#[test]
+fn ccm_short_packets() {
+    for length in 0..=4u8 {
+        let mut b = Bus::default();
+        b.ram[40] = 0x0f;
+        b.ram[41] = length;
+        let ccm = [
+            (0x500, 2),
+            (0x504, 1),
+            (0x508, 0x20000000),
+            (0x50c, 0x20000028),
+            (0x510, 0x20000040),
+            (0x514, 0x20000080),
+            (0x200, 1),
+            (0, 1),
+        ];
+        writes(&mut b, 0x4000f000, &ccm);
+        next(&mut b);
+        next(&mut b);
+        assert_eq!(b.read32(&(), 0x4000f108).unwrap(), 0);
+        assert_eq!(b.read32(&(), 0x4000f104).unwrap(), 1);
+        let pass = b.read32(&(), 0x4000f400).unwrap();
+        assert_eq!(pass, u32::from(length == 0), "length {length}");
+        assert_eq!(b.ram[64..67], [0x0f, 0, 0]);
+    }
+}
+
+// PS v1.1 §6.20.1: LENGTH and S1 have a byte each in RAM, and ENDIAN orders each field on air.
+#[test]
+fn radio_header_fields() {
+    const R: u32 = 0x40001000;
+    // (PCNF0, ENDIAN, LENGTH and S1 in RAM, header on air with the first bit in bit 0)
+    for (pcnf0, endian, ram, header) in [
+        (0x80008, 0, [2, 0xa5], vec![2, 0xa5]),
+        (0x80008, 1, [2, 0xa5], vec![2u8.reverse_bits(), 0xa5]),
+        (0x20006, 0, [2, 1], vec![2 | 1 << 6]),
+        (0x20006, 1, [2, 1], vec![(2u8 << 2 | 1).reverse_bits()]),
+    ] {
+        let board = |tx: bool| {
+            let mut b = Bus::default();
+            let setup = [
+                (0x504, 0x20000000),
+                (0x508, 2),
+                (0x514, pcnf0),
+                (0x518, 0x20010 | endian << 24),
+                (0x51c, 0x12345600),
+                (0x524, 0x78),
+                (0x530, 1),
+                (0x534, 2),
+                (0x538, 0x1021),
+                (0x53c, 0xffff),
+                (0x200, 1),
+                (if tx { 0 } else { 4 }, 1),
+            ];
+            writes(&mut b, R, &setup);
+            b
+        };
+        let mut tx = board(true);
+        tx.ram[..4].copy_from_slice(&[ram[0], ram[1], 0x11, 0x22]);
+        next(&mut tx);
+        let air = tx.take_transmissions();
+        let prefix = air.packets[0].bytes.len() - header.len() - 4;
+        assert_eq!(air.packets[0].bytes[prefix..][..header.len()], header);
+        let mut rx = board(false);
+        rx.inject_air(air);
+        while rx.next_event().is_some() {
+            next(&mut rx)
+        }
+        assert_eq!(rx.read32(&(), R + 0x130).unwrap(), 1);
+        assert_eq!(rx.ram[..4], tx.ram[..4]);
+    }
+}
+
+// PS v1.1 §6.20.2: END marks the last bit of the packet whose preamble was received.
+#[test]
+fn late_air_batch_keeps_the_packet_in_progress() {
+    const R: u32 = 0x40001000;
+    let board = |tx: bool, value: u8| {
+        let mut b = Bus::default();
+        b.ram[0] = value;
+        let setup = [
+            (0x504, 0x20000000),
+            (0x508, 2),
+            (0x518, 0x20101),
+            (0x51c, 0x12345600),
+            (0x524, 0x78),
+            (0x530, 1),
+            (0x534, 2),
+            (0x538, 0x1021),
+            (0x53c, 0xffff),
+            (0x200, 1),
+            (if tx { 0 } else { 4 }, 1),
+        ];
+        writes(&mut b, R, &setup);
+        next(&mut b);
+        b
+    };
+    let first = board(true, 0x5a).take_transmissions();
+    let mut second = board(true, 0xa5).take_transmissions();
+    let (start, duration) = (first.packets[0].start, first.packets[0].duration);
+    second.packets[0].start += 2 * duration;
+    let mut rx = board(false, 0);
+    rx.inject_air(first);
+    rx.set_now(Tick(start + 64));
+    rx.inject_air(second);
+    rx.set_now(Tick(start + duration));
+    assert_eq!(rx.read32(&(), R + 0x10c).unwrap(), 1);
+    assert_eq!(rx.read32(&(), R + 0x130).unwrap(), 1);
+    assert_eq!(rx.ram[0], 0x5a);
+}
+
+// PS v1.1 §6.20.12.1: a frame of length zero has no FRAMESTART. Length 1 cannot hold the CRC.
+#[test]
+fn ieee_short_frames() {
+    const R: u32 = 0x40001000;
+    for length in [0, 1] {
+        let mut b = Bus::default();
+        let setup = [
+            (0x504, 0x20000000),
+            (0x508, 5),
+            (0x510, 15),
+            (0x514, 0x6000008),
+            (0x518, 127),
+            (0x534, 0x202),
+            (0x538, 0x11021),
+            (0x200, 1),
+            (4, 1),
+        ];
+        writes(&mut b, R, &setup);
+        next(&mut b);
+        let start = 130 * 64 + 256;
+        b.inject_air(mimop::air::Medium {
+            packets: vec![mimop::air::Packet {
+                frequency: 2405,
+                mode: 15,
+                start,
+                duration: 8 * 2048,
+                bytes: vec![0, 0, 0, 0, 0xa7, length, 0, 0],
+                level: -40,
+            }],
+        });
+        b.set_now(Tick(start + 9 * 2048));
+        let started = u32::from(length != 0);
+        assert_eq!(b.read32(&(), R + 0x138).unwrap(), started);
+        assert_eq!(b.read32(&(), R + 0x130).unwrap(), 0);
+        assert_eq!(b.read32(&(), R + 0x134).unwrap(), started);
+    }
+}

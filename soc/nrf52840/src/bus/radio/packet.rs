@@ -1,5 +1,9 @@
 use super::{Bus, Packet, Radio, V7mBus, coded};
 
+fn low(bits: u32) -> u8 {
+    ((1u16 << bits) - 1) as u8
+}
+
 impl Radio {
     pub(super) fn bit(&self) -> u64 {
         if self.mode == 5 {
@@ -67,17 +71,39 @@ impl Radio {
         (self.reg[5] >> 8 & 1) as usize
             + ((self.reg[5] & 15) + (self.reg[5] >> 16 & 15)) as usize / 8
     }
-    fn payload(&self, data: &[u8]) -> Option<usize> {
-        let l = self.reg[5] & 15;
-        let n = if l == 0 {
-            0
-        } else {
-            u32::from(*data.get((self.reg[5] >> 8 & 1) as usize)?) & ((1 << l) - 1)
-        };
+    fn payload(&self, length: u8) -> Option<usize> {
+        let n = u32::from(length);
         if self.mode == 15 {
             return Some((n.checked_sub(2)?).min(self.reg[6]) as usize);
         }
         Some((n + (self.reg[6] >> 8 & 255)).min(self.reg[6] & 255) as usize)
+    }
+    // LENGTH and S1 follow each other bit by bit, each in the order that ENDIAN selects.
+    fn join(&self, length: u8, s1: u8) -> Vec<u8> {
+        let (l, s) = self.widths();
+        let length = length & low(l);
+        let s1 = s1 & low(s);
+        match (l + s, self.reg[6] >> 24 & 1) {
+            (0, _) => vec![],
+            (16, _) => vec![length, s1],
+            (_, 0) if l < 8 => vec![length | s1 << l],
+            (_, 1) if s < 8 => vec![length << s | s1],
+            _ => vec![length | s1],
+        }
+    }
+    fn split(&self, air: &[u8]) -> (u8, u8) {
+        let (l, s) = self.widths();
+        match (l + s, self.reg[6] >> 24 & 1) {
+            (0, _) => (0, 0),
+            (16, _) => (air[0], air[1]),
+            (_, _) if l == 0 => (0, air[0]),
+            (_, _) if s == 0 => (air[0], 0),
+            (_, 0) => (air[0] & low(l), air[0] >> l),
+            _ => (air[0] >> s, air[0] & low(s)),
+        }
+    }
+    fn widths(&self) -> (u32, u32) {
+        (self.reg[5] & 15, self.reg[5] >> 16 & 15)
     }
     fn crc(&self, bytes: &[u8], prefix: usize) -> Vec<u8> {
         let n = (self.reg[13] & 3) as usize;
@@ -135,18 +161,10 @@ impl Radio {
         let (s0, l, s1) = self.packing();
         let head = s0 + usize::from(l != 0) + usize::from(s1);
         let data = ram.get(..head)?;
-        let n = self.payload(data)?;
+        let length = if l == 0 { 0 } else { data[s0] & low(l) };
+        let n = self.payload(length)?;
         bytes.extend(&data[..s0]);
-        if l != 0 {
-            bytes.push(data[s0] & ((1u16 << l) - 1) as u8)
-        }
-        if self.reg[5] >> 16 & 15 != 0 {
-            if l == 0 {
-                bytes.push(data[head - 1])
-            } else {
-                *bytes.last_mut()? |= data[head - 1] << l
-            }
-        }
+        bytes.extend(self.join(length, if s1 { data[head - 1] } else { 0 }));
         bytes.extend(ram.get(head..head + n)?);
         self.endian(&mut bytes[prefix..]);
         bytes.extend(self.crc(&bytes, prefix));
@@ -187,7 +205,9 @@ impl Radio {
         self.whiten(bytes.get_mut(prefix..)?);
         let end = bytes.len().checked_sub((self.reg[13] & 3) as usize)?;
         if end < prefix + self.header() {
-            return None;
+            // Too short for its own header: nothing reaches RAM, and the CRC cannot match.
+            self.ok &= checkpoint.is_some();
+            return Some(());
         }
         if checkpoint.is_none() {
             self.ok = !self.input.collision(self.selected)
@@ -198,18 +218,22 @@ impl Radio {
         }
         let data = &mut bytes[prefix..end];
         self.endian(data);
-        let n = self.payload(data)?.min(data.len() - self.header());
         let (s0, l, s1) = self.packing();
+        let (length, s1_value) = self.split(&data[s0..]);
+        let n = match self.payload(length) {
+            Some(n) => n.min(data.len() - self.header()),
+            // The length leaves no room for the CRC.
+            None => {
+                self.ok &= checkpoint.is_some();
+                0
+            }
+        };
         let mut out = data[..s0].to_vec();
         if l != 0 {
-            out.push(data[s0] & ((1u16 << l) - 1) as u8)
+            out.push(length)
         }
         if s1 {
-            out.push(if self.reg[5] >> 16 & 15 == 0 {
-                0
-            } else {
-                data[s0] >> l
-            })
+            out.push(s1_value)
         }
         let payload = &data[self.header()..self.header() + n];
         // AAR can be triggered by BCMATCH before the packet completes.

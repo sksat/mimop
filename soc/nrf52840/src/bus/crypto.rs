@@ -164,7 +164,7 @@ impl Accelerator {
         if !self.feeds_tx(ptr) {
             return None;
         }
-        let (i, len) = self.length(ram)?;
+        let (i, _, len) = self.length(ram)?;
         let mut data = ram[i..i + 3 + len].to_vec();
         if len != 0 {
             data[1] = (len + 4) as u8;
@@ -176,24 +176,20 @@ impl Accelerator {
     pub fn encrypting(&self) -> bool {
         matches!(self.job, Job::Packet(_)) || matches!(self.job, Job::Key(_)) && self.shorts != 0
     }
-    fn length(&self, ram: &[u8]) -> Option<(usize, usize)> {
+    fn length(&self, ram: &[u8]) -> Option<(usize, usize, usize)> {
         let i = Bus::sram_offset(self.input, 3)?;
         let extended = self.mode >> 24 != 0;
         let n = usize::from(ram[i + 1] & if extended { 255 } else { 31 });
-        let len = if n != 0 && self.mode & 1 != 0 {
-            n.checked_sub(4)?
-        } else {
-            n
-        };
+        let len = n.saturating_sub(4 * (self.mode as usize & 1));
         if len > if extended { self.max as usize } else { 27 } {
             return None;
         }
         Bus::sram_offset(self.scratch, 43.max(len as u32 + 16))?;
         Bus::sram_offset(self.input, 3 + n as u32)?;
-        Some((i, len))
+        Some((i, n, len))
     }
     fn start(&mut self, now: u64, ram: &[u8]) -> Option<()> {
-        let (_, len) = self.length(ram)?;
+        let (_, _, len) = self.length(ram)?;
         let bit_ticks = [64, 32, 512, 128][(self.mode as usize >> 16) & 3];
         self.signal.due = Some(now + (2 + len as u64) * 8 * bit_ticks);
         self.job = Job::Packet(bit_ticks);
@@ -225,9 +221,11 @@ impl Accelerator {
                 let data = if self.mode & 1 == 0 {
                     self.tx_packet(ram, self.output)?
                 } else {
-                    let (i, len) = self.length(ram)?;
+                    let (i, n, len) = self.length(ram)?;
                     let mut data = ram[i..i + 3 + len].to_vec();
                     data[1] = len as u8;
+                    // Empty packets pass, and lengths 1-4 hold no payload before the MIC.
+                    self.status = u32::from(n == 0);
                     if len != 0 {
                         let tag = self.transform(&mut data, true);
                         self.status = u32::from(ram[i + 3 + len..i + 7 + len] == tag)

@@ -11,7 +11,7 @@ impl Bus {
     /// Route a batch before the corresponding preambles reach this receiver.
     pub fn inject_air(&mut self, air: Medium) {
         self.radio.input.packets.extend(air.packets);
-        if self.radio.state == 3 && self.radio.waiting {
+        if self.radio.state == 3 && self.radio.waiting && !self.radio.receiving(self.now) {
             self.radio.listen(self.now);
             self.schedule();
         }
@@ -249,6 +249,14 @@ impl Radio {
         );
         self.queue(start + duration, 3);
     }
+    fn receiving(&self, now: u64) -> bool {
+        self.pending.iter().any(|e| e.1 == 1)
+            && self
+                .input
+                .packets
+                .get(self.selected)
+                .is_some_and(|p| p.start < now)
+    }
     fn listen(&mut self, now: u64) {
         self.cancel(1);
         self.cancel(2);
@@ -283,6 +291,8 @@ impl Radio {
                 }
                 if p.bytes.starts_with(&prefix)
                     && p.bytes.len() >= prefix.len() + (self.reg[13] & 3) as usize
+                    // IEEE 802.15.4 frames of length zero are discarded without FRAMESTART.
+                    && (self.mode != 15 || p.bytes.get(prefix.len()) != Some(&0))
                 {
                     let entry = (p.start, i, index, prefix.len(), p.duration);
                     best = Some(best.map_or(entry, |old| entry.min(old)));
