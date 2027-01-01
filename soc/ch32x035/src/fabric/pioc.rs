@@ -740,3 +740,6 @@ mod contracts {
         );
     }
 }
+
+#[cfg(test)]
+mod examples;
