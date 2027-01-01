@@ -16078,6 +16078,50 @@ mod tests {
         }
     }
 
+    // RP2350 §12.15.4, PERFCTR_EN. Stores change counting for the following transfers.
+    #[test]
+    fn busctrl_switches_inside_windows_across_restore() {
+        use mimop::state::SaveState;
+        let make = || {
+            // Enable, read SRAM, disable, read SRAM, repeat.
+            let code = [0x3401, 0x6008, 0x681d, 0x3401, 0x600a, 0x681e, 0xe7f8];
+            let mut sys = dc_boot(&code);
+            let r = &mut f3_state_mut(&mut sys, 0).reg.r;
+            r[0] = 1;
+            r[1] = 0x4006_8008;
+            r[2] = 0;
+            r[3] = 0x2000_0000;
+            sys
+        };
+        let mut reference = make();
+        let mut batch = make();
+        let mut seed = 91u32;
+        for i in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end =
+                Tick(reference.current_tick.0 + if i == 0 { 3 } else { 1 + u64::from(seed % 41) });
+            while reference.current_tick < end {
+                assert!(reference.step_one());
+            }
+            batch.run_until(end);
+            assert_eq!(batch.current_tick, end);
+            assert_eq!(
+                batch.periph.sysctrl.busctrl,
+                reference.periph.sysctrl.busctrl
+            );
+            assert_eq!(
+                batch.periph.sysctrl.busctrl.active(),
+                (2..5).contains(&(end.0 % 7))
+            );
+            compare_execution(&batch, &reference);
+            if i == 0 || i == 16 {
+                let saved = batch.save_state().unwrap();
+                batch = make();
+                batch.restore_state(&saved).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn decode_cache_cpu_store_over_executed_code_runs_the_new_encoding() {
         // X: movs r0, #1 ; strh r2, [r1] ; b X   (r1 = X, r2 = movs r0, #2)

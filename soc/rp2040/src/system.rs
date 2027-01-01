@@ -9218,6 +9218,44 @@ mod tests {
         assert_eq!(sys.periph.watchdog.read(8, 125), 1);
     }
 
+    // RP2040 §2.1.1.2, PERFSEL0. Stores change counting for the following transfers.
+    #[test]
+    fn busctrl_switches_inside_windows_across_restore() {
+        use mimop::state::SaveState;
+        let make = || {
+            // Enable, read SRAM, disable, read SRAM, repeat.
+            let code = [0x3401, 0x6008, 0x681d, 0x3401, 0x600a, 0x681e, 0xe7f8];
+            let mut sys = hardfault_system(&code, &[0xe7fe]);
+            let r = &mut sys.core0.cpu.r;
+            r[0] = 15;
+            r[1] = 0x4003_000c;
+            r[2] = 31;
+            r[3] = 0x2000_0000;
+            sys
+        };
+        let mut reference = make();
+        let mut batch = make();
+        let mut seed = 91u32;
+        for i in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end =
+                Tick(reference.current_tick.0 + if i == 0 { 3 } else { 1 + u64::from(seed % 41) });
+            while reference.current_tick < end {
+                assert!(reference.step_one().is_some());
+            }
+            batch.run_until(end);
+            assert_eq!(batch.current_tick, end);
+            assert_eq!(batch.periph.busctrl, reference.periph.busctrl);
+            assert_eq!(batch.periph.busctrl.active(), (2..5).contains(&(end.0 % 7)));
+            assert_eq!(batch.core0.cpu.r, reference.core0.cpu.r);
+            if i == 0 || i == 16 {
+                let saved = batch.save_state().unwrap();
+                batch = make();
+                batch.restore_state(&saved).unwrap();
+            }
+        }
+    }
+
     // RP2040 §2.1.1.2. A decoded loop still accesses its SRAM port.
     #[test]
     fn busctrl_counts_repeated_fetches_across_restore() {
