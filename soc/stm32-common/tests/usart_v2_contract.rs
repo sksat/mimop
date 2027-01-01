@@ -776,3 +776,64 @@ fn de_restart_during_release() {
     u.sync(Tick(490));
     assert_eq!(u.take_tx()[1].end, Tick(487));
 }
+
+// RM0444 §33.5.6. The outer vote can report noise without changing data.
+#[test]
+fn pad_vote_and_restore() {
+    for one in [false, true] {
+        let mut u = uart(Id::Full, 32, 5);
+        if one {
+            u.write(reg::CR3, bit::CR3_ONEBIT, !0, Tick(0));
+        }
+        u.rx_pad(false, Tick(0));
+        u.rx_pad(true, Tick(32));
+        u.rx_pad(false, Tick(45));
+        u.rx_pad(true, Tick(47));
+        let state = serde_json::to_vec(&u).unwrap();
+        let mut restored: UsartV2<Id> = serde_json::from_slice(&state).unwrap();
+        for v in [&mut u, &mut restored] {
+            v.rx_pad(false, Tick(288));
+            let flags = v.read(reg::ISR, Tick(320));
+            assert_eq!(flags & bit::ISR_NE != 0, !one);
+            assert_ne!(flags & bit::ISR_FE, 0);
+            assert_eq!(v.read(reg::RDR, Tick(320)), 255);
+        }
+    }
+}
+
+// RM0444 §33.5.6 and USART_CR2.LBDL.
+#[test]
+fn pad_rejects_glitch_and_times_break() {
+    for length in [10, 11] {
+        let mut u = uart(Id::Full, 16, 5);
+        u.write(
+            reg::CR2,
+            bit::CR2_LINEN | bit::CR2_LBDIE | ((length - 10) << 5),
+            !0,
+            Tick(0),
+        );
+        u.rx_pad(false, Tick(0));
+        u.rx_pad(true, Tick(2));
+        assert_eq!(
+            u.read(reg::ISR, Tick(200)) & (bit::ISR_RXFNE | bit::ISR_LBDF),
+            0
+        );
+        u.rx_pad(false, Tick(201));
+        let end = 201 + 16 * u64::from(length);
+        assert_eq!(u.read(reg::ISR, Tick(end - 1)) & bit::ISR_LBDF, 0);
+        assert_ne!(u.read(reg::ISR, Tick(end)) & bit::ISR_LBDF, 0);
+    }
+}
+
+// RM0383 §19.3.3 and RM0008 §27.3.3. RX is sampled independently of TX.
+#[test]
+fn legacy_pad_rx() {
+    use mimop_stm32_common::ip::usart::{Usart, bit, reg};
+    let mut u = Usart::new();
+    u.write(reg::BRR, 32, !0, Tick(0));
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_RE, !0, Tick(0));
+    for slot in 0..10 {
+        u.rx_pad((0x34a >> slot) & 1 != 0, Tick(slot * 32));
+    }
+    assert_eq!(u.read(reg::DR, Tick(320)), 0xa5);
+}

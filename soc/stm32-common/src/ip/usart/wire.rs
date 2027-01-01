@@ -53,6 +53,34 @@ impl Usart {
         let t = at.max(self.now);
         self.wire().schedule(t, Action::Break(low));
     }
+    /// Supply a transition on the selected physical receive pad.
+    pub fn rx_pad(&mut self, high: bool, at: Tick) {
+        self.sync(at);
+        if !self.enabled_rx() {
+            return;
+        }
+        let (a, b, c) = (self.cr1, self.cr2, self.cr3);
+        if c & bit::CR3_IREN != 0 {
+            return;
+        }
+        let lin = if b & bit::CR2_LINEN != 0 {
+            10 + u64::from(b >> 5 & 1)
+        } else {
+            0
+        };
+        let period = self.period();
+        let width = self.data_mask().count_ones() as u8;
+
+        self.wire().rx_edge(
+            at,
+            high,
+            period,
+            width,
+            a & bit::CR1_OVER8 != 0,
+            c & bit::CR3_ONEBIT != 0,
+            lin,
+        );
+    }
     pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {
         let t = at.max(self.now);
         self.wire().schedule(t, Action::Start(data, period));
@@ -186,6 +214,22 @@ impl Usart {
                         }) =>
                 {
                     self.sr |= SR_FE
+                }
+                Action::PadBreak if self.enabled_rx() && self.cr2 & bit::CR2_LINEN != 0 => {
+                    self.sr |= SR_LBD
+                }
+                Action::Sample(slot, last) => {
+                    if let Some((data, errors)) = self.wire().vote(slot, last)
+                        && self.enabled_rx()
+                    {
+                        let errors = errors
+                            | u8::from(
+                                self.cr1 & CR1_PCE != 0
+                                    && (data.count_ones() ^ (self.cr1 >> 9)) & 1 != 0,
+                            );
+                        self.deliver(data, errors);
+                        self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));
+                    }
                 }
                 Action::Start(data, period) if self.enabled_rx() => {
                     let (data, errors) = super::super::serial::sample(

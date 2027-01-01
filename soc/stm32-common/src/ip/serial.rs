@@ -28,6 +28,8 @@ pub enum WireEvent {
 pub(crate) enum Action {
     CardClock(u64),
     BreakStop,
+    PadBreak,
+    Sample(u8, bool),
     Start(u16, u64),
     Break(u64),
     Detect,
@@ -41,6 +43,12 @@ pub(crate) enum Action {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Timing {
     pub break_active: bool,
+    low: bool,
+    votes: u8,
+    sampled: u16,
+    errors: u8,
+    width: u8,
+    one: bool,
     pub slave_edges: u8,
     pub slave_tx: u16,
     pub slave_rx: u16,
@@ -248,4 +256,92 @@ pub(crate) fn overlap(local: u16, tx_end: Tick, rx_end: Tick, period: u64, width
         }
     }
     mask
+}
+
+impl Timing {
+    // RM0444 figure 318. Schedule from the falling edge to avoid accumulating
+    // rounding error across slots. Only an externally driven RX uses this queue.
+    pub fn rx_edge(
+        &mut self,
+        at: Tick,
+        high: bool,
+        period: u64,
+        width: u8,
+        over8: bool,
+        one: bool,
+        lin: u64,
+    ) {
+        if self.low != high {
+            return;
+        }
+        self.low = !high;
+        if high {
+            self.pending.retain(|e| !matches!(e.1, Action::PadBreak));
+            return;
+        }
+        if period == 0 {
+            return;
+        }
+        if lin != 0 {
+            self.schedule(
+                Tick(at.0.saturating_add(period.saturating_mul(lin))),
+                Action::PadBreak,
+            );
+        }
+        if self.width != 0 {
+            return;
+        }
+        self.width = width;
+        self.one = one;
+        self.votes = 0;
+        self.errors = 0;
+        self.sampled = 0;
+        let rate = if over8 { 8 } else { 16 };
+        let mut point = |slot, offset: u64, last| {
+            let delta = period.saturating_mul(offset) / rate;
+            self.schedule(Tick(at.0.saturating_add(delta)), Action::Sample(slot, last));
+        };
+        for pos in [2, 4, 6] {
+            point(0, pos * rate / 16, pos == 6);
+        }
+        for slot in 1..=width + 2 {
+            let center = u64::from(slot - 1) * rate + rate / 2;
+            if one && slot > 1 {
+                point(slot, center, true);
+            } else {
+                for pos in center - 1..=center + 1 {
+                    point(slot, pos, pos == center + 1);
+                }
+            }
+        }
+    }
+
+    pub fn vote(&mut self, slot: u8, last: bool) -> Option<(u16, u8)> {
+        let one = self.one;
+        self.votes += u8::from(!self.low);
+        if !last {
+            return None;
+        }
+        let votes = std::mem::take(&mut self.votes);
+        let single = one && slot > 1;
+        let high = if single { votes != 0 } else { votes >= 2 };
+        if !one && matches!(votes, 1 | 2) {
+            self.errors |= 4;
+        }
+        if slot <= 1 {
+            if high {
+                self.pending.retain(|e| !matches!(e.1, Action::Sample(..)));
+                self.width = 0;
+            }
+        } else if slot == self.width + 2 {
+            self.width = 0;
+            if !high {
+                self.errors |= 2;
+            }
+            return Some((self.sampled, self.errors));
+        } else if high {
+            self.sampled |= 1 << (slot - 2);
+        }
+        None
+    }
 }

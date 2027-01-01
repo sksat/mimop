@@ -248,6 +248,34 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing().schedule(t, Action::Break(low));
     }
     /// Sender period in host ticks, independent of BRR.
+    /// Supply a transition on the selected physical receive pad.
+    pub fn rx_pad(&mut self, high: bool, at: Tick) {
+        self.sync(at);
+        if !self.enabled_rx() {
+            return;
+        }
+        let (a, b, c) = (self.regs[0], self.regs[1], self.regs[2]);
+        if c & bit::CR3_IREN != 0 {
+            return;
+        }
+        let lin = if b & bit::CR2_LINEN != 0 {
+            10 + u64::from(b >> 5 & 1)
+        } else {
+            0
+        };
+        let period = self.bit_ticks(1, 1);
+        let width = self.rx_word_mask().count_ones() as u8;
+        let high = high ^ (b & (1 << 16) != 0);
+        self.timing().rx_edge(
+            at,
+            high,
+            period,
+            width,
+            a & bit::CR1_OVER8 != 0,
+            c & bit::CR3_ONEBIT != 0,
+            lin,
+        );
+    }
     pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {
         let t = at.max(self.now);
         self.timing().schedule(t, Action::Start(data, period));
@@ -354,6 +382,22 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     }
                 }
                 Action::Detect if self.enabled_rx() => self.regs[7] |= bit::ISR_LBDF,
+                Action::PadBreak if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
+                    self.regs[7] |= bit::ISR_LBDF
+                }
+                Action::Sample(slot, last) => {
+                    if let Some((data, errors)) = self.timing().vote(slot, last)
+                        && self.enabled_rx()
+                    {
+                        let data = if self.regs[1] & (1 << 16) != 0 {
+                            data ^ self.rx_word_mask()
+                        } else {
+                            data
+                        };
+                        self.deliver(data, errors);
+                        self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));
+                    }
+                }
                 Action::Start(data, period) if self.enabled_rx() => {
                     if self.regs[1] & bit::CR2_ABREN != 0
                         && self.regs[7] & bit::ISR_ABRF == 0
