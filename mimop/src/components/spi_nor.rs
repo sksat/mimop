@@ -1,4 +1,4 @@
-//! W25Q serial NOR model. Operations complete instantly; WIP is never observed.
+//! W25Q serial NOR model. Timed controllers expose BUSY after array updates.
 //! SFDP returns FFh. Floating input lanes resolve low. CPOL/CPHA are ignored.
 //! The controller's chip reset does not reset this flash; 66h/99h preserves
 //! nonvolatile status bits while clearing volatile protocol state.
@@ -63,7 +63,11 @@ pub struct SpiNor {
     address: u32,
     read_index: usize,
     write_count: usize,
+    page_data: bool,
     modification_generation: u64,
+    now: u64,
+    ticks_per_us: u64,
+    busy_until: u64,
     /// Opt-in preimages for controllers with a non-coherent XIP cache.
     pub changed_lines: Option<std::collections::BTreeMap<u32, [u8; 8]>>,
 }
@@ -92,7 +96,11 @@ impl Default for SpiNor {
             address: 0,
             read_index: 0,
             write_count: 0,
+            page_data: false,
             modification_generation: 0,
+            now: 0,
+            ticks_per_us: 0,
+            busy_until: 0,
             changed_lines: None,
         }
     }
@@ -133,6 +141,11 @@ impl SpiNor {
         }
     }
 
+    /// Timed controllers supply their clock before each transaction.
+    pub fn set_time(&mut self, now: u64, ticks_per_us: u64) {
+        self.now = now;
+        self.ticks_per_us = ticks_per_us;
+    }
     fn remember_erased(&mut self, base: usize, data: &[u8]) {
         if let Some(lines) = &mut self.changed_lines {
             for (i, line) in data.as_chunks::<8>().0.iter().copied().enumerate() {
@@ -174,7 +187,9 @@ impl SpiNor {
     #[inline]
     pub fn status(&self, number: usize) -> u8 {
         match number {
-            1 => (self.sr[0] & !3) | (u8::from(self.wel) << 1),
+            1 => {
+                (self.sr[0] & !3) | (u8::from(self.wel) << 1) | u8::from(self.now < self.busy_until)
+            }
             2 | 3 => self.sr[number - 1],
             _ => 0,
         }
@@ -215,6 +230,19 @@ impl SpiNor {
                 }
                 _ => {}
             }
+            // W25Q16JV and W25Q32JV AC characteristics, typical durations.
+            let us = match command {
+                2 if self.page_data => 400,
+                0x20 => 45000,
+                0x52 => 120000,
+                0xd8 => 150000,
+                0xc7 | 0x60 if self.capacity == 1 << 21 => 5000000,
+                0xc7 | 0x60 if self.capacity == 1 << 22 => 10000000,
+                _ => 0,
+            };
+            self.busy_until = self
+                .now
+                .saturating_add(self.ticks_per_us.saturating_mul(us));
             self.wel = false;
         }
         if selected {
@@ -228,6 +256,7 @@ impl SpiNor {
             self.output_bits = 0;
             self.read_index = 0;
             self.write_count = 0;
+            self.page_data = false;
             self.command = if self.continuous {
                 if self.continuous_lanes == 2 {
                     0xbb
@@ -418,6 +447,10 @@ impl SpiNor {
     }
     fn begin_command(&mut self, command: u8) {
         self.command = command;
+        if self.now < self.busy_until && !matches!(command, 5 | 0x35 | 0x15) {
+            self.phase = Phase::Ignore;
+            return;
+        }
         if self.power_down && !matches!(command, 0xab | 0x66 | 0x99) {
             self.phase = Phase::Ignore;
             return;
@@ -488,6 +521,7 @@ impl SpiNor {
                 0x31 => self.sr[1] = byte,
                 0x11 => self.sr[2] = byte,
                 0x02 => {
+                    self.page_data = true;
                     let page = (self.address as usize % self.capacity) & !255;
                     let offset = (self.address as usize + self.write_count) & 255;
                     if let Some(&cell) = storage.get(page + offset) {

@@ -269,6 +269,7 @@ impl Qspi {
     /// Timed SSI reads can advance transfers; other registers are pure reads.
     pub fn read(&mut self, addr: u32, now: u64, storage: &mut [u8], bootsel: bool) -> u32 {
         if (0x1800_0000..0x1800_1000).contains(&addr) {
+            self.flash.set_time(now, crate::timer::TICKS_PER_US);
             let lines = self.lines();
             self.ssi
                 .read_reg(addr & 0xfff, now, &mut self.flash, storage, lines)
@@ -280,6 +281,7 @@ impl Qspi {
     /// Write a QSPI register and route CS changes through the SSI model.
     pub fn write(&mut self, addr: u32, value: u32, kind: WriteKind, now: u64, storage: &mut [u8]) {
         let base = addr & !0x3fff;
+        self.flash.set_time(now, crate::timer::TICKS_PER_US);
         let offset = addr & 0xfff;
         let lines = self.lines();
         match base {

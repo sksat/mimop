@@ -8143,6 +8143,8 @@ impl<'a, L> SystemBus<'a, L> {
             }
             MmioRegion::XipAux { offset: 4 } => {
                 if let Some(qmi) = &mut self.periph.qmi {
+                    qmi.flash
+                        .set_time(self.tick.0, crate::timer::SYS_CLK_HZ / 1000000);
                     qmi.write_mapped(
                         self.bus,
                         4,
@@ -8173,6 +8175,8 @@ impl<'a, L> SystemBus<'a, L> {
                                     _ => mimop::components::spi_nor::LineLevel::Floating,
                                 }
                             }));
+                        qmi.flash
+                            .set_time(self.tick.0, crate::timer::SYS_CLK_HZ / 1000000);
                         qmi.write_mapped(self.bus, offset, value, lines);
                         return true;
                     }
