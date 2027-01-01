@@ -11,7 +11,6 @@ const LOAD_ADDR: u32 = 0x2000_0000;
 const NUCLEO_LOAD_ADDR: u32 = 0x0800_0000;
 const TBMAN: u32 = 0x4006_c000;
 const RP2350_TBMAN: u32 = 0x4016_0000;
-const COMP: u32 = 0x4001_0200;
 const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c000, tick 1, pc 0x20000042";
 const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160000, tick 1, pc 0x20000042";
 const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: read32 at 0x40003400, tick 1, pc 0x08000042";
@@ -53,34 +52,34 @@ fn nucleo_loop_elf() -> Vec<u8> {
     )
 }
 
-fn stm32_unmodelled_loop_elf() -> Vec<u8> {
+fn stm32_unmodelled_loop_elf(address: u32) -> Vec<u8> {
     arm_elf_image(
         NUCLEO_LOAD_ADDR,
         0x2000_9000,
         &[0x4901, 0x6808, 0xe7fe, 0x0000],
-        &[COMP],
+        &[address],
     )
 }
 
 #[test]
 fn nucleo_g071rb_lenient_mmio_warning() {
-    check_stm32_unmodelled("nucleo-g071rb", "STM32G071");
+    check_stm32_unmodelled("nucleo-g071rb", "STM32G071", "UCPD1", 0x4000_a000);
 }
 
 #[test]
 fn nucleo_l476rg_lenient_mmio_warning() {
-    check_stm32_unmodelled("nucleo-l476rg", "STM32L476");
+    check_stm32_unmodelled("nucleo-l476rg", "STM32L476", "CAN1", 0x4000_6400);
 }
 
-fn check_stm32_unmodelled(board: &str, soc: &str) {
+fn check_stm32_unmodelled(board: &str, soc: &str, name: &str, address: u32) {
     let dir = mimop_testkit::scratch::ScratchDir::new(&format!("cli-mmio-{board}"));
     let path = dir.join("loop.elf");
-    std::fs::write(&path, stm32_unmodelled_loop_elf()).unwrap();
+    std::fs::write(&path, stm32_unmodelled_loop_elf(address)).unwrap();
     let elf = path.to_str().unwrap();
     let strict = run(&["run", elf, "--board", board, "--steps", "2"]);
     assert!(!strict.status.success(), "{}", stderr(&strict));
     assert!(
-        stderr(&strict).contains(&format!("unimplemented {soc} peripheral COMP")),
+        stderr(&strict).contains(&format!("unimplemented {soc} peripheral {name}")),
         "{}",
         stderr(&strict)
     );
