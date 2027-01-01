@@ -7992,6 +7992,9 @@ impl<'a, L> SystemBus<'a, L> {
                 if (PIO_TXF0..=PIO_TXF3).contains(&offset) {
                     pio.write_reg(offset, value, write_kind, self.tick);
                 } else {
+                    if pio_v1::invalid_config(pio, offset, write_kind, value) {
+                        return false;
+                    }
                     if mimop_rp_common::pio::link::is_sm_instr(offset) {
                         self.periph.sample_forced_pins(index, self.tick);
                     }

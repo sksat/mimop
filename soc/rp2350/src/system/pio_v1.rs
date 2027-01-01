@@ -227,3 +227,24 @@ impl Rp2350System {
         }
     }
 }
+
+// §11.5.4.1 and §11.7 prohibit these settings. Leave the old register intact
+// so a lenient bus can report the write and continue deterministically.
+pub(super) fn invalid_config(b: &PioBlock, offset: u32, kind: WriteKind, value: u32) -> bool {
+    if !(0xc8..0x128).contains(&offset) {
+        return false;
+    }
+    let effective = || kind.apply(b.read_reg(offset), value);
+    match (offset - 0xc8) % 0x18 {
+        0 => (0x100..0x10000).contains(&effective()),
+        8 => {
+            let v = effective();
+            v & (1 << 16) != 0 && v & (3 << 14) != 0
+        }
+        0x14 => {
+            let v = effective();
+            v >> 29 > 5 || (v >> 26) & 7 > 5 || (v >> 20) & 63 > 32
+        }
+        _ => false,
+    }
+}

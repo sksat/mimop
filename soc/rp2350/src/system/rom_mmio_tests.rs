@@ -291,3 +291,24 @@ fn ictr_reports_52_irqs_read_only_in_both_views() {
         assert_eq!(bus.read32(&(), address), Ok(1));
     }
 }
+
+// RP2350 §11.5.4.1, §11.7. Diagnose prohibited settings before changing the SM.
+#[test]
+fn invalid_pio_configurations_reach_the_bus_error_path() {
+    use mimop::bus::BusAccessor;
+    let mut sys = Rp2350System::new();
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+    for (reg, value) in [
+        (0xc8, 0x100),
+        (0xd0, 0x14000),
+        (0xdc, 6 << 26),
+        (0xdc, 33 << 20),
+        (0xdc, 6 << 29),
+    ] {
+        let addr = PIO0_BASE + reg;
+        let old = bus.read32(&(), addr).unwrap();
+        assert!(bus.write32(&(), addr, value).is_err());
+        assert_eq!(bus.read32(&(), addr).unwrap(), old);
+    }
+}
