@@ -40,9 +40,9 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 
 各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。`mimop-cli` にはさらに `build.rs`、`about.toml` (root のものの写し。Windows の checkout では symlink が使えないため)、`mimop serve` が使うブラウザクライアント (`web-ui/`) を含める。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
 
-## Web 版の deploy
+## Web 版と文書の deploy
 
-Web 版は Cloudflare Workers の静的ファイル配信で公開する。設定は `web/deploy/` にあり、GitHub Actions から [`cloudflare/wrangler-action`](https://github.com/cloudflare/wrangler-action) で deploy する。本番と pull request の確認用は Worker、API token、GitHub environment が別で、pull request 側の token では本番を変更できない。
+Web 版と文書 (`docs/site` でビルドし、`/docs/` に置く) は Cloudflare Workers の静的ファイル配信で公開する。設定は `web/deploy/` にあり、GitHub Actions から [`cloudflare/wrangler-action`](https://github.com/cloudflare/wrangler-action) で deploy する。本番と pull request の確認用は Worker、API token、GitHub environment が別で、pull request 側の token では本番を変更できない。
 
 | | 本番 | pull request |
 |---|---|---|

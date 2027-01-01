@@ -11,6 +11,9 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
+  them as Markdown from <https://mimop.dev/llms.txt>, and `docs/agents.md` describes how to run
+  firmware from a coding agent.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).
 - CH32X035 adds one-pulse, encoder, external clock and complementary PWM modes,

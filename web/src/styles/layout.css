@@ -168,7 +168,8 @@ summary { cursor: pointer; }
 .welcome { display: flex; flex-direction: column; align-items: start; padding: 16px; max-width: 360px; }
 .welcome h2 { font-size: clamp(22px, 3vw, 32px); line-height: 1.22; margin: 0 0 24px; }
 .welcome .btn-run { min-height: 48px; padding: 0 24px; margin-bottom: 16px; font-size: 16px; }
-.welcome button:not(.btn) { background: transparent; color: var(--accent-text); border: 0; padding: 0; text-decoration: underline 1.5px; text-underline-offset: 3px; }
+.welcome a { display: flex; align-items: center; min-height: var(--ctl); }
+.welcome :is(button:not(.btn), a) { background: transparent; color: var(--accent-text); border: 0; padding: 0; text-decoration: underline 1.5px; text-underline-offset: 3px; }
 .welcome + .board-scroll { height: 100%; flex: 1; min-width: 0; padding: 0; pointer-events: none; }
 .welcome + .board-scroll .workbench-sidebar { min-width: 0; }
 @media (max-width: 1239px) {

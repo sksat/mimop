@@ -12,6 +12,7 @@ import { ThemePicker } from "./components/ThemePicker";
 import { Timeline } from "./workbench/Timeline";
 import { Dock, type View } from "./workbench/Dock";
 import { Welcome } from "./workbench/Welcome";
+import { DOCS_URL, SOURCE_URL } from "./links";
 import { RecordedInputs } from "./components/RecordedInputs";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { Components } from "./components/Components";
@@ -317,6 +318,9 @@ function Workbench({
             onMmio={setMmioPolicy} onRom={setBootRom} onDirect={clearBootRom}
           />
           <nav className="workbench-links" aria-label="Project links">
+            <a href={DOCS_URL} target="_blank" rel="noreferrer">
+              Documentation
+            </a>
             <a href={SOURCE_URL} target="_blank" rel="noreferrer">
               Source
             </a>
@@ -454,7 +458,6 @@ function Workbench({
 }
 
 /** mimop is MPL-2.0; the source of this build is the public repository. */
-const SOURCE_URL = "https://github.com/sksat/mimop";
 /**
  * Notices of the third-party code in this bundle (Rust crates in the wasm,
  * npm packages), or `undefined` when this build does not ship them. A build

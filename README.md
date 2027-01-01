@@ -471,12 +471,15 @@ The browser client saves and opens projects too. See
 
 ## Documentation
 
+These documents are also at [mimop.dev/docs](https://mimop.dev/docs/), with search.
+
 | | |
 |---|---|
 | [Browser client](https://github.com/sksat/mimop/blob/main/docs/browser.md) | The screen, `mimop serve`, sharing |
 | [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, GDB, probe-rs, coverage, profiles, saved states, boot ROMs |
 | [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, Rust programs, timed input, faults, TypeScript scenarios |
 | [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, components, I2C targets, USB serial, Ethernet |
+| [AI coding agents](https://github.com/sksat/mimop/blob/main/docs/agents.md) | Text for `AGENTS.md`, commands by task, the documentation as Markdown |
 | [Projects](https://github.com/sksat/mimop/blob/main/docs/projects.md) | The keys of `mimop.toml` |
 | [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, C2A, Hubris with its debugger |
 | [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) | Pinouts, LEDs, buttons, serial ports |

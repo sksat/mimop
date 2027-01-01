@@ -35,6 +35,7 @@ def relative(text):
 
 def links(text):
     # Anchors follow the translated headings.
+    text = text.replace("https://mimop.dev/docs/ja/", "https://mimop.dev/docs/")
     return set(re.findall(r"\]\(([^)#][^)]*)\)", text)) - {"README.md", "README.ja.md"}
 
 

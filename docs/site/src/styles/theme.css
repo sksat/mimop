@@ -1,0 +1,32 @@
+/* The neutral colours of the browser client (web/src/styles/theme.css). */
+:root {
+  --sl-color-accent-low: #404349;
+  --sl-color-accent: #86898f;
+  --sl-color-accent-high: #f0f0f1;
+  --sl-color-bg: #151618;
+  --sl-color-bg-nav: #222326;
+  --sl-color-bg-sidebar: #151618;
+  --sl-content-width: 60rem;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #e3e5e8;
+  --sl-color-accent: #26282c;
+  --sl-color-accent-high: #26282c;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #f1f2f3;
+}
+
+/* The support tables have up to eleven columns. */
+.sl-markdown-content table {
+  font-size: var(--sl-text-sm);
+  line-height: 1.4;
+}
+.sl-markdown-content :is(th, td) {
+  padding: 0.4rem 0.5rem;
+}
+.sl-markdown-content :is(th, td):has(+ td:nth-child(11), ~ td:nth-child(11)),
+.sl-markdown-content tr:has(> :nth-child(11)) > * {
+  font-size: var(--sl-text-xs);
+  padding-inline: 0.25rem;
+}

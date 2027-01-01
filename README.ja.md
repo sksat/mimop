@@ -433,12 +433,15 @@ mimop run my-project
 
 ## ドキュメント
 
+[mimop.dev/docs](https://mimop.dev/docs/ja/) では検索もできます。
+
 | | |
 |---|---|
 | [Browser client](docs/browser.md) | 画面の使い方、`mimop serve`、共有 |
 | [Inspect and debug](docs/debugging.md) | トレース、GDB、probe-rs、カバレッジ、プロファイル、状態の保存、boot ROM |
 | [Test firmware](docs/testing.md) | assertion、`cargo test`、Rust のプログラム、時刻を指定した入力、fault injection、TypeScript のシナリオ |
 | [Connect to the outside](docs/connecting.md) | UART、外付け部品、I2C ターゲット、USB シリアル、Ethernet |
+| [AI coding agents](docs/agents.md) | `AGENTS.md` に書く文面、目的ごとのコマンド、Markdown 版の文書 |
 | [Projects](docs/projects.md) | `mimop.toml` に記述できる項目 |
 | [Running real-world applications](docs/running-applications.md) | Zephyr、F Prime と地上局ソフトウェア、C2A、Hubris とデバッガ |
 | [Boards](docs/boards.md) | ピン配置、LED、ボタン、シリアルポート |
