@@ -149,3 +149,15 @@ fn swj_no_op_preserves_debug_pads_while_remapping_tim2() {
         assert_eq!(b.gpio(A).drive()[13..], before);
     }
 }
+
+// RM0008 §3.1: the APB bridge turns a byte read into a word read, so it
+// completes the lock sequence of §9.2.7.
+#[test]
+fn byte_read_completes_the_lock_sequence() {
+    let mut b = bus();
+    for value in [0x1_0001, 1, 0x1_0001] {
+        b.write32(&(), GPIOA_BASE + 0x18, value).unwrap();
+    }
+    assert_eq!(b.read8(&(), GPIOA_BASE + 0x18).unwrap(), 1);
+    assert_eq!(b.read32(&(), GPIOA_BASE + 0x18).unwrap(), 0x1_0001);
+}

@@ -141,7 +141,8 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
 
     /// Returns the whole word for bus extraction. The first full LCKR read
     /// returns LCKK=0 and commits the lock. Subsequent reads confirm LCKK=1.
-    /// A partial access aborts a pending sequence (RM0008 §9.2.7).
+    /// A partial access aborts a pending sequence (RM0008 §9.2.7). The APB
+    /// bridge of the F103 widens every access, so only direct callers see this.
     pub fn read_lanes(&mut self, offset: u32, lanes: u32) -> u32 {
         let value = self.config(offset);
         if offset == reg::LCKR && self.phase != LockPhase::Locked {
