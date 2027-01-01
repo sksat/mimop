@@ -624,3 +624,26 @@ fn compound_compare_aliases_both_registers() {
     }
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §§37.5.27, 37.5.35–36, 37.5.40. A software update can
+// both set an output and capture CNT in the selected unit.
+#[test]
+fn update_drives_capture_and_output() {
+    let mut b = bus();
+    for (a, v) in [
+        (R + 0xf0, 1 << 29),
+        (A, 13),
+        (A + 0x3c, 1 << 31),
+        (A + 0x5c, 2),
+        (A + 0x60, 2),
+        (H, 0x20005),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(7));
+    w(&mut b, H + 0x384, 2);
+    assert_eq!(r(&mut b, A + 48), 7);
+    assert_eq!(r(&mut b, A + 52), 7);
+    assert_ne!(r(&mut b, A + 4) & (1 << 20), 0);
+    assert_eq!(b.take_unsupported(), None);
+}

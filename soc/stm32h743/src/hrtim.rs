@@ -317,7 +317,7 @@ impl Hrtim {
         }
     }
     fn dispatch(&mut self, events: [u32; 6], edges: u32) {
-        let (extra, local) = self.qualify(edges);
+        let (extra, mut local) = self.qualify(edges);
         self.burst_events(events, local);
         self.units[0].regs[1] |= events[0] & 31;
         self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
@@ -326,8 +326,10 @@ impl Hrtim {
         let enabled = self.units[0].regs[0] >> 16;
         for (i, u) in self.units.iter_mut().enumerate().skip(1) {
             let mut e = events[i];
+            local[i - 1] |= (e & 64) >> 5;
             if enabled & (1 << i) != 0 {
-                let mut signals = extra[i - 1] | master | (e & 15) << 3 | (e & 8192) >> 11;
+                let mut signals =
+                    (e & 64) << 25 | extra[i - 1] | master | (e & 15) << 3 | (e & 8192) >> 11;
                 for (n, (source, cmp)) in ADJACENT[i - 1].iter().copied().enumerate() {
                     signals |= (events[source] >> (cmp - 1) & 1) << (12 + n);
                 }
@@ -516,6 +518,7 @@ impl Hrtim {
             return Ok(());
         }
         if off == 0x384 {
+            let mut events = [0; 6];
             let enabled = self.units[0].regs[0] >> 16;
             for (j, u) in self.units.iter_mut().enumerate() {
                 if v & (256 << j) != 0 && enabled & (1 << j) != 0 {
@@ -528,7 +531,11 @@ impl Hrtim {
                 }
                 if v & (1 << j) != 0 {
                     self.dac |= u.update();
+                    events[j] = 64;
                 }
+            }
+            if v & 63 != 0 {
+                self.dispatch(events, 0);
             }
             return Ok(());
         }
@@ -660,7 +667,7 @@ impl Hrtim {
                 {
                     return Err("HRTIM level-sensitive external output");
                 }
-                if v & !0x7fff_fffd != 0 {
+                if v & 2 != 0 {
                     return Err("HRTIM output event source");
                 }
                 u.regs[w] = v & !1;
@@ -679,9 +686,6 @@ impl Hrtim {
                 u.regs[w] = v & 0x1f7df7df;
             }
             23 | 24 if i != 0 => {
-                if v & 2 != 0 {
-                    return Err("HRTIM update capture");
-                }
                 u.regs[w] = v & !1;
                 if v & 1 != 0 {
                     u.capture(w - 23);
