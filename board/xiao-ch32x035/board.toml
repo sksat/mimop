@@ -15,16 +15,24 @@ signals = [
   { gpio = 5, label = "D8", aliases = ["PA5", "SCK"] },
   { gpio = 6, label = "D9", aliases = ["PA6", "MISO"] },
   { gpio = 7, label = "D10", aliases = ["PA7", "MOSI"] },
+  { gpio = 16, label = "D12", aliases = ["PB0"] },
+  { gpio = 17, label = "D15", aliases = ["PB1"] },
+  { gpio = 19, label = "D13", aliases = ["PB3"] },
+  { gpio = 20, label = "D14", aliases = ["PB4"] },
+  { gpio = 22, label = "D16", aliases = ["PB6"] },
+  { gpio = 23, label = "D17", aliases = ["PB7"] },
   { gpio = 26, label = "D6", aliases = ["PB10", "TX"] },
   { gpio = 27, label = "D7", aliases = ["PB11", "RX"] },
   { gpio = 28, label = "PB12", aliases = ["R"] },
+  { gpio = 35, label = "D11", aliases = ["PC3"] },
   { gpio = 49, label = "PC17", aliases = ["B"] },
   { gpio = 50, label = "D5", aliases = ["PC18", "SCL"] },
   { gpio = 51, label = "D4", aliases = ["PC19", "SDA"] },
 ]
 leds = [{ signal = "PA4", active_low = true }]
 buttons = [{ name = "R", signal = "PB12", pressed_low = true, pull = "up" }, { name = "B", signal = "PC17", pressed_low = false, pull = "none" }]
-usb = {  }
+usb = {}
+serial_bridge = { peripheral = "USART1", tx = "D6", rx = "D7" }
 
 [[connectors]]
 id = "left"

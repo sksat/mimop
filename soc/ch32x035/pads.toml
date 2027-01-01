@@ -3,3 +3,5 @@
 family = "WCH"
 ports = [0]
 adc = []
+# G8U6, DS V2.3 note 5.
+shared = { PB1 = "PB5", PC17 = "PC10", PC16 = "PC11" }

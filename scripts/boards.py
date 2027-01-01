@@ -100,6 +100,9 @@ def rust(board, name):
         out += f"    const LED_PIN: u8 = {leds[0]};\n"
         out += f'    const BUTTON_PIN: u8 = {gpio[e["buttons"][0]["signal"]]};\n'
     elif info["id"] != "arduino-uno":
+        if info["mcu"] == "ch32x035":
+            out += f"""    const DIGITAL: &'static [u8] = &{[gpio[f'D{i}'] for i in range(18)]};\n"""
+            out += f"""    const BUTTONS: [u8; 2] = {[gpio[b['signal']] for b in e['buttons']]};\n"""
         if "usb" in e:
             out += "    const USB: bool = true;\n"
         out += f"    const LED_PIN: u8 = {leds[0]};\n"
@@ -253,6 +256,31 @@ pub(crate) fn board_id(board: Board) -> &'static str {
     return out + "    }\n}\n"
 
 
+def pin_table(boards, text):
+    board = boards["xiao-ch32x035"]
+    gpio = pins(board)
+    pads = {s["gpio"]: next(a for a in s["aliases"] if re.fullmatch(r"P[A-C]\d+", a))
+            for s in board["electrical"]["signals"] if s["label"].startswith("D")}
+    shared = tomllib.loads((ROOT / "soc/ch32x035/pads.toml").read_text())["ch32x035"]["shared"]
+
+    def contact(i):
+        name = pads[gpio[f"D{i}"]]
+        return f"{name} and {shared[name]}" if name in shared else name
+
+    def group(start, end):
+        values = [contact(i) for i in range(start, end)]
+        if len(values) > 2:
+            match = re.fullmatch(r"(P[A-C])(\d+)", values[0])
+            if match and all(v == match[1] + str(int(match[2]) + i) for i, v in enumerate(values)):
+                return f"{values[0]}–{values[-1]}"
+        return ", ".join(values)
+
+    boundaries = [0, 4, 6, 8, 11, 12, 15, 16, 18]
+    row = "| " + " | ".join(group(a, b) for a, b in zip(boundaries, boundaries[1:])) + " |"
+    start = text.index("\n", text.index("|---", text.index("| D0–D3 |"))) + 1
+    return text[:start] + row + text[text.index("\n", start):]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -282,6 +310,8 @@ def main():
     outputs[WEB / "generatedPins.ts"] = typescript(boards)
     outputs[WEB / "generatedCatalog.ts"] = catalogue(boards)
     outputs[ROOT / "cli/src/boards.rs"] = registry(boards, names)
+    docs = ROOT / "docs/boards.md"
+    outputs[docs] = pin_table(boards, docs.read_text())
     for path, content in outputs.items():
         if args.check:
             if not path.exists() or path.read_text() != content:
