@@ -79,16 +79,16 @@ pub const MODELLED: &[(&str, u32)] = &[
     ("RTC", 0x4000_2800),
     ("IWDG", 0x4000_3000),
     ("WWDG", 0x4000_2c00),
+    ("COMP", 0x4001_0200),
+    ("DAC", 0x4000_7400),
+    ("VREFBUF", 0x4001_0030),
     ("EXTI", EXTI_BASE),
 ];
 
 pub const UNIMPLEMENTED: &[(&str, u32)] = &[
-    ("COMP", 0x4001_0200),
     ("UCPD1", 0x4000_a000),
     ("UCPD2", 0x4000_a400),
     ("HDMI_CEC", 0x4000_7800),
-    ("DAC", 0x4000_7400),
-    ("VREFBUF", 0x4001_0030),
 ];
 
 pub const IRQ_FLASH: u8 = 3;

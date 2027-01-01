@@ -1357,7 +1357,7 @@ mod tests {
         assert_eq!(config["components"], serde_json::json!([spec]));
     }
 
-    fn check_stm32_warning(board: &str, address: u32) {
+    fn stm32_store(board: &str, address: u32) -> Emulator {
         let mut elf = stm32_elf();
         elf[92..98].copy_from_slice(&[0x01, 0x49, 0x08, 0x60, 0xfe, 0xe7]);
         elf[100..104].copy_from_slice(&address.to_le_bytes());
@@ -1367,6 +1367,11 @@ mod tests {
         for _ in 0..3 {
             web.step_one();
         }
+        web
+    }
+
+    fn check_stm32_warning(board: &str, address: u32) {
+        let web = stm32_store(board, address);
         let count = web.lenient_mmio_warning_count();
         assert!(count > 0);
         let warnings: Vec<String> =
@@ -1382,13 +1387,21 @@ mod tests {
     }
 
     #[test]
-    fn lenient_mmio_warning_for_g071_dac() {
-        check_stm32_warning("nucleo-g071rb", 0x4000_7400);
+    fn lenient_mmio_warning_for_g071_ucpd1() {
+        check_stm32_warning("nucleo-g071rb", 0x4000_a000);
     }
 
     #[test]
-    fn lenient_mmio_warning_for_f446_dac() {
-        check_stm32_warning("nucleo-f446re", 0x4000_7400);
+    fn lenient_mmio_warning_for_f446_can1() {
+        check_stm32_warning("nucleo-f446re", 0x4000_6400);
+    }
+
+    #[test]
+    fn lenient_mmio_warning_skips_modelled_dac() {
+        for board in ["nucleo-g071rb", "nucleo-f446re"] {
+            let web = stm32_store(board, 0x4000_7400);
+            assert_eq!(web.lenient_mmio_warning_count(), 0, "{board}");
+        }
     }
 
     #[test]
