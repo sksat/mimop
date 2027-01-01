@@ -599,11 +599,11 @@ mod tests {
     #[test]
     fn missing_slave_model_obeys_policy() {
         let mut sys = System::new();
-        beat(&mut sys, 0x4006_c000, RAM, 2);
+        beat(&mut sys, 0x4006_c100, RAM, 2);
         assert!(sys.halt_reason().unwrap().contains("TBMAN"));
         let mut sys = System::new();
         sys.set_mmio_policy(MmioPolicy::Lenient);
-        beat(&mut sys, 0x4006_c000, RAM, 2);
+        beat(&mut sys, 0x4006_c100, RAM, 2);
         assert!(!sys.is_halted());
         assert_eq!(sys.lenient_mmio_warning_count(), 1);
     }

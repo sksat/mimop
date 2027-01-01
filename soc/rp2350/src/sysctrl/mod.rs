@@ -243,6 +243,9 @@ impl SysCtrl {
 }
 
 pub fn contains(addr: u32) -> bool {
+    if addr == 0x4016_0000 {
+        return true;
+    }
     matches!(
         addr & !0xfff,
         pads::BANK0_BASE
@@ -280,6 +283,7 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         }
         bootram::BASE => s.bootram.read(off),
         sysinfo::BASE => s.sysinfo.read(off),
+        0x4016_0000 => 1,
         syscfg::BASE => s.syscfg.read(off),
         watchdog::BASE => s.watchdog.read(off, now),
         psm::BASE => s.psm.read(off),
@@ -366,6 +370,9 @@ impl Peripherals {
     }
 }
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
+    if addr == 0x4016_0000 {
+        return true;
+    }
     if RomMmio::contains(addr) {
         if addr & !0xfff == 0x40100000 {
             periph.sysctrl.rom.powman.advance(now);

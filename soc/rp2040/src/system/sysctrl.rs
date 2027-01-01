@@ -33,7 +33,8 @@ impl Peripherals {
 fn flash_register(periph: &Peripherals, addr: u32) -> bool {
     (crate::qspi::Qspi::contains(addr)
         && (periph.rom_flash || !(0x1400_0020..0x1400_4000).contains(&addr)))
-        || (periph.rom_flash && (Syscfg::contains(addr) || Tbman::contains(addr)))
+        || Syscfg::contains(addr)
+        || Tbman::contains(addr)
 }
 
 #[cold]

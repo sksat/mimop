@@ -9,11 +9,11 @@ use arm::arm_elf_image;
 
 const LOAD_ADDR: u32 = 0x2000_0000;
 const NUCLEO_LOAD_ADDR: u32 = 0x0800_0000;
-const TBMAN: u32 = 0x4006_c000;
-const RP2350_TBMAN: u32 = 0x4016_0000;
+const TBMAN: u32 = 0x4006_c100;
+const RP2350_TBMAN: u32 = 0x4016_0100;
 const COMP: u32 = 0x4001_0200;
-const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c000, tick 1, pc 0x20000042";
-const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160000, tick 1, pc 0x20000042";
+const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c100 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c100, tick 1, pc 0x20000042";
+const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160100 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160100, tick 1, pc 0x20000042";
 const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: read32 at 0x40003400, tick 1, pc 0x08000042";
 
 #[derive(Clone, Copy)]

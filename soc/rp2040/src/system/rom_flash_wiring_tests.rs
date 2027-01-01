@@ -41,27 +41,10 @@ fn direct_elf_maps_flash_hardware_for_sdk_boot2() {
             Some(value)
         );
     }
-    for addr in [0x4000_4000, 0x4006_c000] {
-        assert_eq!(sysctrl::read(&sys.periph, addr, 0), None, "{addr:#x}");
-        assert_eq!(
-            sysctrl::read_timed(&mut sys.periph, &mut sys.bus, addr, 0),
-            None,
-            "{addr:#x}"
-        );
-        assert!(
-            !sysctrl::write(
-                &mut sys.periph,
-                &mut sys.bus,
-                &mut sys.effects,
-                addr,
-                0x55,
-                WriteKind::Normal,
-                0
-            ),
-            "{addr:#x}"
-        );
-        assert!(!sys.effects.batch_break);
-    }
+    // RP2040 §§2.21–2.22. PLATFORM is read-only in either boot mode.
+    write(&mut sys, 0x4006_c000, 0);
+    assert_eq!(sysctrl::read(&sys.periph, 0x4006_c000, 0), Some(1));
+    assert_eq!(sysctrl::read(&sys.periph, 0x4000_4000, 0), Some(0));
     assert_eq!(sys.periph.sio.debug_read(0, 0x008), 2);
 }
 

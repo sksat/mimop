@@ -253,8 +253,8 @@ mod lenient_state_tests {
         let valid = LenientMmioWarningState {
             block_name: "TBMAN".into(),
             block_base: 0x4016_0000,
-            address: 0x4016_0000,
-            first_address: 0x4016_0000,
+            address: 0x4016_0100,
+            first_address: 0x4016_0100,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

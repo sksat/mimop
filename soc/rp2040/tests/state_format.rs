@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "c249e5023c5a44b82074760ebb37374153cb41bc2f38c0e41103cd5cea14f652",
+        hash, "10b941f41573d1397450c32f527c8e709e2968c341587f6ade22d3ee765b00e8",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2040_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -30,7 +30,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "cbbe4338d9dd09c175a0b7b384681fe0384b706f9edda7255e8ac89dad3fdee5",
+        hash, "ffd897817708fcf324f23003ac5a2a030a6b48219950b00fb90633411876fec0",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2040_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -47,7 +47,7 @@ fn lenient_payload_hash() {
     system.core0.cpu.sp_main = 0x2004_2000;
     system.core0.cpu.pc = 0x2000_0100;
     system.core0.cpu.r[0] = 0x1234_5678;
-    system.core0.cpu.r[1] = 0x4006_c000;
+    system.core0.cpu.r[1] = 0x4006_c100;
     system.step_one();
     system
         .bus
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "5bc937f2f9dcb44c0edf6fe844a3510c2d48c96c1ac3e750c89a7fb0d0fa2d76",
+        hash, "054c1f3ff77b246f2577f64566f272d953975129586c8683cf854e0d62aba22c",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2040_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

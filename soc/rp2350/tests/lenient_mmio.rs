@@ -9,8 +9,8 @@ use mimop_rp2350::leniency::Leniency;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const PC: u32 = 0x2000_0000;
-/// `TBMAN_BASE` in pico-sdk `addressmap.h`: an APB slave with no model.
-const TBMAN: u32 = 0x4016_0000;
+// A reserved word beyond PLATFORM.
+const TBMAN: u32 = 0x4016_0100;
 /// A reserved word in a modelled slave, to check warning order across blocks.
 const TRNG: u32 = 0x400f_0000;
 /// Gap between TICKS and OTP.
@@ -194,11 +194,11 @@ fn first_narrow_alias_write_warning_keeps_original_address_and_width() {
     let mut sys = system(MmioPolicy::Lenient);
     write8(&mut sys, TBMAN + 0x1001, 0xa5);
 
-    assert_eq!(read32(&mut sys, TBMAN), 0xa5a5_a5a4);
+    assert_eq!(read32(&mut sys, TBMAN), 0xa5a5_a5a5);
     assert_eq!(
         sys.lenient_mmio_warnings(),
         vec![
-            "lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: write8 at 0x40161001, tick 0, pc 0x20000000"
+            "lenient MMIO: unmodelled register 0x40160100 in TBMAN (0x40160000) treated as a plain register; first access: write8 at 0x40161101, tick 0, pc 0x20000000"
         ]
     );
 }
@@ -364,11 +364,11 @@ fn warnings_are_recorded_once_per_register_with_the_first_tick() {
     assert_eq!(warnings.len(), 3);
     assert_eq!(
         warnings[0],
-        "lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: write32 at 0x40160000, tick 0, pc 0x20000000"
+        "lenient MMIO: unmodelled register 0x40160100 in TBMAN (0x40160000) treated as a plain register; first access: write32 at 0x40160100, tick 0, pc 0x20000000"
     );
     assert_eq!(
         warnings[1],
-        "lenient MMIO: unmodelled register 0x40160004 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40162004, tick 2, pc 0x20000000"
+        "lenient MMIO: unmodelled register 0x40160104 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40162104, tick 2, pc 0x20000000"
     );
     assert!(warnings[2].contains("register 0x400f0000 in TRNG (0x400f0000)"));
     assert!(warnings[2].ends_with("first access: write32 at 0x400f0000, tick 4, pc 0x20000000"));
@@ -415,7 +415,7 @@ fn dma_and_cpu_share_lenient_registers() {
 fn watchdog_reset_restores_documented_values_but_keeps_policy_and_warnings() {
     let mut sys = system(MmioPolicy::Lenient);
     sys.load_elf(&spin_elf()).unwrap();
-    assert_eq!(read32(&mut sys, TBMAN), 1);
+    assert_eq!(read32(&mut sys, TBMAN), 0);
     write32(&mut sys, TBMAN, 0xdead_beef);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 
@@ -425,7 +425,7 @@ fn watchdog_reset_restores_documented_values_but_keeps_policy_and_warnings() {
         .write(0, 1 << 31, WriteKind::Set, 0);
     sys.step_one();
 
-    assert_eq!(read32(&mut sys, TBMAN), 1);
+    assert_eq!(read32(&mut sys, TBMAN), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
     use mimop::state::SaveState;
@@ -449,9 +449,9 @@ fn firmware_reload_drops_values_and_warning_history_but_keeps_policy() {
     sys.load_elf(&spin_elf()).unwrap();
 
     assert!(sys.lenient_mmio_warnings().is_empty());
-    assert_eq!(read32(&mut sys, TBMAN), 1);
+    assert_eq!(read32(&mut sys, TBMAN), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
-    assert!(sys.lenient_mmio_warnings()[0].contains("first access: read32 at 0x40160000"));
+    assert!(sys.lenient_mmio_warnings()[0].contains("first access: read32 at 0x40160100"));
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
 
     write32(&mut sys, TBMAN, 0xcafe_babe);
@@ -465,7 +465,7 @@ fn firmware_reload_drops_values_and_warning_history_but_keeps_policy() {
 fn fresh_system_uses_documented_reset_values_without_warning_history() {
     let mut sys = system(MmioPolicy::Lenient);
     assert!(sys.lenient_mmio_warnings().is_empty());
-    assert_eq!(read32(&mut sys, TBMAN), 1);
+    assert_eq!(read32(&mut sys, TBMAN), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 }
 
@@ -521,8 +521,8 @@ fn lenient_step_one_and_run_until_agree_arm() {
     };
     assert_eq!(stepped_cpu, batched_cpu);
     let expected_warnings = [
-        "lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: write32 at 0x40160000, tick 2, pc 0x20000004",
-        "lenient MMIO: unmodelled register 0x40160004 in TBMAN (0x40160000) treated as a plain register; first access: write8 at 0x40160004, tick 3, pc 0x20000006",
+        "lenient MMIO: unmodelled register 0x40160100 in TBMAN (0x40160000) treated as a plain register; first access: write32 at 0x40160100, tick 2, pc 0x20000004",
+        "lenient MMIO: unmodelled register 0x40160104 in TBMAN (0x40160000) treated as a plain register; first access: write8 at 0x40160104, tick 3, pc 0x20000006",
         "lenient MMIO: unmodelled register 0x400f0000 in TRNG (0x400f0000) treated as a plain register; first access: write32 at 0x400f0000, tick 6, pc 0x2000000c",
     ];
     assert_eq!(stepped.lenient_mmio_warnings(), expected_warnings);

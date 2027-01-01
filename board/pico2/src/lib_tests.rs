@@ -498,7 +498,7 @@ mod incremental_mmio_warning_tests {
             .load(0x2000_0000, &0x6008u16.to_le_bytes());
         if let CpuCore::Arm(cpu) = &mut board.system.core0 {
             cpu.set_pc(0x2000_0000);
-            cpu.reg.r[1] = 0x4016_0000;
+            cpu.reg.r[1] = 0x4016_0100;
         }
         board.step_one();
         let all = board.lenient_mmio_warnings();

@@ -212,7 +212,7 @@ mod tests {
             .sram_mut()
             .load(0x2000_0000, &0x6808u16.to_le_bytes());
         target.core0.cpu.pc = 0x2000_0000;
-        target.core0.cpu.r[1] = 0x4006_c000;
+        target.core0.cpu.r[1] = 0x4006_c100;
         target.step_one();
         let before = target.save_state().unwrap();
         let warnings = target.lenient_mmio_warnings();
@@ -341,8 +341,8 @@ mod lenient_state_tests {
         let valid = LenientMmioWarningState {
             block_name: "TBMAN".into(),
             block_base: 0x4006_c000,
-            address: 0x4006_c000,
-            first_address: 0x4006_c000,
+            address: 0x4006_c100,
+            first_address: 0x4006_c100,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

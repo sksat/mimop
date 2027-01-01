@@ -1238,7 +1238,7 @@ mod tests {
         elf[92..94].copy_from_slice(&0x4901u16.to_le_bytes());
         elf[94..96].copy_from_slice(&0x6008u16.to_le_bytes());
         elf[96..98].copy_from_slice(&0xe7feu16.to_le_bytes());
-        elf[100..104].copy_from_slice(&0x4006_c000u32.to_le_bytes());
+        elf[100..104].copy_from_slice(&0x4006_c100u32.to_le_bytes());
         let mut web = Emulator::new("pico").unwrap();
         web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         web.load_elf(&elf).unwrap();
@@ -1246,7 +1246,7 @@ mod tests {
             web.step_one();
         }
         assert!(web.lenient_mmio_warning_count() > 0);
-        assert!(web.lenient_mmio_warnings_json(0).contains("4006c000"));
+        assert!(web.lenient_mmio_warnings_json(0).contains("4006c100"));
     }
 
     fn stm32_elf() -> Vec<u8> {

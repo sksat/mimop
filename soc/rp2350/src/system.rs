@@ -7952,6 +7952,7 @@ impl<'a, L> SystemBus<'a, L> {
                 .qmi
                 .as_mut()
                 .map(|q| q.read_xip_ctrl_mapped(self.bus, 0x1c)),
+            MmioRegion::XipAux { offset: 4 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(4)),
             MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
             MmioRegion::XipAux { .. } => None,
             MmioRegion::Other { addr, .. } => {
@@ -11358,6 +11359,15 @@ mod tests {
         state.reg.set_pc(0x2000_0000);
         state.reg.set_sp_main(0x2008_0000);
         state.reg.set_lr(0xDEAD_BEEF);
+    }
+
+    // RP2350 §§12.15.3 and 4.4.6. TX reads follow the APB view without popping RX.
+    #[test]
+    fn platform_and_aux_tx() {
+        let mut sys = Rp2350System::new();
+        sysbus_write32(&mut sys, 0x4016_0000, 0);
+        assert_eq!(sysbus_read32(&mut sys, 0x4016_0000), 1);
+        assert_eq!(sysbus_read32(&mut sys, 0x5050_0004), 0);
     }
 
     // RP2350 §3.7.5 Tables 149–150. Both enables gate CYCCNT.

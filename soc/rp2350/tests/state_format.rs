@@ -52,7 +52,7 @@ fn lenient_payload_hash() {
         cpu.reg.set_pc(0x2000_0100);
         cpu.reg.set_sp_main(0x2008_0000);
         cpu.reg.r[0] = 0x1234_5678;
-        cpu.reg.r[1] = 0x4016_0000;
+        cpu.reg.r[1] = 0x4016_0100;
     }
     system.step_one();
     system
@@ -82,7 +82,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "6c5d4c4f2eceb7f0ff2c84bb5eb274ed1c0c5a13e477dded9eae1b1f9670c297",
+        hash, "e1bb405beab8078234a9c29ba1ddf428869bbe3ee04cfbb95195b176df1a256e",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
