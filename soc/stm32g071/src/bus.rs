@@ -973,7 +973,9 @@ impl Stm32g071Bus {
         if self.rtc.domain.clock.next.is_some_and(|t| t <= now) {
             self.sync_rtc();
         }
-        self.programmer.complete(now, &mut self.flash);
+        if self.programmer.deadline().is_some_and(|due| due <= now) {
+            self.programmer.complete(now, &mut self.flash);
+        }
         self.sync_watchdogs(now);
         if let Some(src) = self.adc.trigger()
             && let Some((i, _)) = src.timer()

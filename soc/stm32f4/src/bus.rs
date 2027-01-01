@@ -1207,9 +1207,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.stopped && self.pwr.read(0, false) & 2 != 0
     }
     pub(crate) fn low_power_reset(&self) -> bool {
-        self.flash_if.read(crate::flash_interface::reg::OPTCR)
-            & (64 << u32::from(self.pwr.read(0, false) & 2 != 0))
-            == 0
+        self.flash_if.active_options() & (64 << u32::from(self.pwr.read(0, false) & 2 != 0)) == 0
     }
     pub(crate) fn enter_stop(&mut self) -> Result<(), String> {
         if self.flash_if.deadline().is_some() {
@@ -2889,6 +2887,12 @@ impl<C: F4Chip> BusAccessor<()> for Stm32f4Bus<C> {
     fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
         if address & 1 != 0 {
             return None;
+        }
+        let i = address & !m::FLASH_BASE;
+        if i < C::FLASH_SIZE {
+            return Some(u16::from_le_bytes(
+                self.flash.as_chunks::<2>().0[i as usize / 2],
+            ));
         }
         self.peek(address, 2).map(|x| x as u16)
     }

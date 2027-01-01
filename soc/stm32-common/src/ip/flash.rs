@@ -181,9 +181,11 @@ impl DoubleWord {
             | (1 << (30 + u32::from(double)));
         true
     }
+    #[inline]
     pub fn deadline(&self) -> Option<Tick> {
         self.pending.as_ref().map(|op| op.due)
     }
+    #[inline]
     pub fn waits(&self, pc: u32, len: usize) -> bool {
         let i = (pc & !0x08000000) as usize;
         let bank = i & !0x7ffff;

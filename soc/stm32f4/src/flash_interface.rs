@@ -202,6 +202,9 @@ impl FlashInterface {
         self.active = self.programmed;
         self.optcr = self.active;
     }
+    pub(crate) fn active_options(&self) -> u32 {
+        self.active
+    }
     pub(crate) fn protected(&self) -> bool {
         self.active & 0xff00 != 0xaa00
     }
