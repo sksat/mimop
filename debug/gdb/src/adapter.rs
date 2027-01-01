@@ -46,6 +46,7 @@ pub struct GdbTarget<T> {
     pub tick_batch_size: u64,
     /// GDB breakpoint addr → DebugTarget BreakpointId mapping.
     gdb_breakpoints: HashMap<u32, BreakpointId>,
+    arm_watches: Vec<Watch>,
     hardware: HashMap<u32, BreakpointId>,
 }
 
@@ -56,10 +57,42 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             resume_actions: HashMap::new(),
             tick_batch_size: 1_000_000,
             gdb_breakpoints: HashMap::new(),
+            arm_watches: vec![],
             hardware: HashMap::new(),
         }
     }
 
+    fn watches(&mut self) -> Option<&mut Vec<Watch>> {
+        if T::Profile::PC == 15 {
+            Some(&mut self.arm_watches)
+        } else {
+            self.sys.watches()
+        }
+    }
+    fn arm_hit(&self) -> Option<(u8, Watch)> {
+        (0..self.sys.core_count()).find_map(|c| {
+            if !self.sys.core_active(c) || self.sys.is_halted(c) {
+                return None;
+            }
+            let reg = |r| self.sys.read_register(c, r);
+            let mut bytes = [0; 4];
+            let pc = reg(15)?;
+            if self.sys.read_memory(pc, &mut bytes) < 2 {
+                return None;
+            }
+            let (a, n, w) = mimop_cortex_m::debug::thumb_access(u32::from_le_bytes(bytes), reg)?;
+            let watch = self.arm_watches.iter().find(|&&(b, len, k)| {
+                u64::from(a) < u64::from(b) + u64::from(len)
+                    && u64::from(b) < u64::from(a) + u64::from(n)
+                    && match k {
+                        WatchKind::Read => !w,
+                        WatchKind::Write => w,
+                        WatchKind::ReadWrite => true,
+                    }
+            })?;
+            Some((c, *watch))
+        })
+    }
     fn firmware_trap(tid: Tid) -> RunEvent {
         // GDB silently resumes a swbreak stop if it has no breakpoint at the PC.
         RunEvent::Stop(MultiThreadStopReason::SignalWithThread {
@@ -118,9 +151,31 @@ impl<T: GdbDebuggee> GdbTarget<T> {
         // keep running — don't synthesize a spurious SIGINT.
         let small_batch = 10_000u64;
         loop {
-            let batch_end = Tick(self.sys.current_tick().0 + small_batch);
+            let start = self.sys.current_tick();
+            let watch = (!self.arm_watches.is_empty())
+                .then(|| self.arm_hit())
+                .flatten();
+            let batch_end = Tick(
+                start.0
+                    + if self.arm_watches.is_empty() {
+                        small_batch
+                    } else {
+                        1
+                    },
+            );
             let reason = self.sys.run_until_stop(batch_end);
 
+            if let Some((c, (addr, _, kind))) = watch
+                && self.sys.current_tick() > start
+                && matches!(reason, mimop::debug::StopReason::HaltRequest)
+            {
+                self.sys.halt(c);
+                return RunEvent::Stop(MultiThreadStopReason::Watch {
+                    tid: core_to_tid(c),
+                    kind,
+                    addr,
+                });
+            }
             if let Some((c, (addr, _, kind))) = self.sys.hit() {
                 return RunEvent::Stop(MultiThreadStopReason::Watch {
                     tid: core_to_tid(c),
@@ -393,7 +448,7 @@ impl<T: GdbDebuggee> target::ext::breakpoints::Breakpoints for GdbTarget<T> {
         &mut self,
     ) -> Option<target::ext::breakpoints::HwWatchpointOps<'_, Self>> {
         if self.sys.dwt().is_none() {
-            self.sys.watches()?;
+            self.watches()?;
         }
         Some(self)
     }
@@ -572,7 +627,7 @@ impl<T: GdbDebuggee> target::ext::breakpoints::HwWatchpoint for GdbTarget<T> {
                 true,
             ));
         }
-        let w = self.sys.watches().ok_or(TargetError::NonFatal)?;
+        let w = self.watches().ok_or(TargetError::NonFatal)?;
         if n == 0 {
             return Ok(false);
         }
@@ -592,7 +647,7 @@ impl<T: GdbDebuggee> target::ext::breakpoints::HwWatchpoint for GdbTarget<T> {
                 false,
             ));
         }
-        let w = self.sys.watches().ok_or(TargetError::NonFatal)?;
+        let w = self.watches().ok_or(TargetError::NonFatal)?;
         let old = w.len();
         w.retain(|x| *x != (a, n, k));
         Ok(old != w.len())

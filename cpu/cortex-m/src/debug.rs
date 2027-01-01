@@ -293,3 +293,74 @@ pub trait DebugExecution {
     fn poll(&mut self) -> bool;
     fn warnings(&self) {}
 }
+
+// RP2350 §3.7.4.11. Compare the entire transfer, including its last byte.
+#[test]
+fn thumb_watch_ranges() {
+    let r = |i| Some(if i == 1 { 0x20000000 } else { 4 });
+    assert_eq!(thumb_access(0x6048, r), Some((0x20000004, 4, true)));
+    assert_eq!(thumb_access(0x5808, r), Some((0x20000004, 4, false)));
+    assert_eq!(thumb_access(0x2003f891, r), Some((0x20000003, 1, false)));
+    assert_eq!(thumb_access(0x4770, r), None);
+}
+
+/// Address, byte count and direction of a Thumb data transfer, before writeback.
+/// Only used while the debugger has armed a data comparator.
+pub fn thumb_access(raw: u32, r: impl Fn(u16) -> Option<u32>) -> Option<(u32, u32, bool)> {
+    let op = raw as u16;
+    let hi = raw >> 16;
+    let base = || r(op >> 3 & 7);
+    let sp = || r(13);
+    let pc = || Some(r(15)?.wrapping_add(4) & !3);
+    let store = op & 0x800 == 0;
+    let imm = (op >> 6 & 31) as u32;
+    let offset = (op & 255) as u32 * 4;
+    Some(match op {
+        0x4800..=0x4fff => (pc()?.wrapping_add(offset), 4, false),
+        0x5000..=0x5fff => {
+            let k = (op >> 9 & 7) as usize;
+            (
+                base()?.wrapping_add(r(op >> 6 & 7)?),
+                [4, 2, 1, 1, 4, 2, 1, 2][k],
+                k < 3,
+            )
+        }
+        0x6000..=0x8fff => {
+            let n = [4, 1, 2][(op >> 12) as usize - 6];
+            (base()?.wrapping_add(imm * n), n, store)
+        }
+        0x9000..=0x9fff => (sp()?.wrapping_add(offset), 4, store),
+        0xb400..=0xb5ff | 0xbc00..=0xbdff => {
+            let n = (op & 511).count_ones() * 4;
+            (if store { sp()?.wrapping_sub(n) } else { sp()? }, n, store)
+        }
+        0xc000..=0xcfff => (r(op >> 8 & 7)?, (op & 255).count_ones() * 4, store),
+        0xf800..=0xf9ff
+            if op & 0x60 != 0x60 && (op & 0x100 == 0 || op & 0x10 != 0 && op & 0x60 != 0x40) =>
+        {
+            let n = 1 << (op >> 5 & 3);
+            let a = if op & 15 == 15 {
+                if op & 128 != 0 {
+                    pc()?.wrapping_add(hi & 4095)
+                } else {
+                    pc()?.wrapping_sub(hi & 4095)
+                }
+            } else {
+                let b = r(op & 15)?;
+                if op & 128 != 0 {
+                    b.wrapping_add(hi & 4095)
+                } else if hi & 0x800 == 0 {
+                    b.wrapping_add(r((hi & 15) as u16)? << (hi >> 4 & 3))
+                } else if hi & 0x400 == 0 {
+                    b
+                } else if hi & 0x200 != 0 {
+                    b.wrapping_add(hi & 255)
+                } else {
+                    b.wrapping_sub(hi & 255)
+                }
+            };
+            (a, n, op & 16 == 0)
+        }
+        _ => return None,
+    })
+}

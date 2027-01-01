@@ -270,7 +270,18 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     let step = packet("s");
     assert!(step == "S05" || step.starts_with("T05"), "{step}");
     assert_eq!(packet(&pc), if rp { "44000010" } else { "44000008" });
-    assert_eq!(packet("Z2,20000000,4"), "");
+    // RP2350 §3.7.4.11. Store then load through r1, with the watch
+    // covering only the last byte of the word.
+    assert_eq!(packet("M20000100,6:08600a68fee7"), "OK");
+    assert_eq!(packet("P1=00000020"), "OK");
+    for (kind, reply) in [(2, "watch:"), (3, "rwatch:"), (4, "awatch:")] {
+        assert_eq!(packet("Pf=00010020"), "OK");
+        assert_eq!(packet(&format!("Z{kind},20000003,1")), "OK");
+        let stop = packet("c");
+        assert!(stop.contains(reply), "{board} {stop}");
+        assert_eq!(packet(&pc), if kind == 3 { "04010020" } else { "02010020" });
+        assert_eq!(packet(&format!("z{kind},20000003,1")), "OK");
+    }
     assert_eq!(packet("D"), "OK");
 }
 
@@ -759,6 +770,15 @@ fn rp2350_gdb_in_memory() {
             "c",
             "pf",
             "z0,10000044,2",
+            "M20000100,6:08600a68fee7",
+            "P1=00000020",
+            "Pf=00010020",
+            "Z2,20000003,1",
+            "c",
+            "z2,20000003,1",
+            "Z3,20000000,4",
+            "c",
+            "z3,20000000,4",
             "Pf=40000010",
             "s",
             "pf",
@@ -772,6 +792,8 @@ fn rp2350_gdb_in_memory() {
         "swbreak:;",
         "$44000010#",
         "$42000010#",
+        "watch:20000003",
+        "rwatch:20000000",
     ] {
         assert!(log.contains(reply), "missing {reply} in {log}");
     }
