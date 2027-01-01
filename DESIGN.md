@@ -2363,6 +2363,8 @@ L476 と H743 は embassy-usb 0.6.0 を使う。ホストモード、ULPI、高�
 
 ### 10.21 nRF52840、nRF52840 DK と XIAO nRF52840
 
+CCM は ENDKSGEN で鍵ストリームを SRAM に書き、単独の CRYPT ではペイロードを 1 バイトずつ転送する。
+
 CPU と EasyDMA はアクセス時に RAM の区画電源を確認する。CTRL-AP の一括消去は NVMC と同じ 169 ms とする。ITM と DWT のパケットは TPIU の分周に従って P1.00 に出す。
 
 CryptoCell は nrf-pac 0.4.0 の SVD に従い、AES、SHA、ChaCha と PKA を同期実行する。KDR は各ワードの書き込み有無だけを保存し、全ワードが揃うと有効とする。
@@ -2494,6 +2496,8 @@ NVMC の処理中は flash からの命令取得を待たせる。書き込み�
 
 ### 10.22 CH32X035F7P6・G8U6 と QingKe V4C
 
+TIM1 と TIM2 は相互トリガを同時に取り込み、次の HCLK で反映する。
+PIOC は命令ごとに Timer0 と PWM の位相を進める。
 FLASH のソフトウェアスリープ解除で IRQ18 の要因を立てる。AWU は再開時に分周器とカウンタを初期化する。
 
 対象は ch32-hal の `examples/ch32x035` が選ぶ F7P6。ボードを介さず ELF32 の

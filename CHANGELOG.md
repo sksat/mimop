@@ -14,35 +14,43 @@ All crates in the workspace share one version and are released together.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).
 - CH32X035 adds one-pulse, encoder, external clock and complementary PWM modes,
-  dead time, synchronized and circular triggers, divided ETR gating, CSS break, commutation, timer DMA bursts and memory copies. ADC scans support hardware
-  triggers and four analog watchdog windows. Touch sampling, PGA, OPA polling, break and reset, and comparator routing,
-  PVD, Stop, Standby and software flash sleep with wake interrupts are available. SPI supports pin clocks, master MOSI, single-wire slave transfers
-  and CRC. Other additions include I2C slave mode, clock synchronization, ARP address recognition and SMBus alert input, a PIOC
-  instruction subset with indirect addressing, arithmetic, Timer0 and pin I/O, flash sector, first 32 KiB and mass erase,
-  option bytes, read and write protection, PC3 reset, USB PD CC filtering, wake-up and per-bit RX flags, BMC frames with DMA and
-  isochronous USB transfers, EP1–3 double buffering and resume on host traffic. GDB data watchpoints include XW and atomic accesses.
-  USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes. They
-  use the SIR transceiver pin polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
-  and report noise when the three samples disagree.
-  It runs about three times faster while firmware polls registers or memory, which lets
-  the browser client keep up with real time.
+  dead time, synchronized and circular triggers, divided ETR gating, CSS break,
+  commutation, timer DMA bursts and memory copies. ADC scans support hardware
+  triggers and four analog watchdog windows. Measured touch responses, PGA, OPA
+  polling, break and reset, and comparator routing, PVD, Stop, Standby and
+  software flash sleep with wake interrupts are available. SPI supports pin
+  clocks, master MOSI, single-wire slave transfers and CRC. Other additions
+  include I2C slave mode, clock synchronization, ARP address recognition and SMBus
+  alert input, a PIOC instruction subset with indirect addressing, arithmetic,
+  Timer0, code reads and PWM output, flash sector, first 32 KiB and mass erase,
+  option bytes, read and write protection, PC3 reset, USB PD CC filtering, wake-up
+  and per-bit RX flags, BMC frames with DMA and isochronous USB transfers, EP1–3
+  double buffering and resume on host traffic. GDB data watchpoints include XW and
+  atomic accesses. USART1–4 support synchronous, half-duplex, smart-card and
+  RTS/CTS modes. They use the SIR transceiver pin polarities, time low-power
+  pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the
+  shared pad and report noise when the three samples disagree. It runs about three
+  times faster while firmware polls registers or memory, which lets the browser
+  client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
-  Checked against the Product Specification: clock startup, RTC0 channels, PPI routing,
-  GPIO sensing and flash erase now take the documented time. Added System OFF with RAM
-  retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB, CCM with scratch RAM and
-  AAR, BLE including coded PHY, Nordic 1M/2M and IEEE 802.15.4 packet exchange with mid-scan CCA updates, QSPI
-  with XIP, PDM, NFC-A tag, CryptoCell host registers, CPU FIFO transfers and multiword PKA shifts, configurable TEMP, I2S, input
-  bias and timed oversampling of the SAADC, and USB isochronous transfers and remote
-  wakeup. Added per-device identity, supply monitoring, RAM power control, ACL and MWU,
-  CTRL-AP recovery, trace pin selection, SAADC scan averaging, CCA peak input, NFC-A
-  prefix selection, QSPI erase polling, partial radio headers, RX byte timing,
-  configurable cache profiling and CryptoCell entropy input and AES-128 DMA.
-  Added RAM power checks for EasyDMA, timed CTRL-AP erase, DWT watchpoints,
+  Checked against the Product Specification: clock startup, RTC0 channels, PPI
+  routing, GPIO sensing and flash erase now take the documented time. Added System
+  OFF with RAM retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB,
+  CCM with scratch RAM and byte transfers and AAR, BLE including coded PHY, Nordic
+  1M/2M and IEEE 802.15.4 packet exchange with mid-scan CCA updates, QSPI with
+  XIP, PDM, NFC-A tag, CryptoCell host registers, CPU FIFO transfers, RNG SRAM DMA
+  and multiword PKA shifts, configurable TEMP, I2S, input bias and timed
+  oversampling of the SAADC, and USB isochronous transfers and remote wakeup.
+  Added per-device identity, supply monitoring, RAM power control, ACL and MWU,
+  CTRL-AP recovery, trace pin selection, SAADC scan averaging, CCA peak input,
+  NFC-A prefix selection, QSPI erase polling, partial radio headers, RX byte
+  timing, configurable cache profiling and CryptoCell entropy input and AES-128
+  DMA. Added RAM power checks for EasyDMA, timed CTRL-AP erase, DWT watchpoints,
   NRZ SWO, timed TX DMA, QSPI pins and XIP waits, NFC frame timing, PDM filtering
-  and CryptoCell AES modes, SHA, ChaCha20 and PKA arithmetic.
+  and CryptoCell AES modes, chained AES and SHA, ChaCha20 and PKA arithmetic.
   Saved states now use schema 7.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
