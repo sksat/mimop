@@ -1,3 +1,4 @@
+use super::crypto::Accelerator;
 use super::{Bus, Signal, V7mBus, register};
 use mimop::air::{Medium, Packet};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,7 @@ pub(super) struct Radio {
     selected: usize,
     waiting: bool,
     ptr: u32,
+    deferred_tx: Option<u64>,
     matched: u32,
     ok: bool,
     rxcrc: u32,
@@ -67,6 +69,7 @@ impl Default for Radio {
             selected: 0,
             waiting: false,
             ptr: 0,
+            deferred_tx: None,
             matched: 0,
             ok: false,
             rxcrc: 0,
@@ -293,7 +296,7 @@ impl Radio {
             self.frame(start, duration, n);
         }
     }
-    fn start(&mut self, now: u64, ram: &[u8]) -> Option<()> {
+    fn start(&mut self, now: u64, ram: &[u8], crypto: &Accelerator) -> Option<()> {
         self.config()?;
         self.ptr = self.reg[1];
         match self.state {
@@ -302,7 +305,21 @@ impl Radio {
                 self.listen(now)
             }
             10 => {
-                let p = self.transmit(now, ram)?;
+                let i = Bus::sram_offset(self.ptr, 1)?;
+                self.deferred_tx = None;
+                // READY can start key generation through PPI after START.
+                if matches!(self.mode, 3..=6) && crypto.feeds_tx(self.ptr) {
+                    self.state = 11;
+                    self.deferred_tx = Some(now);
+                    let lead = if matches!(self.mode, 5 | 6) {
+                        336 * 64
+                    } else {
+                        self.prefix(self.reg[11] as usize).len() as u64 * 8 * self.bit()
+                    };
+                    self.queue(now + lead, 1);
+                    return Some(());
+                }
+                let p = self.transmit(now, &ram[i..])?;
                 self.state = 11;
                 self.frame(now, p.duration, self.prefix(self.reg[11] as usize).len());
                 self.output.packets.push(p);
@@ -320,7 +337,7 @@ impl Radio {
             }
         }
     }
-    pub fn advance(&mut self, now: u64, ram: &mut [u8]) -> Option<()> {
+    pub fn advance(&mut self, now: u64, ram: &mut [u8], crypto: &Accelerator) -> Option<()> {
         while let Some(i) = self.pending.iter().position(|e| e.0 == now) {
             let (_, event) = self.pending.remove(i);
             self.schedule();
@@ -339,7 +356,7 @@ impl Radio {
                         self.scan(now, 15)?
                     }
                     if self.shorts & (1 | if tx { 1 << 18 } else { 1 << 19 }) != 0 {
-                        self.start(now, ram)?
+                        self.start(now, ram, crypto)?
                     }
                 }
                 15 | 17 => self.scan_done(now, event),
@@ -352,6 +369,18 @@ impl Radio {
                     }
                 }
                 1 => {
+                    if self.state == 11
+                        && let Some(start) = self.deferred_tx.take()
+                    {
+                        let p = if crypto.encrypting() && crypto.feeds_tx(self.ptr) {
+                            self.transmit(start, &crypto.tx_packet(ram, self.ptr)?)?
+                        } else {
+                            self.transmit(start, &ram[Bus::sram_offset(self.ptr, 1)?..])?
+                        };
+                        self.frame(start, p.duration, self.prefix(self.reg[11] as usize).len());
+                        self.cancel(1);
+                        self.output.packets.push(p)
+                    }
                     self.waiting = false;
                     if self.shorts & 16 != 0 {
                         self.queue(now + 16, 7)
@@ -388,7 +417,7 @@ impl Radio {
                         if self.shorts & 32 != 0
                             || matches!(self.mode, 5 | 6 | 15) && self.shorts & (1 << 21) != 0
                         {
-                            self.start(now, ram)?
+                            self.start(now, ram, crypto)?
                         }
                     }
                 }
@@ -418,7 +447,14 @@ impl Radio {
         }
         Some(())
     }
-    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(
+        &mut self,
+        now: u64,
+        ram: &[u8],
+        crypto: &Accelerator,
+        o: u32,
+        w: Option<u32>,
+    ) -> Option<u32> {
         match (o, w) {
             (0xffc, Some(0)) => {
                 let input = std::mem::take(&mut self.input);
@@ -434,7 +470,7 @@ impl Radio {
             (_, Some(_)) if self.power == 0 => return None,
             (0..=48, None | Some(0)) => {}
             (0 | 4, Some(1)) if self.state == 0 => self.enable(now, o == 0, None),
-            (8, Some(1)) => self.start(now, ram)?,
+            (8, Some(1)) => self.start(now, ram, crypto)?,
             (12, Some(1)) if matches!(self.state, 3 | 11) => {
                 self.state -= 1;
                 self.counter = None;

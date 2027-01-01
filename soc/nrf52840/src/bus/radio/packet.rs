@@ -132,10 +132,9 @@ impl Radio {
     pub(super) fn transmit(&self, now: u64, ram: &[u8]) -> Option<Packet> {
         let mut bytes = self.prefix(self.reg[11] as usize);
         let prefix = bytes.len();
-        let i = Bus::sram_offset(self.reg[1], 1)?;
         let (s0, l, s1) = self.packing();
         let head = s0 + usize::from(l != 0) + usize::from(s1);
-        let data = ram.get(i..i + head)?;
+        let data = ram.get(..head)?;
         let n = self.payload(data)?;
         bytes.extend(&data[..s0]);
         if l != 0 {
@@ -148,7 +147,7 @@ impl Radio {
                 *bytes.last_mut()? |= data[head - 1] << l
             }
         }
-        bytes.extend(ram.get(i + head..i + head + n)?);
+        bytes.extend(ram.get(head..head + n)?);
         self.endian(&mut bytes[prefix..]);
         bytes.extend(self.crc(&bytes, prefix));
         self.whiten(&mut bytes[prefix..]);

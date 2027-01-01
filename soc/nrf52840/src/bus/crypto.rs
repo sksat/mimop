@@ -8,7 +8,8 @@ enum Job {
     Idle,
     Resolve(Option<u32>),
     Key(Option<u64>),
-    Packet,
+    Packet(u64),
+    Receive,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,6 +58,8 @@ impl Accelerator {
         self.signal.valid(7)
             && matches!(self.enable, 0 | 2 | 3)
             && matches!(self.job, Job::Idle) == self.signal.due.is_none()
+            && self.rate <= 3
+            && !matches!(self.job, Job::Packet(0))
             && self.mode & !0x103001f == 0
             && (27..=251).contains(&self.max)
     }
@@ -90,9 +93,19 @@ impl Accelerator {
                     Job::Key(rx) if self.signal.due? < due => *rx = Some(due),
                     Job::Idle if self.ready => {
                         self.signal.due = Some(due);
-                        self.job = Job::Packet;
+                        self.job = Job::Receive;
                     }
                     _ => return None,
+                }
+            }
+            (12, Some(1)) if self.enable == 2 => {
+                // In RX the radio's PAYLOAD deadline already follows the coding indicator.
+                if let Job::Packet(ticks) = &mut self.job {
+                    let new_ticks = [64, 32, 512, 128][self.rate as usize];
+                    let remaining = self.signal.due?.checked_sub(now)?;
+                    self.signal.due =
+                        Some(now.checked_add(remaining.checked_mul(new_ticks)?.div_ceil(*ticks))?);
+                    *ticks = new_ticks;
                 }
             }
             (_, Some(_)) if self.signal.due.is_some() => return None,
@@ -144,6 +157,25 @@ impl Accelerator {
         }
         Some(0)
     }
+    pub fn feeds_tx(&self, ptr: u32) -> bool {
+        self.enable == 2 && self.mode & 1 == 0 && self.output == ptr
+    }
+    pub fn tx_packet(&self, ram: &[u8], ptr: u32) -> Option<Vec<u8>> {
+        if !self.feeds_tx(ptr) {
+            return None;
+        }
+        let (i, len) = self.length(ram)?;
+        let mut data = ram[i..i + 3 + len].to_vec();
+        if len != 0 {
+            data[1] = (len + 4) as u8;
+            let tag = self.transform(&mut data, false);
+            data.extend(tag)
+        }
+        Some(data)
+    }
+    pub fn encrypting(&self) -> bool {
+        matches!(self.job, Job::Packet(_)) || matches!(self.job, Job::Key(_)) && self.shorts != 0
+    }
     fn length(&self, ram: &[u8]) -> Option<(usize, usize)> {
         let i = Bus::sram_offset(self.input, 3)?;
         let extended = self.mode >> 24 != 0;
@@ -164,7 +196,7 @@ impl Accelerator {
         let (_, len) = self.length(ram)?;
         let bit_ticks = [64, 32, 512, 128][(self.mode as usize >> 16) & 3];
         self.signal.due = Some(now + (2 + len as u64) * 8 * bit_ticks);
-        self.job = Job::Packet;
+        self.job = Job::Packet(bit_ticks);
         Some(())
     }
     pub fn finish(&mut self, now: u64, ram: &mut [u8]) -> Option<()> {
@@ -184,26 +216,25 @@ impl Accelerator {
                 self.signal.raise(1);
                 if let Some(due) = rx {
                     self.signal.due = Some(due);
-                    self.job = Job::Packet;
+                    self.job = Job::Receive;
                 } else if self.shorts != 0 {
                     self.start(now, ram)?
                 }
             }
-            Job::Packet => {
-                let (i, len) = self.length(ram)?;
-                let decrypt = self.mode & 1 != 0;
-                let size = len + if !decrypt && len != 0 { 4 } else { 0 };
-                let o = Bus::sram_offset(self.output, 3 + size as u32)?;
-                let mut data = ram[i..i + 3 + len].to_vec();
-                data[1] = size as u8;
-                if len != 0 {
-                    let tag = self.transform(&mut data, decrypt);
-                    if decrypt {
+            Job::Packet(_) | Job::Receive => {
+                let data = if self.mode & 1 == 0 {
+                    self.tx_packet(ram, self.output)?
+                } else {
+                    let (i, len) = self.length(ram)?;
+                    let mut data = ram[i..i + 3 + len].to_vec();
+                    data[1] = len as u8;
+                    if len != 0 {
+                        let tag = self.transform(&mut data, true);
                         self.status = u32::from(ram[i + 3 + len..i + 7 + len] == tag)
-                    } else {
-                        data.extend(tag)
                     }
-                }
+                    data
+                };
+                let o = Bus::sram_offset(self.output, data.len() as u32)?;
                 ram[o..o + data.len()].copy_from_slice(&data);
                 self.signal.raise(2);
             }

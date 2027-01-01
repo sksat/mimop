@@ -134,7 +134,7 @@ impl Bus {
                 NFCT => self.nfct.access(self.now, &self.ram, o, w),
                 PDM => self.pdm.access(self.now, o, w),
                 QSPI => self.qspi.access(self.now, o, w),
-                RADIO => self.radio.access(self.now, &self.ram, o, w),
+                RADIO => self.radio.access(self.now, &self.ram, &self.crypto, o, w),
                 CRYPTO => self.crypto.access(self.now, &self.ram, &self.radio, o, w),
                 ECB => self.ecb.access(self.now, &self.ram, o, w),
                 COMP => self.comp.access(self.now, o, w),
@@ -210,7 +210,11 @@ impl Bus {
             self.finish_device(29, QSPI);
         }
         if self.radio.signal.due == Some(now) {
-            if self.radio.advance(now, &mut self.ram).is_none() {
+            if self
+                .radio
+                .advance(now, &mut self.ram, &self.crypto)
+                .is_none()
+            {
                 self.failure =
                     Some("RADIO unsupported packet configuration, state or DMA range".into());
             }

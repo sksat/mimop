@@ -1668,9 +1668,9 @@ fn nvmc_no_write_slot_during_erase() {
     }
 }
 
-// PS v1.1 §§6.4.6, 6.16.1, 6.20.13. ADDRESS can precede ENDKSGEN.
+// PS v1.1 §§6.4.5–6.4.6, 6.16.1, 6.20.13. ADDRESS can precede ENDKSGEN.
 #[test]
-fn radio_ppi_decrypt() {
+fn radio_ppi_encrypt_decrypt() {
     const R: u32 = 0x40001000;
     let mut tx = Bus::default();
     let mut rx = Bus::default();
@@ -1693,9 +1693,29 @@ fn radio_ppi_decrypt() {
             ],
         );
     }
-    tx.ram[128..136].copy_from_slice(&[15, 5, 0, 0x9f, 0xcd, 0xa7, 0xf4, 0x48]);
+    tx.ram[..16].copy_from_slice(&0x99ad1b5226a37e3e058e3b8e27c2c666u128.to_be_bytes());
+    tx.ram[24..33].copy_from_slice(&[1, 0x24, 0xab, 0xdc, 0xba, 0xbe, 0xba, 0xaf, 0xde]);
+    tx.ram[64..68].copy_from_slice(&[15, 1, 0, 6]);
+    writes(
+        &mut tx,
+        0x4000f000,
+        &[
+            (0x500, 2),
+            (0x504, 0),
+            (0x508, 0x20000000),
+            (0x50c, 0x20000040),
+            (0x510, 0x20000080),
+            (0x514, 0x20000100),
+            (0x200, 1),
+        ],
+    );
+    writes(&mut tx, PPI, &[(0x500, 1 << 24)]);
     writes(&mut tx, R, &[(0, 1)]);
-    next(&mut tx);
+    while tx.next_event().is_some() {
+        next(&mut tx);
+        assert!(tx.failure.is_none())
+    }
+    assert_eq!(&tx.ram[128..136], &[15, 5, 0, 0x9f, 0xcd, 0xa7, 0xf4, 0x48]);
     rx.inject_air(tx.take_transmissions());
     rx.ram[..16].copy_from_slice(&0x99ad1b5226a37e3e058e3b8e27c2c666u128.to_be_bytes());
     rx.ram[24..33].copy_from_slice(&[1, 0x24, 0xab, 0xdc, 0xba, 0xbe, 0xba, 0xaf, 0xde]);
@@ -1765,4 +1785,33 @@ fn radio_bcmatch_resolves_first_six_bytes() {
     assert_eq!(rx.ram[137], 0);
     next(&mut rx);
     assert_eq!(rx.ram[137], 9);
+}
+
+// PS v1.1 §§6.4.4, 6.4.9.4. Override affects the current packet only.
+#[test]
+fn ccm_rate_override() {
+    let mut b = Bus::default();
+    const C: u32 = 0x4000f000;
+    b.ram[65] = 2;
+    writes(
+        &mut b,
+        C,
+        &[
+            (0x500, 2),
+            (0x504, 0),
+            (0x508, 0x20000000),
+            (0x50c, 0x20000040),
+            (0x510, 0x20000080),
+            (0x514, 0x20000100),
+            (0x51c, 1),
+            (0x200, 1),
+            (0, 1),
+        ],
+    );
+    next(&mut b);
+    b.set_now(Tick(58 * 64));
+    writes(&mut b, C, &[(12, 1)]);
+    assert_eq!(b.next_event(), Some(Tick(70 * 64)));
+    next(&mut b);
+    assert_eq!(b.read32(&(), C + 0x504).unwrap(), 0);
 }
