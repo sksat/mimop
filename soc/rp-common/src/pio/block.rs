@@ -115,6 +115,7 @@ enum FastOp {
     SetPindirs(u8),
     SetX(u8),
     SetY(u8),
+    Branch,
     PullBlockRetry,
     Out,
 }
@@ -130,6 +131,18 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
     };
     if matches!(decoded.opcode, Opcode::Out { .. }) {
         return FastOp::Out;
+    }
+    if matches!(decoded.opcode, Opcode::Jmp { .. })
+        || matches!(
+            decoded.opcode,
+            Opcode::Mov {
+                destination: super::instruction::MovDestination::Y,
+                source: super::instruction::MovSource::Y,
+                op: super::instruction::MovOp::None
+            }
+        )
+    {
+        return FastOp::Branch;
     }
     if decoded.side_set.is_some() {
         return FastOp::None;
@@ -805,6 +818,7 @@ impl<V: PioVersion> PioCore<V> {
         let pins = |data: u8| (data as u32).rotate_left(cfg.set_base as u32) & mask;
         let mut ops = [(Op::Stop, 0); 32];
         let mut pc = sm.pc;
+        let mut length = 0u64;
         loop {
             let index = (pc & 31) as usize;
             let entry = self.decoded_cache[index];
@@ -834,9 +848,20 @@ impl<V: PioVersion> PioCore<V> {
                 (pc + 1) & 31
             };
             ops[index] = (op, pc);
+            length += 1;
         }
 
         let mut cycles = 0;
+        // A complete loop of constant assignments is idempotent. Leave one
+        // iteration for the final pre-commit sample and any partial suffix.
+        if pc == sm.pc && length != 0 && self.clkdiv[i].frac == 0 {
+            let period = self.clkdiv[i].period_ticks();
+            let available = (end.0 - due.0) / period;
+            if available >= length * 2 {
+                cycles = (available / length - 1) * length;
+                due.0 += cycles * period;
+            }
+        }
         let mut sampled = (0, 0);
         let mut apply = || {
             let before = (self.gpio_out, self.gpio_oe);
@@ -897,7 +922,11 @@ impl<V: PioVersion> PioCore<V> {
 
     #[inline(always)]
     fn try_fast_op(&mut self, i: usize) -> bool {
-        if V::Port::V1 && self.sm_config[i].autopull && !self.fifo[i].tx_empty() {
+        if V::Port::V1
+            && self.sm_config[i].autopull
+            && self.sm[i].osr_shift_count >= self.sm_config[i].effective_pull_threshold()
+            && !self.fifo[i].tx_empty()
+        {
             return false;
         }
         let sm = &mut self.sm[i];
@@ -907,6 +936,7 @@ impl<V: PioVersion> PioCore<V> {
         }
         let pc = (sm.pc as usize) & 0x1f;
         let raw = self.instr_mem[pc];
+        let cfg = &self.sm_config[i];
         let entry = self.decoded_cache[pc];
         if entry.key != decode_key(raw, self.sm_config[i].side_set) {
             return false;
@@ -940,6 +970,21 @@ impl<V: PioVersion> PioCore<V> {
             {
                 self.fdebug |= 1 << (24 + i);
             }
+            FastOp::Branch if sm.stall.is_none() => {
+                let d = entry.decoded.unwrap();
+                if let Opcode::Jmp { condition, address } = d.opcode {
+                    if condition == super::instruction::JmpCondition::Pin {
+                        return false;
+                    }
+                    super::execute::exec_jmp(sm, cfg, condition, address, 0);
+                } else {
+                    super::execute::advance_pc(sm, cfg);
+                }
+                sm.delay_remaining = d.delay;
+                let mut pins = GpioPending::new();
+                super::execute::apply_side_set(cfg, &d, &mut pins);
+                self.commit_gpio(&pins);
+            }
             FastOp::Out => return self.cached_out(i, entry.decoded),
             _ => return false,
         }
@@ -964,6 +1009,13 @@ impl<V: PioVersion> PioCore<V> {
         else {
             unreachable!()
         };
+        if V::Port::V1
+            && cfg.autopull
+            && sm.osr_shift_count + bit_count >= cfg.effective_pull_threshold()
+            && !self.fifo[i].tx_empty()
+        {
+            return false;
+        }
         let mut pending = GpioPending::new();
         super::execute::shift_out(sm, cfg, &mut pending, destination, bit_count);
         super::execute::apply_side_set(cfg, &instr, &mut pending);
@@ -1477,7 +1529,7 @@ mod tests {
             let spans = |b: &PioBlock| {
                 let sm = &b.sm[i];
                 let opcode = b.instr_mem[usize::from(sm.pc & 31)] >> 13;
-                control & 1 == 0 && sm.delay_remaining == 0 && opcode != 3 && b.clone().try_fast_op(i)
+                control & 1 == 0 && sm.delay_remaining == 0 && matches!(opcode,4|7) && b.clone().try_fast_op(i)
             };
             while reference.next_due_or_max() <= end.0 {
                 let mut expected = 0;

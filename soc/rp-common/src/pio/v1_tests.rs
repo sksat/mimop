@@ -318,3 +318,28 @@ fn stalled_input_and_dropped_push() {
         assert_eq!(p.read_reg_mut(0x20), word);
     }
 }
+
+// §§11.4.2, 11.5.4.2. Cached branches must still refill and drive side-set.
+#[test]
+fn cached_branches_with_refills() {
+    let mut p = Block::new();
+    p.sm_config[0].side_set.count = 1;
+    p.sm_config[0].autopull = true;
+    p.instr_mem[..4].copy_from_slice(&[0x6221, 0x1123, 0x1400, 0xa442]);
+    p.sm_config[0].wrap_top = 3;
+    p.set_ctrl(1, Tick(0));
+    let mut r = p.clone();
+    for t in 1..1024 {
+        if t % 300 == 1 {
+            for b in [&mut p, &mut r] {
+                b.fifo[0].tx_push(0xa55a55aa);
+            }
+        }
+        p.step(Tick(t), 0);
+        r.step_reference(Tick(t), 0);
+        assert_eq!(
+            postcard::to_allocvec(&p).unwrap(),
+            postcard::to_allocvec(&r).unwrap()
+        );
+    }
+}

@@ -743,7 +743,7 @@ pub fn exec_forced<P: super::irq::IrqPort>(
 // ---------------------------------------------------------------------------
 
 #[inline]
-fn exec_jmp(
+pub(super) fn exec_jmp(
     sm: &mut SmState,
     config: &SmConfig,
     condition: JmpCondition,
