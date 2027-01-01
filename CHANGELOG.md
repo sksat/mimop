@@ -131,6 +131,8 @@ All crates in the workspace share one version and are released together.
   F446 adds CAN1 and CAN2 with 28 shared filter banks.
   L476 adds CAN1 with 14 filter banks. `mimop can` joins these boards to
   one cable and records a VCD trace. Scenarios act as the other node with `s.can`.
+  H743 and H753 add FDCAN1 and FDCAN2 with CAN FD, the shared message RAM, clock calibration
+  and time-triggered CAN.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.

@@ -427,7 +427,8 @@ PORT is 0 for a device without a hub.
 
 ## CAN
 
-The STM32F103, F446 and L476 boards have classical CAN controllers.
+The STM32F103, F446 and L476 boards have classical CAN controllers. Those of the H743 and
+H753 also support CAN FD.
 
 ### One board
 
@@ -444,8 +445,8 @@ const reply = await s.wait(can.frame({ id: 0x456 }), { within: "5ms" });
 | Function | Use |
 |---|---|
 | `acknowledge()` | Acknowledges what the firmware sends. Without it, the firmware gets an error and retries. |
-| `send(frame)` | Sends a frame at the bit rate of the firmware, which must have set up the controller. `extended` selects a 29-bit identifier, and `remote` with `dlc` a remote frame. |
-| `frame(match)` | Waits for a frame of the firmware. `id`, `extended`, `remote` and `data` are optional. |
+| `send(frame)` | Sends a frame at the bit rate of the firmware, which must have set up the controller. `extended` selects a 29-bit identifier, and `remote` with `dlc` a remote frame. `fd` selects a CAN FD frame with up to 64 bytes, and `brs` sends its data at the data bit rate. |
+| `frame(match)` | Waits for a frame of the firmware. `id`, `extended`, `remote`, `fd`, `brs` and `data` are optional. |
 
 [nucleo_can_reply.ts](../examples/scenarios/nucleo_can_reply.ts) is a complete example. In
 Rust, `Scenario::can` has the same functions.
@@ -476,8 +477,14 @@ mimop can bus.json --vcd bus.vcd
 |---|---|
 | `boards` | The boards on the cable. `firmware` is relative to the JSON file. `controllers` counts from 0 and is `[0]` by default. |
 | `inject` | Frames from a node outside the boards. This node also acknowledges the boards. |
+| `bitrate`, `data_bitrate` | The bit rate of an injected frame, and of the data of a CAN FD frame with `brs` |
+| `sample_point`, `data_sample_point` | The part of the bit before the sample point, such as `0.8`. The default is that of Linux: 0.875 up to 500 kbit/s, 0.8 up to 800 kbit/s and 0.75 above. |
 | `expect` | All delivered frames in order. A difference fails the run. |
 | `until` | End of the run |
+
+A frame can have `extended`, `remote` with `dlc`, `fd`, `brs` and `esi`. All nodes of a bus
+with `brs` need similar sample points, as on real hardware. Otherwise the run reports a
+`Stuff` error.
 
 The times in the output are in picoseconds. `--vcd` records the level of the bus.
 

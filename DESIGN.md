@@ -2264,7 +2264,7 @@ flash に書かない firmware を遅くしないために、flash の検査を�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。SAI、FDCAN、SDMMC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。SAI、SDMMC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` と `mimop-nucleo-h753zi` は `mimop_stm32h743::mb1364` で共有する MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -2740,8 +2740,9 @@ VCD stimulus は board の `pin_by_name` で信号名を自動対応する。mim
 
 `CanSession` は 1 本の仮想バスと各ボードの HCLK の端数を保持し、同時刻ではバスのイベント、ボードの登録順に処理する。時刻は ps 単位で、既定の伝搬遅延は 0。ホストの CAN デバイスには接続しない。
 `CanBus` は識別子、SRR、IDE、RTR を送信順に比較し、CRC とスタッフビットを含むフレーム長から完了時刻を求める。受信フィルタと ACK は独立で、監視だけのノードは ACK を返さない。
-STM32 のメールボックス、フィルタ RAM、FIFO、割り込みは共通の bxCAN モデルが持つ。ボードの状態とバスの送信中のフレーム、入力待ち行列を一緒に保存する。
-`mimop can file.json --vcd bus.vcd` は複数のボードを 1 本のバスにつなぐ (docs/connecting.md)。`inject` のフレームはビット時間ごとに 1 つの送信元のノードから送る。フレームごとにノードを作ると、先に注入したノードが後のフレームに ACK を返してしまう。1 台のボードでは、シナリオの `s.can(n)` が相手のノードになる。ファームウェアが送り、ACK を受けたフレームは、ステップの境界で UART の行、Ethernet のフレームに続いて観測する。
+CAN FD では BRS から CRC delimiter までを data bit rate で送り、各ノードの sample point のずれを再同期を含めてビットごとに積算する。読み違えるノードがあれば、その位置でエラーにする。
+STM32 のメールボックス、フィルタ RAM、FIFO、割り込みは共通の bxCAN モデルが持つ。H743 の FDCAN は、message RAM を共有する 2 つの controller、較正器、TTCAN を 1 つのモデルにまとめ、kernel clock の周期で時刻を数える。ボードの状態とバスの送信中のフレーム、入力待ち行列を一緒に保存する。
+`mimop can file.json --vcd bus.vcd` は複数のボードを 1 本のバスにつなぐ (docs/connecting.md)。`inject` のフレームはビット時間と sample point の組ごとに 1 つの送信元のノードから送る。フレームごとにノードを作ると、先に注入したノードが後のフレームに ACK を返してしまう。1 台のボードでは、シナリオの `s.can(n)` が相手のノードになる。ファームウェアが送り、ACK を受けたフレームは、ステップの境界で UART の行、Ethernet のフレームに続いて観測する。
 
 #### Ethernet の接続
 

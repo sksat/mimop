@@ -821,7 +821,7 @@ H743ZI/H753ZI. HRTIM synchronization pins remain unsupported. Separate OCREF_CLR
 | F411 RM0383 49, 53, 56 | TIM2 ITR1 accepts USB FS SOF (§13.4.19). Ethernet and USB HS have no signal. TIM5 CH4 LSI, LSE and RTC wake-up and TIM11 CH1 HSE_RTC remain unsupported (§§13.4.20, 14.5.11). TIM4/5 ITR3 are reserved. |
 | F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). DAC has no model. |
 | L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete (§§30.4.23–24, 30.4.28–31, 31.4.22–25, 32.6.19–20, 32.7.17–20 and 34.7.9–10). TS is three bits. TIM15 takes OC1 from TIM16/17. |
-| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF, Ethernet PPS (TIM2/3) and FDCAN1 SOC (TIM5) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete (§§38.4.26–31, 39.4.22–29, 40.4.15, 40.5.12–13, 41.5.20 and 41.6.17–20). LPTIM3–5 lack SAI1/2/4 frame sync (§43.7). |
+| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF and Ethernet PPS (TIM2/3) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete (§§38.4.26–31, 39.4.22–29, 40.4.15, 40.5.12–13, 41.5.20 and 41.6.17–20). LPTIM3–5 lack SAI1/2/4 frame sync (§43.7). |
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
@@ -857,7 +857,7 @@ reports a broken operating condition.
 | USB isochronous transfers, remote wakeup | · | ❌ | ❌ | ❌ | ❌ |
 | USB DMA, high speed | · | · | · / ❌ | · | ❌ |
 | USB host | · | · | ❌ | ❌ | ❌ |
-| CAN | · | ✅ | · / ✅ | ✅ | ❌ |
+| CAN | · | ✅ | · / ✅ | ✅ | ✅ |
 | Ethernet | · | · | · | · | ✅ |
 | Ethernet PTP time stamps, IP filters, ARP offload, low-power idle and wake-up | · | · | · | · | ❌ |
 <!-- support:end -->
@@ -936,6 +936,18 @@ track of a VCD show only the bytes. Rust tests can also use the USART directly.
 USB needs a 48 MHz clock from the firmware and uses the embedded full-speed PHY. OTG_FS
 is on PA11 and PA12 with AF10. On the F103, enabling CAN1 and USB together halts because
 they share the packet memory.
+
+The H743 and H753 have two FDCAN controllers with classical and CAN FD frames, the shared
+message RAM, the clock calibration unit and, in FDCAN1, time-triggered CAN. The reference
+manual leaves these points open:
+
+| Point | mimop |
+|---|---|
+| Timing of message RAM accesses | Instant. The RAM access failure and watchdog interrupts do not occur |
+| Byte and halfword writes to the message RAM | Write the value to all lanes of the word |
+| Edge filter during bus integration | Accepted without effect, since the bus has no glitches |
+| Reset values of TURCF and TURNA | 0x1000_0000 and 0x0001_0000, as in the Bosch user manual |
+| Ethernet PPS and PTP as the source of time-triggered events | No events, because the Ethernet MAC has no PTP yet |
 
 ### ADC and DAC
 
