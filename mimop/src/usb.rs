@@ -1,6 +1,8 @@
-//! Full-speed device bus. Absolute virtual times count 12 MHz bit periods.
+//! Virtual USB bus. Absolute virtual times count 12 MHz bit periods.
+pub mod bus;
 pub mod link;
 pub use crate::components::usb_host::Transfer;
+pub use bus::{Endpoint, Phase, Route, Speed};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,24 +22,24 @@ impl Pid {
 
 /// Inline storage for control, interrupt and bulk data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Packet {
+pub struct Payload<const N: usize> {
     #[serde(with = "crate::state::array")]
-    data: [u8; 64],
-    len: u8,
+    data: [u8; N],
+    len: u16,
 }
-impl Default for Packet {
+impl<const N: usize> Default for Payload<N> {
     fn default() -> Self {
         Self {
-            data: [0; 64],
+            data: [0; N],
             len: 0,
         }
     }
 }
-impl Packet {
+impl<const N: usize> Payload<N> {
     pub fn new(bytes: &[u8]) -> Option<Self> {
         let mut p = Self::default();
         p.data.get_mut(..bytes.len())?.copy_from_slice(bytes);
-        p.len = bytes.len() as u8;
+        p.len = bytes.len() as u16;
         Some(p)
     }
     pub fn valid(&self) -> bool {
@@ -46,31 +48,63 @@ impl Packet {
             .is_some_and(|s| s.iter().all(|&b| b == 0))
     }
     pub fn bytes(&self) -> &[u8] {
-        &self.data[..usize::from(self.len).min(64)]
+        &self.data[..usize::from(self.len).min(N)]
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Token {
+pub struct WireToken<const N: usize> {
     pub address: u8,
     pub ep: u8,
-    pub kind: Kind,
+    pub kind: WireKind<N>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Kind {
+#[allow(clippy::large_enum_variant)]
+pub enum WireKind<const N: usize> {
     Setup(Pid, [u8; 8]),
     In,
-    Out(Pid, Packet),
+    Out(Pid, Payload<N>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Answer {
+#[allow(clippy::large_enum_variant)]
+pub enum WireAnswer<const N: usize> {
     Ack,
     Nak,
     Stall,
-    Data(Pid, Packet),
+    Data(Pid, Payload<N>),
     Silent,
 }
 
+pub type Packet = Payload<64>;
+pub type Kind = WireKind<64>;
+pub type Answer = WireAnswer<64>;
+pub type Token = WireToken<64>;
+
 pub trait UsbDevicePort {
+    fn speed(&self) -> Speed {
+        Speed::Full
+    }
+    fn microframe(&mut self, at: u64, frame: u16, _index: u8) {
+        self.sof(at, frame)
+    }
+    fn remote_wake(&self) -> bool {
+        false
+    }
+    fn next_event(&self) -> Option<u64> {
+        None
+    }
+    fn service(&mut self, _at: u64) {}
+    fn valid_port(&self) -> bool {
+        true
+    }
+    fn route(&mut self, route: Route) -> Option<&mut dyn UsbDevicePort>
+    where
+        Self: Sized,
+    {
+        (route == Route::Root).then_some(self)
+    }
+    fn transaction(&mut self, at: u64, e: Endpoint, t: bus::Token) -> bus::Answer {
+        bus::exchange(self, at, e, t)
+    }
     /// A complete, unacknowledged full-speed transaction. Bit 7 selects IN.
     /// Keep the large payload off the normal control and bulk packet path.
     fn iso(&mut self, _at: u64, _address: u8, _endpoint: u8, _data: &mut [u8]) -> Option<usize> {
