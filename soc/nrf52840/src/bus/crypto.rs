@@ -175,7 +175,7 @@ impl Accelerator {
         let mut data = ram.get(i..i + 3 + len)?.to_vec();
         if len != 0 {
             data[1] = (len + 4) as u8;
-            let tag = self.transform(&mut data, false);
+            let tag = self.transform(&mut data, false, ram)?;
             data.extend(tag)
         }
         Some(data)
@@ -183,8 +183,24 @@ impl Accelerator {
     pub fn encrypting(&self) -> bool {
         matches!(self.job, Job::Packet(_)) || matches!(self.job, Job::Key(_)) && self.shorts != 0
     }
+    fn stream_size(&self) -> usize {
+        16 + if self.mode >> 24 == 0 {
+            27
+        } else {
+            self.max as usize
+        }
+    }
+    fn generate(&self, stream: &mut [u8]) {
+        let mut counter = [0; 16];
+        counter[0] = 1;
+        counter[1..14].copy_from_slice(&self.nonce);
+        for (i, block) in stream.chunks_mut(16).enumerate() {
+            counter[15] = i as u8;
+            block.copy_from_slice(&encrypt(self.key, counter)[..block.len()]);
+        }
+    }
     fn check_scratch(&self, ram: &Dma<'_>) -> Option<usize> {
-        let n = 16 + if self.mode >> 24 == 0 { 27 } else { self.max };
+        let n = self.stream_size() as u32;
         let i = Bus::sram_offset(self.scratch, n)?;
         ram.get(i..i + n as usize)?;
         Some(i)
@@ -221,6 +237,9 @@ impl Accelerator {
                 }
             }
             Job::Key(rx) => {
+                let start = self.check_scratch(ram)?;
+                let len = self.stream_size();
+                self.generate(ram.get_mut(start..start + len)?);
                 self.ready = true;
                 self.signal.raise(1);
                 if let Some(due) = rx {
@@ -240,7 +259,7 @@ impl Accelerator {
                     // Empty packets pass, and lengths 1-4 hold no payload before the MIC.
                     self.status = u32::from(n == 0);
                     if len != 0 {
-                        let tag = self.transform(&mut data, true);
+                        let tag = self.transform(&mut data, true, ram)?;
                         self.status = u32::from(ram.get(i + 3 + len..i + 7 + len)? == tag)
                     }
                     data
@@ -254,21 +273,26 @@ impl Accelerator {
     }
 
     // Bluetooth LE authenticates the masked header and plaintext before masking the MIC with S0.
-    fn transform(&self, data: &mut [u8], decrypt: bool) -> [u8; 4] {
-        let mut counter = [0; 16];
-        counter[0] = 1;
-        counter[1..14].copy_from_slice(&self.nonce);
-        let mask = encrypt(self.key, counter);
-        let mut mac = counter;
+    fn transform(&self, data: &mut [u8], decrypt: bool, ram: &Dma<'_>) -> Option<[u8; 4]> {
+        let start = self.check_scratch(ram)?;
+        // Radio can request the predicted TX frame before ENDKSGEN.
+        let mut pending = [0; 267];
+        let stream = if matches!(self.job, Job::Key(_)) {
+            self.generate(&mut pending[..self.stream_size()]);
+            &pending[..self.stream_size()]
+        } else {
+            ram.get(start..start + self.stream_size())?
+        };
+        let (mask, payload) = stream.split_at(16);
+        let mut mac = [0; 16];
+        mac[1..14].copy_from_slice(&self.nonce);
         mac[0] = 0x49;
         mac[15] = (data.len() - 3) as u8;
         mac = encrypt(self.key, mac);
         mac[1] ^= 1;
         mac[2] ^= data[0] & 0xe3;
         mac = encrypt(self.key, mac);
-        for block in data[3..].chunks_mut(16) {
-            counter[15] += 1;
-            let stream = encrypt(self.key, counter);
+        for (block, stream) in data[3..].chunks_mut(16).zip(payload.chunks(16)) {
             for (i, b) in block.iter_mut().enumerate() {
                 let old = *b;
                 *b ^= stream[i];
@@ -276,6 +300,6 @@ impl Accelerator {
             }
             mac = encrypt(self.key, mac);
         }
-        std::array::from_fn(|i| mac[i] ^ mask[i])
+        Some(std::array::from_fn(|i| mac[i] ^ mask[i]))
     }
 }

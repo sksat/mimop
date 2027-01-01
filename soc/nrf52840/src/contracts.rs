@@ -1198,6 +1198,10 @@ fn ccm_start_enc_rsp() {
     }
     assert_eq!(b.next_event(), Some(Tick(3200)));
     next(&mut b);
+    // PS §6.4. ENDKSGEN makes the stream available before CRYPT completes.
+    assert_eq!(b.ram[144], 0x9f ^ 6);
+    assert_ne!(&b.ram[128..144], &[0; 16]);
+    assert_eq!(b.ram[171], 0);
     next(&mut b);
     assert_eq!(&b.ram[64..72], &[15, 5, 0, 0x9f, 0xcd, 0xa7, 0xf4, 0x48]);
     for bad in [false, true] {
