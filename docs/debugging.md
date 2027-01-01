@@ -60,7 +60,7 @@ flash and PC. Examine SRAM with `x/8bx 0x800100` and EEPROM with
 `x/8bx 0x810000`. Peripheral I/O writes through the AVR data window are limited
 to SP and SREG.
 
-On Arm and AVR, use `set can-use-hw-watchpoints 0` before `watch`. On RV32,
+On Arm, use `set can-use-hw-watchpoints 0` before `watch`. On AVR and RV32,
 `watch`, `rwatch` and `awatch` cover ordinary loads and stores, excluding DMA
 and atomics. Software and hardware instruction breakpoints use host address
 comparisons. A firmware trap stops at its own PC. Advance by two bytes for

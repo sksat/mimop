@@ -2011,6 +2011,54 @@ impl mimop::debug::DebugMachine for Atmega328pSystem {
         }
         b.len()
     }
+    fn access(&self, _: u8, raw: u32) -> Option<(u32, u32, bool)> {
+        use DecodedInsn::*;
+        let cpu = &self.cpu;
+        let insn = decode::decode(raw as u16, (raw >> 16) as u16).insn;
+        let addr = match insn {
+            Lds { k, .. } | Sts { k, .. } => k,
+            LdX { .. } | LdXInc { .. } | StX { .. } | StXInc { .. } => cpu.x_reg(),
+            LdXDec { .. } | StXDec { .. } => cpu.x_reg().wrapping_sub(1),
+            LdYInc { .. } | StYInc { .. } => cpu.y_reg(),
+            LdYDec { .. } | StYDec { .. } => cpu.y_reg().wrapping_sub(1),
+            LddY { q, .. } | StdY { q, .. } => cpu.y_reg().wrapping_add(q.into()),
+            LdZInc { .. } | StZInc { .. } => cpu.z_reg(),
+            LdZDec { .. } | StZDec { .. } => cpu.z_reg().wrapping_sub(1),
+            LddZ { q, .. } | StdZ { q, .. } => cpu.z_reg().wrapping_add(q.into()),
+            In { a, .. }
+            | Out { a, .. }
+            | Sbi { a, .. }
+            | Cbi { a, .. }
+            | Sbic { a, .. }
+            | Sbis { a, .. } => 32 + u16::from(a),
+            Pop { .. } | Ret | Reti => cpu.sp.wrapping_add(1),
+            Push { .. } => cpu.sp,
+            Call { .. } | Rcall { .. } | Icall => cpu.sp.wrapping_sub(1),
+            _ => return None,
+        };
+        let write = matches!(
+            insn,
+            Sts { .. }
+                | StX { .. }
+                | StXInc { .. }
+                | StXDec { .. }
+                | StYInc { .. }
+                | StYDec { .. }
+                | StdY { .. }
+                | StZInc { .. }
+                | StZDec { .. }
+                | StdZ { .. }
+                | Out { .. }
+                | Sbi { .. }
+                | Cbi { .. }
+                | Push { .. }
+                | Call { .. }
+                | Rcall { .. }
+                | Icall
+        );
+        let pair = matches!(insn, Ret | Reti | Call { .. } | Rcall { .. } | Icall);
+        Some((0x800000 + u32::from(addr), 1 + u32::from(pair), write))
+    }
     fn execute(&mut self, _: u8) -> Result<(), String> {
         self.step_one()
             .map(|_| ())

@@ -991,6 +991,23 @@ fn avr_packets() {
         assert!(log.contains(reply), "{log}")
     }
 }
+// ATmega328P §8.3. LDS and STS use the data space, independent of the flash PC.
+#[test]
+fn avr_data_watchpoints() {
+    use mimop_atmega328p::system::Atmega328pSystem;
+    use mimop_gdb::{Avr, Session};
+    for (packet, reason, pc) in [
+        ("Z2,800100,1", "watch:", "$04000000#"),
+        ("Z3,800100,1", "rwatch:", "$08000000#"),
+        ("Z4,800100,1", "awatch:", "$04000000#"),
+    ] {
+        let log = rsp(
+            Session::<_, Avr>::new(Atmega328pSystem::new()),
+            &["?", "M0,a:00930001109100019895", packet, "c", "p22", "D"],
+        );
+        assert!(log.contains(reason) && log.contains(pc), "{log}");
+    }
+}
 #[test]
 fn avr_client() {
     if Command::new("avr-gdb").arg("--version").output().is_err() {

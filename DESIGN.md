@@ -4484,6 +4484,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - Pico は SoC の特殊ケースではなく、静的なボードプロファイルとして実装する。
 - 外部回路は簡易回路 UI から動的に接続し、実行時には接続テーブルへコンパイルする。
 - エミュレータのデバッグ連携は DebugTarget 内部 API を中心に構成する。GDB RSP server（gdbstub）を汎用 transport とし、nRF52840 は AP0 に MEM-AP、AP1 に CTRL-AP を置く。RV32 は RP2350 の MEM-AP と CH32X035 の仮想 JTAG から同じ DMI を使う。
+- AVR の GDB ウォッチポイントは命令実行前にデータ空間のアドレスを求め、命令完了後に停止する。
 - テスト基盤は最優先で先に作り、TDD と Property Based Test を前提に進める。
 - ブートシーケンスは DirectElf と RomFlash のハイブリッド方式とする。既定の DirectElf は従来どおり直接起動し、RP2040 / RP2350 の RomFlash は利用者が提供する ROM image (それぞれ公式 B0/B1/B2、A2/A3/A4 release の hash を固定) から、選択中の stepping と一致する場合に起動する。
 - バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B で `SimpleBus`、Phase F で `ArbitratedBus` を実装する。

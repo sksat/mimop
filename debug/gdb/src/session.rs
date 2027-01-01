@@ -97,7 +97,7 @@ impl<M: DebugMachine, P: SessionProfile> GdbDebuggee for Session<M, P> {
         }
     }
     fn watches(&mut self) -> Option<&mut Vec<Watch>> {
-        (P::PC == 32).then_some(&mut self.watches)
+        matches!(P::PC, 32 | 34).then_some(&mut self.watches)
     }
     fn hit(&self) -> Option<(u8, Watch)> {
         self.hit

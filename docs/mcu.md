@@ -836,7 +836,7 @@ Arduino sketches built with PlatformIO run unmodified.
 
 | | |
 |---|:-:|
-| avr-gdb, flash load and data spaces, software watchpoints only | 🟡 |
+| avr-gdb, flash load and data spaces, Z2/Z3/Z4 on instruction data accesses | ✅ |
 | Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ |
 | Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ |
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |

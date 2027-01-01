@@ -35,7 +35,8 @@ All crates in the workspace share one version and are released together.
   wakeup.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
-  sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
+  modes and avr-gdb data watchpoints. Timer2 runs asynchronously
+  with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including
   reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
 - RP2040 and RP2350: SIO interpolators.

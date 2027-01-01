@@ -124,7 +124,7 @@ STM32 の RX に設定したピンを外部から駆動すると、非同期デ�
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 
-probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
+probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の SLEEP や DORMANT など)。
 両 RP の SLEEP では、ほかの周辺回路を止めたまま、タイマや UART の割り込みでコアを起こせます。
