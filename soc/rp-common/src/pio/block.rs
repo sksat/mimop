@@ -653,6 +653,14 @@ impl<V: PioVersion> PioCore<V> {
         cycles
     }
 
+    #[inline(always)]
+    fn can_refill(&self, i: usize) -> bool {
+        V::Port::V1
+            && self.sm_config[i].autopull
+            && self.sm[i].osr_shift_count >= self.sm_config[i].effective_pull_threshold()
+            && !self.fifo[i].tx_empty()
+    }
+
     /// A single instruction attempt at the scheduler deadline prevents
     /// crossing it, even if another SM due there is in a delay cycle.
     pub fn next_is_instruction_at(&self, due: u64) -> bool {
@@ -660,7 +668,9 @@ impl<V: PioVersion> PioCore<V> {
             && due != u64::MAX
             && (0..4).any(|i| {
                 self.sm_next_due[i] == due
-                    && (self.sm[i].delay_remaining == 0 || self.sm[i].stall.is_some())
+                    && (self.sm[i].delay_remaining == 0
+                        || self.sm[i].stall.is_some()
+                        || self.can_refill(i))
             })
     }
 
@@ -676,7 +686,7 @@ impl<V: PioVersion> PioCore<V> {
             enabled &= enabled - 1;
             let sm = &self.sm[i];
             let due = self.sm_next_due[i];
-            if sm.delay_remaining == 0 || sm.stall.is_some() {
+            if sm.delay_remaining == 0 || sm.stall.is_some() || self.can_refill(i) {
                 next = next.min(due);
                 continue;
             }
@@ -953,18 +963,11 @@ impl<V: PioVersion> PioCore<V> {
 
     #[inline(always)]
     fn try_fast_op(&mut self, i: usize) -> bool {
-        if V::Port::V1
-            && self.sm_config[i].autopull
-            && self.sm[i].osr_shift_count >= self.sm_config[i].effective_pull_threshold()
-            && !self.fifo[i].tx_empty()
-        {
+        if self.can_refill(i) {
             return false;
         }
         let sm = &mut self.sm[i];
         if sm.delay_remaining != 0 {
-            if V::extension(&self.ext).is_some_and(|e| e.forced[i]) {
-                return false;
-            }
             sm.delay_remaining -= 1;
             return true;
         }

@@ -468,3 +468,19 @@ fn forced_pull_retries_on_sys_clock_without_consuming_program_cycles() {
         assert_eq!(p.next_due(), (enable != 0).then_some(Tick(8)));
     }
 }
+
+// §11.5.4.2. A delay cycle can change TX DREQ when data arrives.
+#[test]
+fn delay_refill_bounds_batch() {
+    let mut p = Block::new();
+    write(&mut p, 0xd0, 0xa0000);
+    p.instr_mem[0] = 0xa342;
+    p.set_ctrl(1, Tick(0));
+    p.step(Tick(1), 0);
+    assert_eq!(p.next_non_delay_or_max(), 5);
+    write(&mut p, 16, 42);
+    assert_eq!(p.next_non_delay_or_max(), 2);
+    assert!(p.next_is_instruction_at(2));
+    p.step(Tick(2), 0);
+    assert_eq!(p.sm[0].osr, 42);
+}
