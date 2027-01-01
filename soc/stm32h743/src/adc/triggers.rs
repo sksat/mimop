@@ -44,7 +44,7 @@ impl Unit {
             (0, 8) | (1, 10) => Trgo2(Tim8 as usize),
             (0, 10) | (1, 8) => Trgo2(Tim1 as usize),
             (_, 16 | 17) => return Err("unsupported ADC HRTIM"),
-            (_, 18..=20) => return Err("unsupported ADC LPTIM"),
+            (_, k @ 18..=20) => Lptim((k - 18) as usize),
             _ => return Err("reserved ADC trigger"),
         })
     }
@@ -74,6 +74,16 @@ impl Adc {
     }
     pub fn timer_edges(&mut self, i: usize, e: Edges, now: Tick) {
         self.edges(now, |_, s| s.edges(i, e))
+    }
+    pub(crate) fn lptim_mask(&self) -> u8 {
+        self.sources().fold(0, |mask, s| match s {
+            Source::Lptim(i) => mask | 1 << i,
+            _ => mask,
+        })
+    }
+    /// RM0433 tables 212 and 213 use the same LPTIM selectors.
+    pub fn lptim_edge(&mut self, i: usize, edge: u32, now: Tick) {
+        self.edges(now, |_, s| if s == Source::Lptim(i) { edge } else { 0 })
     }
     pub fn exti_edge(&mut self, line: u32, edge: u32, now: Tick) {
         self.edges(now, |j, s| {

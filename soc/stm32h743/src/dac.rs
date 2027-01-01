@@ -1,10 +1,16 @@
 //! RM0433 §26. Software transfers complete at the register write.
+use crate::tim::TimId;
+use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const GATE: (u32, u32) = (crate::rcc::registers::APB1LENR, 29);
 const EN: u32 = 1;
 const TEN: u32 = 2;
 const TSEL: u32 = 0x3c;
+const TIMERS: [TimId; 8] = {
+    use TimId::*;
+    [Tim1, Tim2, Tim4, Tim5, Tim6, Tim7, Tim8, Tim15]
+};
 const MODE: u32 = 7;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -13,6 +19,7 @@ pub(crate) struct Dac {
     mcr: u32,
     dhr: [u32; 2],
     dor: [u32; 2],
+    pending: [Option<(Tick, u32)>; 2],
 }
 
 // §26.4.4 Each format views the same 12 holding bits.
@@ -45,8 +52,8 @@ fn check_cr(v: u32) -> Result<(), &'static str> {
         // §26.4.2 Table 229. TSEL=0 is software.
         if c & TEN != 0 {
             match (c & TSEL) >> 2 {
-                0 => {}
-                1..=12 => return Err("DAC timer trigger"),
+                0..=8 | 11..=12 => {}
+                9 | 10 => return Err("DAC HRTIM trigger"),
                 13 => return Err("DAC EXTI trigger"),
                 _ => return Err("DAC reserved trigger"),
             }
@@ -56,8 +63,64 @@ fn check_cr(v: u32) -> Result<(), &'static str> {
 }
 
 impl Dac {
+    fn selection(&self, i: usize) -> u32 {
+        let c = self.cr >> (16 * i);
+        if c & (TEN | EN) == TEN | EN {
+            (c & TSEL) >> 2
+        } else {
+            0
+        }
+    }
+    pub(crate) fn timers(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..2).filter_map(|i| match self.selection(i) {
+            n @ 1..=8 => Some(TIMERS[n as usize - 1] as usize),
+            _ => None,
+        })
+    }
+    pub(crate) fn low_power_mask(&self) -> u8 {
+        (0..2).fold(0, |m, i| match self.selection(i) {
+            n @ 11..=12 => m | 1 << (n - 11),
+            _ => m,
+        })
+    }
+    pub(crate) fn trigger(
+        &mut self,
+        source: usize,
+        lp: bool,
+        due: Tick,
+    ) -> Result<(), &'static str> {
+        for i in 0..2 {
+            let selected = match self.selection(i) {
+                n @ 1..=8 => !lp && TIMERS[n as usize - 1] as usize == source,
+                n @ 11..=12 => lp && n as usize - 11 == source,
+                _ => false,
+            };
+            if selected {
+                if self.pending[i].is_some() {
+                    return Err("DAC overlapping hardware triggers");
+                }
+                self.pending[i] = Some((due, self.dhr[i]));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn deadline(&self) -> Option<Tick> {
+        self.pending.iter().flatten().map(|p| p.0).min()
+    }
+    pub(crate) fn complete(&mut self, at: Tick) {
+        for i in 0..2 {
+            if let Some((due, v)) = self.pending[i]
+                && due <= at
+            {
+                self.dor[i] = v;
+                self.pending[i] = None;
+            }
+        }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.cr & 0x80008000 == 0
+            && self.pending.iter().flatten().all(|(_, v)| *v <= 4095)
             && check_cr(self.cr).is_ok()
             && self.mcr & !0x30003 == 0
             && self.dhr.iter().chain(&self.dor).all(|v| *v <= 4095)
@@ -91,7 +154,7 @@ impl Dac {
             }
             4 => {
                 for i in 0..2 {
-                    if v & (1 << i) != 0 && self.cr >> (16 * i) & TEN != 0 {
+                    if v & (1 << i) != 0 && self.cr >> (16 * i) & (TEN | TSEL) == TEN {
                         self.dor[i] = self.dhr[i]
                     }
                 }

@@ -66,7 +66,6 @@ fn unsupported_features_are_named() {
     let mut b = bus();
     w(&mut b, R + 0xe8, GATE);
     for (offset, v, reason) in [
-        (0, 6, "timer"),
         (0, 54, "EXTI"),
         (0, 1 << 28, "DMA"),
         (0, 64, "wave"),
@@ -78,4 +77,29 @@ fn unsupported_features_are_named() {
         w(&mut b, D + offset, v);
         halt(&mut b, reason);
     }
+}
+
+// RM0433 §26.4 and table 229. TIM6 triggers channel 1, with a three-PCLK transfer.
+#[test]
+fn timer_trigger_uses_dac_clock_and_survives_restore() {
+    use mimop::time::Tick;
+    let mut s = program(&[0xe7fe]);
+    for (a, v) in [
+        (R + 0xe8, GATE | 16),
+        (D, 3 | 5 << 2),
+        (D + 8, 1234),
+        (0x40001004, 32),
+        (0x4000102c, 9),
+        (0x40001000, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(11));
+    let saved = s.save_state().unwrap();
+    s.restore_state(&saved).unwrap();
+    s.run_until(Tick(12));
+    assert_eq!(s.cpu_read32(D + 44), Ok(0));
+    s.run_until(Tick(13));
+    assert_eq!(s.cpu_read32(D + 44), Ok(1234));
+    assert_eq!(s.halt_reason(), None);
 }

@@ -14,6 +14,10 @@ pub(super) struct Port {
     #[serde(skip)]
     pub(super) watched: u16,
     #[serde(skip)]
+    pub(super) lp_mask: u8,
+    #[serde(skip)]
+    pub(super) dac_mask: u16,
+    #[serde(skip)]
     dirty: bool,
     #[serde(skip)]
     sleep_changes: bool,
@@ -109,13 +113,29 @@ impl Stm32h743Bus {
     pub(super) fn adc_changed(&mut self) {
         self.update_adc_deadlines(self.now);
     }
-    fn update_adc_deadlines(&mut self, through: Tick) {
+    pub(super) fn update_adc_deadlines(&mut self, through: Tick) {
         self.deadline.set(None);
         self.lines_dirty = true;
         self.adc.dirty = true;
-        self.adc.next = self.adc.model.next_event();
+        let dac = self.adc.model.dac();
+        let enabled = self.rcc.link_enabled(crate::dac::GATE);
+        self.adc.dac_mask = if enabled {
+            dac.timers().fold(0, |mask, i| mask | 1 << i)
+        } else {
+            0
+        };
+        let old_lp = self.adc.lp_mask;
+        self.adc.lp_mask =
+            self.adc.model.lptim_mask() | if enabled { dac.low_power_mask() } else { 0 };
+        self.adc.next = self
+            .adc
+            .model
+            .next_event()
+            .into_iter()
+            .chain(dac.deadline())
+            .min();
         self.adc.pads = self.adc.model.watches_pads();
-        let mask = self.adc.model.watch_mask();
+        let mask = self.adc.model.watch_mask() | self.adc.dac_mask;
         // Lazy timers can still point at periods before ADSTART. Only subsequent edges count.
         let mut added = mask & !self.adc.watched;
         while added != 0 {
@@ -126,6 +146,9 @@ impl Stm32h743Bus {
             added &= added - 1;
         }
         self.adc.watched = mask;
+        if old_lp != self.adc.lp_mask && self.lptim.configured() {
+            self.route_lptim(through);
+        }
     }
     pub(crate) fn take_adc_change(&mut self) -> bool {
         std::mem::take(&mut self.adc.dirty)
@@ -138,14 +161,31 @@ impl Stm32h743Bus {
             .next
             .into_iter()
             .chain(self.adc.model.trigger_deadline(&self.tim))
+            .chain(
+                self.adc
+                    .model
+                    .dac()
+                    .timers()
+                    .filter(|_| self.adc.dac_mask != 0)
+                    .filter_map(|i| self.tim[i].trigger_deadline(None)),
+            )
             .min()
     }
     pub(super) fn advance_adc(&mut self, at: Tick) {
         if self.adc.next == Some(at) {
-            self.adc.model.sync(at);
+            self.adc.model.dac_mut(at).complete(at);
             // A conversion can rearm a timer. Ignore edges during the SAR phase
             // but retain an edge simultaneous with completion for sync_timers.
             self.update_adc_deadlines(Tick(at.0.saturating_sub(1)));
+        }
+    }
+    pub(super) fn dac_edge(&mut self, i: usize, lp: bool, at: Tick) {
+        let c = self.rcc.clocks();
+        let due = Tick(at.0.saturating_add(3 * u64::from(c.cpu_hz / c.pclk1_hz.max(1))));
+        let dac = self.adc.model.dac_mut(at);
+        dac.complete(at);
+        if let Err(reason) = dac.trigger(i, lp, due) {
+            self.attention.set_unsupported_if_absent(|| reason.into());
         }
     }
     pub(crate) fn calibrating(&self) -> bool {

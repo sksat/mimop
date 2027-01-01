@@ -790,12 +790,18 @@ regular_start_halts!(
     0,
     "unsupported ADC HRTIM"
 );
-regular_start_halts!(
-    lptim,
-    EXTEN_RISING | 18 << EXTSEL_POS,
-    0,
-    "unsupported ADC LPTIM"
-);
+// RM0433 table 212. LPTIM1..3 can trigger conversions without a GPIO route.
+#[test]
+fn lptim_adc_selectors_are_independent() {
+    for i in 0..3 {
+        let mut a = adc_with_half_scale_input(EXTEN_RISING | (18 + i) << EXTSEL_POS, 0);
+        start_regular(&mut a, 120);
+        a.lptim_edge((i as usize + 1) % 3, 1, Tick(121));
+        assert_eq!(a.next_event(), None);
+        a.lptim_edge(i as usize, 1, Tick(122));
+        assert_eq!(read_adc12(&mut a, DR, 146), 32768);
+    }
+}
 regular_start_halts!(
     reserved,
     EXTEN_RISING | 21 << EXTSEL_POS,

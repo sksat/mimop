@@ -518,6 +518,11 @@ impl Stm32h743Bus {
             if let Some(t) = self.adc_deadline() {
                 due = due.min(t)
             }
+            if self.adc.lp_mask != 0
+                && let Some(t) = self.lptim.deadline()
+            {
+                due = due.min(t);
+            }
             let flash_due = self.flash_if.next();
             if let Some(t) = flash_due {
                 due = due.min(t);
@@ -776,7 +781,8 @@ impl Stm32h743Bus {
             }
         }
         for (i, pins) in levels.into_iter().enumerate().take(5) {
-            self.lptim.route(i, outputs[i]);
+            self.lptim
+                .route(i, outputs[i] || self.adc.lp_mask & (1 << i) != 0);
             for (pin, high) in pins.into_iter().enumerate() {
                 self.lptim.input(i, pin, high, at);
             }
@@ -785,6 +791,7 @@ impl Stm32h743Bus {
         self.deadline.set(None);
     }
     fn sync_lptim(&mut self, at: Tick) {
+        let before: [bool; 3] = std::array::from_fn(|i| self.lptim.output(i) == Some(true));
         for (i, (en, rst, bit, mux, shift)) in [
             (0xe8, 0x90, 9, 0x54, 28),
             (0xf4, 0x9c, 9, 0x58, 10),
@@ -813,6 +820,19 @@ impl Stm32h743Bus {
         }
         self.deadline.set(None);
         self.route_lptim(at);
+        for (i, old) in before.into_iter().enumerate() {
+            let high = self.lptim.output(i) == Some(true);
+            if old != high && self.adc.lp_mask & (1 << i) != 0 {
+                self.adc.model.lptim_edge(i, if high { 1 } else { 2 }, at);
+                if high
+                    && self.adc.model.dac().low_power_mask() & (1 << i) != 0
+                    && self.rcc.link_enabled(crate::dac::GATE)
+                {
+                    self.dac_edge(i, true, at);
+                }
+                self.update_adc_deadlines(at);
+            }
+        }
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.now);
@@ -1191,7 +1211,9 @@ impl Stm32h743Bus {
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
-                self.adc.model.dac_mut(self.now).write(offset, shifted)
+                let result = self.adc.model.dac_mut(self.now).write(offset, shifted);
+                self.adc_changed();
+                result
             }
             Target::Ramecc(i) => {
                 self.ramecc[i].write(offset, shifted);

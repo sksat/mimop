@@ -266,10 +266,14 @@ impl Stm32h743Bus {
             .min()
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
+        let mut dac = 0u16;
         for (i, t) in self.tim.iter_mut().enumerate() {
             let changed = if self.adc.watched & (1 << i) != 0 {
                 let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
                 self.adc.model.timer_edges(i, edges, now);
+                if edges.trgo() & 1 != 0 {
+                    dac |= self.adc.dac_mask & (1 << i);
+                }
                 changed
             } else {
                 self.timer_requests.sync(i, t, now)
@@ -281,6 +285,10 @@ impl Stm32h743Bus {
             if changed || self.timer_events.at(i).is_some_and(|due| due <= now) {
                 self.timer_events.invalidate(1 << i);
             }
+        }
+        while dac != 0 {
+            self.dac_edge(dac.trailing_zeros() as usize, false, now);
+            dac &= dac - 1;
         }
         if self.timer_requests.propagate(&mut self.tim, now) {
             self.timer_events.invalidate_all();
@@ -471,11 +479,11 @@ impl Stm32h743Bus {
             self.timer_aux();
         }
         if let Some(before) = before {
-            self.adc.model.timer_edges(
-                i,
-                self.tim[i].write_edges(before, offset, value & lanes),
-                self.now,
-            );
+            let e = self.tim[i].write_edges(before, offset, value & lanes);
+            self.adc.model.timer_edges(i, e, self.now);
+            if self.adc.dac_mask & (1 << i) != 0 && e.trgo() & 1 != 0 {
+                self.dac_edge(i, false, self.now);
+            }
             self.adc_changed();
         }
         self.drive_timers();
