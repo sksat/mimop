@@ -302,6 +302,17 @@ impl DwApbSsi {
         };
         self.regs[(offset / 4) as usize] = value & mask;
     }
+    fn reject_format(&mut self) {
+        if self.unsupported_config_count == 0 {
+            eprintln!(
+                "unsupported SSI format CTRLR0={:#x} SPI_CTRLR0={:#x}",
+                self.regs[0],
+                self.regs[(SPI_CTRLR0 / 4) as usize]
+            );
+        }
+        self.unsupported_config_count = self.unsupported_config_count.saturating_add(1);
+    }
+
     fn start(&mut self, now: u64, flash: &mut SpiNor, storage: &mut [u8]) {
         if self.pending.is_some() || !self.enabled() || self.regs[4] & 1 == 0 || self.divisor() == 0
         {
@@ -311,12 +322,12 @@ impl DwApbSsi {
         let tmod = self.tmod();
         let bits = self.frame_bits();
         if (self.regs[0] >> 21) & 3 == 3 || !bits.is_multiple_of(lanes) {
-            self.unsupported_config_count += 1;
+            self.reject_format();
             return;
         }
         let action = if lanes > 1 {
             if tmod == 0 {
-                self.unsupported_config_count += 1;
+                self.reject_format();
                 return;
             }
             if !self.enhanced_started {
@@ -324,11 +335,19 @@ impl DwApbSsi {
                 let inst = (spi >> 8) & 3;
                 let addr_bits = ((spi >> 2) & 15) * 4;
                 if addr_bits > 32 || spi & 3 == 3 || (spi >> 16) & 7 != 0 {
-                    self.unsupported_config_count += 1;
+                    self.reject_format();
                     return;
                 }
                 let needed = usize::from(inst != 0) + usize::from(addr_bits != 0);
-                if self.tx.len() < needed || needed == 0 {
+                if needed == 0 {
+                    if tmod == 1 || (spi >> 11) & 31 == 0 {
+                        self.reject_format();
+                        return;
+                    }
+                    if self.tx.pop_front().is_none() {
+                        return;
+                    }
+                } else if self.tx.len() < needed {
                     return;
                 }
                 let instruction = if inst != 0 {
