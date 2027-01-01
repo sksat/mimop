@@ -17,6 +17,7 @@ const APPROTECT_DISABLE: u32 = 0x558;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Clock {
     pub events: Events,
+    pub trace: u32,
     pub vbus: u32,
     pub ready: Option<u64>,
     pub due: [Option<u64>; 2],
@@ -109,6 +110,7 @@ impl Clock {
                 return Some(self.debounce.unwrap_or(16).into());
             }
             LFCLKSRC => &mut self.source,
+            0x55c if w.is_none_or(|v| v & !0x30003 == 0 && v >> 16 < 3) => &mut self.trace,
             DCDCEN => &mut self.dcdc[0],
             DCDCEN0 => &mut self.dcdc[1],
             APPROTECT_DISABLE => &mut self.disable,

@@ -124,7 +124,21 @@ impl Bus {
         high = (high & !m) | h;
         let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
         let out = u64::from(a.out) | (u64::from(b.out) << 32);
-        self.i2s.outputs(dir | mask, (out & !mask) | high)
+        let (mut dir, mut out) = self.i2s.outputs(dir | mask, (out & !mask) | high);
+        match self.clock.trace >> 16 {
+            1 => {
+                dir &= !(1 << 32);
+                out &= !(1 << 32);
+            }
+            2 => {
+                let data = (1 << 11) | (1 << 12) | (1 << 32) | (1 << 41);
+                dir = (dir & !data) | 128;
+                out =
+                    (out & !(data | 128)) | (((self.now >> (1 + (self.clock.trace & 3))) & 1) << 7);
+            }
+            _ => {}
+        }
+        (dir, out)
     }
     pub fn inputs(&mut self) {
         self.sync_twi(0);

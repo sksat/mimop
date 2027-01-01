@@ -2117,3 +2117,22 @@ fn acl_activation_and_reset() {
     b.reset();
     assert_eq!(b.read8(&(), 4096).unwrap(), 42);
 }
+
+// PS §§4.8.5, 5.4.3.24. SWO shares TRACEDATA0. TRACECLK divides port speed by two.
+#[test]
+fn trace_mux_clock() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x4000055c, 1 << 16).unwrap();
+    assert_ne!(b.selected_functions(32), 1);
+    assert_eq!(b.selected_functions(7), 1);
+    b.write32(&(), 0x4000055c, (2 << 16) | 1).unwrap();
+    for pin in [7, 11, 12, 32, 41] {
+        assert_eq!(b.selected_functions(pin), 2)
+    }
+    b.set_now(Tick(4));
+    assert_ne!(b.outputs().1 & 128, 0);
+    b.set_now(Tick(8));
+    assert_eq!(b.outputs().1 & 128, 0);
+    b.soft_reset();
+    assert_eq!(b.read32(&(), 0x4000055c).unwrap(), 0x20001);
+}

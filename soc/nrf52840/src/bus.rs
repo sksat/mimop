@@ -306,6 +306,7 @@ impl Bus {
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.identity = self.identity;
+        fresh.clock.trace = self.clock.trace;
         fresh.supply = self.supply;
         fresh.now = self.now;
         fresh.nfct.field = self.nfct.field;
@@ -437,6 +438,9 @@ impl Bus {
             }
             CLOCK_POWER => {
                 let r = self.clock.access(self.now, o, w);
+                if o == 0x55c && w.is_some() {
+                    self.resolve()
+                }
                 if w == Some(1) && o <= 4 {
                     self.schedule_usb()
                 }

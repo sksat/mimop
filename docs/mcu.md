@@ -1119,7 +1119,7 @@ because the bootloader and UF2 files are not supported.
 | Access control lists (ACL) | 🟡 | Eight write-once regions, two-cycle activation, flash access faults and debugger RAZ/WI. Overlap priority is unspecified. |
 | Memory watch unit (MWU) | 🟡 | CPU reads and writes, inclusive ranges, peripheral subregions, two-cycle events, PPI, IRQ and NMI. Debugger MMIO reads can trigger a watch. |
 | Power-fail comparator (POF) | 🟡 | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. HFCLK gating during sleep remains open. |
-| Trace (ITM, ETM) | ❌ | |
+| Trace (ITM, ETM) | 🟡 | TRACECONFIG selects SWO or parallel pins and divided TRACECLK. PS §4.8.5 omits ITM and ETM packet formats and TPIU serialization. Data pins have no waveform. |
 | CryptoCell engines | ❌ | Need the CC310 engine register map, DMA descriptor formats, interrupt sources and timing. PS v1.1 §6.6 refers to the firmware API. |
 
 For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.

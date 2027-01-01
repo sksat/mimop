@@ -43,7 +43,11 @@ fn dedicated(pin: u8) -> Option<&'static str> {
 }
 
 fn names(pin: u8) -> impl Iterator<Item = &'static str> {
-    ["GPIO"].into_iter().chain(dedicated(pin)).chain(ROUTABLE)
+    ["GPIO"]
+        .into_iter()
+        .chain(dedicated(pin))
+        .chain((pin == 32).then_some("SWO"))
+        .chain(ROUTABLE)
 }
 
 pub(crate) fn functions(pin: u8) -> Vec<PinFunction> {
@@ -53,6 +57,11 @@ pub(crate) fn functions(pin: u8) -> Vec<PinFunction> {
 impl Bus {
     /// Entries of [`functions`] that enabled peripherals use, or GPIO.
     pub(crate) fn selected_functions(&self, pin: u8) -> u32 {
+        match (self.clock.trace >> 16, pin) {
+            (1, 32) => return 4,
+            (2, 7 | 11 | 12 | 32 | 41) => return 2,
+            _ => {}
+        }
         let mut connected = Vec::new();
         let mut add = |name: &'static str, at: u32| {
             if at == u32::from(pin) {
