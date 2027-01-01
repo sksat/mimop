@@ -360,14 +360,11 @@ fn digital_audio_between_boards() {
             let t = Tick(edge * 2);
             tx.run_until(t);
             rx.run_until(t);
-            let src = tx.soc_mut().bus_mut();
-
-            let pins = src.gpio(PortId::A).pad_levels();
-            let dst = rx.soc_mut().bus_mut();
-
+            let pins = tx.gpio_output_state();
+            assert_eq!(pins.output_enable & 0xb0, 0xb0);
             for (input, output) in [(4, 4), (6, 7), (5, 5)] {
-                dst.gpio_mut(PortId::A)
-                    .set_external(input, Some(pins & (1 << output) != 0));
+                rx.drive_gpio(input, Some(pins.output & (1 << output) != 0))
+                    .unwrap();
             }
         }
     };
@@ -389,6 +386,8 @@ fn digital_spi_between_boards() {
     use mimop_stm32h743::spi::bit::*;
     for mode in [0, CFG2_CPOL, CFG2_CPHA, CFG2_CPOL | CFG2_CPHA] {
         let (mut m, mut s) = (idle(), idle());
+        s.drive_gpio(4, Some(true)).unwrap();
+        m.drive_gpio(6, Some(false)).unwrap();
         for (board, master) in [(&mut s, false), (&mut m, true)] {
             let b = board.soc_mut().bus_mut();
             for (addr, value) in [
@@ -406,32 +405,27 @@ fn digital_spi_between_boards() {
             ] {
                 b.write32(&(), addr, value).unwrap();
             }
-            if master {
-                b.gpio_mut(PortId::A).set_external(6, Some(false));
-            }
             b.write32(&(), 0x40013000, CR1_SPE).unwrap();
             b.write8(&(), 0x40013020, if master { 0xa5 } else { 0x93 })
                 .unwrap();
             if master {
                 b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
-            } else {
-                b.gpio_mut(PortId::A).set_external(4, Some(true));
             }
         }
         for t in 0..=16 {
             m.run_until(Tick(t));
             s.run_until(Tick(t));
-            let master = m.soc_mut().bus_mut();
-            let slave = s.soc_mut().bus_mut();
-            let levels = master.gpio(PortId::A).pad_levels();
+            let pins = m.gpio_output_state();
+            assert_eq!(pins.output_enable & 0x70, 0x30);
             for n in [7, 5, 4] {
-                slave
-                    .gpio_mut(PortId::A)
-                    .set_external(n, Some(levels & (1 << n) != 0));
+                s.drive_gpio(n, Some(pins.output & (1 << n) != 0)).unwrap();
             }
-            master
-                .gpio_mut(PortId::A)
-                .set_external(6, Some(slave.gpio(PortId::A).pad_levels() & 64 != 0));
+            let reply = s.gpio_output_state();
+            m.drive_gpio(
+                6,
+                (reply.output_enable & 64 != 0).then_some(reply.output & 64 != 0),
+            )
+            .unwrap();
         }
         assert_eq!(
             s.soc_mut().bus_mut().read8(&(), 0x40013030).unwrap(),

@@ -266,6 +266,11 @@ impl<P: GpioPortInstance> GpioPort<P> {
         }
     }
 
+    /// Preserve high impedance when exporting peripheral outputs to a board link.
+    pub fn af_output(&self, pin: usize) -> Option<bool> {
+        self.af.get(pin).copied().flatten()
+    }
+
     /// Active drive or passive pull for each pad.
     pub fn drive(&self) -> [PinDrive; 16] {
         std::array::from_fn(|pin| {

@@ -261,6 +261,11 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
         }
     }
 
+    /// Preserve high impedance when exporting peripheral outputs to a board link.
+    pub fn af_output(&self, pin: usize) -> Option<bool> {
+        self.af.get(pin).copied().flatten()
+    }
+
     /// Override GPIO control for a system function such as SWJ (RM0008 §9.1.1).
     /// A forced undriven pad still samples external levels through IDR.
     pub fn set_forced_drive(&mut self, pin: usize, drive: Option<PinDrive>) {

@@ -679,7 +679,11 @@ impl<M: Model> BoardSignals for Mb1364<M> {
                 let mode = moder >> (pin * 2) & 3;
                 let high = match mode {
                     1 => Some(odr & (1 << pin) != 0),
-                    2 => self.system.bus().serial_output(port, pin),
+                    2 => self
+                        .system
+                        .bus()
+                        .serial_output(port, pin)
+                        .or_else(|| gpio.af_output(pin)),
                     _ => None,
                 };
                 if let Some(high) = high {
