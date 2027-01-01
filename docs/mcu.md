@@ -622,24 +622,35 @@ divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves t
 rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
 timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
 compare and output events. PC6–8, PA8–12 and PG6–7 carry outputs A–E with polarity
-and complementary dead time. Synchronization and update events cannot drive the crossbar. Burst DMA walks the selected register bits in order and saves the cursor
+and complementary dead time. Synchronization and update events cannot drive the
+crossbar. Burst DMA walks the selected register bits in order and saves the cursor
 between writes (RM0433 §37.3.21, figure 334). FLT1–5 sample PA15, PC11, PD4,
 PB3 and PG10 on AF2. A qualified fault can disable selected outputs until software
 rearms them. The model aligns samples to the clock grid and omits sub-clock
 delays (§§37.5.58–59).
 
+EEV1–10 take their pad inputs from RM0433 table 312. EEV6–10 support
+digital filtering. ADC1R/3R see EEV1–5 and ADC2R/4R see EEV6–10 before
+local blanking and windowing, even with counters stopped (§37.3.18).
+Timing units can capture events, latch them during blanking and generate
+a timeout at the end of a window (§§37.3.7–8, tables 314–315).
+For edge-driven set/reset the model applies fast events in the current
+tick. For regular events it uses the next sampling edge plus five clocks
+within the range in table 313. It does not model jitter.
+
 The chopper times the initial pulse at zero carrier duty. The phase of the
 carrier after synchronization is unclear in figure 324. Nonzero duty and
-chopping with dead time are unsupported. Remaining HRTIM gaps include burst
-mode and its triggers, external events including blanking and windowing,
-external ADC triggers, preload and update gating (RM0433 §§37.3.13–15,
-37.5.38 and 37.5.51–57).
+chopping with dead time are unsupported. Remaining HRTIM gaps include
+burst mode and its triggers, preload and update gating, level-sensitive
+external set/reset, internal event sources, external counter resets and
+delayed protection (RM0433 §§37.3.7–8, 37.3.13–15, 37.5.27–38 and
+37.5.51–53). The register audit is incomplete.
 
 #### Timer gaps by instance
 
 Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
-BRK2 has a separate flag and shares the break interrupt. SYSCFG locks route core lockup and flash double errors to system
-break on G071, L476 and H7. H7 also routes selected RAM double errors and
+BRK2 has a separate flag and shares the break interrupt. SYSCFG locks route
+core lockup and flash double errors to system break on G071, L476 and H7. H7 also routes selected RAM double errors and
 drives HRTIM SYSFLT (RM0444 §8.1.2, RM0351 §9.2.8, RM0433 §12.3.6).
 An active source holds MOE clear. TIM1/8 report SBIF. The smaller timers
 report BIF where present. For G071 TIM15 the model follows the status
@@ -648,16 +659,15 @@ The PVD lock protects the detector settings. Comparator, PVD, CSS,
 SRAM parity and DFSDM event paths remain incomplete. G071 supports active-low bidirectional break on open-drain
 pads and software disarming. TIM channels, ETR, break pads and LPTIM routes were checked
 against STM32_open_pin_data revision `45c04599` for the R packages and
-H743ZI/H753ZI. HRTIM external events and synchronization pins remain
-unsupported. Separate OCREF_CLR sources are incomplete.
+H743ZI/H753ZI. HRTIM synchronization pins remain unsupported. Separate OCREF_CLR sources are incomplete.
 
 | Manual and connection tables | Instance-specific limits |
 |---|---|
-| G071 RM0444 119, 123, 130, 138–139 | High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
+| G071 RM0444 119, 123, 130, 138–139 | See §§21.4.23, 21.4.27–29, 22.4.22–30, 24.4.12, 25.5.20, 25.6.17–20 and 26.7.9. High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
 | F411 RM0383 49, 53, 56 | TIM2 ITR1 accepts USB FS SOF (§13.4.19). Ethernet and USB HS have no signal. TIM5 CH4 LSI, LSE and RTC wake-up and TIM11 CH1 HSE_RTC remain unsupported (§§13.4.20, 14.5.11). TIM4/5 ITR3 are reserved. |
 | F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). ADC2/3 and DAC have no model. |
-| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete. TS is three bits. TIM15 takes OC1 from TIM16/17. |
-| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF, Ethernet PPS (TIM2/3) and FDCAN1 SOC (TIM5) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete. LPTIM3–5 lack SAI1/2/4 frame sync. |
+| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete (§§30.4.23–24, 30.4.28–31, 31.4.22–25, 32.6.19–20, 32.7.17–20 and 34.7.9–10). TS is three bits. TIM15 takes OC1 from TIM16/17. |
+| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF, Ethernet PPS (TIM2/3) and FDCAN1 SOC (TIM5) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete (§§38.4.26–31, 39.4.22–29, 40.4.15, 40.5.12–13, 41.5.20 and 41.6.17–20). LPTIM3–5 lack SAI1/2/4 frame sync (§43.7). |
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
