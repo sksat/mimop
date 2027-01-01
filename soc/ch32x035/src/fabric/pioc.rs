@@ -11,6 +11,7 @@ pub(super) struct Pioc {
     sfr: [u8; 32],
     data: [u8; 32],
     previous: u8,
+    prescaler: u16,
 }
 impl Pioc {
     pub(super) fn running(&self) -> bool {
@@ -19,32 +20,72 @@ impl Pioc {
     pub(super) fn irq(&self) -> bool {
         self.sfr[28] & 128 != 0
     }
+    fn address(&self, r: u8) -> Result<u8, String> {
+        if r >= 2 {
+            return Ok(r);
+        }
+        let addr = self.sfr[if r == 0 { 4 } else { 9 }];
+        if addr < 2 {
+            return Err("recursive PIOC indirect access".into());
+        }
+        Ok(addr)
+    }
     fn read(&self, reg: u8, input: u8) -> Result<u8, String> {
-        Ok(match reg {
+        Ok(match self.address(reg)? {
             2 => self.pc as u8,
             3 => self.sfr[3] | (u8::from(!self.stack.is_empty()) << 5),
-            10 | 28..=31 => self.sfr[reg as usize],
+            4..=10 | 12 | 28..=31 => self.sfr[reg as usize],
             11 => {
                 let out = self.sfr[11];
                 out | ((input ^ out) << 2) | (input << 4) | (((input ^ (input >> 1)) & 1) << 7)
             }
-            32..=63 => self.data[usize::from(reg - 32)],
+            r @ 32..=63 => self.data[usize::from(r - 32)],
             _ => return Err(format!("unsupported PIOC read {reg:#x}")),
         })
     }
     fn write(&mut self, reg: u8, v: u8) -> Result<(), String> {
+        let reg = self.address(reg)?;
         match reg {
-            3 if v & !15 == 0 => self.sfr[3] = v,
+            3 if v & !63 == 0 => self.sfr[3] = v & 31,
+            4 | 5 | 7 | 8 | 9 => self.sfr[reg as usize] = v,
+            6 if v & !47 == 0 => {
+                self.sfr[6] = v;
+                self.prescaler = 0;
+            }
+            12 if v == 0 => self.sfr[12] = 0,
             10 | 11 if v & !3 == 0 => self.sfr[reg as usize] = v,
             29 => {
                 self.sfr[29] = v;
                 self.sfr[28] |= 0xc0;
             }
             31 => self.sfr[31] = v,
-            32..=63 => self.data[usize::from(reg - 32)] = v,
+            r @ 32..=63 => self.data[usize::from(r - 32)] = v,
             _ => return Err(format!("unsupported PIOC write {reg:#x}={v:#x}")),
         }
         Ok(())
+    }
+    fn timer(&mut self) -> bool {
+        let control = self.sfr[6];
+        if control & 32 == 0 {
+            return false;
+        }
+        self.prescaler += 1;
+        if self.prescaler < [1024, 256, 64, 16, 8, 4, 2, 1][usize::from(control & 7)] {
+            return false;
+        }
+        self.prescaler = 0;
+        self.sfr[5] = self.sfr[5].wrapping_add(1);
+        let overflow = self.sfr[5] == 0;
+        if overflow && control & 8 == 0 {
+            self.sfr[5] = self.sfr[7];
+        }
+        overflow
+    }
+    fn flags(&mut self, value: u8, carry: Option<bool>) {
+        self.sfr[3] = (self.sfr[3] & !4) | (u8::from(value == 0) << 2);
+        if let Some(c) = carry {
+            self.sfr[3] = (self.sfr[3] & !1) | u8::from(c);
+        }
     }
     fn step(&mut self, ram: &[u8], input: u8) -> Result<(), String> {
         let i = 0x4000 + 2 * usize::from(self.pc);
@@ -54,9 +95,21 @@ impl Pioc {
         let bit = 1u8 << ((op >> 8) & 7);
         let mut next = self.pc + 1;
         let prev = std::mem::replace(&mut self.previous, input);
+        let timeout = self.timer();
         match op {
-            0 => {}
-            4 => self.acc = 0,
+            0..=3 => {}
+            4..=7 => {
+                self.acc = 0;
+                self.flags(0, None);
+            }
+            0x1c | 0x1e | 0x1f => {
+                let b = match op {
+                    0x1c => self.sfr[3] ^ input,
+                    0x1e => input,
+                    _ => input >> 1,
+                };
+                self.sfr[3] = self.sfr[3] & !1 | b & 1;
+            }
             0x10 | 0x12..=0x17 => {
                 let ready = match op {
                     0x10 => self.sfr[28] & 64 == 0,
@@ -68,10 +121,50 @@ impl Pioc {
                     _ => (prev ^ input) & 1 != 0,
                 };
                 if !ready {
-                    next = self.pc;
+                    next = if timeout && self.sfr[3] & 16 != 0 {
+                        0
+                    } else {
+                        self.pc
+                    };
                 }
             }
-            0x30 => next = self.stack.pop().ok_or("PIOC return stack empty")?,
+            0x20..=0x23 | 0x28..=0x2b | 0x7000..=0x77ff => {
+                if self.stack.len() >= 6 {
+                    return Err("PIOC six-level stack full".into());
+                }
+                let value = match op {
+                    0x20..=0x23 => u16::from_le_bytes([self.acc, self.sfr[3]]),
+                    0x28..=0x2b => u16::from(self.sfr[9]),
+                    _ => {
+                        let ret = next;
+                        next = op & 0x7ff;
+                        ret
+                    }
+                };
+                self.stack.push(value);
+            }
+            0x24..=0x27 | 0x2c..=0x3b | 0x2000..=0x21ff => {
+                let value = self.stack.pop().ok_or("PIOC return stack empty")?;
+                match op {
+                    0x24..=0x27 => {
+                        self.acc = value as u8;
+                        self.sfr[3] = (value >> 8) as u8 & 31;
+                    }
+                    0x2c..=0x2f => self.sfr[9] = value as u8,
+                    _ => {
+                        next = value;
+                        if op >= 0x2000 {
+                            self.acc = r;
+                        }
+                        if op >= 0x2100 {
+                            self.sfr[3] &= !4;
+                        }
+                        if (0x34..=0x37).contains(&op) {
+                            self.sfr[3] |= 4;
+                        }
+                    }
+                }
+            }
             0x100..=0x1ff => self.write(r, 0)?,
             0x200..=0x2ff => {
                 self.acc = self.read(r, input)?;
@@ -80,6 +173,57 @@ impl Pioc {
                 }
             }
             0x1000..=0x10ff => self.write(r, self.acc)?,
+            0x0400..=0x0fff | 0x1400..=0x1fff => {
+                let x = self.read(r, input)?;
+                let f = op >> 8 & 15;
+                let carry = self.sfr[3] & 1;
+                let (value, c) = match f {
+                    4 | 6 => (x.wrapping_add(1), None),
+                    5 | 7 => (x.wrapping_sub(1), None),
+                    8 => (x.rotate_left(4), None),
+                    9 => (x & self.acc, None),
+                    10 => (x | self.acc, None),
+                    11 => (x ^ self.acc, None),
+                    12 => {
+                        let (v, c) = x.overflowing_add(self.acc);
+                        (v, Some(c))
+                    }
+                    13 => (x.wrapping_sub(self.acc), Some(x >= self.acc)),
+                    14 => (x << 1 | carry, Some(x & 128 != 0)),
+                    _ => (x >> 1 | carry << 7, Some(x & 1 != 0)),
+                };
+                if matches!(f, 6 | 7) {
+                    next += u16::from(value == 0);
+                } else if f != 8 {
+                    self.flags(value, c);
+                }
+                if op & 4096 != 0 {
+                    self.write(r, value)?;
+                } else {
+                    self.acc = value;
+                }
+            }
+            0x2200..=0x22ff => self.sfr[4] = r,
+            0x2400..=0x24ff => self.sfr[9] = r,
+            0x2600..=0x26ff => self.write(1, r)?,
+            0x2700..=0x27ff => self.write(0, r)?,
+            0x2c00..=0x2fff => {
+                let (v, c) = if op & 256 == 0 {
+                    self.acc.overflowing_add(r)
+                } else {
+                    (r.wrapping_sub(self.acc), r >= self.acc)
+                };
+                self.flags(v, Some(c));
+                if op & 512 == 0 {
+                    self.acc = v;
+                }
+            }
+            0x3000..=0x3fff => {
+                let flag = if op & 2048 != 0 { 1 } else { 4 };
+                if (self.sfr[3] & flag != 0) == (op & 1024 != 0) {
+                    next = op & 1023;
+                }
+            }
             0x2800..=0x28ff => self.acc = r,
             0x2900..=0x2bff => {
                 self.acc = match op >> 8 {
@@ -99,12 +243,10 @@ impl Pioc {
                 }
             }
             0x6000..=0x67ff => next = op & 0x7ff,
-            0x7000..=0x77ff => {
-                if self.stack.len() >= 6 {
-                    return Err("PIOC six-level stack full".into());
+            0x8000..=0xffff => {
+                if self.acc == ((op >> 8) as u8 & 127) {
+                    next = u16::from(r);
                 }
-                self.stack.push(next);
-                next = op & 0x7ff;
             }
             _ => {
                 return Err(format!(

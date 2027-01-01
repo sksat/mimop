@@ -1052,7 +1052,7 @@ CPU cycle when the divider changes.
 | Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
 | USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
-| Programmable protocol I/O (PIOC) | 🟡 | Partial RISC8B instruction set, Timer0, codec and indirect addressing |
+| Programmable protocol I/O (PIOC) | 🟡 | Codec, Timer0 output and level interrupts, sleep, code reads, fast literal moves and watchdog. RM §22 omits opcode and flag semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
 | USB PD | 🟡 | Bit timing of status flags, input filter and wake-up |
@@ -1134,12 +1134,12 @@ widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
 
 PIOC fetches from the top 4 KiB of SRAM at one word per HCLK. It handles
-direct data transfers, literal logic, bit operations, selected waits, jumps,
+direct and indirect transfers, arithmetic, rotates, bit operations, selected waits, conditional jumps,
 calls and returns with six stack levels. The CPU can exchange commands and
 data, acknowledge IRQ47 and remap IO0 from PC18 to PC7. IO1 uses PC19. RM
 §22 omits opcode encodings and flag effects. The model uses the pioc-core
 0.1.1 assembler encodings, ch32-data pioc_x0 registers and the ch32-hal host
-protocol. Unknown operations stop execution.
+protocol. Subtraction uses source minus accumulator and carry means no borrow. Timer0 uses the pioc_x0 divider table. The model counts up, reloads INIT on overflow in timer mode and wraps in free-running mode. A wait timeout with EN_TOUT_RST restarts at PC 0. RM §22 leaves these details open. Unknown operations stop execution.
 
 USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
 resolved voltage with `set_cc_mv` and read the selected pull-up and drive

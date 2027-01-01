@@ -2602,3 +2602,36 @@ fn watchdog_windows() {
         }
     }
 }
+
+// RM §22.1, ch32-data pioc_x0 TMR0_FREQ and pioc-core 0.1.1.
+#[test]
+fn pioc_timer_indirect_and_alu() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    let base = 0x40026c00;
+    for (i, word) in [
+        0x2220u16, 0x2421, 0x27ff, 0x1400, 0x300c, 0x2603, 0x1701, 0x6006, 0x2826, 0x1006, 0x0014,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+    }
+    s.bus.access(base + 28, 1, Some(5)).unwrap();
+    s.run_until(97).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let start = s.bus.access(base + 5, 1, None).unwrap();
+    let mut seed = 1u32;
+    for _ in 0..10 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..(2 + 2 * (seed % 7)) {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    for off in [32, 33] {
+        assert_eq!(s.bus.access(base + off, 1, None).unwrap(), 0);
+    }
+    assert!(s.bus.access(base + 5, 1, None).unwrap() > start);
+}
