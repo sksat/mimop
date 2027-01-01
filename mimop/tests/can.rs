@@ -97,3 +97,20 @@ proptest::proptest! {
  proptest::prop_assert_eq!(postcard::to_allocvec(&b),postcard::to_allocvec(&other));
  }
 }
+
+// RM0390 Fig. 396. Different payloads after identical arbitration fields
+// cause a bit error at the first disagreement.
+#[test]
+fn tied_payload_collision() {
+    let mut wire = CanBus::default();
+    for v in [0, 128] {
+        let n = wire.attach(Timing::new(10), false);
+        wire.inject(n, 0, CanFrame::data(10, false, &[v]).unwrap())
+            .unwrap();
+    }
+    let events = wire.run_until(1000);
+    assert_eq!(events[1].kind, Kind::Error(Fault::Recessive));
+    let bits = events[1].levels();
+    assert!(bits.len() < 45);
+    assert_eq!(&bits[bits.len() - 14..bits.len() - 8], &[false; 6]);
+}

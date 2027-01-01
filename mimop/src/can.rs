@@ -120,18 +120,18 @@ impl Timing {
             delay: 0,
         }
     }
-    fn tracks(self, tx: Self, bits: &[bool]) -> bool {
+    fn mismatch(self, tx: Self, bits: &[bool]) -> Option<usize> {
         let mut delta = self.delay as i128 + tx.delay as i128;
         for (i, &v) in bits.iter().enumerate() {
             if i > 0 && v && !bits[i - 1] {
                 delta -= delta.clamp(-(self.sjw as i128), self.sjw as i128)
             }
             if !(1..=tx.bit as i128).contains(&(delta + self.sample as i128)) {
-                return false;
+                return Some(i + 1);
             }
             delta += self.bit as i128 - tx.bit as i128;
         }
-        true
+        None
     }
 }
 
@@ -161,6 +161,24 @@ pub struct Event {
     pub lost: Vec<Node>,
     pub receivers: Vec<Node>,
     pub retries: Vec<Node>,
+    /// Bits up to the error flag, including the offending bit.
+    pub error_after: Option<usize>,
+    pub passive_flag: bool,
+}
+impl Event {
+    pub fn levels(&self) -> Vec<bool> {
+        let mut bits = self.frame.bits();
+        if let Some(k) = self.error_after {
+            let ack = k == bits.len() - 8;
+            bits.truncate(k);
+            if let Some(last) = bits.last_mut() {
+                *last = ack
+            }
+            bits.extend([self.passive_flag; 6]);
+            bits.extend([true; 8]);
+        }
+        bits
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Port {
@@ -219,14 +237,36 @@ impl CanBus {
         if f.fd {
             return Err("CAN FD wire encoding requires FDCAN");
         }
-        if self.ports.get(id).is_none_or(|p| p.silent || !p.enabled)
-            || self.queue.len() >= 4096
+        if self.ports.get(id).is_none_or(|p| {
+            p.silent
+                || !p.enabled
+                || p.timing.bit == 0
+                || p.timing.bit > (u64::MAX - at.max(self.idle)) / 180
+        }) || self.queue.len() >= 4096
             || self.queue.contains_key(&(at, id))
         {
             return Err("CAN node unavailable or queue full");
         }
         self.queue.insert((at, id), f);
         Ok(())
+    }
+    pub fn idle_at(&self) -> u64 {
+        self.idle
+    }
+    pub fn valid(&self, count: usize) -> bool {
+        self.ports.len() == count
+            && self
+                .ports
+                .iter()
+                .all(|p| p.timing.bit > 0 && p.timing.sample <= p.timing.bit)
+            && self.queue.len() <= 4096
+            && self
+                .queue
+                .iter()
+                .all(|(&(_, id), f)| id < count && !f.fd && f.validate().is_ok())
+            && self.flight.as_ref().is_none_or(|e| {
+                e.end >= e.start && e.end <= self.idle && !e.frame.fd && e.frame.validate().is_ok()
+            })
     }
     pub fn next_event(&self) -> Option<u64> {
         self.flight.as_ref().map(|e| e.end).or_else(|| {
@@ -259,6 +299,7 @@ impl CanBus {
         let tx = self.ports[winner].timing;
         let bits = frame.bits();
         let mut fault = self.fault.take();
+        let mut first = bits.len() - 10;
         let mut transmitters = vec![];
         let mut lost = vec![];
         let mut retries = vec![];
@@ -272,7 +313,16 @@ impl CanBus {
                 }
             } else {
                 transmitters.push(id);
-                if f != &frame || !self.ports[id].timing.tracks(tx, &bits) {
+                let different = (f != &frame)
+                    .then(|| {
+                        bits.iter()
+                            .zip(f.bits())
+                            .position(|(&a, b)| a != b)
+                            .map(|i| i + 1)
+                    })
+                    .flatten();
+                if let Some(k) = different.or_else(|| self.ports[id].timing.mismatch(tx, &bits)) {
+                    first = first.min(k);
                     fault = Some(Fault::Recessive)
                 }
             }
@@ -284,11 +334,14 @@ impl CanBus {
             if !p.enabled || transmitters.contains(&id) {
                 continue;
             }
-            if p.timing.tracks(tx, &bits) {
+            if let Some(k) = p.timing.mismatch(tx, &bits) {
+                if !p.silent && !p.passive {
+                    first = first.min(k);
+                    fault.get_or_insert(Fault::Stuff);
+                }
+            } else {
                 receivers.push(id);
-                ack |= !p.silent
-            } else if !p.silent && !p.passive {
-                fault.get_or_insert(Fault::Stuff);
+                ack |= !p.silent;
             }
         }
         if !ack {
@@ -301,18 +354,24 @@ impl CanBus {
                 self.queue.remove(&key);
             }
         }
-        let n = bits.len() as u64;
-        let length = match fault {
-            None => n,
-            Some(Fault::Ack) => n - 8 + 14,
-            Some(_) => n - 10 + 14,
-        };
+        let error_after = fault.map(|f| {
+            if f == Fault::Ack {
+                bits.len() - 8
+            } else {
+                first
+            }
+        });
+        let passive_flag =
+            fault == Some(Fault::Ack) && transmitters.iter().all(|&i| self.ports[i].passive);
+        let length = error_after.map_or(bits.len(), |i| i + 14) as u64;
         let end = start + length * tx.bit;
         self.idle = end + 3 * tx.bit;
         let e = Event {
             start,
             end,
             frame,
+            error_after,
+            passive_flag,
             transmitters,
             lost,
             receivers,
@@ -522,15 +581,7 @@ pub fn vcd(trace: &[Event]) -> String {
         "$timescale 1ps $end\n$scope module can $end\n$var wire 1 ! can_rx $end\n$upscope $end\n$enddefinitions $end\n#0\n1!\n",
     );
     for e in trace.iter().filter(|e| e.kind != Kind::Start) {
-        let mut bits = e.frame.bits();
-        if let Kind::Error(f) = e.kind {
-            bits.truncate(bits.len() - 10);
-            if f == Fault::Ack {
-                bits.extend([true, true])
-            }
-            bits.extend([false; 6]);
-            bits.extend([true; 8]);
-        }
+        let bits = e.levels();
         let bit = (e.end - e.start) / bits.len() as u64;
         let mut last = true;
         for (i, v) in bits.into_iter().enumerate() {
