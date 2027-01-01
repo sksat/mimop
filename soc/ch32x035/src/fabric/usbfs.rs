@@ -1,4 +1,7 @@
 //! CH32X035 x0fs layout. Each direction has its own response and toggle in a shared byte.
+mod host;
+#[cfg(test)]
+mod tests_host;
 use super::*;
 use mimop::{
     time::Tick,
@@ -18,6 +21,7 @@ const RX: u8 = 0x80;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
+    host: host::Host,
     connected: bool,
     base: u8,
     port: u8,
@@ -39,7 +43,8 @@ pub struct Device {
 }
 impl Device {
     pub(super) fn valid(&self) -> bool {
-        Self::valid_mode(0, self.mode[0])
+        self.host.valid()
+            && Self::valid_mode(0, self.mode[0])
             && Self::valid_mode(1, self.mode[1])
             && self.mode[2] & !0x3f == 0
             && self.dma.iter().all(|a| a % 4 == 0 && *a < 20480)
@@ -112,12 +117,18 @@ impl Device {
         let v = v as u8;
         let r = match o {
             0 => {
-                if v & 0xd0 != 0 && !(self.suspended && v & 0xf6 == 0xb0) {
+                if w.is_some() && v & 128 != 0 && !(self.suspended && v & 0xf6 == 0xb0) {
+                    if v & 48 != 0 {
+                        return Err(format!("USBFS unsupported forced line state {v:#x}"));
+                    }
+                    self.suspended = false;
+                } else if v & 0xd0 != 0 && !(self.suspended && v & 0xf6 == 0xb0) {
                     return Err(format!(
-                        "USBFS BASE_CTRL unsupported host, low speed or SYS_CTRL {v:#x}"
+                        "USBFS BASE_CTRL unsupported low speed or SYS_CTRL {v:#x}"
                     ));
                 }
                 if v & 6 != 0 {
+                    self.host.clear(v & 4 != 0);
                     self.flags = 0;
                     self.status = 0;
                     self.len = 0;
@@ -170,12 +181,12 @@ impl Device {
     }
     /// Whether firmware enabled the transceiver as a device (RB_UC_DEV_PU_EN).
     pub(super) fn attached(&self) -> bool {
-        self.base & 1 << 5 != 0
+        self.hosting() || self.base & 1 << 5 != 0
     }
 }
 impl UsbDevicePort for Device {
     fn pull_up(&self) -> bool {
-        self.connected && self.base & 0x26 == 0x20 && self.port & 1 != 0
+        !self.hosting() && self.connected && self.base & 0x26 == 0x20 && self.port & 1 != 0
     }
     fn bus_reset(&mut self, _: u64) {
         self.address = 0;
@@ -308,6 +319,9 @@ impl Controller for Fabric {
             && self.gpio[2].input(17);
         self.usb.schedule(Tick(self.cycles), 48_000_000);
         self.usb_due = self.usb.due.map_or(u64::MAX, |t| t.0);
+        if self.usb.device.hosting() && self.ahb & GATE != 0 {
+            self.usb_due = self.usb.device.host.due();
+        }
         self.due = self.deadline()
     }
 }
@@ -316,13 +330,41 @@ impl Fabric {
         if self.ahb & GATE == 0 || self.usb_reset {
             return Err("USBFS clock gated or in reset".into());
         }
-        self.usb.device.access((a & 1023) as usize, n, w)
+        let o = (a & 1023) as usize;
+        let d = &mut self.usb.device;
+        if d.hosting() && o != 0 {
+            return d.host_access(o, n, w, self.cycles, &self.ram);
+        }
+        let old = d.hosting();
+        let result = d.access(o, n, w)?;
+        if old != d.hosting() {
+            d.host.clear(true);
+            d.port = 0;
+            d.flags = 0;
+            d.status = 0;
+            d.pending = None;
+        }
+        Ok(result)
     }
     pub(super) fn usb_config(&mut self) -> Result<(), String> {
         if self.usb_reset {
-            self.usb.device = Default::default()
+            let mut fresh = Device::default();
+            fresh.inherit_peer(&mut self.usb.device);
+            self.usb.device = fresh
         }
-        if self.afio_ctl & 0x80 != 0 && self.afio_ctl & 3 != 0 {
+        if self.usb.device.hosting() && self.ahb & GATE != 0 {
+            if self.div() != 1 {
+                return Err("USBFS host requires 48 MHz HCLK".into());
+            }
+            let connected = self.afio_ctl & 128 != 0
+                && self.gpio[2].mode(16) == 8
+                && self.gpio[2].mode(17) == 8
+                && self.gpio[2].out & (3 << 16) == 0;
+            self.usb
+                .device
+                .host_update(self.cycles, connected, &self.ram)?;
+        }
+        if !self.usb.device.hosting() && self.afio_ctl & 0x80 != 0 && self.afio_ctl & 3 != 0 {
             return Err("USBFS AFIO_CTLR.UDM_PUE low-speed pull-up is unsupported".into());
         }
         if self.usb.device.base & 32 != 0 && self.ahb & GATE != 0 && self.div() != 1 {
@@ -333,6 +375,12 @@ impl Fabric {
     }
     pub(crate) fn usb_event(&mut self) -> Result<(), String> {
         if self.usb_due <= self.cycles {
+            if self.usb.device.hosting() {
+                self.cache.disturbed = true;
+                self.usb.device.host_event(self.cycles, &mut self.ram)?;
+                self.schedule_usb();
+                return Ok(());
+            }
             // Lend SRAM only for the synchronous host callback.
             std::mem::swap(&mut self.ram, &mut self.usb.device.ram);
             let asleep = self.usb.device.suspended;
@@ -557,7 +605,7 @@ mod tests {
         assert_eq!(d.token(8, out), Answer::Nak);
         assert!(d.access(0x26, 1, Some(1)).is_err());
         assert!(d.access(0x14, 4, Some(20480)).is_err());
-        assert!(d.access(0, 1, Some(0x80)).is_err());
+        assert!(d.access(0, 1, Some(0x80)).is_ok());
         assert!(d.access(12, 1, Some(0x20)).is_err());
     }
     #[test]

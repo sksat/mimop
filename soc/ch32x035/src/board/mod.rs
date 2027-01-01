@@ -126,6 +126,10 @@ impl<W: Wiring> BoardTrait for Board<W> {
         }
         let (mut soc, result) = System::load_package(data, true)?;
         soc.set_mmio_policy(self.soc.mmio_policy());
+        soc.bus
+            .usb
+            .device
+            .inherit_peer(&mut self.soc.bus.usb.device);
         soc.bus.usb.inherit(&mut self.soc.bus.usb);
         soc.bus.analog = self.soc.bus.analog;
         soc.bus.buses.spi = std::mem::take(self.soc.spi1());

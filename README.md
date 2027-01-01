@@ -119,7 +119,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | ✅ | [✅][mcu-nrf52840] |
 | USB device | · | [🟡][mcu-usb-device] | [🟡][mcu-usb-device] | · | 🟡 | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
+| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ✅ | · |
 | USB PD | · | · | · | ❌ | · | · | · | · | ✅ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |

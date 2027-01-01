@@ -1137,7 +1137,7 @@ The CLI rejects `--revision` and `--errata` for this board.
 | Sleep, Stop and Standby | ✅ | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
-| USB host | ❌ | |
+| USB host | ✅ | Direct full-speed CDC and low-speed HID, control, interrupt and bulk transactions with DMA |
 | Programmable protocol I/O (PIOC) | 🟡 | Which ROM do RCODE selectors 1–3 address? Does CLRWDT have a separate watchdog, and what clocks it and triggers expiry? Exact codec sample phase and SLEEPX mode differences are unspecified |
 | Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
@@ -1253,6 +1253,18 @@ SRAM on start. RX validates the whole frame before scheduling SOP, byte
 and completion events on IRQ49. Hard and cable reset follow RM §3.1.
 RM §21 does not specify the filter width, when IF_RX_BIT reports one
 versus five bits, or wake input qualification. IF_RX_BIT is set on each decoded bit, including the preamble. RX_STATE and the nibble indicator follow symbol progress. PD_FILT_EN delays comparator updates by two stable HCLK cycles. IE_PD_IO routes a transition to WAKE_POLAR on the selected comparator to EXTI29. The BMC API takes decoded half-bit levels and cannot represent shorter glitches.
+
+In USBFS host mode, use `System::set_usb_peer` with
+`Some(mimop::usb::link::Peer::keyboard())`, `Some(Peer::cdc())`, or
+`None` to unplug. Configure PC16 and PC17 as pull-down inputs and enable
+USB_IOEN (RM §8). Firmware controls bus reset, address, speed, tokens
+and the SOF timer. Use `usb_peer_mut` to enqueue eight-byte keyboard
+reports (EP1) or bulk input (EP2) and collect CDC output. The link
+schedules nominal packet times without bit stuffing. Low-speed ports
+send keep-alives. A missed response returns PID zero. Use
+`usb_host_fifo_overflow` during an IN packet to inject an overrun.
+The packet link does not simulate FIFO bus contention. Hub PRE, forced
+line test states and isochronous host endpoints are rejected.
 
 USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
 full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the

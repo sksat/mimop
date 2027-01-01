@@ -163,6 +163,7 @@ impl Fabric {
         }
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
+        fresh.usb.device.inherit_peer(&mut self.usb.device);
         fresh.usb.inherit(&mut self.usb);
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
@@ -599,7 +600,9 @@ impl Bus for Fabric {
                     0x40023400
                         ..=0x400237ff
                             | AFIO_CTLR
+                            | 0x4001100c
                             | 0x4001101c
+                            | 0x40011020
                             | 0x40021004
                             | 0x4002100c
                             | 0x40021014

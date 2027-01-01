@@ -109,7 +109,7 @@ Hello from mimop!
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | ✅ | [✅](docs/mcu.md#nrf52840) |
 | USB device | · | [🟡](docs/mcu.md#usb-device) | [🟡](docs/mcu.md#usb-device) | · | 🟡 | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
+| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ✅ | · |
 | USB PD | · | · | · | ❌ | · | · | · | · | ✅ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
