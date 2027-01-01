@@ -1,4 +1,4 @@
-import { pinLabel as builtInLabel } from "@sksat/mimop-component-view/data";
+import { builtinBoards, pinLabel as builtInLabel } from "@sksat/mimop-component-view/data";
 import type { BoardView, InventoryPin } from "@sksat/mimop-component-view";
 import { isKnownBoard } from "./boards";
 import type { Board, BuiltinBoard } from "./wasm";
@@ -55,6 +55,11 @@ export function setNativeBoard(
 
 export function nativeBoard(id: string) {
   return active?.id === id ? active : undefined;
+}
+
+export function isAvr(board: Board) {
+  const profile = nativeBoard(board)?.inventory.profile ?? board;
+  return builtinBoards.find(({ id }) => id === profile)?.family === "AVR";
 }
 
 export function pinLabel(board: Board, pin: number) {

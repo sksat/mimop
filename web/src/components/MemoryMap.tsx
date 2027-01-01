@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import type { Part } from "../memory/elf";
 import { blockHeights, formatSize, offsetIn, regionUse, type Block, type RegionUse } from "../memory/layout";
-import { nativeBoard } from "../nativeBoard";
+import { isAvr, nativeBoard } from "../nativeBoard";
 import { AVR_DATA, BOARD_MEMORY } from "../memory/regions";
 import type { Board } from "../wasm";
 import { parseDebugSnapshot } from "./debugSnapshot";
@@ -36,7 +36,7 @@ export function MemoryMap({ board, parts, debugSnapshotRaw, subscribe, unsubscri
     const sp = cpu.registers.find(r => /^(sp|r13)$/i.test(r.name))?.value;
     return [
       { name: "pc", address: cpu.pc_byte_addr },
-      ...(sp === undefined ? [] : [{ name: "sp", address: board === "arduino-uno" ? sp + AVR_DATA : sp }]),
+      ...(sp === undefined ? [] : [{ name: "sp", address: isAvr(board) ? sp + AVR_DATA : sp }]),
     ];
   }, [board, debugSnapshotRaw]);
   const uses = useMemo(() => (BOARD_MEMORY[nativeBoard(board)?.inventory.profile ?? board] ?? []).map(region => regionUse(region, parts ?? [])), [board, parts]);
@@ -48,7 +48,7 @@ export function MemoryMap({ board, parts, debugSnapshotRaw, subscribe, unsubscri
     {parts === null || parts.length === 0
       ? <p className="debug-drawer-empty">Load an ELF file to see what it puts where.</p> : null}
     <div className="memory-columns">
-      {shown.map(use => <Column key={use.region.base} use={use} marks={marks} avr={board === "arduino-uno"} />)}
+      {shown.map(use => <Column key={use.region.base} use={use} marks={marks} avr={isAvr(board)} />)}
     </div>
     {rest.length > 0 && <p className="memory-rest">Not used: {rest.map(({ region }) => `${region.name} ${formatSize(region.size)}`).join(", ")}</p>}
   </section>;

@@ -1,4 +1,4 @@
-import { nativeBoard } from "../nativeBoard";
+import { isAvr, nativeBoard } from "../nativeBoard";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { UsbCommand, UsbState } from "../session/protocol";
 import { uartPortsForBoard } from "../boards";
@@ -116,7 +116,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const channels: Channel[] = uartPortsForBoard(board).map(uart => ({
     label: nativeBoard(board)?.view?.uarts.find(u => u.port === uart)?.label,
     name: "UART" + uart, port: terminals.uart[uart], uart,
-    peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
+    peer: board.startsWith("nucleo-") ? "ST-LINK" : isAvr(board) ? "USB serial" : "Serial adapter",
   }));
   if (usb) channels.push({ name:"USB", port:terminals.usb, peer:"USB serial" });
   if (raw || ((rttAvailable || channels.length === 0) && !decoded)) channels.push({ name: "RTT", port: terminals.rtt, peer: "Debug probe" });

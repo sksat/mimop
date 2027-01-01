@@ -174,6 +174,11 @@ const catalog = [
     recipe: "avr",
   },
   {
+    id: "nano-blink",
+    source: [avr + "blink.S"],
+    recipe: "avr",
+  },
+  {
     id: "uno-uart-hello",
     source: [avr + "uart_hello.S"],
     recipe: "avr",

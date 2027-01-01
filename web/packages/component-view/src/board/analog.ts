@@ -6,13 +6,17 @@ import { STM32_PROFILES } from "./stm32";
 
 export function adcChannelGpio(board: Board, channel: number): number | undefined {
   if (!Number.isInteger(channel) || channel < 0) return undefined;
-  const part = board === "pico-w" ? "rp2040" : builtinBoards.find(b => b.id === board)?.mcu;
-  return part && adcPads[part][channel];
+  const mcu = part(board);
+  return mcu && adcPads[mcu][channel];
+}
+
+function part(board: Board) {
+  return board === "pico-w" ? "rp2040" : builtinBoards.find(b => b.id === board)?.mcu;
 }
 
 export function adcChannelLabel(board: Board, channel: number): string {
   const gpio = adcChannelGpio(board, channel);
-  if (board === "arduino-uno") return gpio === undefined ? `ADC${channel}` : pinLabel(board, gpio) ?? `ADC${channel}`;
+  if (part(board) === "atmega328p") return gpio === undefined ? `ADC${channel}` : pinLabel(board, gpio) ?? `ADC${channel}`;
   const profile = STM32_PROFILES[board];
   if (profile) {
     if (gpio === undefined) return `ADC1_IN${channel}`;

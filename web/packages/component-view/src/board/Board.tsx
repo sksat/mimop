@@ -11,6 +11,7 @@ import { Nucleo144Board } from "./Nucleo144Board";
 import { Nucleo64Board } from "./Nucleo64Board";
 import { BluePillBoard } from "./BluePillBoard";
 import { ArduinoUnoBoard } from "./ArduinoUno";
+import { EdgeBoard } from "./EdgeBoard";
 import { PicoWBoard } from "./PicoW";
 import type { BoardId } from "./catalog.js";
 import type { BoardInput } from "./pinInput.js";
@@ -49,6 +50,8 @@ function BoardArt({ jack, id: board, state: { ledOn, ledRgb, ledMask, gpio } = {
       return <Pico2Board ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2040":
       return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} input={input} />;
+    case "arduino-nano":
+      return <EdgeBoard id={board} ledOn={ledOn} gpio={gpio} input={input} />;
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-h743zi2":

@@ -79,6 +79,7 @@ summary { cursor: pointer; }
 .board-scroll { height: calc(100% - var(--ctl) - 16px); display: flex; overflow: clip; touch-action: none; user-select: none; padding-top: 4px; container-type: size; }
 .workbench-sidebar { margin: auto; width: min(100%, 440px, max(300px, 61cqh)); min-width: 300px; }
 .workbench-sidebar:has([data-board-art*="nucleo"]) { width: min(100%, 816px, 88cqh); min-width: min(100%, 478px); }
+.workbench-sidebar:has([data-board-art="arduino-nano"]) { width: min(100%, 560px, 82cqh); }
 .workbench-sidebar:has([data-board-art="arduino-uno"]) { width: min(100%, 816px, 112cqh); min-width: min(100%, 478px); }
 /* Keep the drawing and its overlaid pin labels in the same viewport. */
 .workbench-sidebar .pico-board-container {

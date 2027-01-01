@@ -4,6 +4,42 @@ type Pins = Pick<BoardConfig, "leftPins" | "rightPins" | "bottomPins">;
 import type { PinDef } from "./BoardParts";
 import type { HeaderPosition } from "./nucleoHeaders";
 export const NUCLEO64_HEADERS = {"CN7": {"x": 3.25, "y": 31.7, "cols": 2, "rows": 19}, "CN10": {"x": 64.21, "y": 31.7, "cols": 2, "rows": 19}, "CN6": {"x": 10.87, "y": 41.9, "cols": 1, "rows": 8, "side": "left"}, "CN8": {"x": 10.87, "y": 64.76, "cols": 1, "rows": 6, "side": "left"}, "CN5": {"x": 59.13, "y": 32.8, "cols": 1, "rows": 10, "side": "right"}, "CN9": {"x": 59.13, "y": 59.68, "cols": 1, "rows": 8, "side": "right"}} as const;
+export const ARDUINO_NANO_PINS: Omit<Pins, "bottomPins"> = {
+  leftPins: [
+    {"pin": 16, "label": "D13/SCK", "color": "spi", "gpio": 5},
+    {"pin": 17, "label": "3V3", "color": "pwr"},
+    {"pin": 18, "label": "AREF", "color": "adc"},
+    {"pin": 19, "label": "A0", "color": "adc", "gpio": 8},
+    {"pin": 20, "label": "A1", "color": "adc", "gpio": 9},
+    {"pin": 21, "label": "A2", "color": "adc", "gpio": 10},
+    {"pin": 22, "label": "A3", "color": "adc", "gpio": 11},
+    {"pin": 23, "label": "A4/SDA", "color": "adc", "gpio": 12},
+    {"pin": 24, "label": "A5/SCL", "color": "adc", "gpio": 13},
+    {"pin": 25, "label": "A6", "color": "adc", "gpio": 23},
+    {"pin": 26, "label": "A7", "color": "adc", "gpio": 24},
+    {"pin": 27, "label": "5V", "color": "pwr"},
+    {"pin": 28, "label": "RESET", "color": "sys"},
+    {"pin": 29, "label": "GND", "color": "gnd"},
+    {"pin": 30, "label": "VIN", "color": "pwr"},
+  ],
+  rightPins: [
+    {"pin": 15, "label": "D12/MISO", "color": "spi", "gpio": 4},
+    {"pin": 14, "label": "D11/MOSI", "color": "spi", "gpio": 3},
+    {"pin": 13, "label": "D10/SS", "color": "spi", "gpio": 2},
+    {"pin": 12, "label": "D9", "color": "gpio", "gpio": 1},
+    {"pin": 11, "label": "D8", "color": "gpio", "gpio": 0},
+    {"pin": 10, "label": "D7", "color": "gpio", "gpio": 22},
+    {"pin": 9, "label": "D6", "color": "gpio", "gpio": 21},
+    {"pin": 8, "label": "D5", "color": "gpio", "gpio": 20},
+    {"pin": 7, "label": "D4", "color": "gpio", "gpio": 19},
+    {"pin": 6, "label": "D3", "color": "gpio", "gpio": 18},
+    {"pin": 5, "label": "D2", "color": "gpio", "gpio": 17},
+    {"pin": 4, "label": "GND", "color": "gnd"},
+    {"pin": 3, "label": "RESET", "color": "sys"},
+    {"pin": 2, "label": "D0/RX", "color": "uart", "gpio": 15},
+    {"pin": 1, "label": "D1/TX", "color": "uart", "gpio": 16},
+  ],
+};
 export const ARDUINO_UNO_PINS: Omit<Pins, "bottomPins"> = {
   leftPins: [
     {"pin": 0, "label": "NC", "color": "nc"},
@@ -343,6 +379,12 @@ export const XIAO_RP2350_PINS: Omit<Pins, "bottomPins"> = {
     {"pin": 9, "label": "D8/SCK", "color": "spi", "gpio": 2},
     {"pin": 8, "label": "D7/RX", "color": "uart", "gpio": 1},
   ],
+};
+export const edgeBoards = {
+  "arduino-nano": {"name": "Arduino Nano", "width": 18, "height": 43.2, "rows": {"left": [3.82, 6.36, 8.9, 11.44, 13.98, 16.52, 19.06, 21.6, 24.14, 26.68, 29.22, 31.76, 34.3, 36.84, 39.38], "right": [3.82, 6.36, 8.9, 11.44, 13.98, 16.52, 19.06, 21.6, 24.14, 26.68, 29.22, 31.76, 34.3, 36.84, 39.38]}, "led": "D13", "leds": [{"index": 0, "color": "#ffb52e", "shape": "square", "at": {"x": 7.4, "y": 31.2}}], "buttons": [{"name": "RESET", "at": {"x": 6.6, "y": 24.4}, "size": {"width": 4.8, "height": 3.2}}], "overhang": 1.5},
+};
+export const edgePins: Record<keyof typeof edgeBoards, Omit<Pins, "bottomPins">> = {
+  "arduino-nano": ARDUINO_NANO_PINS,
 };
 export const LEFT_ROWS = [27.94, 30.48, 33.02, 35.56, 38.1, 40.64, 43.18, 45.72, 50.8, 53.339999999999996, 55.879999999999995, 58.419999999999995, 60.959999999999994, 63.5];
 export const RIGHT_ROWS = [18.796, 21.336, 23.875999999999998, 26.416, 28.956, 31.496, 34.036, 36.576, 39.116, 41.656, 45.72, 48.26, 50.8, 53.339999999999996, 55.879999999999995, 58.42, 60.96, 63.5];

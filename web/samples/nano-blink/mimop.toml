@@ -1,0 +1,8 @@
+format_version = 1
+name = "Nano blink"
+description = "Toggles the D13 LED with roughly 1,000 delay-loop iterations between changes."
+
+[[boards]]
+id = "main"
+type = "arduino-nano"
+firmware = "nano-blink.elf"

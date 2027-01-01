@@ -1,6 +1,6 @@
 import { isControl, MAX_BUS_COMPONENTS } from "./specs";
 import { isKnownBoard } from "../boards";
-import { nativeBoard } from "../nativeBoard";
+import { isAvr, nativeBoard } from "../nativeBoard";
 import { pendingPad } from "@sksat/mimop-component-view/data";
 export { headerSignal } from "@sksat/mimop-component-view/data";
 import type { Board } from "../wasm";
@@ -69,7 +69,7 @@ export function returnRail(spec: string, board: Board) {
   const fields = spec.split(",");
   const toSupply = fields[0] === "led" ? fields.includes("active=low") : fields.includes("active=high");
   if (!toSupply) return "GND";
-  return (nativeBoard(board)?.inventory.profile ?? board) === "arduino-uno" ? "5V" : "3V3";
+  return isAvr(board) ? "5V" : "3V3";
 }
 
 /** Pin order printed on common modules. */
