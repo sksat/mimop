@@ -107,7 +107,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | RTC | · | ✅ | · | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
-| DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡][mcu-ch32x035] | ✅ |
+| DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡][mcu-serial-interfaces] | · | · |
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
@@ -135,6 +135,8 @@ External GPIO transitions on a configured STM32 RX pin can also supply asynchron
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
+
+On nRF52840, APPROTECT blocks probe memory access. CTRL-AP ERASEALL clears flash, UICR and RAM to restore access.
 
 Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
 the STM32, and SLEEP and DORMANT on the RP2040 and RP2350. In SLEEP, both RP chips

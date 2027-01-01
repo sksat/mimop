@@ -1092,7 +1092,7 @@ because the bootloader and UF2 files are not supported.
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. `bus.set_vddh_mv` derives VDD from REGOUT0. `bus.regulators()` reports active converters. Analog load and ramp behavior are absent |
 | System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention | 🟡 | System ON power and retention gate CPU access by section. EasyDMA can still access unpowered sections. |
-| GDB and LLDB | ✅ | Software watchpoints only |
+| GDB and LLDB | ✅ | Software watchpoints only. The shared DWT models CYCCNT but lacks address comparators. |
 | probe-rs | 🟡 | APPROTECT blocks MEM-AP. CTRL-AP supports reset and synchronous ERASEALL. No busy interval or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
 | SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX | ✅ | |
@@ -1114,7 +1114,7 @@ because the bootloader and UF2 files are not supported.
 | COMP and LPCOMP | ✅ | |
 | ECB with EasyDMA | ✅ | |
 | QSPI | 🟡 | EasyDMA, XIP at `0x12000000`, erase, custom instructions and deep power-down. `bus.set_nor_timings` sets external page and erase times (default zero). WIP polling, 32-bit single-lane program and erase. Pin waveforms, XIP stalls and custom EN4B sequences remain open. |
-| PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. Models clock division, ratio, gain and stereo or mono DMA. No bitstream filter or microphone startup noise. |
+| PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. Models clock division, ratio, gain and stereo or mono DMA. PS §6.15 gives no decimation coefficients or transient values for the first roughly 50 samples. Supply those as PCM. |
 | NFC-A | 🟡 | Rust reader via `bus.set_nfc_field`, `inject_nfc` and `take_nfc_frame`. Field wake, full UID cascade selection, CRC-A and EasyDMA. Partial-bit anticollision and 128-carrier WindowGrid. Parity and framing are implicit. Last-bit timing adjustment remains open. |
 | CryptoCell ENABLE and HOST_RGF | ✅ | Lifecycle, key selection, lock and key validity. Only the written-word mask is retained for KDR. |
 | Access control lists (ACL) | 🟡 | Eight write-once regions, two-cycle activation, flash access faults and debugger RAZ/WI. Overlap priority is unspecified. |

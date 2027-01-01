@@ -32,10 +32,13 @@ All crates in the workspace share one version and are released together.
   AAR, BLE including coded PHY, Nordic 1M/2M and IEEE 802.15.4 packet exchange, QSPI
   with XIP, PDM, NFC-A tag, CryptoCell host registers, configurable TEMP, I2S, input
   bias and timed oversampling of the SAADC, and USB isochronous transfers and remote
-  wakeup.
+  wakeup. Added per-device identity, supply monitoring, RAM power control, ACL and MWU,
+  CTRL-AP recovery, trace pin selection, SAADC scan averaging, CCA peak input, NFC-A
+  prefix selection, QSPI erase polling and CryptoCell entropy input.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
-  modes and avr-gdb data watchpoints. Timer2 runs asynchronously
+  sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
+  Application SPM has no effect. Timer2 runs asynchronously
   with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including
   reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
