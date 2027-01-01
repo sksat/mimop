@@ -221,6 +221,7 @@ fn hilo_mcrr_costs_one_gpio_resolve() {
 fn in_reads_sample_the_pad_input() {
     let mut sys = boot_stream(
         &[
+            0xbf00, 0xbf00, // Let the two input synchronizer stages settle.
             0xEE10, 0x3018, // mrc  p0, #0, r3, c0, c8      gpioc_lo_in_get
             0xEC55, 0x4008, // mrrc p0, #0, r4, r5, c8      gpioc_hilo_in_get
             0xEE10, 0x6010, // mrc  p0, #0, r6, c0, c0      gpioc_lo_out_get
@@ -230,7 +231,7 @@ fn in_reads_sample_the_pad_input() {
     );
     sys.periph.sio.gpio.set_out(0x1111_1111);
     sys.set_external_gpio_input(0xc3c3_a5a5_5a5a);
-    for _ in 0..3 {
+    for _ in 0..5 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
     let r = arm(&sys).reg.r;
