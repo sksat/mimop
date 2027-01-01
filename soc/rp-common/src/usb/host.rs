@@ -21,11 +21,12 @@ struct Run {
     reset: Option<u64>,
     start: Option<u64>,
     active: bool,
+    command: u32,
     setup: bool,
     sync: bool,
     second: bool,
     polls: u32,
-    wait: [u16; 16],
+    wait: [u8; 16],
     flight: Option<Flight>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +155,6 @@ impl Port {
                     && r.start.is_none()
                     && r.flight.is_none()))
             && r.polls & !0xfffe == 0
-            && r.wait.iter().all(|&v| v < 1024)
             && (d.registers[SIE_STATUS] & SPEED != SPEED)
             && (d.hosting() && (self.peer.is_some() || self.paired) || *r == Run::default())
             && r.flight.as_ref().is_none_or(|f| {
@@ -223,12 +223,16 @@ impl Port {
             self.run.active = false;
             self.run.start = None;
         } else if x & SIE_CTRL_START_TRANS != 0
+            && !self.run.active
+            && self.run.reset.is_none()
             && self.run.flight.as_ref().is_none_or(|f| f.slot != 0)
         {
             self.run.active = true;
-            self.run.sync = true;
+            self.run.command =
+                x & (SIE_CTRL_SEND_DATA | SIE_CTRL_RECEIVE_DATA | SIE_CTRL_PREAMBLE_EN);
+            self.run.sync = x & SIE_CTRL_SOF_SYNC != 0;
             self.run.second = false;
-            self.run.setup = true;
+            self.run.setup = x & SIE_CTRL_SEND_SETUP != 0;
         }
     }
     pub(super) fn next(&self) -> Option<u64> {
@@ -316,10 +320,6 @@ impl Port {
         if r.flight.is_some() {
             return;
         }
-        if r.active {
-            r.sync &= sie & SIE_CTRL_SOF_SYNC != 0;
-            r.setup &= sie & SIE_CTRL_SEND_SETUP != 0;
-        }
         r.polls &= d.registers[INT_EP_CTRL];
         if r.active && !r.sync && (r.setup || r.ready(d, 0)) || r.polls != 0 {
             r.start.get_or_insert(at + 1);
@@ -356,7 +356,7 @@ impl Port {
                     r.wait[i] -= 1;
                 } else {
                     r.polls |= 1 << i;
-                    r.wait[i] = (d.read_ram(8 * i) >> 16) as u16 & 1023;
+                    r.wait[i] = (d.read_ram(8 * i) >> 18) as u8;
                 }
             }
         }
@@ -414,6 +414,16 @@ impl Port {
                 p.handshake(at, err == 0);
             }
         }
+        if err == 0 && matches!(f.answer, Answer::Nak | Answer::Stall) {
+            let enable = if f.answer == Answer::Nak {
+                INT_NAK
+            } else {
+                INT_STALL
+            };
+            if f.control & enable != 0 {
+                d.registers[EP_STATUS_STALL_NAK] |= 1 << (2 * f.slot);
+            }
+        }
         if err != 0 {
             d.registers[SIE_STATUS] |= err;
         } else {
@@ -442,8 +452,7 @@ impl Port {
                     }
                     if f.setup {
                         r.setup = false;
-                        if d.registers[SIE_CTRL] & (SIE_CTRL_RECEIVE_DATA | SIE_CTRL_SEND_DATA) != 0
-                        {
+                        if r.command & (SIE_CTRL_RECEIVE_DATA | SIE_CTRL_SEND_DATA) != 0 {
                             return;
                         }
                     } else {
@@ -498,7 +507,7 @@ impl Run {
         let second = i == 0 && self.second && ctrl & DOUBLE_BUFFERED != 0;
         let half = (d.read_ram(128 + 8 * i) >> if second { 16 } else { 0 }) as u16;
         let input = if i == 0 {
-            d.registers[SIE_CTRL] & SIE_CTRL_RECEIVE_DATA != 0
+            self.command & SIE_CTRL_RECEIVE_DATA != 0
         } else {
             d.registers[i] & ADDR_ENDP1_INTEP_DIR == 0
         };
@@ -540,7 +549,7 @@ impl Run {
         let address = (addr & 127) as u8;
         let ep = ((addr >> 16) & 15) as u8;
         let pre = if i == 0 {
-            d.registers[SIE_CTRL] & SIE_CTRL_PREAMBLE_EN != 0
+            self.command & SIE_CTRL_PREAMBLE_EN != 0
         } else {
             addr & ADDR_ENDP1_INTEP_PREAMBLE != 0
         };

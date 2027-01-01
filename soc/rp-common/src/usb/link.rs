@@ -110,7 +110,10 @@ impl<const MHZ: u64> Link<MHZ> {
         }
         self.device.write(off, value, kind)?;
         if off == 0x4c && kind != WriteKind::Clr && self.device.hosting() {
-            self.port.command(value);
+            self.port.command(
+                self.device.registers[SIE_CTRL]
+                    | (value & (SIE_CTRL_RESET_BUS | SIE_CTRL_STOP_TRANS | SIE_CTRL_START_TRANS)),
+            );
         }
         Ok(())
     }
