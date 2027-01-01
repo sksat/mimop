@@ -160,3 +160,22 @@ fn slave_uses_selected_nss_ck_and_rx() {
     }
     assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0x93);
 }
+
+// RM0444 §33.5.6. Reapplying an undriven board input creates no falling edge.
+#[test]
+fn floating_rx_does_not_start_a_frame() {
+    let mut b = Stm32g071Bus::new(None);
+    for (address, value) in [
+        (0x4002_1034, 1),
+        (0x4002_103c, 1 << 17),
+        (0x5000_0000, 2 << 6),
+        (0x5000_0020, 1 << 12),
+        (0x4000_440c, 16),
+        (0x4000_4400, 5),
+    ] {
+        b.write32(&(), address, value).unwrap();
+    }
+    b.set_external(PortId::A, 3, None);
+    b.set_tick(Tick(200));
+    assert_eq!(b.read32(&(), 0x4000_441c).unwrap() & 0x2f, 0);
+}

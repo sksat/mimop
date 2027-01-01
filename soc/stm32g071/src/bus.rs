@@ -518,13 +518,16 @@ impl Stm32g071Bus {
     }
     pub fn set_external(&mut self, port: PortId, pin: usize, level: Option<bool>) {
         let before = self.wake_levels(port);
+        let changed = pin < 16 && self.gpio[port.index()].external_inputs()[pin] != level;
         self.gpio[port.index()].set_external(pin, level);
-        if let Some(i) = self.routed_rx(port, pin) {
+        if changed && let Some(i) = self.routed_rx(port, pin) {
             let high = self.gpio[port.index()].pad_levels() & (1 << pin) != 0;
             self.invalidate_usart(i);
             self.usart[i].rx_pad(high, self.tick);
         }
-        self.slave_input(port, pin);
+        if changed {
+            self.slave_input(port, pin);
+        }
         self.sample_wkup(port, before);
         self.next_due.set(None);
         self.pad_dirty = true;
