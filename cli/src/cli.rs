@@ -22,13 +22,19 @@ pub struct BoardVariants {
 pub(crate) fn variants(name: &str) -> Option<BoardVariants> {
     RUNNER.get()?.boards.get(name)?.variants
 }
+mod view;
+pub(crate) fn board_view(id: &str) -> Option<&'static mimop::board_view::BoardView> {
+    RUNNER.get()?.boards.get(id)?.view.as_ref()
+}
 struct Factory {
+    view: Option<mimop::board_view::BoardView>,
     variants: Option<BoardVariants>,
     cli: Box<dyn Fn() -> Box<dyn run::CliBoard> + Send + Sync>,
     web: Box<dyn Fn() -> Box<dyn WebBoard> + Send + Sync>,
 }
 #[derive(Default)]
 pub struct Cli {
+    last: Option<&'static str>,
     boards: BTreeMap<&'static str, Arc<Factory>>,
 }
 
@@ -58,13 +64,26 @@ impl Cli {
             !name.is_empty() && run::parse_board(name).is_err() && !self.boards.contains_key(name),
             "invalid or duplicate board name: {name}"
         );
+        self.last = Some(name);
         self.boards.insert(
             name,
             Arc::new(Factory {
+                view: None,
                 variants: None,
                 cli: Box::new(move || Box::new(make())),
                 web: Box::new(move || Box::new(make())),
             }),
+        );
+        self
+    }
+    /// Attach a TOML drawing to the most recently registered board.
+    pub fn view(mut self, source: &str) -> Self {
+        let id = self.last.expect("view requires a board");
+        let factory = Arc::get_mut(self.boards.get_mut(id).unwrap()).unwrap();
+        assert!(factory.view.is_none(), "duplicate view for {id}");
+        factory.view = Some(
+            view::parse_view(source, (factory.web)().as_ref())
+                .unwrap_or_else(|error| panic!("{id} view: {error}")),
         );
         self
     }

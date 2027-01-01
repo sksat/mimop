@@ -1,0 +1,97 @@
+version = 1
+name = "Panel"
+size = { width = 32, height = 45 }
+background = { kind = "outline", color = "#176b50" }
+
+[[pins]]
+name = "PA0"
+gpio = 0
+at = { x = 2.5, y = 5 }
+side = "left"
+number = "1"
+kind = "gpio"
+
+[[pins]]
+name = "PA1"
+gpio = 1
+at = { x = 2.5, y = 13 }
+side = "left"
+number = "2"
+kind = "gpio"
+
+[[pins]]
+name = "PA2"
+gpio = 2
+at = { x = 2.5, y = 21 }
+side = "left"
+number = "3"
+kind = "gpio"
+
+[[pins]]
+name = "PA3"
+gpio = 3
+at = { x = 2.5, y = 29 }
+side = "left"
+number = "4"
+kind = "gpio"
+
+[[pins]]
+name = "GND"
+at = { x = 2.5, y = 37 }
+side = "left"
+number = "5"
+kind = "ground"
+
+[[pins]]
+name = "3V3"
+at = { x = 29.5, y = 5 }
+side = "right"
+number = "6"
+kind = "power"
+
+[[pins]]
+name = "PB0"
+gpio = 16
+at = { x = 29.5, y = 13 }
+side = "right"
+number = "7"
+kind = "gpio"
+
+[[pins]]
+name = "PB1"
+gpio = 17
+at = { x = 29.5, y = 21 }
+side = "right"
+number = "8"
+kind = "gpio"
+
+[[pins]]
+name = "PB2"
+gpio = 18
+at = { x = 29.5, y = 29 }
+side = "right"
+number = "9"
+kind = "gpio"
+
+[[pins]]
+name = "PB3"
+gpio = 19
+at = { x = 29.5, y = 37 }
+side = "right"
+number = "10"
+kind = "gpio"
+
+[[leds]]
+index = 0
+color = "#ff3030"
+shape = "circle"
+at = { x = 16, y = 12 }
+
+[[buttons]]
+name = "B1"
+at = { x = 13, y = 28 }
+size = { width = 6, height = 5 }
+
+[[uarts]]
+port = 0
+label = "Console"

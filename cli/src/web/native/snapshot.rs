@@ -115,6 +115,7 @@ impl Native {
             }
             v["type"] = json!(if cut.snapshot {
                 v["inventory"] = inventory::inventory(self.emu.scenario_board_ref());
+                v["view"] = json!(crate::cli::board_view(&self.board));
                 "connect_snapshot"
             } else {
                 "state"

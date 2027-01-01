@@ -34,6 +34,7 @@ pub mod arm;
 pub mod assert_dsl;
 pub mod board;
 pub mod board_io;
+pub mod board_view;
 pub mod bus;
 pub mod bus_component;
 pub mod debug;
