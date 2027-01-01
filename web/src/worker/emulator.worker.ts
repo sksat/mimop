@@ -23,6 +23,7 @@ export interface EmulatorBridgeLike {
   clear_boot_rom?(): void;
   bus_component_support?(): boolean;
   set_components?(specs: string): void;
+  set_components_with_image?(specs: string, image: Uint8Array): void;
   changed_frame?(): Uint8Array | undefined;
   bus_components_json?(): string;
   set_mmio_policy?(policy: string): void;
@@ -942,7 +943,11 @@ export function createHandler(
         try {
           if (cmd.type === "set_boot_rom") { parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data))); bootRomBytes = cmd.data.slice(); }
           if (cmd.type === "clear_boot_rom") { emu.clear_boot_rom?.(); bootRomBytes = null; }
-          if (cmd.type === "set_components") emu.set_components!(cmd.specs.join("\n"));
+          if (cmd.type === "set_components") {
+            const specs = cmd.specs.join("\n");
+            if (cmd.image) emu.set_components_with_image!(specs, cmd.image);
+            else emu.set_components!(specs);
+          }
           if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
           postBootConfig();
           // A ROM for a pending restore is applied by that restore; reloading

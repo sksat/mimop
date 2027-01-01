@@ -16,22 +16,29 @@ interface Props {
   busy: boolean;
   disabledReason?: string;
   error?: string | null;
-  onChange: (specs: string[]) => void;
+  onChange: (specs: string[], image?: Uint8Array) => void;
 }
 type AddProps = Pick<Props, "board" | "specs" | "onChange"> & { disabled: boolean };
 
 function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { draft: Draft }) {
   const [values, setValues] = useState(draft.values);
   const set = (id: string, value: string) => setValues({ ...values, [id]: value });
-  const spec = draftSpec(draft, values, board);
-  const problem = draftError(draft, values, board) ?? componentLimitError(specs, spec) ??
+  const [image, setImage] = useState<Uint8Array>();
+  const [fileError, setFileError] = useState<string>();
+  const [reading, setReading] = useState(false);
+  const spec = image ? draft.kind.id + ",bank=" + values.bank + ",image=upload-" + draft.kind.id + "-" + values.bank
+    : draftSpec(draft, values, board);
+  const problem = fileError ?? draftError(draft, values, board) ?? componentLimitError(specs, spec) ??
     (addComponent(specs, spec) === specs ? "This component is already connected." : undefined);
   return <form className="component-form" onSubmit={event => {
     event.preventDefault();
-    if (!disabled && !problem) onChange(addComponent(specs, spec));
+    if (disabled || problem || reading) return;
+    const next = addComponent(specs, spec);
+    if (image) onChange(next, image);
+    else onChange(next);
   }}>
     {draft.kind.options.map(({ id, label, choices }) => <label key={id}>{label}
-      {choices ? <select value={values[id]} disabled={disabled} onChange={event => set(id, event.target.value)}>
+      {choices ? <select value={values[id]} disabled={disabled || (id === "size" && !!image)} onChange={event => set(id, event.target.value)}>
         {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
       </select> : <input value={values[id]} maxLength={16} disabled={disabled} onChange={event => set(id, event.target.value)} />}
     </label>)}
@@ -42,7 +49,24 @@ function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { dra
           <option key={name} value={name} disabled={!!usedBy}>{usedBy ? `${label}: ${usedBy}` : label}</option>)}
       </select>
     </label>)}
-    <button className="btn" disabled={disabled || !!problem}>Add</button>
+    {values.bank && <label>Initial image
+      <input type="file" disabled={disabled || reading} onChange={async event => {
+        const file = event.target.files?.[0];
+        setImage(undefined);
+        setFileError(undefined);
+        if (!file) return;
+        if (file.size > 268435456 || !file.size) {
+          setFileError("Choose a nonempty image up to 256 MiB.");
+          return;
+        }
+        setReading(true);
+        try { setImage(new Uint8Array(await file.arrayBuffer())); }
+        catch { setFileError("Could not read this image."); }
+        finally { setReading(false); }
+      }} />
+    </label>}
+    {image && <small>{image.length} bytes</small>}
+    <button className="btn" disabled={disabled || reading || !!problem}>Add</button>
     {problem && <p role="alert">{problem}</p>}
   </form>;
 }
@@ -96,7 +120,8 @@ export function Components({ board, caps, supported, specs, componentStatus, run
   return <div role="group" aria-label="Components" className="components">
     {specs.length > 0 && <h2>Connected</h2>}
     {specs.map((spec, index) => {
-      const live = isControl(spec) ? undefined : componentStatus[specs.slice(0, index).filter(s => !isControl(s)).length];
+      const bus = (s: string) => !isControl(s) && !/^(sram|nor|nand|sdram),/.test(s);
+      const live = bus(spec) ? componentStatus[specs.slice(0, index).filter(bus).length] : undefined;
       const status = live && [live.instance, live.routed ? "connected" : "pins not set up by the firmware",
         ...live.selected === null ? [] : [live.selected ? "CS active" : "CS inactive"]].join(", ");
       return <div key={spec} className="component-entry" data-spec={spec}>

@@ -503,6 +503,19 @@ impl Emulator {
         changed_frame(&self.board.framebuffer()?, &mut self.last_frame)
     }
     pub fn set_components(&mut self, specs: &str) -> Result<(), String> {
+        self.configure_components(specs, None)
+    }
+
+    /// An uploaded image belongs to the last (newly added) component.
+    pub fn set_components_with_image(&mut self, specs: &str, image: &[u8]) -> Result<(), String> {
+        self.configure_components(specs, Some(image))
+    }
+
+    fn configure_components(
+        &mut self,
+        specs: &str,
+        mut image: Option<&[u8]>,
+    ) -> Result<(), String> {
         let mut components = Vec::new();
         for (index, line) in specs.lines().enumerate() {
             if line.trim().is_empty() {
@@ -525,6 +538,32 @@ impl Emulator {
                 line.parse::<ComponentSpec>()
                     .map_err(|e| format!("line {}: {e}", index + 1))?,
             );
+        }
+        let count = components.len();
+        for (i, component) in components.iter_mut().enumerate() {
+            let ComponentSpec::Memory(m) = component else {
+                continue;
+            };
+            let Some(key) = &m.image else { continue };
+            if *key != format!("upload-{}-{}", m.kind, m.bank) {
+                return Err("Select an image in the memory component form".into());
+            }
+            if i + 1 == count
+                && let Some(bytes) = image.take()
+            {
+                if bytes.len() > 1 << 28 {
+                    return Err("Memory image exceeds 256 MiB".into());
+                }
+                m.bytes = Some(bytes.into());
+            } else {
+                m.bytes = self.config.components.iter().find_map(|old| match old {
+                    ComponentSpec::Memory(prev) if prev.image == m.image => prev.bytes.clone(),
+                    _ => None,
+                });
+            }
+        }
+        if image.is_some() {
+            return Err("Expected an uploaded memory component".into());
         }
         if components
             .iter()
@@ -1351,6 +1390,24 @@ mod tests {
 
     const EEPROM: &str = "24c02@0x50,scl=PB8,sda=PB9";
     const SPI: &str = "spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA0";
+
+    #[test]
+    fn fmc_upload_survives_wiring_changes() {
+        let mut web = Emulator::new("nucleo-h743zi2").unwrap();
+        let spec = "sram,bank=1,image=upload-sram-1";
+        assert!(web.set_components(spec).is_err());
+        web.set_components_with_image(spec, &[1, 2, 3, 4]).unwrap();
+        web.set_components(&format!("{spec}\nsram,bank=2,size=4096"))
+            .unwrap();
+        let ComponentSpec::Memory(m) = &web.config.components[0] else {
+            panic!()
+        };
+        assert_eq!(m.contents().unwrap(), [1, 2, 3, 4]);
+        assert!(
+            web.set_components_with_image("sram,bank=2,image=host.bin", &[0; 4])
+                .is_err()
+        );
+    }
 
     #[test]
     fn uno_requires_twi_pins() {

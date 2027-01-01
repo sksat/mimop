@@ -86,3 +86,16 @@ it("explains disconnected pads", () => {
   ] }]} />);
   expect(screen.getByText(reason)).toBeVisible();
 });
+
+it("passes FMC image bytes separately from the component spec", async () => {
+  const onChange = vi.fn();
+  render(<Components {...props} board="nucleo-h743zi2" specs={[]} componentStatus={[]} onChange={onChange} />);
+  fireEvent.click(kind("SRAM"));
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const file = new File([bytes], "initial.bin");
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(screen.getByLabelText("Initial image"), { target: { files: [file] } });
+  await screen.findByText("4 bytes");
+  add();
+  expect(onChange).toHaveBeenCalledWith(["sram,bank=1,image=upload-sram-1"], bytes);
+});

@@ -243,6 +243,16 @@ impl EmulatorBridge {
             .map_err(|e| input_js_error(&e))
     }
 
+    pub fn set_components_with_image(&mut self, specs: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .set_components_with_image(specs, bytes)
+            .map_err(|e| input_js_error(&e))
+    }
+
     pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
         self.system.changed_frame()
     }

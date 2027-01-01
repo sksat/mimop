@@ -887,8 +887,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     bootNotice,
     busComponents: boot.busComponents,
     acceptedComponentSpecs: boot.acceptedComponentSpecs,
-    setComponents: (specs: string[]) => {
-      if (!boot.change({ type: "set_components", specs }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
+    setComponents: (specs: string[], image?: Uint8Array) => {
+      if (!boot.change({ type: "set_components", specs, ...(image && { image }) }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
     },
     setMmioPolicy,
     setBootRom,
