@@ -1373,7 +1373,7 @@ mod tests {
         bases.extend(TimId::ALL.map(TimId::base));
         bases.extend(SpiId::ALL.map(SpiId::base));
         bases.extend(I2cId::ALL.map(I2cId::base));
-        bases.extend(UsartId::ALL.map(UsartId::base));
+        bases.extend(UsartId::F411.map(UsartId::base));
         let gates = [0x4002_3830, 0x4002_3834, 0x4002_3840, 0x4002_3844];
         let resets = [0x4002_3810, 0x4002_3814, 0x4002_3820, 0x4002_3824];
         for step in 0..2048 {

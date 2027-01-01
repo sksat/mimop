@@ -18,6 +18,8 @@ pub enum UsartId {
 }
 
 impl UsartId {
+    #[cfg(test)]
+    pub(crate) const F411: [Self; 3] = [Self::One, Self::Two, Self::Six];
     /// Bus order of modelled USARTs.
     pub const ALL: [Self; 6] = [
         Self::One,

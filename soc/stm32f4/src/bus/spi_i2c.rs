@@ -87,7 +87,7 @@ impl SerialPorts {
         self.deadlines.update(index, due);
     }
 
-    pub(super) fn sync(&mut self, now: Tick, gates: u32) -> bool {
+    pub(super) fn sync(&mut self, now: Tick, gates: u64) -> bool {
         if self.deadlines.next().is_none_or(|d| d > now) {
             return false;
         }

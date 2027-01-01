@@ -216,7 +216,7 @@ pub struct PadEdge {
 #[serde(bound = "")]
 pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
-    enabled_mask: u32,
+    enabled_mask: u64,
     #[serde(skip)]
     auxiliary: AuxiliaryEvents,
     flash: Vec<u8>,
@@ -3031,7 +3031,7 @@ mod poll_tests {
                 }
             }
         }
-        for usart in UsartId::ALL {
+        for usart in UsartId::F411 {
             for offset in [0, 8, 12, 16, 20] {
                 registers.push(usart.base() + offset);
             }

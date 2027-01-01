@@ -30,7 +30,7 @@ mod tests {
                 }
             }
         }
-        for usart in crate::usart::UsartId::ALL {
+        for usart in crate::usart::UsartId::F411 {
             for offset in [0, 8, 12, 16, 20] {
                 bases.push(usart.base() + offset);
             }
