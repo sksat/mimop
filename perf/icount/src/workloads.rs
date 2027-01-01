@@ -1,8 +1,10 @@
 //! Firmware workloads and their emulated drivers. Each run warms up before
 //! entering the symbol that bounds Callgrind collection.
 
+use mimop::board::Board;
 use mimop::time::Tick;
 use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_nrf52840_dk::Nrf52840Dk;
 use mimop_rp2040::system::Rp2040System;
 use mimop_rp2350::system::Rp2350System;
 use mimop_stm32f4::f446::Stm32f446System;
@@ -83,6 +85,9 @@ pub struct RunResult {
     pub path: PathStats,
 }
 const SPECS: &[(&str, &str, &str, &str, Path)] = &[
+    ("nrf52840", "busy_loop", "run_until", "nrf", Path::Any),
+    ("nrf52840", "uarte_dma", "run_until", "nrf", Path::Any),
+    ("nrf52840", "radio", "run_until", "nrf", Path::Any),
     // Fixed branch loop through the single-core fused quiet-tick loop.
     (
         "rp2040",
@@ -1032,6 +1037,25 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             }
             "f411_embassy" => firmware::build_f411_embassy(manifest).map(|elves| elves.blinky),
             "f446_embassy" => firmware::build_f446_embassy(manifest).map(|elves| elves.blinky),
+            "nrf" => {
+                let dir = mimop_testkit::scratch::ScratchDir::new("nrf");
+                let file = dir.path().join("main.elf");
+                let status = Command::new("arm-none-eabi-gcc")
+                    .args([
+                        "-mcpu=cortex-m4",
+                        "-mthumb",
+                        "-nostdlib",
+                        "-Wl,-Ttext=0,-e,0",
+                    ])
+                    .arg(format!("-D{name}"))
+                    .arg(FilePath::new(manifest).join("../firmware/nrf52840.S"))
+                    .arg("-o")
+                    .arg(&file)
+                    .status()
+                    .ok()?;
+                assert!(status.success());
+                std::fs::read(file).ok()
+            }
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
         })
@@ -1103,6 +1127,7 @@ enum System {
     Stm32f411(Box<Stm32f411System>),
     Stm32f446(Box<Stm32f446System>),
     Stm32h743(Box<Stm32h743System>),
+    Nrf(Box<Nrf52840Dk>),
     Stm32g071(Box<Stm32g071System>),
     Stm32l476(Box<Stm32l476System>),
     Avr(Box<Atmega328pSystem>),
@@ -1146,6 +1171,7 @@ impl WorkloadState {
             (System::Stm32g071(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
             }
+            (System::Nrf(s), _) => ("executed ticks", s.current_tick().0),
             (System::Stm32g071(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Stm32f103(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
@@ -1195,6 +1221,7 @@ impl WorkloadState {
             System::Stm32f411(s) => s.current_tick().0,
             System::Stm32f446(s) => s.current_tick().0,
             System::Stm32h743(s) => s.current_tick().0,
+            System::Nrf(s) => s.current_tick().0,
             System::Stm32g071(s) => s.current_tick().0,
             System::Stm32l476(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
@@ -1208,6 +1235,7 @@ impl WorkloadState {
             System::Stm32f411(s) => s.halt_reason().is_some(),
             System::Stm32f446(s) => s.halt_reason().is_some(),
             System::Stm32h743(s) => s.halt_reason().is_some(),
+            System::Nrf(s) => s.is_halted(),
             System::Stm32g071(s) => s.is_halted(),
             System::Stm32l476(s) => s.is_halted(),
             System::Avr(s) => s.is_halted(),
@@ -1227,6 +1255,7 @@ impl WorkloadState {
                 System::Stm32f446(_) => 16_000,
                 System::Stm32h743(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
                 System::Stm32h743(_) => 64_000,
+                System::Nrf(_) => 64000,
                 System::Stm32g071(_) => 16_000,
                 System::Stm32l476(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
                 System::Stm32l476(_) => 4_000,
@@ -1251,6 +1280,7 @@ impl WorkloadState {
                         s.sample_gpio_inputs();
                     }
                 }
+                System::Nrf(s) => s.run_until(Tick(next)),
                 System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Stm32l476(s) => {
                     s.run_until(Tick(next));
@@ -1276,6 +1306,7 @@ impl WorkloadState {
                     System::Stm32f411(_) => unreachable!(),
                     System::Stm32f446(_) => unreachable!(),
                     System::Stm32h743(_) => unreachable!(),
+                    System::Nrf(_) => unreachable!(),
                     System::Stm32g071(_) => unreachable!(),
                     System::Stm32l476(_) => unreachable!(),
                 }
@@ -1311,6 +1342,7 @@ impl WorkloadState {
                     s.step_one();
                 }
             }
+            System::Nrf(_) => unreachable!(),
             System::Stm32g071(s) => {
                 for _ in 0..count {
                     if s.is_halted() {
@@ -1404,6 +1436,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
                 s.bus_mut().set_external(PortId::C, 13, Some(true));
             }
             System::Stm32l476(Box::new(s))
+        }
+        "nrf52840" => {
+            let mut s = Nrf52840Dk::new();
+            s.load_elf(&elf)?;
+            System::Nrf(Box::new(s))
         }
         "stm32g071" => {
             let mut s = Stm32g071System::new(None);

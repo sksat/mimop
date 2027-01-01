@@ -2,6 +2,9 @@
 fn tiny_native_runs() {
     let ids = mimop_icount::workloads::ids();
     for id in [
+        "nrf52840/busy_loop/run_until",
+        "nrf52840/uarte_dma/run_until",
+        "nrf52840/radio/run_until",
         "rp2040/pwm_fade/run_until",
         "rp2350/pwm_fade/run_until",
         "rp2350/block_thrash/run_until",
