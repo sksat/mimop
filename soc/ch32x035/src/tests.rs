@@ -2202,3 +2202,57 @@ fn analog_routes() {
     s.run_until(420).unwrap();
     assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), 1489);
 }
+
+// RM §§16.2.5, 16.3.1, 16.3.3–7. Host clocks include the CRC frame.
+#[test]
+fn spi_slave_direction_and_crc() {
+    use mimop::board_io::SpiTransfer;
+    for (ctl, words, reply, rx, err) in [
+        (0x8000, vec![2], vec![None], true, false),
+        (0xc000, vec![2], vec![Some(1)], false, false),
+        (0x2000, vec![2, 14], vec![Some(1), Some(7)], true, false),
+        (0x2000, vec![2, 15], vec![Some(1), Some(7)], true, true),
+    ] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.bus.access(0x40021018, 4, Some(4096)).unwrap();
+        let base = 0x40013000;
+        s.bus.access(base, 2, Some(ctl)).unwrap();
+        s.bus.access(base, 2, Some(ctl | 64)).unwrap();
+        if ctl != 0x8000 {
+            s.bus.access(base + 12, 2, Some(1)).unwrap();
+        }
+        if ctl == 0x2000 {
+            s.bus.access(base, 2, Some(ctl | 0x1040)).unwrap();
+        }
+        s.bus
+            .host_spi(SpiTransfer {
+                bus: 1,
+                words,
+                hz: 100000,
+            })
+            .unwrap();
+        s.run_until(4000).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = ctl;
+        while s.now < 8100 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 67 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        assert_eq!(s.bus.buses.replies.pop_front().unwrap().words, reply);
+        assert_eq!(
+            s.bus.access(base + 8, 2, None).unwrap() & 0x51,
+            u32::from(rx) | u32::from(err) << 4
+        );
+        if ctl == 0x2000 {
+            assert_eq!(s.bus.access(base + 20, 2, None).unwrap(), 14);
+            assert_eq!(s.bus.access(base + 24, 2, None).unwrap(), 7);
+            s.bus.access(base + 8, 2, Some(0)).unwrap();
+            assert_eq!(s.bus.access(base + 8, 2, None).unwrap() & 16, 0);
+        }
+    }
+}

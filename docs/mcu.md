@@ -1006,7 +1006,7 @@ CPU cycle when the divider changes.
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and divided ETR gating |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
-| SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
+| SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
 | DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
@@ -1050,7 +1050,10 @@ uses three samples spaced 1/16 bit apart around the center. In half duplex
 they see the resolved TX pad, including any peer pulling the wire low.
 
 SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or software
-selection. Master hardware NSS follows SPE with SSOE enabled.
+selection. Master hardware NSS follows SPE with SSOE enabled. Single-wire
+slave transfers obey BIDIOE. Full-duplex CRC uses separate zero-reset
+accumulators, wire-order input and the programmed polynomial. RM §16.2.5
+gives no LSBFIRST checksum example to verify the reflection convention.
 
 I2C1 uses the shared host master on bus 1. For a 10-bit address, use the 7-bit
 header `0x78 | (address >> 8)` and put the low address byte first in the write

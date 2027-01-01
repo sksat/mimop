@@ -37,6 +37,7 @@ pub(crate) struct Buses {
     pub frames: u64,
     burst: Option<Box<Burst>>,
     pub(crate) replies: std::collections::VecDeque<SpiResult>,
+    crc: SpiCrc,
     fault: bool,
     clear_fault: bool,
     tx: Option<u16>,
@@ -59,6 +60,63 @@ pub(crate) struct Buses {
     pub(super) event: Option<(u64, Event)>,
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct SpiCrc {
+    polynomial: u16,
+    tx: u16,
+    rx: u16,
+    sending: bool,
+    error: bool,
+}
+impl Default for SpiCrc {
+    fn default() -> Self {
+        Self {
+            polynomial: 7,
+            tx: 0,
+            rx: 0,
+            sending: false,
+            error: false,
+        }
+    }
+}
+
+impl Buses {
+    fn receive_frame(&mut self, tx: Option<u16>, rx: u16) -> Result<(), String> {
+        if self.crc.sending {
+            self.crc.error |= self.order(rx) != self.crc.rx;
+            self.crc.sending = false;
+            return Ok(());
+        }
+        if self.ctl & 0x2000 != 0 {
+            let bits = self.bits();
+            let top = 1 << (bits - 1);
+            let poly = self.crc.polynomial;
+            let advance = |mut state: u16, word: u16| {
+                state ^= word;
+                for _ in 0..bits {
+                    state = (state << 1) ^ if state & top != 0 { poly } else { 0 };
+                }
+                state & (u16::MAX >> (16 - bits))
+            };
+            self.crc.tx = advance(
+                self.crc.tx,
+                tx.ok_or("SPI1 CRC without slave transmit data")?,
+            );
+            self.crc.rx = advance(self.crc.rx, rx);
+            if self.ctl & 0x1000 != 0 {
+                self.ctl &= !0x1000;
+                self.crc.sending = true;
+            }
+        }
+        if self.rx.is_some() {
+            self.overrun = true;
+        } else {
+            self.rx = Some(self.order(rx));
+        }
+        Ok(())
+    }
+}
+
 impl PartialEq for Buses {
     fn eq(&self, other: &Self) -> bool {
         mimop::state::variant_bytes(self).ok() == mimop::state::variant_bytes(other).ok()
@@ -77,6 +135,7 @@ impl Buses {
     }
     pub(super) fn reset_spi(&mut self) {
         self.pending = None;
+        self.crc = Default::default();
         self.ctl = 0;
         self.tx = None;
         self.fault = false;
@@ -106,6 +165,7 @@ impl Buses {
         u32::from(self.rx.is_some())
             | u32::from(self.pending.is_none() && self.tx.is_none()) << 1
             | u32::from(self.pending.is_some() || self.burst.is_some()) << 7
+            | u32::from(self.crc.error) << 4
             | u32::from(self.fault) << 5
             | u32::from(self.overrun) << 6
     }
@@ -123,16 +183,37 @@ impl Buses {
         let v = w.unwrap_or_default();
         match a {
             36 if v == 0 => Ok(0),
-            0 if v & !0xcbff == 0 && matches!(v & 0xc000, 0 | 0xc000) => {
+            16 if w.is_none() || v <= 65535 && self.ctl & 64 == 0 => {
                 if w.is_some() {
-                    if v & 0x44 == 0x40 && v & 0xc000 != 0 {
-                        return Err("SPI1 half-duplex slave".into());
+                    self.crc.polynomial = v as u16;
+                }
+                Ok(self.crc.polynomial.into())
+            }
+            20 if w.is_none() => Ok(self.crc.rx.into()),
+            24 if w.is_none() => Ok(self.crc.tx.into()),
+            0 if v <= 65535
+                && v & 0xc000 != 0x4000
+                && !(v & 4 != 0 && (v & 0xc000 == 0x8000 || v & 1024 != 0)) =>
+            {
+                if w.is_some() {
+                    if v & 0x2000 != 0 && v & 0xc400 != 0
+                        || v & 0x3000 == 0x1000
+                        || self.ctl & 64 != 0 && (v ^ self.ctl) & 0x2000 != 0
+                    {
+                        return Err("SPI1 invalid CRC mode change".into());
+                    }
+                    if v & 0x2000 != 0 && self.ctl & 0x2000 == 0 {
+                        self.crc.tx = 0;
+                        self.crc.rx = 0;
+                    }
+                    if v & 0x2000 == 0 {
+                        self.crc.sending = false;
                     }
                     if self.clear_fault {
                         self.fault = false;
                         self.clear_fault = false;
                     }
-                    if self.pending.is_some() && v != self.ctl {
+                    if self.pending.is_some() && (v ^ self.ctl) & !0x1000 != 0 {
                         return Err("SPI1 reconfigured during transfer".into());
                     }
                     self.ctl = v;
@@ -146,6 +227,7 @@ impl Buses {
                 Ok(self.interrupts)
             }
             8 if w == Some(0) => {
+                self.crc.error = false;
                 self.clear_fault = self.fault;
                 Ok(0)
             }
@@ -357,11 +439,15 @@ impl Buses {
             let mut result = None;
             if spi && self.ctl & 68 == 64 && self.ctl & 0x300 != 0x300 {
                 let word = burst.transfer.words[burst.words.len()];
-                result = self.tx.take();
-                if self.rx.is_some() {
-                    self.overrun = true
-                } else {
-                    self.rx = Some(self.order(word));
+                if self.ctl & 0xc000 != 0x8000 && self.ctl & 1024 == 0 {
+                    result = if self.crc.sending {
+                        Some(self.order(self.crc.tx))
+                    } else {
+                        self.tx.take()
+                    };
+                }
+                if self.ctl & 0xc000 != 0xc000 {
+                    self.receive_frame(result, word)?;
                 }
                 self.frames += 1;
             }
@@ -382,10 +468,12 @@ impl Buses {
             self.pending = None;
             let r = self.spi.exchange(word, self.bits());
             self.frames += 1;
-            if self.ctl & 0xc000 == 0 && self.rx.is_some() {
-                self.overrun = true
-            } else if self.ctl & 0xc000 == 0 {
-                self.rx = Some(self.order(r));
+            if self.ctl & 0xc000 == 0 {
+                self.receive_frame(Some(word), r)?;
+                if self.crc.sending {
+                    let cycles = (u64::from(self.bits()) * 2) << ((self.ctl >> 3) & 7);
+                    self.pending = Some((due + cycles, self.order(self.crc.tx)));
+                }
             }
         }
         if let Some((due, e)) = self.event
@@ -492,7 +580,7 @@ impl Fabric {
             self.apb2 & SPI != 0
                 && (s & 1 != 0 && b.interrupts & 64 != 0
                     || s & 2 != 0 && b.interrupts & 128 != 0
-                    || (b.fault || b.overrun) && b.interrupts & 32 != 0),
+                    || (b.fault || b.overrun || b.crc.error) && b.interrupts & 32 != 0),
         );
         p.line(
             30,
@@ -588,7 +676,7 @@ impl Buses {
         }) && self.spi.validate_restored().is_ok()
             && self.i2c.validate_restored().is_ok()
             && self.slave.host.is_some() == self.i2c.owner().is_some()
-            && self.ctl & !0xcbff == 0
+            && self.ctl & !0xffff == 0
             && self.interrupts & !0xe7 == 0
             && self.clock & !0xcfff == 0
             && self.cr2 & !0x1f3f == 0
