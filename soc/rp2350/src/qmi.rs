@@ -1209,3 +1209,22 @@ fn exact_counters_include_bypass() {
     q.write_xip_ctrl_mapped(&mut bus, 12, 42);
     assert_eq!(q.read_xip_ctrl_mapped(&mut bus, 12), 0);
 }
+
+/// RP2350 D.10.1. Only a dirty set/way clean corrupts the tag.
+#[test]
+fn e11_retags_after_writeback() {
+    for enabled in [true, false] {
+        let mut q = Qmi::default();
+        q.e11 = enabled;
+        q.attach_psram().unwrap();
+        let mut bus = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+        q.write_xip_ctrl_mapped(&mut bus, 0, 0x883);
+        assert!(q.write_cache_ram(0x11000000, [42]));
+        q.maintain(&mut bus, 0x18000001);
+        assert_eq!(q.read_alias::<1>(&mut bus, 0x15000000), Some([42]));
+        assert_eq!(
+            q.read_alias::<1>(&mut bus, 0x10000000),
+            Some([if enabled { 42 } else { 0 }])
+        );
+    }
+}
