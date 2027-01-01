@@ -2876,3 +2876,36 @@ fn cc310_hash_flows() {
         }
     }
 }
+
+// PS §6.6 and nrf52840.svd CC_DIN/CC_DOUT SRC_SRAM_SIZE, DST_SRAM_SIZE, ENDIANNESS.
+#[test]
+fn cc310_rng_sram_dma() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x5002a500, 1).unwrap();
+    b.ram[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    writes(
+        &mut b,
+        CC,
+        &[
+            (0x820, 1),
+            (0xd30, 16),
+            (0xd3c, 1),
+            (0xd34, 8),
+            (0xc28, 0x20000000),
+            (0xc2c, 8),
+            (0xd28, 0x20000010),
+            (0xd2c, 8),
+            (0xc30, 16),
+            (0xc34, 8),
+            (0xd28, 0x20000020),
+            (0xd2c, 8),
+            (0xc3c, 1),
+            (0xc34, 8),
+        ],
+    );
+    assert_eq!(&b.ram[16..24], &[4, 3, 2, 1, 8, 7, 6, 5]);
+    assert_eq!(&b.ram[32..40], &b.ram[..8]);
+    for r in [0xc38, 0xd38] {
+        assert_eq!(b.read32(&(), CC + r).unwrap(), 0);
+    }
+}

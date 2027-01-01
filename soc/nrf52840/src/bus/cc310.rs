@@ -36,8 +36,12 @@ impl Host {
                 }
                 Some(v)
             }
-            (0x1c2c, Some(n)) => {
-                self.dma.transfer(n, ram, power)?;
+            (0x1c2c | 0x1c34, Some(n)) => {
+                if o == 0x1c34 || self.dma.to_local {
+                    self.dma.local_transfer(o == 0x1c34, n, ram, power)?;
+                } else {
+                    self.dma.transfer(n, ram, power)?;
+                }
                 self.pending |= if matches!(self.dma.engine, 2 | 7) || self.dma.mac() {
                     64
                 } else {
@@ -154,6 +158,12 @@ impl super::Bus {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Dma {
+    local: std::collections::BTreeMap<u32, u8>,
+    local_src: u32,
+    local_dst: u32,
+    to_local: bool,
+    din_endian: u32,
+    dout_endian: u32,
     cpu_size: usize,
     input: Vec<u8>,
     output: std::collections::VecDeque<u8>,
@@ -223,7 +233,13 @@ impl Dma {
                 self.dst = w?;
                 Some(0)
             }
-            0xd2c => {
+            0xc30 => register(&mut self.local_src, w, !0),
+            0xd30 => register(&mut self.local_dst, w, !0),
+            0xc38 | 0xd38 if w.is_none() => Some(0),
+            0xc3c => register(&mut self.din_endian, w, 1),
+            0xd3c => register(&mut self.dout_endian, w, 1),
+            0xd2c | 0xd34 => {
+                self.to_local = o == 0xd34;
                 self.size = w?;
                 Some(0)
             }
@@ -372,6 +388,72 @@ impl Dma {
             self.read_last = false;
             Some(u32::from_le_bytes(word))
         }
+    }
+    fn local_transfer(
+        &mut self,
+        from_local: bool,
+        n: u32,
+        ram: &mut [u8],
+        power: &Power,
+    ) -> Option<()> {
+        if self.dma_clk != 1 || n == 0 || n as usize > ram.len() {
+            return None;
+        }
+        let len = n as usize;
+        let mut data = if from_local {
+            let end = self.local_src.checked_add(n)?;
+            let mut data = self
+                .local
+                .range(self.local_src..end)
+                .map(|(_, v)| *v)
+                .collect::<Vec<_>>();
+            if data.len() != len {
+                return None;
+            }
+            if self.din_endian != 0 {
+                for word in data.chunks_mut(4) {
+                    word.reverse();
+                }
+            }
+            data
+        } else {
+            let a = Bus::sram_offset(self.src, n)?;
+            if !power.accessible(a, len) {
+                return None;
+            }
+            ram.get(a..a + len)?.to_vec()
+        };
+        if matches!(self.engine, 2 | 3 | 10) {
+            data = self.chained(data)?;
+        } else {
+            self.process(&mut data, 0, 0, len)?;
+            if self.mac() || self.engine == 7 {
+                data.clear();
+            }
+        }
+        if !data.is_empty() {
+            if data.len() != self.size as usize {
+                return None;
+            }
+            if self.to_local {
+                if self.dout_endian != 0 {
+                    for word in data.chunks_mut(4) {
+                        word.reverse();
+                    }
+                }
+                let end = self.local_dst.checked_add(self.size)?;
+                self.local.extend((self.local_dst..end).zip(data));
+            } else {
+                let b = Bus::sram_offset(self.dst, self.size)?;
+                if !power.accessible(b, data.len()) {
+                    return None;
+                }
+                ram.get_mut(b..b + data.len())?.copy_from_slice(&data);
+            }
+        }
+        self.size = 0;
+        self.to_local = false;
+        Some(())
     }
     fn transfer(&mut self, n: u32, ram: &mut [u8], power: &Power) -> Option<()> {
         if self.dma_clk != 1 || n == 0 {
