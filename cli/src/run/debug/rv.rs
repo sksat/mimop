@@ -27,6 +27,10 @@ use mimop::debug::DebugMachine;
 use mimop_bmp::{Ap, DapTarget, DebugExecution};
 
 pub(crate) trait Reset: DebugMachine {
+    const HAZARD: bool = false;
+    fn instruction(&mut self, _: u32, _: u32) -> bool {
+        false
+    }
     fn restart(&mut self);
 }
 impl Reset for mimop_ch32x035::System {
@@ -37,6 +41,10 @@ impl Reset for mimop_ch32x035::System {
     }
 }
 impl Reset for mimop_rp2350::system::Rp2350System {
+    const HAZARD: bool = true;
+    fn instruction(&mut self, id: u32, raw: u32) -> bool {
+        self.debug_instruction(id, raw)
+    }
     fn restart(&mut self) {
         self.probe_reset()
     }
@@ -66,6 +74,9 @@ pub(crate) struct RvProbe<M> {
     sb: u32,
     address: u32,
     value: u32,
+    program: [u32; 2],
+    auto: u32,
+    last_command: u32,
     tap: Tap,
 }
 impl<M: Reset> RvProbe<M> {
@@ -80,6 +91,9 @@ impl<M: Reset> RvProbe<M> {
             sb: 0,
             address: 0,
             value: 0,
+            program: [0; 2],
+            auto: 0,
+            last_command: 0,
             tap: Default::default(),
         }
     }
@@ -119,6 +133,58 @@ impl<M: Reset> RvProbe<M> {
         }
         active
     }
+    fn csr(&mut self, c: u8, raw: u32) -> Option<()> {
+        let r = (raw >> 20) as u16;
+        let op = raw >> 12 & 7;
+        let rs = (raw >> 15 & 31) as u16;
+        let rd = (raw >> 7 & 31) as u16;
+        let operand = if op & 4 == 0 {
+            self.machine.reg(c, rs)?
+        } else {
+            rs.into()
+        };
+        let h = &mut self.h[c as usize];
+        let old = match r {
+            0x7b0 => 0x40000603 | h.dcsr,
+            0x7b1 => self.machine.reg(c, 32)?,
+            0xbff => self.data,
+            0..=32 => return None,
+            _ => self.machine.reg(c, r)?,
+        };
+        if op & 3 == 1 || rs != 0 {
+            let v = match op & 3 {
+                1 => operand,
+                2 => old | operand,
+                3 => old & !operand,
+                _ => return None,
+            };
+            match r {
+                0x7b0 => h.dcsr = h.dcsr & 0x1c0 | v & 0x9004,
+                0x7b1 => {
+                    self.machine.put(c, 32, v).then_some(())?;
+                }
+                0xbff => self.data = v,
+                _ => self.machine.put(c, r, v).then_some(())?,
+            }
+        }
+        self.machine.put(c, rd, old).then_some(())
+    }
+    fn postexec(&mut self, c: u8) {
+        for raw in self.program {
+            if raw == 0x00100073 || raw as u16 == 0x9002 {
+                break;
+            }
+            let ok = if raw & 127 == 0x73 && raw & 0x3000 != 0 {
+                self.csr(c, raw).is_some()
+            } else {
+                raw & 3 == 3 && self.machine.instruction(c.into(), raw)
+            };
+            if !ok {
+                self.error = 3;
+                break;
+            }
+        }
+    }
     fn command(&mut self, v: u32) {
         let i = self.hart();
         if self.error != 0 {
@@ -126,6 +192,28 @@ impl<M: Reset> RvProbe<M> {
         }
         if i >= self.machine.cores() as usize || !self.h[i].halt {
             self.error = 4;
+            return;
+        }
+        if M::HAZARD {
+            self.last_command = v;
+            let r = v as u16;
+            if v >> 20 != 2
+                || v & 0x80000 != 0
+                || (v & 0x20000 != 0 && !(0x1000..=0x101f).contains(&r))
+            {
+                self.error = 2;
+                return;
+            }
+            if v & 0x20000 != 0 {
+                if v & 0x10000 != 0 {
+                    self.machine.put(i as u8, r - 0x1000, self.data);
+                } else {
+                    self.data = self.machine.reg(i as u8, r - 0x1000).unwrap_or_default();
+                }
+            }
+            if v & 0x40000 != 0 {
+                self.postexec(i as u8)
+            }
             return;
         }
         if v >> 20 != 2 || v & (1 << 18) != 0 {
@@ -196,6 +284,23 @@ impl<M: Reset> RvProbe<M> {
     fn dmi(&mut self, r: u32, w: Option<u32>) -> u32 {
         let i = self.hart();
         match (r, w) {
+            (4 | 0x20 | 0x21, _) if M::HAZARD => {
+                let (slot, mask) = if r == 4 {
+                    (&mut self.data, 1)
+                } else {
+                    (&mut self.program[(r - 32) as usize], 1 << (r - 16))
+                };
+                let old = *slot;
+                if let Some(v) = w {
+                    *slot = v
+                }
+                if self.auto & mask != 0 {
+                    self.command(self.last_command)
+                }
+                return old;
+            }
+            (0x18, None) if M::HAZARD => return self.auto,
+            (0x18, Some(v)) if M::HAZARD => self.auto = v & 0x30001,
             (4, Some(v)) => self.data = v,
             (4, None) => return self.data,
             (0x10, None) => return self.control,
@@ -237,9 +342,9 @@ impl<M: Reset> RvProbe<M> {
                         | if h.ack { 3 << 16 } else { 0 }
                         | if h.reset { 3 << 18 } else { 0 }
                 };
-                return 0x82 | status;
+                return 0x82 | status | if M::HAZARD { 1 << 22 } else { 0 };
             }
-            (0x16, None) => return 1 | (self.error << 8),
+            (0x16, None) => return 1 | (self.error << 8) | if M::HAZARD { 2 << 24 } else { 0 },
             (0x16, Some(v)) => self.error &= !(v >> 8),
             (0x17, Some(v)) => self.command(v),
             (0x38, None) => return (1 << 29) | (32 << 5) | 7 | self.sb,
@@ -434,4 +539,36 @@ fn bmp_jtag() {
         s.handle_command(cmd.as_bytes());
     }
     assert_eq!(s.handle_command(b"JD200"), b"71");
+}
+
+// RP2350 §3.8.5.1–4. Exercise the same CSR fallback as probe-rs.
+#[test]
+fn hazard_program_buffer() {
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let mut p = RvProbe::new(
+        Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        }),
+        u64::MAX,
+    );
+    p.dmi(0x10, Some(0x80000001));
+    assert_eq!(p.dmi(0x16, None), 0x02000001);
+    p.dmi(0x17, Some(0x2207b0));
+    assert_eq!(p.dmi(0x16, None) & 0x700, 0x200);
+    p.dmi(0x16, Some(0x700));
+    p.dmi(0x20, Some(0x7b002473));
+    p.dmi(0x21, Some(0x00100073));
+    p.dmi(0x17, Some(0x240000));
+    p.dmi(0x17, Some(0x221008));
+    assert_eq!(p.dmi(4, None), 0x400006c3);
+    p.dmi(0x20, Some(0x00140413));
+    p.dmi(0x17, Some(0x261008));
+    p.dmi(0x18, Some(1));
+    assert_eq!(p.dmi(4, None), 0x400006c3);
+    assert_eq!(p.dmi(4, None), 0x400006c4);
+    p.dmi(0x18, Some(0));
+    p.dmi(0x20, Some(0x17));
+    p.dmi(0x17, Some(0x240000));
+    assert_eq!(p.dmi(0x16, None) & 0x700, 0x300);
 }

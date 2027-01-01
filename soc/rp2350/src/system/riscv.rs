@@ -127,6 +127,16 @@ impl Rp2350System {
     }
 
     #[inline(never)]
+    pub fn debug_instruction(&mut self, id: u32, raw: u32) -> bool {
+        let mut effects = BusEffects::default();
+        let (h, mut bus) = self.hart_bus(id, &mut effects);
+        let ok = h.debug_instruction(raw, &mut bus) && bus.unsupported.get().is_none();
+        self.handle_deferred_side_effects(id, effects.deferred, false);
+        self.gpio_dirty |= effects.gpio_dirty;
+        ok
+    }
+
+    #[inline(never)]
     fn run_single_hart(&mut self, end: Tick) {
         let budget = end.0 - self.current_tick.0;
         let mut effects = BusEffects::default();
