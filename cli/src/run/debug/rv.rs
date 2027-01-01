@@ -84,6 +84,7 @@ struct Hart {
     reset: bool,
     dcsr: u32,
     reset_halt: bool,
+    halt_request: bool,
     select: usize,
     triggers: [(u32, u32); 4],
 }
@@ -390,6 +391,7 @@ impl<M: Reset> RvProbe<M> {
             self.window = 0;
             self.held = 0;
             for h in &mut self.h {
+                h.halt_request = false;
                 h.reset_halt = false
             }
             return;
@@ -412,6 +414,7 @@ impl<M: Reset> RvProbe<M> {
             let bit = 1 << i;
             let h = &mut self.h[i];
             if selected & bit != 0 {
+                h.halt_request = v >> 31 != 0;
                 if v & 4 != 0 {
                     h.reset_halt = false
                 }
@@ -430,8 +433,10 @@ impl<M: Reset> RvProbe<M> {
             if held & bit != 0 {
                 continue;
             }
-            if (release & bit != 0 && h.reset_halt) || (selected & bit != 0 && v >> 31 != 0) {
-                self.stop(i, 3);
+            if (release & bit != 0 && h.reset_halt) || h.halt_request {
+                if !h.halt {
+                    self.stop(i, 3);
+                }
             } else if selected & bit != 0 && v & 0x40000000 != 0 {
                 h.ack = true;
                 if !h.halt {
@@ -853,4 +858,29 @@ fn hazard_resume_privilege() {
     assert!(p.machine.machine_mode(0));
     p.dmi(0x10, Some(0x40000001));
     assert!(!p.machine.machine_mode(0));
+}
+
+// RP2350 §3.8.5.2–3 and RISC-V Debug 0.13.2 §3.12.2.
+// Releasing ndmreset through hart 1 leaves hart 0's halt request asserted.
+#[test]
+fn hazard_reset_halt_selection() {
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let mut p = RvProbe::new(
+        Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        }),
+        u64::MAX,
+    );
+    p.dmi(0x10, Some(0x80000003));
+    assert_eq!(p.dmi(0x11, None) & 0x3f00, 0x3000);
+    p.dmi(0x10, Some(0x10001));
+    assert!(p.h[0].halt);
+    assert!(!p.h[1].halt);
+    p.dmi(0x10, Some(0x40000001));
+    p.dmi(0x10, Some(0x1000b));
+    p.dmi(0x10, Some(1));
+    assert!(!p.h[0].halt);
+    assert!(p.h[1].halt);
+    assert_eq!(p.h[1].dcsr >> 6 & 7, 3);
 }
