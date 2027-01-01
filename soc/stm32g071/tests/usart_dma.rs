@@ -205,3 +205,33 @@ fn exti_generator_issues_two_requests() {
     }
     assert_eq!(b.read32(&(), 0x20000004), Ok(0x4241));
 }
+
+#[test]
+fn tim14_compare_drives_generator_without_pad() {
+    // RM0444 Tables 56–57. Two falling edges from TIM14_OC, no alternate pin.
+    let mut b = Stm32g071Bus::new(None);
+    b.load_sram(0, b"AB");
+    let t = 0x40002000;
+    for (a, v) in [
+        (0x40021038, 1),
+        (0x40021040, 1 << 15),
+        (0x40020800, 1),
+        (0x40020900, 0x50000 | 22),
+        (0x40020010, 0x20000000),
+        (0x40020014, 0x20000004),
+        (0x4002000c, 2),
+        (0x40020008, 0xc1),
+        (t + 44, 9),
+        (t + 52, 4),
+        (t + 24, 6 << 4),
+        (t + 32, 1),
+        (t + 20, 1),
+        (t, 1),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    for n in 1..=20 {
+        b.set_tick(Tick(n));
+    }
+    assert_eq!(b.read32(&(), 0x20000004), Ok(0x4241));
+}

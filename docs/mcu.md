@@ -1051,7 +1051,7 @@ supply a last-transfer signal yet. The bus grants requests immediately, so conte
 errors and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3 can send independent requests to DMA2. Multimode is unavailable.
 
 **DMAMUX.** Synchronization and request generators count acknowledgements, chain
-events and report overruns. EXTI and low-power timers can drive requests. Some
+events and report overruns. EXTI, low-power timers and G071 TIM14 can drive requests. Some
 internal wake and interrupt sources need explicit input from the host. Writes take
 effect immediately.
 

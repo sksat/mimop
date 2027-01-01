@@ -1007,6 +1007,7 @@ impl Stm32g071Bus {
             let (_, edges) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
             self.adc_edge(src.edges(i, edges));
         }
+        let oc = self.tim14_oc();
         // A disabled timer is rebased when its RCC gate opens.
         if self.rcc.read(rcc::reg::APBENR1) & 0x33 != 0
             || self.rcc.read(rcc::reg::APBENR2) & 0x78800 != 0
@@ -1022,6 +1023,7 @@ impl Stm32g071Bus {
                 self.invalidate_event_cache();
             }
         }
+        self.route_tim14_oc(oc);
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
         if self.timer_pads_configured {
@@ -1119,6 +1121,18 @@ impl Stm32g071Bus {
             }
         }
         routes
+    }
+    fn tim14_oc(&self) -> bool {
+        self.rcc.gate(rcc::reg::APBENR2, 15)
+            && self.tim[TimId::Fourteen as usize].output(0) == Some(true)
+    }
+    fn route_tim14_oc(&mut self, old: bool) {
+        let high = self.tim14_oc();
+        if high != old && self.rcc.gate(rcc::reg::AHBENR, 0) {
+            self.dmamux.edge(Some(22), Some(22), high);
+            self.irq_dirty |= 1 << 15;
+            self.next_due.set(None);
+        }
     }
     fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(usize, usize)> {
         // RM0444 timer channels on the STM32G071RB LQFP64 alternate-function table
@@ -2084,6 +2098,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Tim(i, o) => {
+                let oc = self.tim14_oc();
                 self.invalidate_timer(i);
                 let id = TimId::ALL[i];
                 let (g, b) = id.gate();
@@ -2134,6 +2149,7 @@ impl Stm32g071Bus {
                         }
                     }
                 }
+                self.route_tim14_oc(oc);
                 self.route_timer_outputs();
                 self.serial.select(&self.gpio);
             }
