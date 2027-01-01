@@ -92,6 +92,10 @@ pub struct Dac {
 }
 
 impl Dac {
+    pub fn check_hold_clock(&self, ready: bool) -> Result<(), &'static str> {
+        Buffer::check_hold_clock(self.cr, self.mcr, ready)
+    }
+
     pub fn irq(&self) -> bool {
         self.dma.irq(self.cr)
     }
@@ -324,6 +328,13 @@ impl Default for Buffer {
     }
 }
 impl Buffer {
+    pub fn check_hold_clock(cr: u32, mcr: u32, ready: bool) -> Result<(), &'static str> {
+        if !ready && cr & (mcr >> 2) & 0x10001 != 0 {
+            return Err("unsupported: DAC sample and hold requires LSI");
+        }
+        Ok(())
+    }
+
     pub fn deadline(&self) -> Option<Tick> {
         self.ready.into_iter().flatten().min()
     }

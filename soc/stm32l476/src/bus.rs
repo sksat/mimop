@@ -880,6 +880,14 @@ impl Stm32l476Bus {
         &mut self.attention
     }
 
+    fn check_dac_clock(&mut self) {
+        if let Err(reason) = self
+            .dac
+            .check_hold_clock(self.rcc.read(crate::rcc::reg::CSR) & 2 != 0)
+        {
+            self.attention.set_unsupported(reason.into());
+        }
+    }
     fn write_rcc(&mut self, off: u32, v: u32, lanes: u32) {
         self.rcc.sync(self.now);
         let clocks = self.clocks();
@@ -893,6 +901,9 @@ impl Stm32l476Bus {
         }
         self.sync_rtc();
         self.rcc.write(off, v, lanes);
+        if off == crate::rcc::reg::CSR {
+            self.check_dac_clock();
+        }
         if off == APB2RSTR && self.rcc.read(off) & (1 << 24) != 0 {
             *self.dfsdm = Default::default();
         }

@@ -828,3 +828,19 @@ fn dac_tim6_software_update() {
     b.sync(Tick(3));
     assert_eq!(b.read32(&(), d + 44), Ok(345));
 }
+
+// RM0351 §19, Sample and hold mode requires a continuous LSI clock.
+#[test]
+fn dac_sample_hold_clock_loss() {
+    let mut b = Stm32l476Bus::new(false);
+    const D: u32 = 0x40007400;
+    b.write32(&(), RCC_BASE + 0x58, 1 << 29).unwrap();
+    b.write32(&(), RCC_BASE + 0x94, 0x601).unwrap();
+    b.sync(Tick(8));
+    assert_eq!(b.read32(&(), RCC_BASE + 0x94).unwrap() & 3, 3);
+    b.write32(&(), D + 60, 4 << 16).unwrap();
+    b.write32(&(), D, 1 << 16).unwrap();
+    assert_eq!(b.take_unsupported(), None);
+    b.write32(&(), RCC_BASE + 0x94, 0x600).unwrap();
+    assert!(b.take_unsupported().unwrap().contains("LSI"));
+}

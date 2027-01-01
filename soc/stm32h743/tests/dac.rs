@@ -83,6 +83,7 @@ fn trim_and_sample_time_handshakes() {
     b.sync(Tick(6400));
     assert_eq!(r(&mut b, D + 52), 1 << 14);
     w(&mut b, D, 0);
+    w(&mut b, R + 0x74, 1);
     w(&mut b, D + 64, 29);
     w(&mut b, D + 60, 4);
     w(&mut b, D, 1);
@@ -219,4 +220,14 @@ fn dma_or_underrun() {
         assert_eq!(r(&mut b, D + 52), 0);
         assert_eq!(b.take_unsupported(), None);
     }
+}
+
+// RM0433 §26, Sample and hold mode requires dac_hold_ck.
+#[test]
+fn dac_sample_hold_without_lsi() {
+    let mut b = bus();
+    w(&mut b, R + 0xe8, GATE);
+    w(&mut b, D + 60, 4);
+    w(&mut b, D, 1);
+    assert!(b.take_unsupported().unwrap().contains("LSI"));
 }

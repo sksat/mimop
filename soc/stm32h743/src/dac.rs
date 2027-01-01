@@ -82,6 +82,9 @@ impl Dac {
     pub(crate) fn watches_exti9(&self) -> bool {
         self.selection(0) == 13 || self.selection(1) == 13
     }
+    pub(crate) fn check_hold_clock(&self, ready: bool) -> Result<(), &'static str> {
+        mimop_stm32_common::ip::dac::Buffer::check_hold_clock(self.cr, self.mcr, ready)
+    }
     pub(crate) fn low_power_mask(&self) -> u8 {
         (0..2).fold(0, |m, i| match self.selection(i) {
             n @ 11..=12 => m | 1 << (n - 11),

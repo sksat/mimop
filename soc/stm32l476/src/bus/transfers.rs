@@ -393,6 +393,9 @@ impl Stm32l476Bus {
                 ) {
                     self.attention.set_unsupported(reason.into());
                 }
+                if off == 0 {
+                    self.check_dac_clock();
+                }
                 self.adc.connect_dac(&self.dac);
                 self.update_comp();
                 self.deadline.set(None);

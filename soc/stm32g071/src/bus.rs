@@ -1039,6 +1039,14 @@ impl Stm32g071Bus {
     fn reference_scale(csr: u32) -> u32 {
         if csr & 4 == 0 { 2048 } else { 2500 }
     }
+    fn check_dac_clock(&mut self) {
+        if let Err(reason) = self
+            .dac
+            .check_hold_clock(self.rcc.read(crate::rcc::reg::CSR) & 2 != 0)
+        {
+            self.attention.set_unsupported(reason.into());
+        }
+    }
     fn dac_edge(&mut self, i: usize, now: Tick) {
         self.dac_input(mimop_stm32_common::ip::dac::Trigger::Timer(i), now);
     }
@@ -2023,6 +2031,9 @@ impl Stm32g071Bus {
                     ) {
                         self.attention.set_unsupported(reason.into());
                     }
+                    if o & !3 == 0 {
+                        self.check_dac_clock();
+                    }
                     self.irq_dirty |= 16;
                     self.route_lptim(self.tick);
                     for i in self.dac.timers() {
@@ -2074,6 +2085,9 @@ impl Stm32g071Bus {
                 }
                 self.sync_rtc();
                 self.rcc.write(o & !3, shifted, lanes);
+                if o & !3 == crate::rcc::reg::CSR {
+                    self.check_dac_clock();
+                }
                 if o & !3 == rcc::reg::APBRSTR1 && self.rcc.read(o & !3) & (1 << 29) != 0 {
                     self.dac = Default::default();
                     self.adc.connect_dac(&self.dac);

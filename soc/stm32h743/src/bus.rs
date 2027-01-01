@@ -718,6 +718,12 @@ impl Stm32h743Bus {
         self.deadline.set(None);
     }
 
+    fn check_dac_clock(&self) -> Result<(), &'static str> {
+        self.adc
+            .model
+            .dac()
+            .check_hold_clock(self.rcc.read(crate::rcc::registers::CSR).unwrap_or(0) & 2 != 0)
+    }
     fn hrtim_dac(&mut self, mask: u8, at: Tick) {
         if self.rcc.link_enabled(crate::dac::GATE) {
             for line in 0..2 {
@@ -1380,7 +1386,13 @@ impl Stm32h743Bus {
                     self.rcc.clocks().cpu_hz,
                 );
                 self.adc_changed();
-                result
+                result.and_then(|_| {
+                    if offset == 0 {
+                        self.check_dac_clock()
+                    } else {
+                        Ok(())
+                    }
+                })
             }
             Target::Ramecc(i) => {
                 self.ramecc[i].write(offset, shifted);
@@ -1396,6 +1408,9 @@ impl Stm32h743Bus {
                 self.rcc
                     .write(offset, shifted, lanes, self.pwr.backup_writable())
                     .and_then(|_| {
+                        if offset == crate::rcc::registers::CSR {
+                            self.check_dac_clock()?;
+                        }
                         if offset == crate::rcc::registers::AHB4RSTR
                             && shifted & lanes & (1 << 19) != 0
                         {
