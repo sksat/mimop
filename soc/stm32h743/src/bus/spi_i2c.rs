@@ -3,6 +3,7 @@ use super::*;
 use mimop_stm32_common::ip::spdifrx::Receiver;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Audio {
+    spi_cycles: [u64; 3],
     rx: Option<Receiver>,
     sai: mimop_stm32_common::ip::sai::Fabric,
 }
@@ -562,7 +563,7 @@ impl Stm32h743Bus {
         }
     }
 
-    fn sync_spi_edges(&mut self, i: usize) {
+    fn sync_spi_edges(&mut self, i: usize, now: Tick, external: bool) {
         use crate::spi::{bit::*, reg};
         let route = &self.routes.spi[i];
         let cfg = self.links.spi[i].peek(reg::CFG2).unwrap();
@@ -587,7 +588,7 @@ impl Stm32h743Bus {
             let other = &self.routes.spi[j];
             let shared = half && slave.peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK;
             let high = master.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
-            master.sync_timed_edges(self.now, |at, clock, data, pulse| {
+            master.sync_timed_edges(now, |at, clock, data, pulse| {
                 if ti {
                     for &pin in &self.routes.nss[i] {
                         drive(Some(pin), Some(pulse));
@@ -596,7 +597,7 @@ impl Stm32h743Bus {
                 drive(route.clock, Some(clock));
                 drive(other.clock, Some(clock));
                 let reply = slave.slave_pads_at(
-                    at,
+                    if external { self.now } else { at },
                     if ti { pulse } else { high ^ pulse },
                     clock,
                     data.unwrap_or(false),
@@ -621,7 +622,7 @@ impl Stm32h743Bus {
             self.links.dirty |= 1 << j;
         } else {
             let master = &mut self.links.spi[i];
-            master.sync_selected_edges(self.now, |clock, data, pulse| {
+            master.sync_selected_edges(now, |clock, data, pulse| {
                 if ti {
                     for &pin in &self.routes.nss[i] {
                         drive(Some(pin), Some(pulse));
@@ -662,8 +663,13 @@ impl Stm32h743Bus {
                 .miso
                 .is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
             self.links.spi[i].sync_audio(now, data);
-        } else if self.links.spi[i].observing_edges() {
-            self.sync_spi_edges(i);
+        } else {
+            self.transfer_spi(i, now, false);
+        }
+    }
+    fn transfer_spi(&mut self, i: usize, now: Tick, external: bool) {
+        if self.links.spi[i].observing_edges() {
+            self.sync_spi_edges(i, now, external);
         } else if let Some((master, slave, j)) = self
             .links
             .wire
@@ -869,6 +875,33 @@ impl Stm32h743Bus {
             rx.read(o)
         }
     }
+    // Count only PC9 edges. A stalled external source has no CPU deadline.
+    fn spi_ckin_cycle(&mut self, i: usize) -> bool {
+        use crate::spi::{bit::*, reg};
+        let spi = &mut self.links.spi[i];
+        if spi.peek(reg::CR1).unwrap() & CR1_CSTART == 0
+            || spi.peek(reg::CFG2).unwrap() & CFG2_MASTER == 0
+        {
+            return false;
+        }
+        let count = &mut self
+            .links
+            .audio
+            .get_or_insert_with(Default::default)
+            .spi_cycles[i];
+        let previous = Tick(*count);
+        *count = count.saturating_add(1);
+        let now = Tick(*count);
+        spi.set_kernel_ratio(1, 1, previous);
+        spi.set_clock_enabled(true, previous);
+        self.observe_spi(i);
+        self.transfer_spi(i, now, true);
+        self.links.spi[i].set_clock_enabled(false, now);
+        self.links.events.invalidate(1 << i);
+        self.links.dirty |= 1 << i;
+        self.drive_nss(i);
+        true
+    }
     pub(super) fn audio_pad(&mut self, port: usize, pin: usize) {
         if (port, pin) == (2, 9)
             && mimop_stm32_common::pin_functions::clock_input(
@@ -889,6 +922,10 @@ impl Stm32h743Bus {
                     continue;
                 }
                 let i = id.index();
+                if !self.links.spi[i].is_audio() {
+                    changed |= self.spi_ckin_cycle(i);
+                    continue;
+                }
                 let data = self.routes.spi[i]
                     .miso
                     .is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
@@ -966,15 +1003,6 @@ impl Stm32h743Bus {
             let spi = &mut self.links.spi[id.index()];
             if self.rcc.link_reset(id.gate()) {
                 spi.reset();
-            }
-            if !spi.is_audio()
-                && spi.peek(crate::spi::reg::CR1).unwrap() & crate::spi::bit::CR1_SPE != 0
-                && self.rcc.spi_ckin(id)
-                && spi.peek(crate::spi::reg::CFG2).unwrap() & crate::spi::bit::CFG2_MASTER != 0
-            {
-                self.attention.set_unsupported_if_absent(|| {
-                    format!("unsupported STM32H743 {} SPI I2S_CKIN", id.name())
-                });
             }
             let ratio = self.rcc.spi_ratio(id).unwrap_or_else(|reason| {
                 self.attention.set_unsupported_if_absent(|| {
@@ -1057,16 +1085,6 @@ impl Stm32h743Bus {
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
-            if off == crate::spi::reg::CR1
-                && !spi.is_audio()
-                && spi.peek(crate::spi::reg::CR1).unwrap() & crate::spi::bit::CR1_SPE != 0
-                && self.rcc.spi_ckin(id)
-                && spi.peek(crate::spi::reg::CFG2).unwrap() & crate::spi::bit::CFG2_MASTER != 0
-            {
-                self.attention.set_unsupported_if_absent(|| {
-                    format!("unsupported STM32H743 {} SPI I2S_CKIN", id.name())
-                });
-            }
             if let Some(reason) = spi.unsupported() {
                 self.attention
                     .set_unsupported(format!("unsupported STM32H743 {} {reason}", id.name()));

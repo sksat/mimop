@@ -90,7 +90,8 @@ fn kernels() {
     frame(&mut b, SpiId::Spi1.base());
     assert_eq!(b.next_event(), None);
     w(&mut b, R + 0x50, 3 << 12);
-    halt(&mut b, "I2S_CKIN");
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(b.next_event(), None);
 }
 #[test]
 fn polling_restore() {
@@ -1327,5 +1328,45 @@ fn ti_miso_release() {
         assert_ne!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
         b.sync(Tick(due));
         assert_eq!(r(&mut b, GPIOA_BASE + 16) & 64, 0);
+    }
+}
+
+// RM0433 RCC_D2CCIP1R.SPI123SEL and §50.5. Only PC9 rising edges advance MBR.
+#[test]
+fn spi_ckin_prescaler_restore() {
+    use mimop_stm32h743::gpio::PortId::C;
+    for id in SpiId::ALL.into_iter().take(3) {
+        let mut s = program(&[0xe7fe]);
+        let b = s.bus_mut();
+        let (en, bit) = id.gate();
+        w(b, R + 0xe0, 4);
+        w(b, GPIOA_BASE + 2048 + 36, 5 << 4);
+        w(b, GPIOA_BASE + 2048, 2 << 18);
+        w(b, R + 0x50, 3 << 12);
+        w(b, R + en, 1 << bit);
+        frame(b, id.base());
+        assert_eq!(b.take_unsupported(), None);
+        let cycle = |b: &mut Bus| {
+            b.gpio_mut(C).set_external(9, Some(false));
+            b.gpio_mut(C).set_external(9, Some(true));
+        };
+        for _ in 0..7 {
+            cycle(b);
+        }
+        assert_eq!(b.next_event(), None);
+        let mut restored = program(&[0xe7fe]);
+        restored.restore_state(&s.save_state().unwrap()).unwrap();
+        for soc in [&mut s, &mut restored] {
+            soc.run_until(Tick(600));
+            let b = soc.bus_mut();
+            for _ in 7..15 {
+                cycle(b);
+            }
+            assert!(!b.irq_line(id.irq()));
+            cycle(b);
+            assert!(b.irq_line(id.irq()));
+            assert_eq!(b.next_event(), None);
+        }
+        assert!(s.save_state().unwrap() == restored.save_state().unwrap());
     }
 }
