@@ -105,3 +105,22 @@ fn pdm_pair() {
     s.read(32);
     assert_eq!(s.read(32), 0x926d);
 }
+
+// RM0433 §51.3. Register availability is independent of a running kernel clock.
+#[test]
+fn pdm_instances() {
+    use mimop_stm32_common::ip::sai::Fabric;
+    for h7 in [true, false] {
+        let mut f = Fabric::default();
+        for i in 0..4 {
+            f.gate(i, true);
+            f.kernel(i, 0, (0, 0), h7, Tick(0));
+            for off in [68, 72] {
+                assert_eq!(
+                    f.write(i, off, 1, !0, Tick(0)).is_ok(),
+                    h7 && matches!(i, 0 | 3)
+                );
+            }
+        }
+    }
+}

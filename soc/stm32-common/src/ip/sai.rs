@@ -469,7 +469,7 @@ impl Fabric {
     }
     pub fn kernel(&mut self, i: usize, j: usize, ratio: (u64, u64), h7: bool, now: Tick) {
         let c = &mut self.clocks[i][j];
-        if c.ratio != ratio {
+        if c.ratio != ratio || c.h7 != h7 {
             *c = Divider {
                 ratio,
                 h7,
@@ -507,6 +507,9 @@ impl Fabric {
     ) -> Result<(), &'static str> {
         if !self.enabled[i] {
             return Ok(());
+        }
+        if matches!(o, 68 | 72) && (!self.clocks[i][0].h7 || !matches!(i, 0 | 3)) {
+            return Err("PDM unavailable on this SAI instance");
         }
         let s = self.devices[i].get_or_insert_with(Default::default);
         s.write(o, v, lanes)?;
