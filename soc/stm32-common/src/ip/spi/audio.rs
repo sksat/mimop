@@ -28,6 +28,7 @@ pub(super) struct Audio {
     bit: u8,
     right: bool,
     running: bool,
+    lost: bool,
     side: bool,
     word: u32,
     pub(super) buffer: Option<u16>,
@@ -181,7 +182,7 @@ impl Audio {
         }
         self.bit = 0;
         self.right = !Self::pcm(cfg) && !self.right;
-        if cfg & RX == 0 && !self.right && self.buffer.is_none() {
+        if cfg & (MASTER | RX) == MASTER && !self.right && self.buffer.is_none() {
             self.running = false;
         }
     }
@@ -208,6 +209,49 @@ impl Audio {
 }
 
 impl<I: Generation> Controller<I> {
+    /// Supply external CK, WS and SD levels. Only the active CK edge samples SD.
+    pub fn i2s_input(&mut self, ck: bool, ws: bool, sd: bool, now: Tick) -> Option<bool> {
+        let cfg = self.i2scfgr;
+        let Shift::Audio(a) = &mut self.active else {
+            return None;
+        };
+        if !self.clock_enabled
+            || cfg & (MASTER | ENABLE) != ENABLE
+            || a.lost
+            || Audio::width(cfg) > Audio::slot(cfg)
+        {
+            return None;
+        }
+        let edge = a.pins.ck != ck && ck != (cfg & 8 != 0);
+        a.pins.ck = ck;
+        a.pins.ws = ws;
+        if edge {
+            let slot = Audio::slot(cfg);
+            if ws != Audio::standard(cfg).ws(a.right, a.bit, slot) {
+                if a.running {
+                    self.errors |= SR_FRE;
+                    a.lost = true;
+                }
+                return None;
+            }
+            a.running = true;
+            if cfg & RX != 0 {
+                if a.bit == 0 {
+                    a.word = 0;
+                }
+                a.word |= u32::from(sd) << (slot - 1 - a.bit);
+                a.pins.sd = sd;
+            } else {
+                if (a.bit == 0 || a.bit == 16 && Audio::parts(cfg) == 2) && a.buffer.is_none() {
+                    self.errors |= SR_UDR;
+                }
+                a.load(cfg, now);
+            }
+            a.sample(cfg, now, &mut self.errors);
+        }
+        (cfg & RX == 0).then_some(a.pins.sd)
+    }
+
     pub fn i2s_selected(&self) -> bool {
         self.i2scfgr & I2SCFGR_I2SMOD != 0
     }
@@ -240,24 +284,25 @@ impl<I: Generation> Controller<I> {
         if !Audio::enabled(cfg) {
             return None;
         }
-        if cfg & MASTER == 0 {
-            Some("I2S slave clock")
-        } else if Audio::width(cfg) > Audio::slot(cfg) {
+        if Audio::width(cfg) > Audio::slot(cfg) {
             Some("I2S data length")
-        } else if self.i2spr & 255 < 2 {
+        } else if cfg & MASTER != 0 && self.i2spr & 255 < 2 {
             Some("I2S reserved prescaler")
         } else {
             None
         }
     }
     pub(super) fn select_audio(&mut self, cfg: u32) {
+        let preload = self.i2scfgr & (ENABLE | RX) == 0 && cfg & (ENABLE | RX) == ENABLE;
         self.i2scfgr = cfg;
+        self.errors &= !SR_UDR;
         if self.i2s_selected() {
             if !matches!(self.active, Shift::Audio(_)) {
                 self.active = Shift::Audio(Box::default());
             }
             if let Shift::Audio(a) = &mut self.active {
                 **a = Audio {
+                    buffer: if preload { a.buffer } else { None },
                     num: a.num,
                     den: a.den,
                     port: a.port.take(),

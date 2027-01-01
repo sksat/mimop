@@ -326,6 +326,13 @@ impl Stm32g071Bus {
         }
         i
     }
+    pub fn i2s_input(&mut self, id: SpiId, ck: bool, ws: bool, sd: bool) -> Option<bool> {
+        let output = self.serial.spi[id.index()].i2s_input(ck, ws, sd, self.tick);
+        self.serial.dirty |= 1 << id.index();
+        self.invalidate_event_cache();
+        super::dma_channel::service(self, 0);
+        output
+    }
     pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
         self.serial.spi[id.index()].audio_port()
     }

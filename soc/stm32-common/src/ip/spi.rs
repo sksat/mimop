@@ -46,6 +46,7 @@ pub mod bit {
     pub const CR2_TXEIE: u32 = 1 << 7;
     pub const SR_RXNE: u32 = 1 << 0;
     pub const SR_TXE: u32 = 1 << 1;
+    pub const SR_UDR: u32 = 1 << 3;
     pub const SR_CRCERR: u32 = 1 << 4;
     pub const SR_MODF: u32 = 1 << 5;
     pub const SR_OVR: u32 = 1 << 6;
@@ -315,7 +316,7 @@ impl<I: Generation> Controller<I> {
 
     /// An SR read can complete DR→SR overrun clearing or arm SR→CR1 mode-fault clearing.
     pub fn poll_status(&self) -> Option<u32> {
-        (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE) == 0 && !self.modf_sr_read)
+        (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE | SR_UDR) == 0 && !self.modf_sr_read)
             .then(|| self.status())
     }
 
@@ -612,7 +613,7 @@ impl<I: Generation> Controller<I> {
                 }
                 self.modf_sr_read = self.errors & SR_MODF != 0;
                 let sr = self.status();
-                self.errors &= !SR_FRE;
+                self.errors &= !(SR_FRE | SR_UDR);
                 sr
             }
             DR if lanes & HALFWORD_WRITABLE != 0 => {
@@ -723,7 +724,7 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
             || self.i2s_selected() != matches!(self.active, Shift::Audio(_))
             || matches!(&self.active,Shift::Audio(a) if !a.valid(self.i2scfgr))
             || self.cr2 != I::normalize_cr2(self.cr2)
-            || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE) != 0
+            || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE | SR_UDR) != 0
             || matches!(self.crc_phase, CrcPhase::Check(n) if !matches!(n, 8 | 16))
             || matches!(self.crc_phase, CrcPhase::MismatchedHighByte)
                 && (!I::FIFO || self.crc_width() != 16 || self.bits() != 8)

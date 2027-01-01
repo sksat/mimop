@@ -127,7 +127,7 @@ fn i2s_only_on_spi1() {
     for (base, en, bit) in [(SPI, 64, 12), (0x40003800, 60, 14)] {
         let mut b = Stm32g071Bus::new(None);
         b.write32(&(), RCC + en, 1 << bit).unwrap();
-        b.write32(&(), base + 28, 3 << 10).unwrap();
+        b.write32(&(), base + 28, 0xc06).unwrap();
         assert_eq!(b.halt_reason().is_some(), base == SPI);
     }
 }

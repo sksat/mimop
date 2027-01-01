@@ -323,6 +323,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         n
     }
+    pub fn i2s_input(&mut self, id: SpiId, ck: bool, ws: bool, sd: bool) -> Option<bool> {
+        let output = self.ports.spi[id.index()].i2s_input(ck, ws, sd, self.now);
+        self.ports.update(id.index(), true);
+        self.bump_boundary_generation();
+        self.invalidate_ports();
+        self.service_dma();
+        output
+    }
     pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
         self.ports.spi[id.index()].audio_port()
     }

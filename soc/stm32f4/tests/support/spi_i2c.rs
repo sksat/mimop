@@ -45,7 +45,7 @@ fn gates_reset_and_irq() {
         assert_eq!(r(b, a + 1020), 0);
         if i < 5 {
             assert_eq!(r(b, a + 8), 2);
-            w(b, a + 28, 3 << 10);
+            w(b, a + 28, 0xc06);
             assert_eq!(b.take_unsupported().is_some(), i != 3 || SPI_COUNT == 5);
             w(b, a + 28, 0);
             w(b, a, 0x354);

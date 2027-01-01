@@ -62,3 +62,33 @@ impl SpiBus for Disconnected {
         panic!("unexpected SPI transfer")
     }
 }
+
+// RM0383 §§20.4.6–8, RM0390 §26.6 and RM0444 §35.7. Slave CK never self-schedules.
+#[test]
+fn external_clock_and_error_flags() {
+    let mut s = Spi::new();
+    s.write(I2SCFGR, 0xd10, !0, Tick(0));
+    assert_eq!(s.unsupported(), None);
+    assert_eq!(s.next_event(), None);
+    for bit in 0..16 {
+        for ck in [false, true] {
+            s.i2s_input(
+                ck,
+                true,
+                0xb321 & (0x8000 >> bit) != 0,
+                Tick(bit * 2 + u64::from(ck)),
+            );
+        }
+    }
+    assert_eq!(s.read(DR, Tick(32)), 0xb321);
+    s.write(I2SCFGR, 0x800, !0, Tick(32));
+    s.write(I2SCFGR, 0xc10, !0, Tick(32));
+    s.write(CR2, CR2_ERRIE, !0, Tick(32));
+    s.i2s_input(true, true, false, Tick(33));
+    assert!(s.irq_line());
+    assert_ne!(s.read(SR, Tick(33)) & SR_UDR, 0);
+    assert!(!s.irq_line());
+    s.i2s_input(false, false, false, Tick(34));
+    s.i2s_input(true, false, false, Tick(35));
+    assert_ne!(s.read(SR, Tick(35)) & SR_FRE, 0);
+}
