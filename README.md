@@ -95,7 +95,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | ✅ | ✅ | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-ch32x035] | ✅ |
+| UART | ✅ | ✅ | ✅ | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | ✅ | ✅ |
 | [SPI][connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ✅ |
 | [I2C][connecting-spi-and-i2c-components] | [✅][mcu-atmega328p] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-ch32x035] | ✅ |

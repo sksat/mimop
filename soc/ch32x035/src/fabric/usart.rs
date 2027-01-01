@@ -80,6 +80,8 @@ pub(super) struct Usart {
     cts: Option<bool>,
     low_due: Option<u64>,
     break_end: Option<u64>,
+    sir_end: Option<u64>,
+    sir_zero: bool,
 }
 
 impl Default for Usart {
@@ -111,6 +113,8 @@ impl Default for Usart {
             cts: None,
             low_due: None,
             break_end: None,
+            sir_end: None,
+            sir_zero: false,
         }
     }
 }
@@ -155,6 +159,9 @@ impl Usart {
         }
 
         self.ctl & !CONTROL == 0
+            && self
+                .sir_end
+                .is_none_or(|t| self.tx.is_some() && t >= now && t - now <= 65535)
             && self.samples <= 2
             && self.votes <= self.samples
             && self.gpr <= 65535
@@ -186,7 +193,7 @@ impl Usart {
                 if let Some(f) = &mut self.tx {
                     f.next += elapsed
                 }
-                for t in [&mut self.clock_edge, &mut self.nack_end]
+                for t in [&mut self.clock_edge, &mut self.nack_end, &mut self.sir_end]
                     .into_iter()
                     .flatten()
                 {
@@ -218,6 +225,7 @@ impl Usart {
             .chain(&self.rx)
             .map(|f| f.next)
             .chain(self.break_end)
+            .chain(self.sir_end)
             .chain(self.low_due)
             .chain(self.clock_edge)
             .chain(self.nack_end)
@@ -254,8 +262,12 @@ impl Usart {
             && self.preamble.is_none()
             && self.baud >= 16
         {
-            self.break_end =
-                Some(now + (u64::from(self.format().stop()) + 1) * u64::from(self.baud));
+            let bits = if self.ctl2 & LIN != 0 {
+                13
+            } else {
+                u64::from(self.format().stop()) + 1
+            };
+            self.break_end = Some(now + bits * u64::from(self.baud));
             self.status &= !TC;
             return;
         }
@@ -275,7 +287,22 @@ impl Usart {
                 next: now + self.baud as u64,
                 period: self.baud as u64,
             });
+            self.sir_pulse(now);
         }
+    }
+
+    fn sir_pulse(&mut self, now: u64) {
+        if self.ctl3 & IREN == 0 {
+            return;
+        }
+        let Some(f) = &self.tx else { return };
+        let zero = f.bit < self.format().stop() && (f.data << 1) & (1 << f.bit) == 0;
+        let width = if self.ctl3 & IRLP == 0 {
+            3 * f.period / 16
+        } else {
+            3 * u64::from(self.gpr & 255)
+        };
+        self.sir_end = zero.then_some(now + width.min(f.period));
     }
 
     fn ck(&self) -> Option<bool> {
@@ -296,6 +323,9 @@ impl Usart {
         if self.break_end.is_some() || self.nack_end.is_some() {
             return Some(false);
         }
+        if self.ctl3 & IREN != 0 && self.tx.is_some() {
+            return Some(self.sir_end.is_none());
+        }
         if let Some(f) = &self.tx {
             Some(f.bit >= self.format().stop() || (f.data << 1) & (1 << f.bit) != 0)
         } else {
@@ -308,6 +338,9 @@ impl Usart {
             && self.ctl & (UE | RE) == UE | RE
             && self.baud >= 16
         {
+            if self.ctl3 & IREN != 0 && self.last_high && !high {
+                self.sir_zero = true;
+            }
             if high {
                 self.low_due = None;
             }
@@ -336,6 +369,7 @@ impl Usart {
         } else {
             self.rx = None;
             self.idle = None;
+            self.sir_zero = false;
             self.last_high = false;
             self.low_due = None;
         }
@@ -344,6 +378,10 @@ impl Usart {
     fn event(&mut self, now: u64) -> bool {
         let fmt = self.format();
         let mut changed = false;
+        if self.sir_end == Some(now) {
+            self.sir_end = None;
+            changed = true;
+        }
         if self.clock_edge == Some(now) {
             self.ck_high = !self.ck_high;
             self.clock_edge = Some(now + u64::from(self.gpr & 31));
@@ -385,12 +423,13 @@ impl Usart {
             && f.next == now
         {
             let spacing = f.period / 16;
-            self.votes += u8::from(self.last_high);
+            self.votes += u8::from(self.last_high && !self.sir_zero);
             if self.samples < 2 {
                 self.samples += 1;
                 f.next += spacing;
                 return changed;
             }
+            self.sir_zero = false;
             self.samples = 0;
             let votes = std::mem::take(&mut self.votes);
             self.noisy |= matches!(votes, 1 | 2);
@@ -500,7 +539,8 @@ impl Usart {
                     f.period.div_ceil(2)
                 } else {
                     f.period
-                }
+                };
+                self.sir_pulse(now);
             }
             return true;
         }

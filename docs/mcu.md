@@ -1002,7 +1002,7 @@ CPU cycle when the divider changes.
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
-| USART1–4 | 🟡 | LIN sync break generation and optical pulse timing (RM §14) |
+| USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
@@ -1035,8 +1035,13 @@ metadata reports whole stop bits rounded up. LBCL follows RM §14.10.5 (1 suppre
 the last clock pulse). Smart-card mode uses TX for both directions, supports parity
 NACK, delays TC by GT and divides CK by twice PSC. IrDA models the NRZ interface
 to the SIR transceiver with opposite TX and RX polarities. Low-power mode accepts
-the eight-bit prescaler and holds new transfers at zero. The model does not
-resolve the divided SIR clock.
+the eight-bit prescaler and holds new transfers at zero. A zero produces a pulse
+of 3/16 bit in normal mode or three divided clock periods in low-power mode,
+bounded by the bit slot. RX latches an active-low pulse through the vote.
+LIN uses the minimum 13 dominant bits. RM §14 does not specify the exact
+break extension, optical glitch rejection or noise vote positions. The model
+uses three samples spaced 1/16 bit apart around the center. In half duplex
+they see the resolved TX pad, including any peer pulling the wire low.
 
 SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or software
 selection. Master hardware NSS follows SPE with SSOE enabled.

@@ -18,7 +18,7 @@ All crates in the workspace share one version and are released together.
   memory copies and timer requests, SPI and I2C slaves, synchronous, half-duplex, smart-card
   and RTS/CTS serial modes, flash sector erase, option bytes and write protection, Stop and
   Standby, and isochronous USB transfers. USART1–4 use the SIR transceiver pin
-  polarities and accept low-power IrDA prescalers. Half-duplex receivers sample the shared pad
+  polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
   and report noise when the three samples disagree.
   It runs about three times faster while firmware polls registers or memory, which lets
   the browser client keep up with real time.

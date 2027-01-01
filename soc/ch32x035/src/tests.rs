@@ -1836,3 +1836,65 @@ fn usart_shared_pad_vote() {
         assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 0x2f, 0);
     }
 }
+
+// CH32X035 RM §§14.7, 14.10.4–7. Exercise the LIN minimum break
+// and the SIR zero pulse at both clock selections.
+#[test]
+fn usart_lin_and_sir_pads() {
+    for (lin, ctl3, psc, duration) in [(true, 0, 0, 13 * 64), (false, 2, 1, 12), (false, 6, 2, 6)] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        for (a, v) in [
+            (0x40021018, 0x4009),
+            (0x40010c04, 0x44444b44),
+            (0x40013808, 64),
+            (0x40013810, u32::from(lin) << 14),
+            (0x40013818, psc),
+            (0x40013814, ctl3),
+            (0x4001380c, 0x2008 | u32::from(lin)),
+            (0x40013804, 0xff),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.run_until(642 * 6).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        for (end, high) in [(640 + duration, !lin), (641 + duration, lin)] {
+            while s.bus.cycles < end {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+            assert_eq!(s.pad(PortId::B, 10).unwrap().high, high);
+        }
+        assert_eq!(s.bus.access(0x4001380c, 2, None).unwrap() & 1, 0);
+    }
+}
+
+// CH32X035 RM §§14.7, 14.10.7. The optical pulse ends before the data vote.
+#[test]
+fn usart_sir_pulse_receive() {
+    for (ctl3, psc, pulse) in [(2, 1, 12), (6, 2, 6)] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.drive_pad(PortId::B, 11, Drive::High).unwrap();
+        for (a, v) in [
+            (0x40021018, 0x4009),
+            (0x40013808, 64),
+            (0x40013818, psc),
+            (0x40013814, ctl3),
+            (0x4001380c, 0x2004),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        for bit in 0..10 {
+            if (0x200 | 0x52 << 1) & (1 << bit) == 0 {
+                s.drive_pad(PortId::B, 11, Drive::Low).unwrap();
+                s.run_until((bit * 64 + pulse) * 6).unwrap();
+                s.drive_pad(PortId::B, 11, Drive::High).unwrap();
+            }
+            s.run_until((bit + 1) * 64 * 6).unwrap();
+        }
+        assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 0x2f, 32);
+        assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 0x52);
+    }
+}
