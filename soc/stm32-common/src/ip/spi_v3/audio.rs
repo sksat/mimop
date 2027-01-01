@@ -54,7 +54,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             && self.audio.is_some() == (self.is_audio() && self.audio_error().is_none())
             && self.audio.as_ref().is_none_or(|a| {
                 a.external_phase < self.divider()
-                    && a.bit < self.slot()
+                    && (a.bit < self.audio_length()
+                        || !self.audio_master() && a.bit == self.audio_length())
                     && a.startup <= 4
                     && a.sub < 128 / self.slot()
                     && a.phase < 2 * u128::from(self.den)
@@ -106,6 +107,18 @@ impl<I: SpiV3Instance> SpiV3<I> {
             16
         }
     }
+    fn fixed_channel(&self) -> bool {
+        self.audio_master()
+            || self.i2scfgr & I2SCFGR_FIXCH != 0
+            || self.standard() == AudioStandard::Right
+    }
+    fn audio_length(&self) -> u8 {
+        if self.fixed_channel() {
+            self.slot()
+        } else {
+            self.audio_bits()
+        }
+    }
     fn pcm(&self) -> bool {
         self.i2scfgr & I2SCFGR_I2SSTD_MASK == I2SCFGR_I2SSTD_MASK
     }
@@ -130,7 +143,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.audio_mode() > 5 {
             Some("I2S reserved mode")
         } else if self.i2scfgr & I2SCFGR_DATLEN_MASK == I2SCFGR_DATLEN_MASK
-            || self.audio_bits() > self.slot()
+            || self.audio_bits() > self.audio_length()
         {
             Some("I2S data length")
         } else if self.divider() == 3 && self.audio_master() {
@@ -243,10 +256,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if a.bit == 0 {
             self.audio_load(a);
         }
+        let wire = engine::wire_order(
+            a.output as u32,
+            self.audio_bits(),
+            self.cfg2 & CFG2_LSBFRST != 0,
+        );
         a.pins.sd = self.transmit()
             && self
                 .standard()
-                .data_bit(a.output, self.audio_bits(), self.slot(), a.bit);
+                .data_bit(wire as i32, self.audio_bits(), self.audio_length(), a.bit);
         if self.audio_master() {
             a.pins.ws = self.standard().ws(a.right, a.bit, self.slot()) ^ self.inverted();
         }
@@ -263,9 +281,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
             a.input = (a.input << 1) | u32::from(data);
         }
         a.bit += 1;
-        if a.bit < self.slot() {
+        if a.bit < self.audio_length() {
             return;
         }
+        a.input = engine::wire_order(a.input, bits, self.cfg2 & CFG2_LSBFRST != 0);
         let channel = u8::from(a.right);
         let tx = self.transmit();
         let rx = self.receive();
@@ -296,9 +315,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
         }
         a.input = 0;
-        a.bit = 0;
-        a.right = !self.pcm() && !a.right;
-        a.completed = !a.right;
+        if self.audio_master() {
+            a.bit = 0;
+            a.right = !self.pcm() && !a.right;
+            a.completed = !a.right;
+        }
     }
 
     /// The external clock owns slave progress. Philips and PCM announce a slot
@@ -313,27 +334,44 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if a.running && clock != a.pins.ck {
             a.pins.ck = clock;
             let first = ws != self.idle_ws();
-            let transition = ws != a.pins.ws;
+            let boundary = ws != a.pins.ws && (!self.pcm() || first) && (a.synced || first);
             let justified = matches!(self.standard(), AudioStandard::Left | AudioStandard::Right);
+            let length = self.audio_length();
             if clock != self.idle() {
-                if !a.synced && justified && first {
+                let begin = |a: &mut Audio, flags: &mut u32| {
+                    if a.synced && a.bit < length {
+                        *flags |= SR_TIFRE;
+                    }
                     a.synced = true;
+                    a.input = 0;
+                    a.bit = 0;
+                    a.right = !first;
+                };
+                if justified && boundary {
+                    begin(&mut a, &mut self.flags);
                 }
                 if a.synced {
-                    self.audio_sample(&mut a, now, data);
-                }
-                if transition && (!self.pcm() || first) {
-                    let expected = if justified { 1 } else { 0 };
-                    if a.synced && a.bit != expected && self.i2scfgr & I2SCFGR_FIXCH != 0 {
+                    if a.bit < length {
+                        self.audio_sample(&mut a, now, data);
+                    } else if self.fixed_channel() {
                         self.flags |= SR_TIFRE;
                     }
-                    if !justified && first {
-                        a.synced = true;
-                    }
+                }
+                if !justified && boundary {
+                    begin(&mut a, &mut self.flags);
                 }
                 a.pins.ws = ws;
-            } else if a.synced || justified && first {
+            } else if justified && boundary {
+                // Present the new MSB before the sampling edge validates WS.
+                let previous = (a.bit, a.right);
+                a.bit = 0;
+                a.right = !first;
                 self.audio_send(&mut a);
+                (a.bit, a.right) = previous;
+            } else if a.synced && a.bit < length {
+                self.audio_send(&mut a);
+            } else {
+                a.pins.sd = false;
             }
         }
         self.audio = Some(a);

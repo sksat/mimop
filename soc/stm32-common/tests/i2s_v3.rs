@@ -121,3 +121,100 @@ fn gated_prescaler_resumes_in_place() {
     s.set_clock_enabled(true, Tick(90));
     assert_eq!(s.next_event(), Some(Tick(91)));
 }
+
+fn sample(s: &mut SpiV3, ws: bool, sd: bool, t: u64) {
+    s.audio_edge(Tick(t * 2), false, ws, sd);
+    s.audio_edge(Tick(t * 2 + 1), true, ws, sd);
+}
+
+// RM0433 §§50.9.7, 50.9.14 Figs. 644–645. WS starts each new MSB-aligned slot.
+#[test]
+fn variable_slot_and_resync() {
+    for (len, fixed, error) in [
+        (40, false, false),
+        (16, true, false),
+        (20, true, true),
+        (9, false, true),
+        (9, true, true),
+    ] {
+        let mut s = setup(2 | 16 | if fixed { I2SCFGR_FIXCH } else { 0 });
+        s.write(IER, IER_TIFREIE, !0, Tick(0));
+        s.write(CR1, CR1_SPE | CR1_CSTART, !0, Tick(0));
+        sample(&mut s, false, false, 0);
+        for n in 0..len {
+            sample(&mut s, true, n < 16 && 0x8451 & (0x8000 >> n) != 0, n + 1);
+            if n == 7 {
+                s = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+                s.validate_restored().unwrap();
+            }
+        }
+        for n in 0..16 {
+            sample(&mut s, false, 0x573e & (0x8000 >> n) != 0, len + n + 1);
+        }
+        assert_eq!(s.irq_line(), error, "length {len}, fixed {fixed}");
+        assert_eq!(
+            s.read(RXDR, Tick(150)),
+            if len < 16 { 0x573e } else { 0x573e8451 }
+        );
+        assert!(!s.rx_dma_request());
+        s.write(IFCR, IFCR_TIFREC, !0, Tick(150));
+        assert!(!s.irq_line());
+    }
+}
+
+// RM0433 §50.9 data ordering. Reverse only the payload, leaving slot padding in place.
+#[test]
+fn lsb_first_audio() {
+    for standard in [0, 16, 32, 48, 48 | I2SCFGR_PCMSYNC] {
+        let mut m = setup(4 | standard | I2SCFGR_CHLEN | (2 << 16));
+        let mut s = setup(2 | standard | I2SCFGR_CHLEN | I2SCFGR_FIXCH);
+        for ctl in [&mut m, &mut s] {
+            ctl.write(CFG2, CFG2_LSBFRST, !0, Tick(0));
+            ctl.write(CR1, CR1_SPE, !0, Tick(0));
+        }
+        m.write(TXDR, 0x13570001, !0, Tick(0));
+        for ctl in [&mut m, &mut s] {
+            ctl.write(CR1, CR1_CSTART | CR1_SPE, !0, Tick(0));
+        }
+        let mut high = Vec::new();
+        while !s.rx_dma_request() {
+            let t = m.next_event().unwrap();
+            assert!(t.0 <= 160);
+            m.sync_audio(t, false);
+            let pins = m.audio_pins();
+            if pins.ck && pins.sd {
+                high.push(t.0);
+            }
+            s.audio_edge(t, pins.ck, pins.ws, pins.sd);
+        }
+        assert_eq!(
+            high,
+            [match standard {
+                16 => 18,
+                32 => 82,
+                _ => 22,
+            }]
+        );
+        assert_eq!(s.read(RXDR, Tick(160)), 1);
+    }
+}
+
+// RM0433 §§50.9.14, 50.11. I2SCFGR.FIXCH=0 ignores CHLEN even beyond bit 16.
+#[test]
+fn variable_wide_philips() {
+    for bits in [24, 32] {
+        let mut s = setup(2 | if bits == 24 { 1 << 8 } else { 2 << 8 });
+        s.write(CR1, CR1_SPE | CR1_CSTART, !0, Tick(0));
+        sample(&mut s, true, false, 0);
+        sample(&mut s, false, false, 1);
+        for i in 0..48 {
+            sample(&mut s, i == 47, i == 0 || i == bits - 1, i + 2);
+            if i == 18 || i == 45 {
+                s = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+                s.validate_restored().unwrap();
+            }
+        }
+        assert_eq!(s.read(RXDR, Tick(110)), 1 | (1 << (bits - 1)));
+        assert_eq!(s.peek(SR).unwrap() & (SR_TIFRE | SR_RXP), 0);
+    }
+}
