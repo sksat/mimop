@@ -618,6 +618,9 @@ fn underrun_needs_acknowledgement() {
     s.write(TXDR, 0x11, 255, Tick(0));
     assert_eq!(s.slave_frame(0, 8), Some(0xa5));
     s.write(IFCR, IFCR_UDRC, !0, Tick(0));
+    assert!(!s.irq_line());
+    assert_eq!(s.slave_frame(0, 8), Some(0xa5));
+    assert!(!s.irq_line());
     assert_eq!(s.slave_frame(0, 8), Some(0x11));
 }
 
@@ -1236,5 +1239,51 @@ fn masrx_waits_for_ack_with_nss_active() {
         assert_eq!(p.0.len(), 9);
         assert_eq!(sr(&s) & (SR_SUSP | SR_EOT | SR_OVR), SR_EOT);
         assert!(s.irq_line() && !s.nss_active());
+    }
+}
+
+// RM0433 §50.5.2, note after Fig. 625. Acknowledge at idle SCK after refilling.
+#[test]
+fn idle_underrun_clear_retains_one_pattern() {
+    for phase in [0, CFG2_CPHA] {
+        for disable in [false, true] {
+            let mut s = SpiV3::new(Caps::BASIC);
+            for (reg, value) in [
+                (CFG1, 7 | (1 << CFG1_UDRDET_SHIFT)),
+                (CFG2, phase),
+                (UDRDR, 0x96),
+                (CR1, CR1_SPE),
+            ] {
+                s.write(reg, value, !0, Tick(0));
+            }
+            let shift = |s: &mut SpiV3| {
+                s.slave_pads(true, false, false);
+                s.slave_pads(false, false, false);
+                let mut word = 0u8;
+                for _ in 0..8 {
+                    let start = s.slave_pads(false, true, false);
+                    let end = s.slave_pads(false, false, false);
+                    let bit = if phase == 0 { start } else { end };
+                    word = word << 1 | u8::from(bit.unwrap());
+                }
+                word
+            };
+            s.write(TXDR, 0x23, 255, Tick(0));
+            assert_eq!(shift(&mut s), 0x23);
+            assert_ne!(sr(&s) & SR_UDR, 0);
+            s.write(TXDR, 0x41, 255, Tick(1));
+            s.write(IFCR, IFCR_UDRC, !0, Tick(1));
+            let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            s.validate_restored().unwrap();
+            if disable {
+                s.write(CR1, 0, !0, Tick(2));
+                s.write(CR1, CR1_SPE, !0, Tick(3));
+                s.write(TXDR, 0x41, 255, Tick(3));
+            } else {
+                assert_eq!(shift(&mut s), 0x96);
+                assert_eq!(sr(&s) & SR_UDR, 0);
+            }
+            assert_eq!(shift(&mut s), 0x41);
+        }
     }
 }

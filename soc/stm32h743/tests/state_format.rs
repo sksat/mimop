@@ -4,7 +4,7 @@ use mimop_stm32h743::system::Stm32h743System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 35);
+    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 36);
     let bytes = Stm32h743System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -12,14 +12,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "ad56f55d3746bddc92bfcfb5d48a64ae7c53323bcee91c87ed576edb5b59f834",
+        hash, "17e4c1d605a1c01818b16cde4765485811c84867659a3d4b80d932f8b060e2d6",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 35);
+    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 36);
     let mut system = Stm32h743System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
@@ -34,19 +34,19 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "89b80eae45d67f84a487ed6bd66ca8c86d378347ce093426162e9ccdfa59d763",
+        hash, "04d266e5d3b11d1f0f89cd1983e8690221bf02a261106d94e7897e49c0f5ab71",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
 
 #[test]
-fn rejects_schema_34_before_decoding_payload() {
+fn rejects_schema_35_before_decoding_payload() {
     use mimop::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "mimop-stm32h743",
             variant: &[],
-            schema_version: 34,
+            schema_version: 35,
             firmware_fingerprint: None,
         },
         &(),
@@ -55,8 +55,8 @@ fn rejects_schema_34_before_decoding_payload() {
     assert!(matches!(
         Stm32h743System::new(None).restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 35,
-            actual: 34
+            expected: 36,
+            actual: 35
         })
     ));
 }

@@ -220,6 +220,7 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     last_tx: u32,
     crc_phase: bool,
     software_suspended: bool,
+    underrun_tail: bool,
     udrdr: u32,
     i2scfgr: u32,
     audio: Option<Box<audio::Audio>>,
@@ -263,6 +264,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             last_tx: 0,
             crc_phase: false,
             software_suspended: false,
+            underrun_tail: false,
             udrdr: 0,
             i2scfgr: 0,
             audio: None,
@@ -578,6 +580,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             self.crc_phase = false;
             self.software_suspended = false;
+            self.underrun_tail = false;
             self.active = None;
             self.slave = SlaveShift::default();
             self.gated_at = None;
@@ -624,7 +627,18 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 }
             }
             IER => self.ier = update(self.ier),
-            IFCR => self.flags &= !update(0),
+            IFCR => {
+                let clear = update(0);
+                // RM0433 Fig. 625. Clearing at idle needs another frame of SCK
+                // before the slave can shift newly queued data.
+                if self.flags & clear & SR_UDR != 0
+                    && !self.is_audio()
+                    && self.slave.output.is_none()
+                {
+                    self.underrun_tail = true;
+                }
+                self.flags &= !clear;
+            }
             TXDR if self.cr1 & CR1_SPE == 0 => return,
             TXDR => {
                 let width = self.fifo_access(lanes.count_ones() as usize / 8);
@@ -801,10 +815,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return self.pattern(self.tx_crc);
         }
         if self.cfg2 & CFG2_MASTER == 0
-            && (self.flags & SR_UDR != 0 || self.tx.len() < self.width())
+            && (self.underrun_tail || self.flags & SR_UDR != 0 || self.tx.len() < self.width())
         {
+            self.underrun_tail = false;
             // End-of-frame and NSS detection have their own capture points.
-            if self.cfg1 & CFG1_UDRDET_MASK == 0 {
+            if self.cfg1 & CFG1_UDRDET_MASK == 0 && self.tx.len() < self.width() {
                 self.flags |= SR_UDR;
             }
             return self.underrun_word();
@@ -1030,7 +1045,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
             let word = self.slave.output.unwrap_or_else(|| {
                 if self.crc_phase {
                     self.pattern(self.tx_crc)
-                } else if self.tx.len() >= self.width() && self.flags & SR_UDR == 0 {
+                } else if !self.underrun_tail
+                    && self.tx.len() >= self.width()
+                    && self.flags & SR_UDR == 0
+                {
                     self.tx.clone().pop_word(self.width())
                 } else {
                     self.underrun_word()
@@ -1452,6 +1470,8 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.slave.samples >= self.frame_bits()
             || self.slave.samples != 0 && self.slave.output.is_none()
             || self.slave.selected && (self.cr1 & CR1_SPE == 0 || self.cfg2 & CFG2_MASTER != 0)
+            || self.underrun_tail
+                && (self.is_audio() || self.cfg2 & CFG2_MASTER != 0 || self.cr1 & CR1_SPE == 0)
             || self.software_suspended
                 && (self.is_audio()
                     || self.cfg2 & CFG2_MASTER == 0
