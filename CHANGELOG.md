@@ -68,8 +68,11 @@ All crates in the workspace share one version and are released together.
   RP2040 debugger writes reach the peripheral bus. RP2350 adds Arm probe
   watches, reset catch on both cores, local CTI events, ITM software
   packets and trace FIFO DMA for supplied samples. RP2350 saved states
-  use schema 30. Hazard3 gains atomic watches, group halt, SBA
+  use schema 31. Hazard3 gains atomic watches, group halt, SBA
   peripheral reads, execute triggers and a program buffer subset.
+  RP2040 adds sleep on exit, pending events, NMI routing, bus HardFaults,
+  ROM float and double calls, GPIN clock options and state schema 26.
+  RP2350 firmware can use the DWT cycle counter. Both chips report TBMAN.PLATFORM.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.

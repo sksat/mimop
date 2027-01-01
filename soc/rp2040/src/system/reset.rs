@@ -73,7 +73,9 @@ impl Rp2040System {
             p.xosc = Xosc::new();
         }
         if domains & (1 << 2) != 0 {
+            let external = p.clocks.gpin;
             p.clocks = Clocks::new();
+            p.clocks.gpin = external;
             p.uart_clock_refresh_at = None;
         }
         if domains & (1 << 3) != 0 {

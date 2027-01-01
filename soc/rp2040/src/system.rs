@@ -2593,6 +2593,8 @@ impl mimop::state::SaveState for Rp2040System {
 impl Rp2040System {
     pub fn set_gpin_hz(&mut self, index: usize, hz: u32) {
         self.periph.clocks.gpin[index] = hz;
+        self.periph.update_uart_clock(self.current_tick.0);
+        self.periph.schedule_usb(self.current_tick.0);
         self.periph.refresh_rtc(self.current_tick.0);
     }
     pub fn in_deep_sleep(&self) -> bool {

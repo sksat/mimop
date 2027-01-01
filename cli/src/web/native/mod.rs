@@ -517,12 +517,14 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
             || p.board.package.is_some()
             || p.board.xip_cache_exact
             || p.board.xip_strict
+            || p.board.gpin0_hz.is_some()
+            || p.board.gpin1_hz.is_some()
             || p.board.timer2_clock.is_some()
             || !p.board.errata.is_empty()
             || p.board.boot.as_deref().is_some_and(|s| s != "direct")
         {
             return Err(
-                "serve does not support project load_addr, revision, package, XIP options, timer2_clock, errata or ROM boot".into(),
+                "serve does not support project load_addr, revision, package, XIP options, GPIN clocks, timer2_clock, errata or ROM boot".into(),
             );
         }
         if let Some(m) = &p.board.mmio {

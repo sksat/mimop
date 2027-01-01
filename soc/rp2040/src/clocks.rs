@@ -125,15 +125,16 @@ impl Clocks {
             return false;
         }
         let source = match (ctrl >> 5) & 7 {
-            0 => usb,
-            1 => sys,
+            0 => usb.output_hz(stable),
+            1 => sys.output_hz(stable),
+            i @ (4 | 5) => Some(u64::from(self.gpin[(i - 4) as usize])),
             _ => return false,
         };
         let div = match (self.read(CLK_USB_DIV) >> 8) & 3 {
             0 => 65536,
             n => n,
         };
-        source.output_hz(stable) == Some(48_000_000 * u64::from(div))
+        source == Some(48_000_000 * u64::from(div))
     }
     pub fn clk_peri_hz(&self, pll_sys: &Pll, pll_usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
         let ctrl = self.read(0x48);
@@ -144,6 +145,7 @@ impl Clocks {
             0 => Some(SYS_CLK_HZ),
             1 => pll_sys.output_hz(xosc.stable(now)),
             2 => pll_usb.output_hz(xosc.stable(now)),
+            i @ (5 | 6) => Some(u64::from(self.gpin[(i - 5) as usize])).filter(|v| *v != 0),
             4 if xosc.stable(now) => Some(XOSC_HZ),
             _ => None,
         }
@@ -193,4 +195,16 @@ fn serial_gates_are_modelled() {
     }
     c.select(true);
     assert_eq!(c.off, 0xc00_0f00_00c0);
+}
+
+// RP2040 §2.15 Tables 227 and 230.
+#[test]
+fn gpin_muxes() {
+    let mut c = Clocks::new();
+    c.gpin = [24_000_000, 48_000_000];
+    let pll = Pll::new(0x4002_8000);
+    c.write(0x48, 0x800 | (5 << 5), WriteKind::Normal);
+    assert_eq!(c.clk_peri_hz(&pll, &pll, &Xosc::new(), 0), Some(24_000_000));
+    c.write(0x54, 0x800 | (5 << 5), WriteKind::Normal);
+    assert!(c.usb_48mhz(&pll, &pll, false));
 }

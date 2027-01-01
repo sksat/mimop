@@ -39,7 +39,7 @@ sleep modes also stop clocks or power:
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
 | ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | · |
-| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
+| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | RTC wake requires an external GPIN clock |
 | RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | Clock restart latency and infrastructure gates |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
 | STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
@@ -200,8 +200,7 @@ and `sequence`. Error injection requires an outstanding transaction.
 
 #### USB boot
 
-In RomFlash, RP2040 stops when ROM asserts USBCTRL reset before the first
-USB transfer. RP2350 stops at the transition to non-secure nsboot.
+In RomFlash, RP2040 allows USBCTRL reset. USB enumeration with the B2 ROM is unverified. RP2350 stops at the transition to non-secure nsboot.
 Neither path exposes the ROM mass-storage or PICOBOOT interface.
 
 ### Cores and boot
@@ -213,21 +212,24 @@ Neither path exposes the ROM mass-storage or PICOBOOT interface.
 | Double-precision coprocessor | · | 🟡 |
 | Real boot ROM | ✅ | 🟡 |
 | USB boot (BOOTSEL) | ❌ | ❌ |
-| `SLEEPONEXIT`, `SEVONPEND` | ❌ | ✅ |
+| `SLEEPONEXIT`, `SEVONPEND` | ✅ | ✅ |
 
 An Arm ELF starts at its vector table with flash already set up, without running the boot
 ROM. The ROM functions available in this mode are:
 
-- **RP2040**: lookup, flash, memory and bit operations. USB BOOTSEL and soft-float
-  routines halt.
+- **RP2040**: lookup, flash, memory, bit operations and the versioned SF and SD
+  tables (§2.8.3.2). USB BOOTSEL halts. Scientific functions use host math.
+  Exact ROM rounding near range limits and the sign of infinities substituted
+  for NaNs are unverified. Out-of-range trigonometric calls halt.
 - **RP2350 Arm**: lookup, flash operations, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)`, which reports a device ID of zero.
 
 The [real boot ROM](debugging.md#boot-roms) runs on Arm.
 
-On the RP2040, `SLEEPONEXIT` and `SEVONPEND` have no effect, `AIRCR.SYSRESETREQ` resets
-only the core that requests it, and a bus error on an address without a peripheral halts
-instead of raising HardFault.
+RP2040 §2.4.2.9 limits `AIRCR.SYSRESETREQ` to the requesting processor
+core. The other processor, debug and PMU retain state. Unmapped CPU accesses
+raise HardFault under the default delivery policy. RP2350 firmware and the
+Arm probe share each core's DWT cycle counter (§3.7.5, Table 150).
 
 ### SIO on the RP2040 and RP2350
 
@@ -484,7 +486,7 @@ Secure-only selection to the null function (0x1f).
 |---|:-:|:-:|
 | SLEEP: `SLEEP_EN` stops peripheral clocks while both cores sleep | ✅ | ✅ |
 | DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
-| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | 🟡 | 🟡 |
+| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | ✅ | 🟡 |
 | POWMAN P0 and P1: cores and SRAM lose power | · | 🟡 |
 
 - **SLEEP** selects `SLEEP_EN0/1` while both cores sleep and DMA is idle. An unstarted
@@ -514,8 +516,9 @@ Secure-only selection to the null function (0x1f).
   accesses. The older RP2040 execution gates still allow register access.
 - **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
   still meanwhile, and a debugger cannot wake the chip.
-- **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Its frequency can
-  be set only from Rust, with `Rp2040System::set_gpin_hz`.
+- **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Use `--gpin0-hz`
+  or `--gpin1-hz`, `gpin0_hz` or `gpin1_hz` in `[[boards]]`, or
+  `Rp2040System::set_gpin_hz`. The CLI overrides the corresponding project value.
 - **AON timer**: it runs from the LPOSC or the XOSC at the nominal frequency, or from pulses
   on a GPIO. An external clock that replaces the LPOSC is missing.
 - **POWMAN**: from P1, a pin or the timer restarts the firmware from the boot ROM, the flash
@@ -539,10 +542,13 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | OTP | · | 🟡 |
 | HSTX | · | 🟡 |
 | Bus priority and performance counters (BUSCTRL) | ❌ | ❌ |
-| NMI mask | ❌ | ✅ |
+| NMI mask | ✅ | ✅ |
 | Input synchronizer bypass, memory power-down (SYSCFG) | ❌ | ❌ |
 | Clock frequency counter | ❌ | ✅ |
 | Clock resuscitation (RESUS) | ❌ | ❌ |
+| TBMAN.PLATFORM | ✅ | ✅ |
+| XIP_AUX.QMI_DIRECT_TX read | · | 🟡 |
+| DWT cycle counter | · | ✅ |
 | Arm debug port (FPB, DWT and reset catch) | 🟡 | 🟡 |
 | Trace capture FIFO and DREQ 53 | · | 🟡 |
 | CTI | · | 🟡 |
@@ -553,6 +559,8 @@ The RP2350 Arm probe models local CTI application triggers and routes halt
 and DWT events to debug request, restart and interrupt outputs. Cross-core
 channels, ETM connections, firmware programming of the probe units and
 internal TPIU output are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
+RP2350 §4.4.6 describes the TX FIFO write only. A read returns zero like
+the QMI register, with no FIFO side effect. The chip read value is unspecified.
 BUSCTRL remains unsupported. The SYSCFG registers that lack
 support keep the written value.
 

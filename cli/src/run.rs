@@ -251,6 +251,13 @@ pub struct RunArgs {
     #[arg(long, conflicts_with = "load_state")]
     pub xip_strict: bool,
 
+    /// External RP2040 CLK_GPIN0 frequency in Hz.
+    #[arg(long, conflicts_with = "load_state")]
+    pub gpin0_hz: Option<std::num::NonZeroU32>,
+    /// External RP2040 CLK_GPIN1 frequency in Hz.
+    #[arg(long, conflicts_with = "load_state")]
+    pub gpin1_hz: Option<std::num::NonZeroU32>,
+
     /// Timer2 TOSC1 source on a modified UNO (crystal or external frequency in Hz)
     #[arg(long, conflicts_with = "load_state")]
     pub timer2_clock: Option<String>,
@@ -769,6 +776,11 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
                 "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
                 firmware_file.display()
             ));
+        }
+        for (index, hz) in [args.gpin0_hz, args.gpin1_hz].into_iter().enumerate() {
+            if let Some(hz) = hz {
+                soc.set_gpin_hz(index, hz.get());
+            }
         }
         soc.configure_xip_cache(args.xip_cache_exact, args.xip_strict);
         Ok(())
@@ -1678,6 +1690,11 @@ fn execute_inner(
         )
     {
         return Err("XIP cache options require an RP2040 or RP2350".into());
+    }
+    if (args.gpin0_hz.is_some() || args.gpin1_hz.is_some())
+        && !matches!(board, Board::Pico | Board::XiaoRp2040)
+    {
+        return Err("GPIN clocks require an RP2040".into());
     }
     if board != Board::ArduinoUno && args.timer2_clock.is_some() {
         return Err("--timer2-clock requires --board arduino-uno".into());

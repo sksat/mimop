@@ -17,6 +17,8 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
     let board = &p.board;
     if board.load_addr.is_some()
         || board.revision.is_some()
+        || board.gpin0_hz.is_some()
+        || board.gpin1_hz.is_some()
         || board.timer2_clock.is_some()
         || !board.errata.is_empty()
         || board.boot.as_deref().is_some_and(|s| s != "direct")

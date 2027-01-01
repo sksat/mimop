@@ -80,6 +80,8 @@ pub struct Board {
     pub load_addr: Option<u32>,
     pub revision: Option<String>,
     pub package: Option<String>,
+    pub gpin0_hz: Option<std::num::NonZeroU32>,
+    pub gpin1_hz: Option<std::num::NonZeroU32>,
     pub timer2_clock: Option<String>,
     #[serde(default)]
     pub xip_cache_exact: bool,
