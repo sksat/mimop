@@ -2789,3 +2789,30 @@ fn pioc_read_code_and_dispatch() {
         assert_eq!(s.bus.access(base + addr, 1, None).unwrap() & mask, expected);
     }
 }
+
+// RM §22.1, pioc_x0 BIT_CYCLE and the 1/4 and 3/4 pulses of rgb1w.pio.
+#[test]
+fn pioc_pwm_codec() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    let base = 0x40026c00;
+    for (i, word) in [
+        0x2301u16, 0x2880, 0x100c, 0x280f, 0x1008, 0x0013, 0x4f08, 0x0011, 0x0014,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+    }
+    s.bus.access(base + 28, 1, Some(5)).unwrap();
+    let mut high = Vec::new();
+    for _ in 0..40 {
+        s.step_one().unwrap();
+        high.push(s.pad(PortId::C, 18).unwrap().high);
+    }
+    let first = high.iter().position(|x| *x).unwrap();
+    assert_eq!(&high[first..first + 4], &[true; 4]);
+    assert_eq!(&high[first + 4..first + 16], &[false; 12]);
+    assert_eq!(&high[first + 16..first + 28], &[true; 12]);
+    assert_eq!(&high[first + 28..first + 32], &[false; 4]);
+}

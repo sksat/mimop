@@ -1052,7 +1052,7 @@ CPU cycle when the divider changes.
 | Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | 🟡 | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
-| Programmable protocol I/O (PIOC) | 🟡 | Codec, Timer0 output and level interrupts, sleep, nonzero code spaces and watchdog. RM §22 omits opcode and flag semantics |
+| Programmable protocol I/O (PIOC) | 🟡 | Codec receive and alternate modulation, Timer0 output and level interrupts, sleep, nonzero code spaces and watchdog. RM §22 omits opcode and flag semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | 🟡 | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | 🟡 | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
@@ -1139,7 +1139,7 @@ calls and returns with six stack levels. The CPU can exchange commands and
 data, acknowledge IRQ47 and remap IO0 from PC18 to PC7. IO1 uses PC19. RM
 §22 omits opcode encodings and flag effects. The model uses the pioc-core
 0.1.1 assembler encodings, ch32-data pioc_x0 registers and the ch32-hal host
-protocol. The pioc-programs 0.1.1 rgb1w fixture uses carry for borrow and reads a code word at ACC:PTR0 into PTR0:ACC. Fast literal moves set direction or output. Timer0 uses the pioc_x0 divider table. The model counts up, reloads INIT on overflow in timer mode and wraps in free-running mode. A wait timeout with EN_TOUT_RST restarts at PC 0. RM §22 leaves these details open. Unknown operations stop execution.
+protocol. The pioc-programs 0.1.1 rgb1w fixture uses carry for borrow and reads a code word at ACC:PTR0 into PTR0:ACC. Fast literal moves set direction or output. The PWM codec buffers IO0 bits until rollover. For mode 0 it uses the quarter and three-quarter pulse widths from rgb1w.pio, rounded up, and treats period register zero as stopped. Timer0 uses the pioc_x0 divider table. The model counts up, reloads INIT on overflow in timer mode and wraps in free-running mode. A wait timeout with EN_TOUT_RST restarts at PC 0. RM §22 leaves these details open. Unknown operations stop execution.
 
 USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
 resolved voltage with `set_cc_mv` and read the selected pull-up and drive

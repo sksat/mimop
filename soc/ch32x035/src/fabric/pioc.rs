@@ -12,6 +12,8 @@ pub(super) struct Pioc {
     data: [u8; 32],
     previous: u8,
     prescaler: u16,
+    codec_phase: u8,
+    codec_one: bool,
 }
 impl Pioc {
     pub(super) fn running(&self) -> bool {
@@ -35,7 +37,13 @@ impl Pioc {
         Ok(match reg {
             2 => self.pc as u8,
             3 => self.sfr[3] | (u8::from(!self.stack.is_empty()) << 5),
-            4..=10 | 12 | 28..=31 => self.sfr[reg as usize],
+            12 => {
+                self.sfr[12]
+                    | self.codec_phase >> 3
+                    | (u8::from(self.codec_phase != 0 && self.codec_phase == self.sfr[8] & 127)
+                        << 4)
+            }
+            4..=10 | 28..=31 => self.sfr[reg as usize],
             11 => {
                 let out = self.sfr[11];
                 out | ((input ^ out) << 2) | (input << 4) | (((input ^ (input >> 1)) & 1) << 7)
@@ -53,7 +61,7 @@ impl Pioc {
                 self.sfr[6] = v;
                 self.prescaler = 0;
             }
-            12 if v == 0 => self.sfr[12] = 0,
+            12 if v & 0x60 == 0 => self.sfr[12] = v & 128,
             10 | 11 if v & !3 == 0 => self.sfr[reg as usize] = v,
             28 if (v ^ self.sfr[28]) & 127 == 0 => self.sfr[28] = v,
             29 => {
@@ -83,6 +91,27 @@ impl Pioc {
         }
         overflow
     }
+    fn codec(&mut self) -> bool {
+        let period = u16::from(self.sfr[8] & 127) + 1;
+        if self.sfr[12] & 128 == 0 || period == 1 {
+            self.codec_phase = 0;
+            return false;
+        }
+        if u16::from(self.codec_phase) >= period {
+            self.codec_phase = 0;
+        }
+        if self.codec_phase == 0 {
+            self.codec_one = self.sfr[8] & 128 != 0;
+        }
+        let high = u16::from(self.codec_phase) * 4 < period * if self.codec_one { 3 } else { 1 };
+        self.sfr[11] = self.sfr[11] & !1 | u8::from(high);
+        self.codec_phase += 1;
+        if u16::from(self.codec_phase) == period {
+            self.codec_phase = 0;
+            return true;
+        }
+        false
+    }
     fn flags(&mut self, value: u8, carry: Option<bool>) {
         self.sfr[3] = (self.sfr[3] & !4) | (u8::from(value == 0) << 2);
         if let Some(c) = carry {
@@ -98,6 +127,7 @@ impl Pioc {
         let mut next = self.pc + 1;
         let prev = std::mem::replace(&mut self.previous, input);
         let timeout = self.timer();
+        let done = self.codec();
         match op {
             0..=3 => {}
             4..=7 => {
@@ -119,9 +149,10 @@ impl Pioc {
                 };
                 self.sfr[3] = self.sfr[3] & !1 | b & 1;
             }
-            0x10 | 0x12..=0x17 => {
+            0x10..=0x17 => {
                 let ready = match op {
                     0x10 => self.sfr[28] & 64 == 0,
+                    0x11 => done,
                     0x12 => prev & !input & 1 != 0,
                     0x13 => input & !prev & 1 != 0,
                     0x14 => self.sfr[28] & 32 != 0,
@@ -179,11 +210,15 @@ impl Pioc {
                 let addr = if r & 32 == 0 { self.address(0)? } else { 31 };
                 let mask = 1 << (r & 7);
                 let value = self.read(addr, input)?;
-                if port == 1 {
+                if port == 1 && r & 64 != 0 {
                     return Err("unsupported PIOC codec bit transfer".into());
                 }
                 if r & 64 == 0 {
-                    let (dest, b) = if port == 0 { (3, 1) } else { (11, port - 1) };
+                    let (dest, b) = match port {
+                        0 => (3, 1),
+                        1 => (8, 128),
+                        _ => (11, port - 1),
+                    };
                     self.sfr[dest] = (self.sfr[dest] & !b) | if value & mask != 0 { b } else { 0 };
                     if addr == 30 {
                         self.sfr[28] &= !32;
