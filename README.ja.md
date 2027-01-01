@@ -116,12 +116,15 @@ Hello from mimop!
 | トレース (ITM、ETM) | · | · | [🟡](docs/mcu.md#rp2040-and-rp2350) | · | ❌ | ❌ | ❌ | ❌ | · | [🟡](docs/mcu.md#nrf52840) |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
+| Other functions | ✅ | [🟡](docs/mcu.md#rp2040-and-rp2350) | [🟡](docs/mcu.md#rp2040-and-rp2350) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
 
 CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。
 
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
+
+最後の行は、boot ROM、セキュリティ、電源の監視など、表に個別の行がない機能をまとめたものです。
 
 probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 

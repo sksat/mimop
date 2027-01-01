@@ -126,12 +126,16 @@ For pinouts, LEDs, buttons and serial ports, see
 | Trace (ITM, ETM) | · | · | [🟡][mcu-rp2040-and-rp2350] | · | ❌ | ❌ | ❌ | ❌ | · | [🟡][mcu-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
+| Other functions | ✅ | [🟡][mcu-rp2040-and-rp2350] | [🟡][mcu-rp2040-and-rp2350] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | ✅ | [🟡][mcu-nrf52840] |
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].
 
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
+
+The last row sums up the functions without a row of their own, such as the boot ROM, security and
+power supervision.
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
