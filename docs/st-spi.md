@@ -33,8 +33,14 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   A passive GPIO reader alone does not request clock events. Both paths
   count the leading TI sync pulse and the short v2 word
   dummy bit (RM0383 Figs. 195–198 and 207, RM0444 §35.5.13). Queued v2
-  transfers include the NSSP gap. Final release with an empty TX queue
-  and exact TI MISO release remain incomplete.
+  transfers include the NSSP gap. With observed pads, v2 releases NSS
+  half a cycle after the final trailing edge and preserves the high period
+  across a late refill and restore. Exact TI MISO release remains incomplete.
+- H7 slaves shift on external SCK even with the kernel stopped (RM0433
+  §50.6). Paired half-duplex controllers use only master MOSI and slave
+  MISO, switching direction with SPE cleared (Fig. 613). The model checks
+  polynomial degree against DSIZE. A suspend before the CRC preserves the
+  pending checksum and the zero transfer count.
 - H7 adds observed master pad edges and slave TI synchronization. For the
   unpredictable start-of-frame underrun the frame API returns no response.
   The pad path uses the configured underrun pattern. UDRDET captures at
@@ -49,10 +55,12 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   include F4 PLLI2S, G071 SYSCLK/PLLP/HSI16 and the H7 SPI123 kernel mux.
   F411, F446, G071 and H7 can use I2S_CKIN. A rising input advances the
   divider. With the source stopped, the phase holds without a timer.
-  H7 SPI in non-audio mode still reports external kernel use as unsupported.
-  Variable slave slots, malformed sync, slave suspension,
-  asynchronous starts and some pin, clock-gate and error transitions
-  remain incomplete. Sub-tick transitions can coincide at one CPU tick.
+  H7 SPI masters in non-audio mode still report I2S_CKIN as unsupported.
+  H7 I2S supports both bit orders, realigns at WS, flags early sync
+  through TIFRE and detects late sync with FIXCH. Variable channel lengths
+  exclude right-justified data (RM0433 §50.9). Slave stop uses SPE only
+  (§50.9.8). Asynchronous starts, noisy sync and some pin, clock-gate
+  and error transitions remain incomplete. Sub-tick transitions can coincide at one CPU tick.
 - Audio samples use virtual timestamps, signed values and channel numbers.
   A queued input takes precedence when due. An unconnected input defaults
   to silence. MB1364 accepts
@@ -85,11 +93,11 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   GPIO API. The test delivers the last clock before releasing NSS at the
   same tick. Philips I2S replay drives WS and SD before CK and restores
   both boards mid-slot. These tests supply the wires in Rust.
-- All 71 common SPI generation contracts and ten SAI contracts passed.
+- All 75 common SPI generation contracts and ten SAI contracts passed.
   Tests cover SPDIF clock recovery, retries and acquisition restore,
   F446 and H743 idle timeouts, H743 SAI master and slave edges, and F4
   and G071 board audio attachment.
-- All 376 common STM32 tests passed. The chip serial contracts cover
+- All 383 common STM32 tests passed. The chip serial contracts cover
   mid-word deselection, all four Motorola phases and polarities, bit order,
   H7 reload, randomized step versus batch execution and in-flight restore.
   The H7 and L476 SVD tests pass. RM0433 §51.3 overrides inherited PDM
@@ -98,8 +106,8 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
 - All 26 targeted CLI, MB1364 and H743 firmware cases passed, including
   the four requested SPI examples, the I2S PAC fixture and H753 to nRF
   replay. Formatting, strict all-target Clippy and 80 Python tests passed.
-- Nextest ran 4,068 tests across the touched crates, boards and CLI.
-  4,067 passed and 434 additional tests were skipped. The only failure,
+- Nextest ran 4,078 tests across the touched crates, boards and CLI.
+  4,077 passed and 434 additional tests were skipped. The only failure,
   `wire_slave_records_and_replays_host_write`, occurred before emulation.
   PlatformIO could not download the Arduino Uno platform. The registry
   returned HTTP 403 through the network proxy on retry.
@@ -107,14 +115,14 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   families. H743 replay restores SPI1 and SAI1 mid-transfer with different
   dividers on PC9 and compares step and batch state. Both PDM instances
   passed the GPIO clock and sample test.
-- The broad build preceded the last F4 and nRF optimizations. Reruns
-  passed 59 F4 serial contracts, 18 F4 board tests, 185 nRF library tests
-  and the H753 to nRF CLI replay. Strict Clippy and formatting passed again.
+- Seven H7 I2S contracts cover all five formats, both bit orders, DMA,
+  suspension, variable-length slots and restore in both data and padding.
+  SPI6 and SPI4 transfer in both directions using the same half-duplex wire.
 
 ## Performance
 
 Callgrind 3.24 instruction counts for the same local mimop-icount firmware
-on 2ae1bff5 and the code in 963739e8. The CI baseline check rejected the host
+on 2ae1bff5 and the code in 33ba2259. The CI baseline check rejected the host
 tool versions and lacks the nRF entries. These are direct measurements.
 None of the eight measured workloads increased its instruction count.
 
@@ -123,14 +131,14 @@ None of the eight measured workloads increased its instruction count.
 | nrf52840 | busy_loop | run_until | 150,019,962 | 150,019,962 | +0.000% |
 | nrf52840 | radio | run_until | 155,074,276 | 155,074,276 | +0.000% |
 | nrf52840 | uarte_dma | run_until | 370,538,539 | 370,487,011 | -0.014% |
-| stm32f411 | spi_loop | run_until | 156,717,801 | 155,858,590 | -0.548% |
-| stm32g071 | spi_loop | run_until | 748,507,930 | 739,630,445 | -1.186% |
+| stm32f411 | spi_loop | run_until | 156,717,801 | 155,887,368 | -0.530% |
+| stm32g071 | spi_loop | run_until | 748,507,930 | 740,263,561 | -1.101% |
 | stm32h743 | busy_loop | run_until | 182,533,728 | 182,533,728 | +0.000% |
 | stm32h743 | busy_loop | step_one | 101,728,373 | 101,728,373 | +0.000% |
-| stm32h743 | spi_loop | run_until | 55,935,484 | 55,710,102 | -0.403% |
+| stm32h743 | spi_loop | run_until | 55,935,484 | 55,771,526 | -0.293% |
 
-An earlier optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
-at approximately 251,000 pairs/s during concurrent builds. The loop writes
+An optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
+at approximately 263,000 pairs/s during concurrent builds. The loop writes
 packed 16-bit samples, advances 128 ticks per pair and checks both outputs.
-A separate Callgrind run used 136,965,894 instructions for 10,000 pairs.
+A separate Callgrind run used 148,335,883 instructions for 10,000 pairs.
 This excludes firmware execution, board routing and DMA.
