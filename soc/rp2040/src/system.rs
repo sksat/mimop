@@ -73,6 +73,7 @@ mod rom_flash_wiring_tests;
 pub struct Peripherals {
     pub spi_bus: mimop_rp_common::spi::SpiBus,
     pub qspi: crate::qspi::Qspi,
+    pub busctrl: mimop_rp_common::busctrl::BusCtrl<false>,
     pub syscfg: crate::syscfg::Syscfg,
     pub tbman: crate::tbman::Tbman,
     pub(crate) bootsel: bool,
@@ -149,6 +150,7 @@ impl mimop::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         let Self {
             qspi,
+            busctrl: _,
             syscfg,
             tbman,
             bootsel: _,   // board input is serialized and checked by the board
@@ -202,6 +204,7 @@ impl mimop::state::RestoreState for Peripherals {
     fn rebuild_caches(&mut self) {
         let Self {
             qspi,
+            busctrl: _,
             syscfg,
             tbman,
             bootsel,
@@ -3029,6 +3032,7 @@ impl Rp2040System {
             bus: ArbitratedBus::new(),
             periph: Peripherals {
                 qspi: crate::qspi::Qspi::default(),
+                busctrl: Default::default(),
                 syscfg: crate::syscfg::Syscfg::default(),
                 tbman: crate::tbman::Tbman,
                 bootsel: false,
@@ -4982,6 +4986,9 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        if self.periph.busctrl.active() {
+            return None;
+        }
         let off = if GATED { self.periph.clocks.off } else { 0 };
         let spi_wired = self.periph.spi_bus.has_components();
         let inline_dma = self.dma.has_active_channels() && off & gate::DMA == 0;
@@ -5159,6 +5166,9 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
+        if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
+            return;
+        }
         debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
         if self.bus.attention() != 0 && self.step_attention(core_id) {
             return;
@@ -8036,6 +8046,17 @@ impl SystemBus<'_> {
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => 2,
+                },
+                address,
+            );
+        }
         self.profile.inc_bus_reads();
         // Memory is the common case; peripherals bypass its region scan.
         if Self::is_memory_candidate(address)
@@ -8052,6 +8073,17 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop::bus::BusError> {
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => 2,
+                },
+                address,
+            );
+        }
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Ok(v) = self.bus.read16(ctx, address)
@@ -8068,7 +8100,18 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     // Memory reads belong in the execution loop. Whether that happens must not
     // depend on how large the peripheral route is.
     #[inline(always)]
-    fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
+    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => 2,
+                },
+                address,
+            );
+        }
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Some(v) = self.bus.peek_read32(address)
@@ -8085,6 +8128,17 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u8,
     ) -> Result<(), mimop::bus::BusError> {
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => 3,
+                },
+                address,
+            );
+        }
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
@@ -8099,6 +8153,17 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u16,
     ) -> Result<(), mimop::bus::BusError> {
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => 3,
+                },
+                address,
+            );
+        }
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
@@ -8112,6 +8177,17 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u32,
     ) -> Result<(), mimop::bus::BusError> {
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => 3,
+                },
+                address,
+            );
+        }
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());

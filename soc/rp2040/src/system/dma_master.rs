@@ -384,6 +384,9 @@ impl Rp2040System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
+        if self.periph.busctrl.stalled(2, self.current_tick.0) {
+            return Default::default();
+        }
         self.dma.sample_timers(self.current_tick);
         let Some((ch, t)) = self
             .dma

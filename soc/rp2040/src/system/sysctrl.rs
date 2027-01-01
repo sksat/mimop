@@ -33,6 +33,7 @@ impl Peripherals {
 fn flash_register(periph: &Peripherals, addr: u32) -> bool {
     (crate::qspi::Qspi::contains(addr)
         && (periph.rom_flash || !(0x1400_0020..0x1400_4000).contains(&addr)))
+        || (0x4003_0000..0x4003_0028).contains(&addr)
         || Syscfg::contains(addr)
         || Tbman::contains(addr)
 }
@@ -105,6 +106,8 @@ pub(super) fn read_timed(
                 bus.flash_storage_mut().as_mut_slice(),
                 periph.bootsel,
             )
+        } else if addr & !0xfff == 0x4003_0000 {
+            periph.busctrl.read(addr & 0xfff)
         } else if Syscfg::contains(addr) {
             periph.syscfg.read(addr)
         } else if Tbman::contains(addr) {
@@ -155,7 +158,9 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(v);
     }
     if flash_register(periph, addr) {
-        return Some(if Syscfg::contains(addr) {
+        return Some(if addr & !0xfff == 0x4003_0000 {
+            periph.busctrl.read(addr & 0xfff)
+        } else if Syscfg::contains(addr) {
             periph.syscfg.read(addr)
         } else if Tbman::contains(addr) {
             periph.tbman.read(addr)
@@ -260,7 +265,13 @@ pub(super) fn write(
         let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
             || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
         let before = periph.qspi.flash.modification_generation();
-        if Syscfg::contains(addr) {
+        if addr & !0xfff == 0x4003_0000 {
+            periph.busctrl.write(addr & 0xfff, value, kind);
+            if periph.busctrl.active() || periph.busctrl.read(0) != 0 {
+                periph.leniency.record(Leniency::BusTiming);
+            }
+            effects.batch_break = true;
+        } else if Syscfg::contains(addr) {
             periph.syscfg.write(addr, value, kind);
         } else if Tbman::contains(addr) {
             // PLATFORM is read-only.
@@ -361,7 +372,10 @@ pub(super) fn write(
         if asserted & (1 << 9) != 0 {
             periph.qspi.reset_pads();
         }
-        if periph.rom_flash && asserted & (1 << 18) != 0 {
+        if asserted & 2 != 0 {
+            periph.busctrl = Default::default();
+        }
+        if asserted & (1 << 18) != 0 {
             periph.syscfg.reset();
         }
         if asserted & ((1 << 6) | (1 << 9)) != 0 {

@@ -164,7 +164,7 @@ mod tests {
             .load(0x2000_0000, &0x6008u16.to_le_bytes());
         system.core0.cpu.pc = 0x2000_0000;
         system.core0.cpu.r[0] = 0x1234_5678;
-        system.core0.cpu.r[1] = 0x4003_0000;
+        system.core0.cpu.r[1] = 0x4003_0100;
         system.step_one();
         assert!(!system.is_halted());
         assert_eq!(system.lenient_mmio_warnings().len(), 1);

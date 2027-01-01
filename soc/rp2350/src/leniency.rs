@@ -19,6 +19,7 @@ pub enum Leniency {
     XipCacheUnmodelled,
     DeterministicTrng,
     DeepSleepAsSleep,
+    BusTiming,
     ClockGate,
     UsbPhy,
     FirmwareTrace,
@@ -62,6 +63,9 @@ impl Leniency {
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
+            Self::BusTiming => {
+                "BUSCTRL samples bus transactions. Fetch cache hits, downstream waits and grant timing are not modelled"
+            }
             Self::ClockGate => "Infrastructure clock gates are not modelled",
             Self::DeepSleepAsSleep => {
                 "SLEEPDEEP uses normal sleep. SysTick keeps running with no wake-up latency, and SEVONPEND can still wake WFE"
@@ -98,6 +102,7 @@ impl LeniencyBits {
             Leniency::XipCacheUnmodelled,
             Leniency::DeterministicTrng,
             Leniency::DeepSleepAsSleep,
+            Leniency::BusTiming,
             Leniency::ClockGate,
             Leniency::UsbPhy,
             Leniency::FirmwareTrace,

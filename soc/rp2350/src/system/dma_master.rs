@@ -80,7 +80,10 @@ impl Rp2350System {
             let old = self.dma.register_read(off, level);
             return Ok((old >> shift) & mask);
         }
-        let mut effects = BusEffects::default();
+        let mut effects = BusEffects {
+            dma_master: Some(if write.is_some() { 3 } else { 2 }),
+            ..Default::default()
+        };
         // Only the DMA master may clear reservations for this write.
         let mut bus = SystemBus {
             bus: &mut self.bus,
@@ -146,6 +149,9 @@ impl Rp2350System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
+        if self.periph.sysctrl.busctrl.stalled(2, self.current_tick.0) {
+            return Default::default();
+        }
         if self
             .periph
             .qmi

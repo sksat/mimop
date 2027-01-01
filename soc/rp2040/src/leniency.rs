@@ -4,6 +4,7 @@
 #[repr(u8)]
 pub enum Leniency {
     MissingGpin,
+    BusTiming,
     ClockGate,
     UsbPhy,
     UartFallbackClock,
@@ -26,6 +27,9 @@ impl Leniency {
             }
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
+            }
+            Self::BusTiming => {
+                "BUSCTRL samples bus transactions. Fetch cache hits, downstream waits and grant timing are not modelled"
             }
             Self::ClockGate => {
                 "Clock gates outside DMA, ADC, PIO, PWM, RTC, TIMER, UART, SPI, I2C and USB are unmodelled"
@@ -75,6 +79,7 @@ impl LeniencyBits {
             Leniency::UnreliableCount,
             Leniency::RoscStub,
             Leniency::FrequencyCounter,
+            Leniency::BusTiming,
             Leniency::ClockGate,
             Leniency::UsbPhy,
             Leniency::MissingGpin,

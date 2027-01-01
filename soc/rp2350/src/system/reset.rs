@@ -212,6 +212,9 @@ impl Rp2350System {
         if peripherals & (1 << 19) != 0 {
             p.spi1 = Spi::new();
         }
+        if peripherals & 2 != 0 {
+            s.busctrl = Default::default();
+        }
         if peripherals & (1 << 20) != 0 {
             s.syscfg = Default::default();
         }

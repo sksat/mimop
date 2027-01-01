@@ -65,6 +65,7 @@ pub struct SysCtrl {
     pub io_qspi: IoQspi,
     pub bootram: Bootram,
     pub sysinfo: Sysinfo,
+    pub busctrl: mimop_rp_common::busctrl::BusCtrl<true>,
     pub syscfg: Syscfg,
     pub watchdog: Watchdog,
     pub psm: Psm,
@@ -113,6 +114,7 @@ impl mimop::state::RestoreState for SysCtrl {
             io_qspi,
             bootram,
             sysinfo,
+            busctrl: _,
             syscfg,
             watchdog,
             psm,
@@ -147,6 +149,7 @@ impl mimop::state::RestoreState for SysCtrl {
             io_qspi,
             bootram,
             sysinfo,
+            busctrl: _,
             syscfg,
             watchdog,
             psm,
@@ -253,6 +256,7 @@ pub fn contains(addr: u32) -> bool {
             | io_qspi::BASE
             | bootram::BASE
             | sysinfo::BASE
+            | 0x4006_8000
             | syscfg::BASE
             | watchdog::BASE
             | psm::BASE
@@ -284,6 +288,7 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         bootram::BASE => s.bootram.read(off),
         sysinfo::BASE => s.sysinfo.read(off),
         0x4016_0000 => 1,
+        0x4006_8000 => s.busctrl.read(off),
         syscfg::BASE => s.syscfg.read(off),
         watchdog::BASE => s.watchdog.read(off, now),
         psm::BASE => s.psm.read(off),
@@ -436,6 +441,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             | io_qspi::BASE
             | bootram::BASE
             | sysinfo::BASE
+            | 0x4006_8000
             | syscfg::BASE
             | watchdog::BASE
             | psm::BASE
@@ -474,6 +480,12 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             bootram::BASE => s.bootram.write(off, value, kind),
             sysinfo::BASE => {}
+            0x4006_8000 => {
+                s.busctrl.write(off, value, kind);
+                if s.busctrl.active() || s.busctrl.read(0) != 0 {
+                    s.leniency.record(crate::leniency::Leniency::BusTiming);
+                }
+            }
             syscfg::BASE => s.syscfg.write(off, value, kind),
             watchdog::BASE => s.watchdog.write(off, value, kind, now),
             psm::BASE => s.psm.write(off, value, kind),

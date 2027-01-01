@@ -4427,6 +4427,14 @@ impl Rp2350System {
     fn step_core<const CORE: u32>(&mut self) -> bool {
         let core_id = CORE;
         self.batch_break = false;
+        if self
+            .periph
+            .sysctrl
+            .busctrl
+            .stalled(CORE as usize, self.current_tick.0)
+        {
+            return true;
+        }
         if self.bus.xip().size() == 0 && self.skip_xip_wait(CORE as usize) {
             return true;
         }
@@ -6908,6 +6916,9 @@ impl Rp2350System {
         &mut self,
         limit: Tick,
     ) -> Option<(Tick, bool, bool, bool)> {
+        if self.periph.sysctrl.busctrl.active() {
+            return None;
+        }
         if self.bus.xip().size() == 0
             && (!ARM
                 || self
@@ -7761,6 +7772,7 @@ impl<'a, const CORE: usize> CoreBusStorage<'a, CoreCtx<CORE>> for [CoreBusBindin
 /// [`Peripherals`].
 #[derive(Debug, Default, PartialEq, Eq)]
 struct BusEffects {
+    dma_master: Option<u8>,
     /// GPIO output / FUNCSEL may have changed (seeded from, and written
     /// back to, `Rp2350System::gpio_dirty`).
     gpio_dirty: bool,
@@ -8950,6 +8962,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         Some(self.local.core(ctx).core_id as usize)
     }
     fn read_words_fast(&mut self, _ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
+        if self.periph.sysctrl.busctrl.active() {
+            return false;
+        }
         debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
         // Only nibble 2 selects SRAM. ROM and XIP may require QMI handling.
         if addr >> 28 != 2 {
@@ -8968,6 +8983,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     }
 
     fn write_words_fast(&mut self, ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
+        if self.periph.sysctrl.busctrl.active() {
+            return false;
+        }
         debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
         // Only nibble 2 selects SRAM. ROM and XIP may require QMI handling.
         if addr >> 28 != 2 {
@@ -9060,6 +9078,15 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
+        if self.periph.sysctrl.busctrl.active() {
+            self.periph.sysctrl.busctrl.access(
+                self.tick.0,
+                self.effects
+                    .dma_master
+                    .unwrap_or(self.local.core(ctx).core_id as u8),
+                address,
+            );
+        }
         if let Some(value) = self.bus.read8_memory(address) {
             Ok(value)
         } else {
@@ -9069,6 +9096,15 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
+        if self.periph.sysctrl.busctrl.active() {
+            self.periph.sysctrl.busctrl.access(
+                self.tick.0,
+                self.effects
+                    .dma_master
+                    .unwrap_or(self.local.core(ctx).core_id as u8),
+                address,
+            );
+        }
         if let Some(value) = self.bus.read16_memory(address) {
             Ok(value)
         } else {
@@ -9084,12 +9120,24 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
+        if self.periph.sysctrl.busctrl.active() {
+            return None;
+        }
         // Parked lines are resolved at window refill or through the checked bus.
         self.bus.read16_memory(address)
     }
 
     #[inline(always)]
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        if self.periph.sysctrl.busctrl.active() {
+            self.periph.sysctrl.busctrl.access(
+                self.tick.0,
+                self.effects
+                    .dma_master
+                    .unwrap_or(self.local.core(ctx).core_id as u8),
+                address,
+            );
+        }
         if let Some(value) = self.bus.read32_memory(address) {
             Ok(value)
         } else {
@@ -9125,6 +9173,15 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
+        if self.periph.sysctrl.busctrl.active() {
+            self.periph.sysctrl.busctrl.access(
+                self.tick.0,
+                self.effects
+                    .dma_master
+                    .unwrap_or(self.local.core(ctx).core_id as u8),
+                address,
+            );
+        }
         if self.bus.write8_memory(address, value) {
             self.observe_core_write(self.local.core(ctx).core_id, address, 1);
             Ok(())
@@ -9135,6 +9192,15 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
+        if self.periph.sysctrl.busctrl.active() {
+            self.periph.sysctrl.busctrl.access(
+                self.tick.0,
+                self.effects
+                    .dma_master
+                    .unwrap_or(self.local.core(ctx).core_id as u8),
+                address,
+            );
+        }
         if self.bus.write16_memory(address, value) {
             self.observe_core_write(self.local.core(ctx).core_id, address, 2);
             Ok(())
@@ -9145,6 +9211,15 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
 
     #[inline(always)]
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
+        if self.periph.sysctrl.busctrl.active() {
+            self.periph.sysctrl.busctrl.access(
+                self.tick.0,
+                self.effects
+                    .dma_master
+                    .unwrap_or(self.local.core(ctx).core_id as u8),
+                address,
+            );
+        }
         if self.bus.write32_memory(address, value) {
             self.observe_core_write(self.local.core(ctx).core_id, address, 4);
             Ok(())
