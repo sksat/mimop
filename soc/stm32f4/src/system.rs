@@ -656,6 +656,16 @@ impl<C: F4Chip> Stm32f4System<C> {
                 match source {
                     crate::bus::IRQ_USB => {
                         let level = self.bus.usb_irq();
+                        if C::NAME == "Stm32f446" {
+                            for (n, base) in [19, 63].into_iter().enumerate() {
+                                for (i, high) in self.bus.can.irqs(n).into_iter().enumerate() {
+                                    self.scs.nvic.set_line(base + i, high);
+                                    if high {
+                                        rearm |= source;
+                                    }
+                                }
+                            }
+                        }
                         self.scs.nvic.set_line(67, level);
                         if level {
                             rearm |= source;

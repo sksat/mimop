@@ -508,6 +508,12 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        if B::Chip::NAME != "Stm32f446" {
+            return None;
+        }
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         self.system.bus_mut().usb_connector()
     }
