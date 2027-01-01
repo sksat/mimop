@@ -1127,3 +1127,25 @@ fn dual_cdr2_alternates_master_and_slave_for_cpu_and_dma() {
         }
     }
 }
+
+// RM0433 Table 252, §30.8.1. TIM6 update pulse starts an injected conversion.
+#[test]
+fn dfsdm_injected_timer_pulse() {
+    let mut b = bus();
+    let d = 0x40017000;
+    let t = 0x40001000;
+    for (a, v) in [
+        (R + 0xe8, 16),
+        (R + 0xf0, 1 << 28),
+        (d, 0x80002080),
+        (d + 0x100, 0x2701),
+        (t + 4, 32),
+        (d + 16, 12),
+        (t + 20, 1),
+        (d + 16, 33),
+    ] {
+        w(&mut b, a, v);
+        assert_eq!(b.take_unsupported(), None);
+    }
+    assert_eq!(r(&mut b, d + 0x118), 33 << 8);
+}

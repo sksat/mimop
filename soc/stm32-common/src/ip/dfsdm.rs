@@ -179,6 +179,21 @@ pub struct Dfsdm {
     filters: [Filter; 4],
 }
 impl Dfsdm {
+    pub fn triggers(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.filters.iter().enumerate().filter_map(|(i, f)| {
+            let cr = f.r[0];
+            (cr & 1 != 0 && cr & 0x6000 != 0).then_some((i, cr >> 8 & 31))
+        })
+    }
+    pub fn edges(&mut self, edge: impl Fn(usize, u32) -> u32) {
+        for (i, f) in self.filters.iter_mut().enumerate() {
+            let cr = f.r[0];
+            let polarity = cr >> 13 & 3;
+            if cr & 1 != 0 && polarity != 0 && polarity & edge(i, cr >> 8 & 31) != 0 {
+                f.start(2);
+            }
+        }
+    }
     pub fn valid(&self) -> bool {
         self.filters
             .iter()
@@ -336,9 +351,10 @@ impl Dfsdm {
         let k = i % 128 / 4;
         match k {
             0 => {
-                let cr = super::merge(f.r[0], v, lanes, 0x672c7f39);
-                if cr & 0x6000 != 0 {
-                    return Err("unsupported DFSDM external injected trigger");
+                let mask = if adc { 0x672c7f39 } else { 0x672c6739 };
+                let cr = super::merge(f.r[0], v, lanes, mask);
+                if adc && cr & 0x6000 != 0 && !matches!(cr >> 8 & 31, 0..=10 | 24..=28) {
+                    return Err("reserved DFSDM injected trigger");
                 }
                 if cr & 1 == 0 {
                     f.r[2] &= !(REG | INJ);

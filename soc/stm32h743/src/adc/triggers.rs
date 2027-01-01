@@ -2,6 +2,28 @@
 use super::*;
 use crate::tim::{Tim, TimId::*};
 use mimop_stm32_common::ip::tim::trgo::{Edges, Source};
+// RM0433 Table 252. The boolean selects the injected EXTI15 pad.
+fn filter_source(sel: u32) -> (usize, Source) {
+    use Source::*;
+    (
+        usize::from(sel == 25),
+        match sel {
+            0 => Trgo(Tim1 as usize),
+            1 => Trgo2(Tim1 as usize),
+            2 => Trgo(Tim8 as usize),
+            3 => Trgo2(Tim8 as usize),
+            4 => Trgo(Tim3 as usize),
+            5 => Trgo(Tim4 as usize),
+            6 => Cc(Tim16 as usize, 0),
+            7 => Trgo(Tim6 as usize),
+            8 => Trgo(Tim7 as usize),
+            9 => Hrtim(0),
+            10 => Hrtim(2),
+            26..=28 => Lptim(sel as usize - 26),
+            _ => Exti11,
+        },
+    )
+}
 impl Unit {
     fn selection(&self, j: usize) -> u32 {
         if j == 0 {
@@ -61,6 +83,12 @@ impl Adc {
             .enumerate()
             .filter(|(i, _)| self.common[i / 2].rate().is_ok())
             .flat_map(|(_, u)| (0..2).filter_map(|j| u.armed(j)))
+            .chain(
+                self.dfsdm_enabled
+                    .then_some(&self.dfsdm)
+                    .into_iter()
+                    .flat_map(|d| d.triggers().map(|(_, sel)| filter_source(sel).1)),
+            )
     }
     pub fn watches(&self, i: usize) -> bool {
         self.sources()
@@ -103,6 +131,12 @@ impl Adc {
     }
     fn edges(&mut self, now: Tick, edges: impl Fn(usize, Source) -> u32) {
         self.sync(now);
+        if self.dfsdm_enabled {
+            self.dfsdm.edges(|_, sel| {
+                let (j, s) = filter_source(sel);
+                edges(j, s)
+            });
+        }
         let alternate = matches!(self.common[0].ccr & DUAL, 2 | 9);
         let target = usize::from(self.common[0].alternate_slave);
         for (i, u) in self.units.iter_mut().enumerate() {

@@ -212,6 +212,7 @@ impl Stm32l476Bus {
         }
         let word = match target {
             Target::Dfsdm => {
+                self.sync_timers();
                 self.deadline.set(None);
                 self.dirty.adc = true;
                 self.dfsdm.read(off)
@@ -345,10 +346,12 @@ impl Stm32l476Bus {
         };
         match target {
             Target::Dfsdm => {
+                self.sync_timers();
                 self.deadline.set(None);
                 if let Err(e) = self.dfsdm.write(off, v, lanes, false) {
                     self.attention.set_unsupported(e.into());
                 }
+                self.refresh_filter_sources();
                 self.analog_breaks();
                 self.dirty.adc = true;
             }

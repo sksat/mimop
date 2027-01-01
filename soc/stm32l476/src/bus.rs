@@ -612,6 +612,13 @@ impl Stm32l476Bus {
         if !rebase && !self.power.stopped() && old != self.exti.adc_lines() {
             use mimop_stm32_common::ip::tim::trgo::{Source, pad_edge};
             let new = self.exti.adc_lines();
+            if self.rcc.gate(0x60, 24) {
+                self.dfsdm.edges(|_, sel| match sel {
+                    6 => pad_edge(old[0], new[0]),
+                    7 => pad_edge(old[1], new[1]),
+                    _ => 0,
+                });
+            }
             self.adc.trigger(self.now, |s, inj| {
                 if s == Source::Exti11 {
                     pad_edge(old[inj as usize], new[inj as usize])
@@ -855,6 +862,7 @@ impl Stm32l476Bus {
             *self.dfsdm = Default::default();
         }
         if matches!(off, APB2ENR | APB2RSTR) {
+            self.refresh_filter_sources();
             self.dirty.adc = true;
         }
         if off == APB1RSTR1 && self.rcc.read(off) & (1 << 30) != 0 {

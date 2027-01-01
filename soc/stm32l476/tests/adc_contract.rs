@@ -766,3 +766,43 @@ fn packed_dma_waits_for_both_results() {
     assert_eq!(b.read32(&(), A).unwrap() & 4, 0);
     assert_eq!(b.read32(&(), ADC2_BASE).unwrap() & 4, 0);
 }
+
+// RM0351 Table 161 and §24.8.1. Selector five routes TIM6 to filters 0/1 and TIM7 to 2/3.
+#[test]
+fn dfsdm_timer_selects_injected_filter_pair() {
+    use mimop::state::SaveState;
+    let mut s = common::program(&[0xe7fe]);
+    let d = DFSDM1_BASE;
+    for (a, v) in [
+        (RCC_BASE + 0x58, 48),
+        (RCC_BASE + 0x60, 1 << 24),
+        (d, 0x80002080),
+        (TIM6_BASE + 4, 32),
+        (TIM6_BASE + 44, 19),
+        (TIM6_BASE + 20, 1),
+        (TIM6_BASE, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    for i in 0..4 {
+        s.cpu_write32(d + 0x100 + 128 * i, 0x2501).unwrap();
+    }
+    s.run_until(Tick(10));
+    let mut restored = common::program(&[0xe7fe]);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    s.run_until(Tick(19));
+    assert_eq!(s.cpu_read32(d + 0x108).unwrap() & 8192, 0);
+    s.run_until(Tick(20));
+    while restored.current_tick() < Tick(20) {
+        assert!(restored.step_one());
+    }
+    for s in [&mut s, &mut restored] {
+        s.cpu_write32(d + 16, 17).unwrap();
+        for i in 0..4 {
+            assert_eq!(
+                s.cpu_read32(d + 0x118 + 128 * i).unwrap(),
+                if i < 2 { 17 << 8 } else { 0 }
+            );
+        }
+    }
+}

@@ -1,4 +1,24 @@
 use super::*;
+use mimop_stm32_common::ip::tim::trgo::Source;
+
+// RM0351 Table 161 and §24.8.1. The last two filters have different trigger muxes.
+fn filter_source(i: usize, sel: u32) -> Source {
+    use Source::*;
+    use TimId::*;
+    match sel {
+        0 => Trgo(One.index()),
+        1 => Trgo2(One.index()),
+        2 => Trgo(Eight.index()),
+        3 if i == 3 => Trgo(Three.index()),
+        3 => Trgo2(Eight.index()),
+        4 if i == 3 => Cc(Sixteen.index(), 0),
+        4 => Trgo(Four.index()),
+        5 if i >= 2 => Trgo(Seven.index()),
+        5 => Trgo(Six.index()),
+        _ => Exti11,
+    }
+}
+
 use crate::{af::TIMERS, tim::reg::*};
 
 #[derive(Clone, Copy, Default)]
@@ -28,6 +48,7 @@ impl Iterator for TimerSet {
 pub(super) struct TimerCache {
     pub(super) events: Deadlines<11>,
     pub(super) enabled: TimerSet,
+    filters: TimerSet,
     pub(super) has_outputs: bool,
     pads: Vec<(PortId, usize, TimId, usize)>,
     outputs: [[bool; 4]; TimId::ALL.len()],
@@ -35,6 +56,17 @@ pub(super) struct TimerCache {
 }
 
 impl Stm32l476Bus {
+    pub(super) fn refresh_filter_sources(&mut self) {
+        let mut timers = TimerSet::default();
+        if self.rcc.gate(0x60, 24) {
+            for (i, sel) in self.dfsdm.triggers() {
+                if let Some((t, _)) = filter_source(i, sel).timer() {
+                    timers.insert(TimId::ALL[t]);
+                }
+            }
+        }
+        self.timer_cache.filters = timers;
+    }
     pub(super) fn timer_enabled(&self, id: TimId) -> bool {
         let (en, bit) = id.gate();
         self.rcc.gate(en, bit)
@@ -59,7 +91,18 @@ impl Stm32l476Bus {
             earliest(due, output)
         });
         earliest(
-            self.timer_cache.events.next(),
+            if self.timer_cache.filters.0 == 0 {
+                self.timer_cache.events.next()
+            } else {
+                earliest(
+                    self.timer_cache.events.next(),
+                    self.dfsdm
+                        .triggers()
+                        .filter_map(|(i, sel)| filter_source(i, sel).timer())
+                        .filter_map(|(i, ch)| self.tim[i].trigger_deadline(ch))
+                        .min(),
+                )
+            },
             earliest(
                 self.adc.trigger_deadline(&self.tim),
                 self.dac
@@ -73,8 +116,14 @@ impl Stm32l476Bus {
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
-            let changed = if self.adc.watches(i) || self.dac.timers().any(|j| j == i) {
+            let changed = if self.timer_cache.filters.contains(id)
+                || self.adc.watches(i)
+                || self.dac.timers().any(|j| j == i)
+            {
                 let (changed, e) = self.timer_requests.sync_edges(i, t, self.now);
+                if self.timer_cache.filters.contains(id) {
+                    self.dfsdm.edges(|f, sel| filter_source(f, sel).edges(i, e));
+                }
                 self.adc.timer_edges(i, e, self.now);
                 if e.trgo() & 1 != 0 {
                     self.dirty.tim.insert(crate::tim::TimId::Six);
@@ -113,6 +162,7 @@ impl Stm32l476Bus {
         }
     }
     pub(super) fn rebuild_timer_cache(&mut self) {
+        self.refresh_filter_sources();
         self.timer_cache.enabled = TimerSet::default();
         for id in TimId::ALL {
             if self.timer_enabled(id) {
@@ -185,7 +235,7 @@ impl Stm32l476Bus {
         let t = &mut self.tim[i];
         self.timer_cache.events.invalidate(1 << id.index());
         self.dirty.tim.insert(id);
-        let before = self.adc.watches(i).then(|| {
+        let before = (self.adc.watches(i) || self.timer_cache.filters.contains(id)).then(|| {
             t.sync(self.now);
             t.trigger_levels()
         });
@@ -195,8 +245,11 @@ impl Stm32l476Bus {
         }
 
         if let Some(before) = before {
-            self.adc
-                .timer_edges(i, t.write_edges(before, off, v & lanes), self.now);
+            let e = t.write_edges(before, off, v & lanes);
+            if self.timer_cache.filters.contains(id) {
+                self.dfsdm.edges(|f, sel| filter_source(f, sel).edges(i, e));
+            }
+            self.adc.timer_edges(i, e, self.now);
         }
         if self.timer_requests.propagate(&mut self.tim, self.now) || matches!(off, 8 | 24 | 28 | 32)
         {
