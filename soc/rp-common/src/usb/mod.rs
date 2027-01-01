@@ -31,6 +31,10 @@ use registers::*;
 enum Silicon {
     Rp2040,
     Rp2350,
+    Hung {
+        e2: bool,
+        e5: bool,
+    },
     Early {
         e2: bool,
         e5: bool,
@@ -106,7 +110,7 @@ impl Controller {
     }
     pub fn reset(&mut self) {
         let mut fresh = Self::new(self.variant());
-        if let Silicon::Early { e2, e5, .. } = self.variant {
+        if let Silicon::Early { e2, e5, .. } | Silicon::Hung { e2, e5 } = self.variant {
             fresh.configure_rp2040(e2, e5);
         }
         fresh.ram = self.ram;

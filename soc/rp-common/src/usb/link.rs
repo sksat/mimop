@@ -54,9 +54,12 @@ impl Link<125> {
         link.device.configure_rp2040(e2, e5);
         link
     }
+    pub fn corrupt_in_ack(&mut self, e15: bool) -> bool {
+        self.device.corrupt_in_ack(e15)
+    }
     pub fn errata(&self) -> (bool, bool) {
         match self.device.variant {
-            super::Silicon::Early { e2, e5, .. } => (e2, e5),
+            super::Silicon::Early { e2, e5, .. } | super::Silicon::Hung { e2, e5 } => (e2, e5),
             _ => (false, false),
         }
     }

@@ -49,6 +49,20 @@ impl Peripherals {
         true
     }
 }
+impl Rp2040System {
+    /// Inject the VL805 bit-stuff error replacing an IN acknowledgement (B.5.5).
+    /// Returns false outside the pending IN transaction.
+    pub fn corrupt_usb_in_ack(&mut self) -> bool {
+        let pending = self
+            .periph
+            .usb
+            .corrupt_in_ack(self.errata.has(crate::errata::RP2040_E15));
+        if pending {
+            self.periph.schedule_usb(self.current_tick.0);
+        }
+        pending
+    }
+}
 impl UsbHost for Rp2040System {
     fn cable_plugged(&self) -> bool {
         self.periph.usb.cable

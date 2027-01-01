@@ -90,7 +90,25 @@ impl Controller {
             u32::from_le_bytes(self.ram[i * 4..i * 4 + 4].try_into().unwrap())
         }
     }
+    pub(super) fn corrupt_in_ack(&mut self, e15: bool) -> bool {
+        if !matches!(self.pending,Some(Pending::Buffer{index,..}) if index&1==0) {
+            return false;
+        }
+        let (e2, e5) = match self.variant {
+            Silicon::Rp2040 => (false, false),
+            Silicon::Early { e2, e5, .. } => (e2, e5),
+            _ => return false,
+        };
+        self.cancel();
+        if e15 {
+            self.variant = Silicon::Hung { e2, e5 };
+        }
+        true
+    }
     fn reset_busy(&mut self, at: u64) -> bool {
+        if matches!(self.variant, Silicon::Hung { .. }) {
+            return true;
+        }
         if let Silicon::Early {
             idle_until: until @ Some(_),
             ..
@@ -284,6 +302,9 @@ impl UsbDevicePort for Controller {
         self.registers[SIE_STATUS] |= SIE_STATUS_RESUME;
     }
     fn can_skip_nak(&self, t: Token) -> bool {
+        if matches!(self.variant, Silicon::Hung { .. }) {
+            return false;
+        }
         if let Silicon::Early {
             e2,
             wedged,

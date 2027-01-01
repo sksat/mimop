@@ -62,6 +62,7 @@ uses one of the missing features.
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
 | RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
+| RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
@@ -78,6 +79,8 @@ uses one of the missing features.
 ## RP2040 and RP2350
 
 Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
+
+Use `Rp2040System::corrupt_usb_in_ack()` while an IN packet awaits its handshake to inject the VL805 collision described in B.5.5. E15 blocks further transfers until USBCTRL reset. An ordinary missed ACK remains retryable. The host does not generate hub collisions automatically.
 
 RP2040 E7 and E10 record a model warning on register reads. No error value is specified. XOSC COUNT uses the nominal 12 MHz rate from the write, without modelling interruptions to the clock. ROSC remains register storage only, even with overrides.
 

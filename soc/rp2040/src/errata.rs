@@ -250,9 +250,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.5",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled(
-            "USB host cannot inject bit-stuff errors during IN acknowledgement",
-        ),
+        model: ModelStatus::Partial("explicit VL805 corrupted ACK injection only"),
     },
     ErratumInfo {
         id: "RP2040-E16",

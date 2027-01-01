@@ -424,3 +424,28 @@ fn e5_busy_bus() {
         assert_eq!(d.token(144199, setup()), Answer::Ack);
     }
 }
+
+// RP2040 B.5.5. The VL805 corrupts the ACK, ordinary timeouts remain retryable.
+#[test]
+fn e15_corrupted_ack() {
+    for on in [true, false] {
+        let mut d = device(Variant::Rp2040);
+        assert!(!d.corrupt_in_ack(on));
+        word(&mut d, 8, 0xa8000180);
+        word(&mut d, 136, 0x8440);
+        assert!(matches!(d.token(0, input(1)), Answer::Data(..)));
+        d.handshake(1, false);
+        assert!(matches!(d.token(2, input(1)), Answer::Data(..)));
+        assert!(d.corrupt_in_ack(on));
+        let mut d: Controller = restore(&d);
+        assert_eq!(matches!(d.token(3, input(1)), Answer::Silent), on);
+        if on {
+            d.bus_reset(4);
+            assert_eq!(d.token(5, setup()), Answer::Silent);
+            d.reset();
+            assert!(!matches!(d.variant, Silicon::Hung { .. }));
+        } else {
+            assert!(matches!(d.token(4, input(1)), Answer::Data(..)));
+        }
+    }
+}
