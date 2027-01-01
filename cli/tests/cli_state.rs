@@ -864,6 +864,7 @@ type = "pico"
 firmware = "loop.bin"
 load_addr = 0x20000100
 revision = "B2"
+package = "qfn56"
 errata = ["RP2040-E1=off"]
 mmio = "strict"
 "#,

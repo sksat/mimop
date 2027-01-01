@@ -59,7 +59,7 @@ A project has one board.
 | `type` | The board, as for [`--board`](boards.md) |
 | `firmware` | The firmware file |
 | `load_addr` | Address of a raw binary, such as `0x20000000` |
-| `revision`, `errata` | [Chip revision and errata](../README.md#chip-revisions-and-errata), for example `errata = ["RP2350-E2=off"]` |
+| `revision`, `package`, `errata` | [Chip revision and errata](../README.md#chip-revisions-and-errata), for example `package = "qfn60"` and `errata = ["RP2350-E2=off"]` |
 | `boot` | `"direct"` (default), or `"rom-flash"` to start through the [boot ROM](debugging.md#boot-roms) that you pass with `--bootrom` |
 | `mmio` | `"strict"` (default) or `"lenient"`, see [When a run halts](debugging.md#when-a-run-halts) |
 | `position` | See [positions](#positions) |
@@ -107,5 +107,5 @@ file. **Project → Open…** opens it again, and after unpacking, `mimop run` a
 
 If you load other firmware, the components and their wiring stay as they are.
 
-Projects that set `mmio`, `boot`, `revision`, `errata` or `load_addr` run only on the command
+Projects that set `mmio`, `boot`, `revision`, `package`, `errata` or `load_addr` run only on the command
 line.
