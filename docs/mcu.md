@@ -140,25 +140,67 @@ interrupts and the polling interval are host-only. Enabling host mode stops exec
 | Device function | RP2040 | RP2350 | Scope and gaps |
 |---|---|---|---|
 | ADDR_ENDP, MAIN_CTRL, SIE_CTRL and SIE_STATUS | 🟡 | 🟡 | Address, enable, SETUP, EP0 controls and status. No simulation timing or serial line sampling |
-| Endpoint enable, type, interrupt enables, aligned base | 🟡 | 🟡 | Control, bulk and interrupt share the same transaction engine. Type ignored |
+| Endpoint enable, type, interrupt enables, aligned base | ✅ | ✅ | Control, bulk and interrupt use handshakes. Isochronous endpoints skip them |
 | Both buffer halves | ✅ | ✅ | FULL, LAST, PID, AVAILABLE, length, selector reset and STALL. EP0 buffers start at 0x100 |
-| Isochronous data and buffer 1 offset | ❌ | ❌ | Fixed 64-byte stride and packet limit, always expects handshake |
+| Isochronous data and buffer 1 offset | ✅ | ✅ | Up to 1023 bytes, DATA0, strides of 128, 256, 512 or 1024 bytes |
 | BUFF_STATUS, BUFF_CPU_SHOULD_HANDLE | ✅ | ✅ | Per-buffer and per-pair completion, queued second completion on clear |
 | EP_ABORT, EP_ABORT_DONE, EP_STALL_ARM, EP_STATUS_STALL_NAK | ✅ | ✅ | Per direction, abort cancels pending ownership immediately, SETUP disarms EP0 |
 | SOF_RD, INTR, INTE, INTF, INTS | ✅ | ✅ | Frame read clears SOF, status sources, mask and force |
-| Bus reset, suspend and resume | 🟡 | 🟡 | Reset cancels pending work, clears address and selectors. No missing-SOF timer or remote signalling to host |
-| Transaction errors | 🟡 | 🟡 | Overflow, PID and missing ACK. No CRC or stuffing injection |
-| USB_MUXING, USB_PWR | 🟡 | 🟡 | Internal PHY and VBUS override only. No GPIO input, overcurrent, external PHY or digital pad routing |
-| USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM | 🟡 | 🟡 | Register storage only. No DP/DM drive, receiver readback, analogue trim or slew effects |
-| Clocks and wake | 🟡 | 🟡 | Link requires 48 MHz. No clock crossing, oscillator restart or dedicated dormant wake model |
-| PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING | — | 🟡 | Isolation gates link. No swapping, pin routing, filter delays, double-read races or recovery tuning |
+| Bus reset, suspend and resume | 🟡 | 🟡 | Reset clears address and selectors. Three milliseconds without SOF suspends the device. Host and device resume restart frames. No K signalling duration |
+| Transaction errors | 🟡 | 🟡 | Overflow, PID and missing ACK. Inject CRC, bit stuffing, sequence and timeout errors during a pending transaction. No bitstream decoding |
+| USB_MUXING, USB_PWR | 🟡 | 🟡 | VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. No external PHY or digital pad routing |
+| USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM | 🟡 | 🟡 | Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. No resistance, overvoltage, current limits or slew effects |
+| Clocks and wake | 🟡 | 🟡 | Loss of 48 MHz detaches the link. IRQ delivery depends on clock gates. RP2350 DP/DM can wake DORMANT through GPIO bank 1. No phase model or LPOSC recovery |
+| PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING | — | 🟡 | Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing |
 | SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG | — | 🟡 | Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable |
 | Short OUT, EP_TX_ERROR, EP_RX_ERROR | — | 🟡 | Short packet stop, timeout count and sequence/transaction flags. No serial decode stages |
-| Virtual host | 🟡 | 🟡 | First configuration and CDC only |
+| Virtual host | 🟡 | 🟡 | All configuration descriptors, raw transfers, HID and single-sector bulk-only storage. No automatic class discovery beyond CDC, hub support or error recovery for storage |
 
 The manuals do not specify a complete bus-reset register image, the latency
 of abort acknowledgement or the numerical device state-machine encodings.
 The packet model preserves DPRAM and latched completions on bus reset.
+
+USB clock loss and unplugging cancel in-flight work. RP2350 §12.7.2.2.3 describes
+waking the USB controller from **bus suspend**. For chip DORMANT, configure
+`USB_MUXING.USBPHY_AS_GPIO` and `IO_QSPI.DORMANT_WAKE_INTE` and drive the pins
+with `Rp2350System::set_usb_gpio_input(dp, dm)`. The documented wake sources
+do not include an independent LPOSC-powered USB packet receiver.
+
+#### Using the virtual host
+
+`--usb` still opens the first CDC ACM function. In Rust, plug the cable using
+`UsbHost::set_cable(true)`, run to `Ready` or `NoCdc`, inspect `configurations()`,
+then call `submit(Transfer)`. Advance virtual time and consume `result()` before
+submitting again. The host selects the first configuration initially.
+`Transfer::configuration`, `alternate`, `string`, `set_report` and `control` use EP0.
+`In` and `Out` carry bulk or interrupt data, including HID reports. Supply the
+endpoint address with direction and its maximum packet size. For `Iso`, supply
+the OUT data or an IN array with enough space. `Sector` uses READ(10) or
+WRITE(10) on LUN 0 with 64-byte bulk endpoints and checks the status wrapper.
+Each command transfers one 512-byte block. Use a disposable image for writes.
+
+The following JSONL sends a vendor bulk packet and checks its echo on EP2.
+The example ticks assume the firmware has configured the device by tick 30000000.
+
+```jsonl
+{"tick":0,"usb":"plug"}
+{"tick":30000000,"usb":"transfer","transfer":{"out":{"endpoint":1,"size":64,"data":[42]}}}
+{"tick":31000000,"usb":"expect","bytes":[]}
+{"tick":32000000,"usb":"transfer","transfer":{"in":{"endpoint":130,"size":64,"length":64}}}
+{"tick":33000000,"usb":"expect","bytes":[42]}
+```
+
+Rust scenarios take `s.usb(UsbInput::Transfer(...))`. TypeScript takes
+`s.usb({transfer: {in: {endpoint: 130, size: 64, length: 64}}})` followed by
+`s.usb({expect: [42]})` after advancing time. Use `{"tick":34000000,"usb":"event","event":"suspend"}`
+for bus events. Other values are `resume`, `reset`, `crc`, `bit_stuff`, `timeout`
+and `sequence`. Error injection requires an outstanding transaction.
+
+#### USB boot
+
+In RomFlash, RP2040 stops when ROM asserts USBCTRL reset before the first
+USB transfer. RP2350 stops at the transition to non-secure nsboot.
+Neither path exposes the ROM mass-storage or PICOBOOT interface.
 
 ### Cores and boot
 
@@ -484,7 +526,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 |---|:-:|:-:|
 | Timers, PWM, ADC, watchdog | ✅ | ✅ |
 | RTC | ✅ | · |
-| USB device | 🟡 | 🟡 |
+| [USB device](#usb-device) | 🟡 | 🟡 |
 | USB host | ❌ | ❌ |
 | SHA-256 | · | ✅ |
 | TRNG (deterministic numbers) | · | ✅ |

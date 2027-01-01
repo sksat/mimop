@@ -118,7 +118,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Flash controller | ✅ | ✅ | ✅ | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
-| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
+| USB device | · | [🟡][mcu-usb-device] | [🟡][mcu-usb-device] | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | USB PD | · | · | · | ❌ | · | · | · | · | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -500,6 +500,7 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-xip]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-controller-and-xip
 [mcu-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
 [mcu-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
+[mcu-usb-device]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#usb-device
 [mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
 [mcu-timers]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs
 [mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces

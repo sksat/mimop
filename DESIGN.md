@@ -2658,6 +2658,10 @@ SoC の change log hook は採用しなかった。RP2040 の fused / quiet 経�
 
 VCD stimulus は board の `pin_by_name` で信号名を自動対応する。mimop 記録に `gpioN` と `gpioN.in` が共存するときは release (`z`) を保持する host drive 側を優先する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。sigrok には `z` がないため、export された `gpioN.in` の `z` は 0 と読まれる。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。連続する frame は 1 つの paced event に再構成し、PL011 の baud 位相を保持する。元の event 境界や受信器内部の位相が VCD から判別できない場合、離れた frame や queue-full 後の再生は完全一致を保証しない。PL011 の stick parity (`LCR_H.SPS`) は合成しない。同一 tick に複数の pulse が着地すると最後の値だけが残る。入力の着地規則は §13.5 を参照。RP2350 には IO_BANK0 edge IRQ model がないため、host GPIO edge は firmware に割り込みを発生させない。
 
+#### RP2040・RP2350 の USB デバイス
+
+仮想ホストは全構成を読み、最初の構成を選ぶ。CDC とシナリオの転送は同じバス時刻と EP0 を使う。アイソクロナス転送は ACK を待たず、最大 1023 バイトを直接 DPRAM とやり取りする。SOF が 3 ms 途切れるとサスペンドし、機器からの RESUME で送信を再開する。RP2350 の DORMANT では DP・DM の GPIO 割り込みを使う。
+
 #### USB シリアルの接続
 
 `BoardInput::usb()` は基板の MCU 用端子に接続した仮想ホストを返す。対象は最初の CDC ACM ポートである。ケーブルの抜き差し、DTR、送信データを `Action::Usb` として扱う。JSONL は 1 行に 1 件を置く。例えば `{"tick":0,"usb":"plug"}`、`{"tick":0,"usb":"dtr","dtr":true}`、`{"tick":5,"usb":"serial","text":"abc"}`、`{"tick":8,"usb":"unplug"}` である。記録時は任意のバイト列を保つため `bytes` を使う。同じ tick では適用順を保つ。

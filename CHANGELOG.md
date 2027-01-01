@@ -49,6 +49,8 @@ All crates in the workspace share one version and are released together.
   RP2040 gains 60-bit SSI FIFO addresses, cache SRAM and flush waits.
   RP2350 gains cache pinning, Non-secure access checks and write-back to
   optional APS6404 PSRAM on CS1. Exact mode times SSI and QMI transfers.
+  USB devices support isochronous transfers, remote wakeup and injected bus errors.
+  Scenarios can exchange HID reports, read and write sectors and issue raw USB requests.
   Saved states have a new format.
 - STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
   hardware CRC. The H743 and H753 also send their underrun patterns.
