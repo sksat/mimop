@@ -209,16 +209,11 @@ impl DoubleWord {
         if self.deadline().is_some_and(|t| t <= now) {
             let op = self.pending.take().unwrap();
             if !self.row.is_empty() {
-                if self.row.len() != 64 {
-                    self.abort_row(256);
+                let complete = self.row.len() == 64;
+                self.commit_pairs(flash);
+                if !complete {
+                    self.abort_row(if op.due == self.fast_until { 0 } else { 256 });
                     return;
-                }
-                for (word, bytes) in self
-                    .row
-                    .drain(..)
-                    .zip(flash[op.start..op.start + 256].as_chunks_mut::<4>().0)
-                {
-                    bytes.copy_from_slice(&word.to_le_bytes());
                 }
             } else if self.cr & 0x20000 != 0 {
                 self.retain_pcrop();
@@ -316,6 +311,9 @@ impl DoubleWord {
                 if v & lanes & 0x30000000 != 0 {
                     return Some("FLASH secure configuration");
                 }
+                if self.row.len() == 1 && v & lanes & (1 << 18) == 0 && lanes & (1 << 18) != 0 {
+                    self.abort_row(128);
+                }
                 if self.cr >> 30 == 0 {
                     if v & lanes & (1 << 27) != 0 {
                         self.launch = true;
@@ -383,12 +381,24 @@ impl DoubleWord {
         }
         None
     }
+    // On interruption only complete double words survive (RM0444 §3.3.8, RM0351 §3.3.7).
+    fn commit_pairs(&mut self, flash: &mut [u8]) {
+        let words = self.row.len() & !1;
+        if words == 0 {
+            return;
+        }
+        let dst = &mut flash[self.row_start..self.row_start + 4 * words];
+        for (word, bytes) in self.row.drain(..words).zip(dst.as_chunks_mut::<4>().0) {
+            *bytes = word.to_le_bytes();
+        }
+        self.changed = true;
+    }
     fn abort_row(&mut self, error: u32) {
         self.row.clear();
         self.pending = None;
         self.sr = (self.sr & !65536) | 512 | error;
     }
-    fn fast_store(&mut self, i: usize, n: usize, v: u32, now: Tick, hz: u32, flash: &[u8]) {
+    fn fast_store(&mut self, i: usize, n: usize, v: u32, now: Tick, hz: u32, flash: &mut [u8]) {
         if self.row.len() == 64 || self.pending.is_some() && self.row.is_empty() {
             self.sr |= 128;
             return;
@@ -403,16 +413,22 @@ impl DoubleWord {
                 return;
             }
         }
-        if n != 4 {
-            self.abort_row(64);
+        let error = if n != 4 {
+            Some(64)
         } else if i != self.row_start + self.row.len() * 4 || self.row_start & 255 != 0 {
-            self.abort_row(32);
+            Some(32)
         } else if now >= self.fast_until {
-            self.abort_row(0);
+            Some(0)
         } else if self.active.blocked(self.dual, self.physical(i), n) {
-            self.abort_row(16);
+            Some(16)
         } else if flash[i..i + n] != [255; 4] {
-            self.abort_row(8);
+            Some(8)
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            self.commit_pairs(flash);
+            self.abort_row(error);
         } else {
             self.row.push(v);
             if self.row.len().is_multiple_of(2) {
@@ -428,7 +444,7 @@ impl DoubleWord {
         }
     }
     // Standard programming requires consecutive low/high words in one aligned cell.
-    pub fn store(&mut self, i: usize, n: usize, v: u32, now: Tick, hz: u32, flash: &[u8]) {
+    pub fn store(&mut self, i: usize, n: usize, v: u32, now: Tick, hz: u32, flash: &mut [u8]) {
         if self.cr & 0x80040007 == 0x40000 {
             self.fast_store(i, n, v, now, hz, flash);
             return;

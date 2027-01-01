@@ -1800,8 +1800,14 @@ impl Stm32g071Bus {
                 self.serial_access(id, o, lanes, Some(shifted));
             }
             Target::Flash(i) => {
-                self.programmer
-                    .store(i, size, value, self.tick, self.rcc.hclk_hz(), &self.flash);
+                self.programmer.store(
+                    i,
+                    size,
+                    value,
+                    self.tick,
+                    self.rcc.hclk_hz(),
+                    &mut self.flash,
+                );
                 self.next_due.set(None);
             }
             Target::Sram(o) => {

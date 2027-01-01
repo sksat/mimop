@@ -130,8 +130,11 @@ fn row_requires_erase_and_64_ordered_stores() {
     assert_eq!(b.read32(&(), a + 252), Ok(63));
     b.write32(&(), a + 256, 0).unwrap();
     b.write32(&(), a + 260, 0).unwrap();
+    b.write32(&(), a + 264, 1).unwrap();
     b.set_now(Tick(541000));
     assert_eq!(b.read32(&(), f + 16).unwrap() & 0x300, 0x300);
+    assert_eq!(b.read32(&(), a + 260), Ok(0));
+    assert_eq!(b.read32(&(), a + 264), Ok(!0));
 }
 
 // RM0444 §3.3.3 and RM0351 §3.7. ECC flags latch the first failing cell.

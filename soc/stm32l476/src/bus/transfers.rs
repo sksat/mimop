@@ -291,7 +291,7 @@ impl Stm32l476Bus {
                     value,
                     self.now,
                     self.rcc.hclk_hz(),
-                    &self.flash,
+                    &mut self.flash,
                 );
                 self.deadline.set(None);
                 return Ok(());
