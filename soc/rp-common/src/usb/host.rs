@@ -25,6 +25,7 @@ struct Run {
     setup: bool,
     sync: bool,
     second: bool,
+    retries: u32,
     polls: u32,
     wait: [u8; 16],
     flight: Option<Flight>,
@@ -212,6 +213,20 @@ impl Port {
         };
         Ok(())
     }
+    pub(super) fn read_status(&self, index: usize, value: u32) -> u32 {
+        let r = &self.run;
+        match index {
+            NAK_POLL => value | (r.retries & 63) << 10 | (r.retries >> 6) << 28,
+            SM_STATE => {
+                if let Some(f) = &r.flight {
+                    2 | (1 << 5) | (u32::from(f.input) << 8)
+                } else {
+                    u32::from(r.active)
+                }
+            }
+            _ => value,
+        }
+    }
     pub(super) fn resetting(&self) -> bool {
         self.run.reset.is_some()
     }
@@ -227,6 +242,7 @@ impl Port {
             && self.run.reset.is_none()
             && self.run.flight.as_ref().is_none_or(|f| f.slot != 0)
         {
+            self.run.retries = 0;
             self.run.active = true;
             self.run.command =
                 x & (SIE_CTRL_SEND_DATA | SIE_CTRL_RECEIVE_DATA | SIE_CTRL_PREAMBLE_EN);
@@ -341,9 +357,6 @@ impl Port {
             if !std::mem::take(&mut r.lose_status) {
                 d.edges |= INTR_HOST_SOF;
             }
-            if d.is_rp2350() {
-                d.registers[SOF_TIMESTAMP_LAST] = timestamp(at);
-            }
             if p.speed() != Speed::Low {
                 p.sof(at, n as u16);
             }
@@ -425,10 +438,10 @@ impl Port {
             }
         }
         if err != 0 {
-            d.registers[SIE_STATUS] |= err;
+            d.error(f.ep, err);
         } else {
             match f.answer {
-                Answer::Silent => d.registers[SIE_STATUS] |= SIE_STATUS_RX_TIMEOUT,
+                Answer::Silent => d.error(f.ep, SIE_STATUS_RX_TIMEOUT),
                 Answer::Stall => d.registers[SIE_STATUS] |= SIE_STATUS_STALL_REC,
                 Answer::Nak => {
                     if f.slot != 0 {
@@ -440,6 +453,7 @@ impl Port {
                         d.registers[NAK_POLL] |= STOPPED;
                         r.active = false;
                     } else if r.active {
+                        r.retries = (r.retries + 1).min(1023);
                         r.start = Some(
                             at + 12 * u64::from((poll >> if f.low { 0 } else { 16 }) & 1023).max(1),
                         );
@@ -456,6 +470,10 @@ impl Port {
                             return;
                         }
                     } else {
+                        let short = d.is_rp2350() && f.input && len < f.half & LENGTH;
+                        if short {
+                            d.registers[SIE_STATUS] |= SIE_STATUS_RX_SHORT_PACKET;
+                        }
                         let second = f.slot == 0
                             && r.second
                             && (self.e4 || f.control & DOUBLE_BUFFERED != 0);
@@ -481,6 +499,9 @@ impl Port {
                         }
                         r.second = !r.second;
                         if f.half & LAST == 0 && !(f.input && len == 0) {
+                            if short {
+                                r.active = false;
+                            }
                             return;
                         }
                     }
@@ -561,7 +582,7 @@ impl Run {
                 .limit(endpoint_type(control))
                 .is_none_or(|max| len > max)
         {
-            d.registers[SIE_STATUS] |= SIE_STATUS_RX_OVERFLOW;
+            d.error(ep, SIE_STATUS_RX_OVERFLOW);
             if i == 0 {
                 self.active = false;
             }

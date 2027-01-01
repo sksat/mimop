@@ -787,6 +787,7 @@ fn nak_stop_and_retry() {
     event(&mut l);
     l.bus_event(l.due - 1, BusEvent::Crc).unwrap();
     event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x110, 0), 1 << 4);
     assert_eq!(l.word(DPRAM.start + 128), Some(0x4440));
     assert_ne!(l.read(REGS.start + 0x50, 0) & 1 << 24, 0);
     l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();

@@ -152,6 +152,11 @@ impl<const MHZ: u64> Link<MHZ> {
         let mut result = self
             .device
             .read((addr - REGS.start) as usize, Self::first_bit(now));
+        if self.device.hosting() && self.device.is_rp2350() {
+            result = self
+                .port
+                .read_status((addr - REGS.start) as usize / 4, result);
+        }
         if self.device.hosting() && self.port.resetting() {
             match (addr - REGS.start) as usize / 4 {
                 SIE_CTRL => result |= SIE_CTRL_RESET_BUS,

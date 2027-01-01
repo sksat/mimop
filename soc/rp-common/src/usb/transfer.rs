@@ -256,7 +256,7 @@ impl Controller {
             }
         }
     }
-    fn error(&mut self, ep: u8, flag: u32) {
+    pub(super) fn error(&mut self, ep: u8, flag: u32) {
         self.registers[SIE_STATUS] |= flag;
         if self.is_rp2350() {
             self.registers[SIE_STATUS] |= SIE_STATUS_ENDPOINT_ERROR;

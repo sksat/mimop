@@ -495,6 +495,7 @@ impl Controller {
                     (self.registers[BUFF_CPU_SHOULD_HANDLE] ^ next) & self.registers[BUFF_STATUS];
                 self.queued &= !value;
             }
+            EP_ABORT | EP_STALL_ARM if self.hosting() => {}
             EP_ABORT => {
                 // Abort wins over a pending handshake. Ownership is safe at this write.
                 if self.pending.is_some_and(|p| p.aborted(x)) {
