@@ -10,6 +10,7 @@ pub mod adc;
 pub mod crc;
 pub mod cryp;
 mod crypto;
+pub mod dac;
 pub mod dma;
 pub mod dma_channel;
 pub mod dma_cselr;

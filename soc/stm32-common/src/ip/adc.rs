@@ -54,3 +54,28 @@ impl InjectedQueue {
         validate(head) && self.next.is_none_or(validate)
     }
 }
+
+/// Host channel numbers are independent of each converter's hardware mux.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Internal {
+    pub temperature: Option<u32>,
+    pub reference: Option<u32>,
+    pub battery: Option<u32>,
+}
+impl Internal {
+    pub fn set(&mut self, channel: u8, mv: Option<u32>) {
+        let slot = match channel {
+            250 => &mut self.temperature,
+            251 => &mut self.reference,
+            252 => &mut self.battery,
+            _ => return,
+        };
+        *slot = mv.map(|v| v.min(3300));
+    }
+    pub fn valid(&self) -> bool {
+        [self.temperature, self.reference, self.battery]
+            .into_iter()
+            .flatten()
+            .all(|mv| mv <= 3300)
+    }
+}
