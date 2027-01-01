@@ -284,14 +284,16 @@ impl<M: Reset> RvProbe<M> {
         if M::HAZARD {
             self.last_command = v;
             let r = v as u16;
-            if v >> 20 != 2
+            // Execute-only commands leave aarsize and regno unspecified.
+            let transfer = v & 0x20000 != 0;
+            if v >> 23 != 0
                 || v & 0x80000 != 0
-                || (v & 0x20000 != 0 && !(0x1000..=0x101f).contains(&r))
+                || (transfer && (v >> 20 != 2 || !(0x1000..=0x101f).contains(&r)))
             {
                 self.error = 2;
                 return;
             }
-            if v & 0x20000 != 0 {
+            if transfer {
                 if v & 0x10000 != 0 {
                     self.machine.put(i as u8, r - 0x1000, self.data);
                 } else {
@@ -769,7 +771,7 @@ fn hazard_program_buffer() {
     assert_eq!(p.dmi(4, None), 0x400006c4);
     p.dmi(0x18, Some(0));
     p.dmi(0x20, Some(0x90020405));
-    p.dmi(0x17, Some(0x240000));
+    p.dmi(0x17, Some(0x04ffff));
     assert_eq!(p.machine.reg(0, 8), Some(0x400006c7));
     p.dmi(0x20, Some(0x17));
     p.dmi(0x17, Some(0x240000));
