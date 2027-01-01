@@ -62,7 +62,8 @@ pub fn cpu_halt<P: V7mProfile>(error: &CpuError<P>, pc: u32) -> String {
             | BusError::Alignment { address, .. }
             | BusError::ReadOnly { address }
             | BusError::AccessViolation { address }
-            | BusError::PrivilegeViolation { address }) = bus;
+            | BusError::PrivilegeViolation { address }
+            | BusError::Refused { address }) = bus;
             format!(" at address {address:#010x}")
         }
         _ => String::new(),

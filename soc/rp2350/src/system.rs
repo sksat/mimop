@@ -8662,7 +8662,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             0xe008_0000..=0xe008_0fff => {
                 merge(self.local.core_mut(ctx).scs.eppb_read(word & 0xfff))
             }
-            0xe000_0000.. => return Err(BusError::AccessViolation { address }),
+            0xe000_0000.. => return Err(BusError::Refused { address }),
             _ => io_data(address, value, width),
         };
         self.route_write32(ctx, word, data)
@@ -8740,7 +8740,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         q.probe_xip(bus, address, len, kind == BusAccessKind::Write, ns)
             .then_some(())
             .ok_or(if ns {
-                BusError::AccessViolation { address }
+                BusError::Refused { address }
             } else {
                 BusError::Unmapped { address }
             })
@@ -8761,7 +8761,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         if let Some(off @ (0x18 | 0xe0 | 0xe4 | 0xe8)) = riscv::permission_register(address)
             && access.read(off) & required != required
         {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         Ok(ns)
     }
@@ -8774,7 +8774,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         core: u32,
         write: Option<u32>,
     ) -> Result<u32, BusError> {
-        let error = BusError::AccessViolation { address };
+        let error = BusError::Refused { address };
         let q = self.periph.qmi.as_mut().ok_or(error.clone())?;
         q.begin_access(self.tick.0, core as usize);
         let value = q
@@ -8811,7 +8811,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         L: CoreBusStorage<'a, Ctx>,
     {
         if self.periph.sysctrl.clocks.blocked(address) {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         if address & !0x3fff == 0x40100000 {
             let local = self.local.core(ctx);
@@ -8823,7 +8823,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 if rom.accessctrl.read(0xb0) & required != required
                     || ns && !rom.powman.ns_allowed(address, write)
                 {
-                    return Err(BusError::AccessViolation { address });
+                    return Err(BusError::Refused { address });
                 }
             }
         }
@@ -8837,7 +8837,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     .accessctrl
                     .usb_arm_allowed(local.core_id, privileged)
             {
-                return Err(BusError::AccessViolation { address });
+                return Err(BusError::Refused { address });
             }
         }
         Ok(())
@@ -8857,7 +8857,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 MmioRegion::Dma { .. } | MmioRegion::Sio { .. }
             )
         {
-            BusError::AccessViolation { address }
+            BusError::Refused { address }
         } else {
             BusError::Unmapped { address }
         }
@@ -8867,7 +8867,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         let row = ((address - 0x40138000) / 2) as u16;
         let otp = &self.periph.sysctrl.rom.otp;
         if otp.key_denied(address, self.periph.e28) {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         let lo = otp.ecc(row & !1);
         let hi = otp.ecc(row | 1);
@@ -8878,7 +8878,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 .rom
                 .schedule_halt("unrecoverable guarded OTP ECC error");
             self.effects.deferred.get_or_insert(Deferred::RomAction);
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         Ok((lo.unwrap_or_default() as u32) | ((hi.unwrap_or_default() as u32) << 16))
     }
@@ -8931,7 +8931,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 .map(|_| ());
         }
         if self.periph.sysctrl.clocks.blocked(address) {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
@@ -9009,7 +9009,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 .map(|_| ());
         }
         if self.periph.sysctrl.clocks.blocked(address) {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
@@ -9146,7 +9146,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     .memory
                     .blocked::<true>(address, self.tick.0)
         {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         if self.periph.sysctrl.busctrl.active() {
             self.periph.sysctrl.busctrl.access(
@@ -9295,7 +9295,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
             && address & !0x7c != 0xe0000000
             && matches!(decode_mmio(address), MmioRegion::Ppb)
         {
-            return Err(BusError::AccessViolation { address });
+            return Err(BusError::Refused { address });
         }
         self.check_peripheral_access(ctx, io_address(address), kind == BusAccessKind::Write)?;
         if self.mmio_routable(address & !3) {

@@ -32,6 +32,12 @@ pub enum BusError {
     PrivilegeViolation {
         address: u32,
     },
+    /// Answered with a bus error: access control in front of a slave, or a slave
+    /// that is in reset or has no clock. An Arm core reports it as a precise
+    /// BusFault.
+    Refused {
+        address: u32,
+    },
 }
 
 /// Privilege override for the data accesses that follow
