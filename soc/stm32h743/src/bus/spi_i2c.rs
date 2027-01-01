@@ -347,6 +347,39 @@ impl Stm32h743Bus {
                 .publish(&mut self.links.spi_ports, port, levels);
         }
     }
+    pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
+        (id.index() < 3).then(|| self.links.spi[id.index()].audio_port())
+    }
+
+    fn drive_audio(&mut self, i: usize) -> bool {
+        use crate::spi::{bit::*, reg};
+        let s = &self.links.spi[i];
+        let r = &self.routes.spi[i];
+        let pins = s.audio_pins();
+        let master = s.audio_master();
+        let cfg = s.peek(reg::I2SCFGR).unwrap();
+        let mode = (cfg >> 1) & 7;
+        let tx = matches!(mode, 0 | 2 | 4 | 5) && s.peek(reg::CR1).unwrap() & CR1_SPE != 0;
+        let mut dirty = 0;
+        let mut drive = |pad: Option<(usize, usize)>, value| {
+            if let Some((port, pin)) = pad {
+                self.gpio[port].set_af_output(pin, value);
+                dirty |= 1 << port;
+            }
+        };
+        drive(
+            r.mck,
+            (master && cfg & I2SCFGR_MCKOE != 0).then_some(pins.mck),
+        );
+        drive(r.clock, master.then_some(pins.ck));
+        drive(r.mosi, tx.then_some(pins.sd));
+        for &pad in &self.routes.nss[i] {
+            drive(Some(pad), master.then_some(pins.ws));
+        }
+        self.dirty_ports |= dirty;
+        dirty != 0
+    }
+
     pub(super) fn sample_spi_inputs(&mut self, dirty: &mut u16) {
         use crate::spi::{bit::*, reg};
         for (i, pads) in self.routes.nss.iter().enumerate() {
@@ -365,7 +398,27 @@ impl Stm32h743Bus {
                 |(port, pin): (usize, usize)| self.gpio[port].pad_levels() & (1 << pin) != 0;
             let high = cfg & CFG2_SSIOP != 0;
             let active = pads.iter().any(|&pad| level(pad) == high);
-            if cfg & CFG2_MASTER != 0 {
+            if spi.is_audio() {
+                if spi.audio_master() {
+                    continue;
+                }
+                let (Some(ck), Some(&ws)) = (route.clock, pads.first()) else {
+                    continue;
+                };
+                spi.audio_edge(
+                    self.now,
+                    level(ck),
+                    level(ws),
+                    route.miso.is_some_and(level),
+                );
+                if let Some((port, pin)) = route.mosi
+                    && spi.peek(reg::CR1).unwrap() & CR1_SPE != 0
+                    && !matches!((spi.peek(reg::I2SCFGR).unwrap() >> 1) & 7, 1 | 3)
+                {
+                    self.gpio[port].set_af_output(pin, Some(spi.audio_pins().sd));
+                    *dirty |= 1 << port;
+                }
+            } else if cfg & CFG2_MASTER != 0 {
                 if !active || !spi.master_conflict() {
                     continue;
                 }
@@ -395,6 +448,9 @@ impl Stm32h743Bus {
     // edge timing are not modelled.
     pub(super) fn drive_nss(&mut self, i: usize) -> bool {
         use crate::spi::{bit::*, reg};
+        if self.links.spi[i].is_audio() {
+            return self.drive_audio(i);
+        }
         if self.routes.nss[i].is_empty() {
             return false;
         }
@@ -495,7 +551,12 @@ impl Stm32h743Bus {
         let now = self.now;
         self.links.events.invalidate(1 << i);
         self.links.dirty |= 1 << i;
-        if self.links.spi[i].observing_edges() {
+        if self.links.spi[i].is_audio() {
+            let data = self.routes.spi[i]
+                .miso
+                .is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
+            self.links.spi[i].sync_audio(now, data);
+        } else if self.links.spi[i].observing_edges() {
             self.sync_spi_edges(i);
         } else if let Some((master, slave, j)) = self
             .links
@@ -663,7 +724,10 @@ impl Stm32h743Bus {
         }
         self.refresh_link_deadline();
         if value.is_some()
-            && matches!(off, crate::spi::reg::CR1 | crate::spi::reg::CFG2)
+            && matches!(
+                off,
+                crate::spi::reg::CR1 | crate::spi::reg::CFG2 | crate::spi::reg::I2SCFGR
+            )
             && (self.drive_nss(id.index()) || self.routes.spi[id.index()].clock.is_some())
         {
             if let Some((port, _)) = self.routes.spi[id.index()].clock {

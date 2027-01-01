@@ -18,6 +18,7 @@ pub(super) struct Routes {
 #[derive(Default, Debug, Clone)]
 pub(super) struct SpiRoute {
     pub clock: Option<(usize, usize)>,
+    pub mck: Option<(usize, usize)>,
     pub mosi: Option<(usize, usize)>,
     pub miso: Option<(usize, usize)>,
 }
@@ -74,11 +75,20 @@ impl Stm32h743Bus {
         }
         self.routes.spi_ports = 0;
         for route in &mut self.routes.spi {
-            for (port, pin) in [route.miso, route.mosi, route.clock].into_iter().flatten() {
+            for (port, pin) in [route.miso, route.mosi, route.clock, route.mck]
+                .into_iter()
+                .flatten()
+            {
                 self.gpio[port].set_af_output(pin, None);
                 self.dirty_ports |= 1 << port;
             }
             *route = SpiRoute::default();
+        }
+        // DS12110, PC4/6/7 carry I2S1/2/3 MCK.
+        for (i, (pin, af)) in [(4, 5), (6, 5), (7, 6)].into_iter().enumerate() {
+            if self.alternate(PortId::C, pin, af) {
+                self.routes.spi[i].mck = Some((PortId::C as usize, pin));
+            }
         }
         // Resolve AF inputs only when the mux changes.
         for port in PortId::ALL {

@@ -382,7 +382,7 @@ fn unsupported_modes_and_limits() {
     }
     for c in [Caps::FULL, Caps::BASIC] {
         let mut s = SpiV3::new(c);
-        s.write(I2SCFGR, 1, !0, Tick(0));
+        s.write(I2SCFGR, 15, !0, Tick(0));
         assert_eq!(s.unsupported().is_some(), c.i2s);
     }
 }

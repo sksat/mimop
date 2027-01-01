@@ -2,11 +2,14 @@
 //! changes and at next_event. Pin routing and hardware NSS belong to the SoC.
 //! Unlike V1/V2, clearing SPE aborts even the active frame and flushes both
 //! FIFOs. Disable clears OVR, UDR and CRCE independently of IFCR.
+mod audio;
 pub use crate::ip::spi::SpiBus;
 use crate::ip::{
     merge,
     spi::{External, crc, engine},
 };
+pub use audio::AudioPins;
+use mimop::components::audio::AudioPort;
 use mimop::{
     state::{RestoreState, StateError},
     time::Tick,
@@ -209,6 +212,8 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     crc_phase: bool,
     udrdr: u32,
     i2scfgr: u32,
+    audio: Option<Box<audio::Audio>>,
+    port: Option<Box<AudioPort>>,
     flags: u32,
     remaining: u16,
     tx: engine::ByteFifo,
@@ -249,6 +254,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             crc_phase: false,
             udrdr: 0,
             i2scfgr: 0,
+            audio: None,
+            port: None,
             flags: 0,
             remaining: 0,
             tx: engine::ByteFifo::default(),
@@ -271,6 +278,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
     pub fn reset(&mut self) {
         *self = Self {
             clock_enabled: self.clock_enabled,
+            port: self.port.take(),
             num: self.num,
             den: self.den,
             ..Self::new(self.id)
@@ -293,6 +301,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn bits(&self) -> u8 {
+        if self.is_audio() {
+            return self.audio_bits();
+        }
         (self.cfg1 & CFG1_DSIZE_MASK) as u8 + 1
     }
 
@@ -313,12 +324,12 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     fn size(&self) -> u16 {
-        self.cr2 as u16
+        if self.is_audio() { 0 } else { self.cr2 as u16 }
     }
 
     pub fn unsupported(&self) -> Option<&'static str> {
         if self.i2scfgr & I2SCFGR_I2SMOD != 0 {
-            return Some("I2S");
+            return self.audio_error();
         }
         if self.cr1 & CR1_SPE == 0 {
             return None;
@@ -524,6 +535,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
         let update = |old| merge(old, value, lanes, mask);
         match offset {
+            CR1 if self.is_audio() => self.audio_control(update(self.cr1)),
             CR1 => self.control(update(self.cr1)),
             CR2 => {
                 if self.cr1 & CR1_SPE == 0 {
@@ -536,6 +548,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             IER => self.ier = update(self.ier),
             IFCR => self.flags &= !update(0),
+            TXDR if self.is_audio() && self.cr1 & CR1_SPE == 0 => return,
             TXDR => {
                 let width = lanes.count_ones() as usize / 8;
                 // A packed access is atomic. Drop writes that cannot fit, and
@@ -569,7 +582,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
             TXCRC => self.tx_crc = update(self.tx_crc),
             RXCRC => self.rx_crc = update(self.rx_crc),
             UDRDR => self.udrdr = update(self.udrdr),
-            I2SCFGR => self.i2scfgr = update(self.i2scfgr),
+            I2SCFGR => {
+                self.i2scfgr = update(self.i2scfgr);
+                self.audio = None;
+            }
             _ => return,
         }
         self.start(now);
@@ -583,6 +599,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return;
         }
         self.clock_enabled = enabled;
+        if self.is_audio() {
+            self.config_audio(now);
+            return;
+        }
         if let Some(frame) = &mut self.active {
             if !enabled {
                 self.gated_at = Some(now);
@@ -602,6 +622,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             (self.num, self.den) = ratio;
             // A new clock domain starts on the existing integer deadline.
             self.rounding = 0;
+            self.reset_audio_phase();
         }
         self.start(now);
     }
@@ -622,6 +643,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if !self.clock_enabled {
             return self.external.as_ref().and_then(|x| x.due());
         }
+        if self.is_audio() {
+            return self.audio_due();
+        }
         let active = self.active.as_ref().map(|f| self.edge_deadline(f));
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
@@ -641,6 +665,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT
     }
     fn receive(&self) -> bool {
+        if self.is_audio() {
+            return matches!(self.audio_mode(), 1 | 3 | 4 | 5);
+        }
         match self.comm() {
             1 => false,
             3 => self.cr1 & CR1_HDDIR == 0,
@@ -648,6 +675,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
     fn transmit(&self) -> bool {
+        if self.is_audio() {
+            return matches!(self.audio_mode(), 0 | 2 | 4 | 5);
+        }
         match self.comm() {
             2 => false,
             3 => self.cr1 & CR1_HDDIR != 0,
@@ -713,7 +743,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
     /// An active hardware NSS input immediately releases a multimaster bus.
     pub fn master_conflict(&mut self) -> bool {
-        if self.cr1 & CR1_SPE != 0
+        if !self.is_audio()
+            && self.cr1 & CR1_SPE != 0
             && self.cfg2 & (CFG2_MASTER | CFG2_SSM | CFG2_SSOE | CFG2_SP_MASK) == CFG2_MASTER
         {
             self.flags |= SR_MODF;
@@ -725,7 +756,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
-        if self.master_conflict()
+        if self.is_audio()
+            || self.master_conflict()
             || self.cr1 & CR1_SPE == 0
             || self.cfg2 & CFG2_MASTER != 0
             || !self.clock_enabled
@@ -836,6 +868,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     fn start(&mut self, now: Tick) {
+        if self.is_audio() {
+            self.config_audio(now);
+            return;
+        }
         if self.active.is_some() || self.cr1 & CR1_SPE == 0 {
             return;
         }
@@ -1013,6 +1049,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
+        if self.is_audio() {
+            self.sync_audio(now, false);
+            return;
+        }
         if self.external.is_some() {
             let mut external = self.external.take().unwrap();
             external.advance(now, |w, b, _| (self.slave_frame(w, b), self.frame_bits()));
@@ -1139,12 +1179,13 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.tx.len() > self.capacity()
             || self.rx.len() > self.capacity()
             || self.flags & SR_MODF != 0 && self.cr1 & (CR1_SPE | CR1_IOLOCK) != 0
+            || !self.audio_valid()
             || self.slave.samples >= self.frame_bits()
             || self.slave.samples != 0 && self.slave.output.is_none()
             || self.slave.selected && (self.cr1 & CR1_SPE == 0 || self.cfg2 & CFG2_MASTER != 0)
             || self.remaining > self.size()
             || self.end.is_some() && self.cr1 & CR1_CSTART == 0
-            || self.cr1 & CR1_CSUSP != 0 && self.active.is_none()
+            || !self.is_audio() && self.cr1 & CR1_CSUSP != 0 && self.active.is_none()
             || self.remaining != 0
                 && self.tx.len() + usize::from(self.active.is_some()) * self.width()
                     > self.pending_frames() * self.width()

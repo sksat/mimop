@@ -824,3 +824,38 @@ fn spi6_and_spi4_share_clock_and_data() {
     assert_eq!(r(&mut b, SPI4_BASE + 48), 0xa6);
     assert_eq!(r(&mut b, SPI6_BASE + 48), 0x39);
 }
+
+// RM0433 §§50.9.7, 50.9.9, DS12110 AF5. PER_CK supplies SPI1 at CPU rate.
+#[test]
+fn i2s_clock_pads_before_and_after_start() {
+    use mimop_stm32h743::{
+        gpio::PortId::{A, C},
+        spi::bit::*,
+    };
+    let mut b = bus();
+    w(&mut b, R + 0x50, 4 << 12);
+    w(&mut b, R + 0xf0, 1 << 12);
+    w(&mut b, R + 0xe0, 5);
+    for (port, afr, mode) in [(0, 0x55550000, 0xaa00), (2, 0x50000, 0x200)] {
+        w(&mut b, GPIOA_BASE + 1024 * port + 32, afr);
+        w(&mut b, GPIOA_BASE + 1024 * port, mode);
+    }
+    let a = SPI1_BASE;
+    w(&mut b, a + 0x50, 5 | (2 << 16) | I2SCFGR_MCKOE);
+    assert_eq!(b.take_unsupported(), None);
+    b.sync(Tick(2));
+    assert_ne!(b.gpio(C).pad_levels() & 16, 0);
+    b.sync(Tick(4));
+    assert_eq!(b.gpio(C).pad_levels() & 16, 0);
+    w(&mut b, a, CR1_SPE);
+    w(&mut b, a + 32, 0x1234abcd);
+    w(&mut b, a, CR1_SPE | CR1_CSTART);
+    b.sync(Tick(20));
+    assert_ne!(b.gpio(A).pad_levels() & 32, 0);
+    b.sync(Tick(36));
+    assert_eq!(b.gpio(A).pad_levels() & 32, 0);
+    b.sync(Tick(132));
+    assert_eq!(b.gpio(A).pad_levels() & 16, 0);
+    b.sync(Tick(164));
+    assert_ne!(b.gpio(A).pad_levels() & 128, 0);
+}
