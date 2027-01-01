@@ -108,7 +108,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | ✅ | [🟡][mcu-nrf52840] |
-| PIO / PIOC | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | [🟡][mcu-ch32x035] | · |
+| PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | [🟡][mcu-ch32x035] | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡][mcu-serial-interfaces] | · | · |
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
 | External memory (QUADSPI, FMC) | · | · | · | · | · | · / ❌ | ❌ | [🟡][mcu-dma-memory-and-other-peripherals] | · | [🟡][mcu-nrf52840] |
@@ -126,6 +126,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | Trace (ITM, ETM) | · | · | [🟡][mcu-rp2040-and-rp2350] | · | ❌ | ❌ | ❌ | ❌ | · | [🟡][mcu-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
+
+On CH32X035 the PIO row covers [PIOC][mcu-ch32x035]. USBFS host mode supports isochronous transfers and low-speed devices behind a full-speed hub.
 
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
 

@@ -22,7 +22,8 @@ All crates in the workspace share one version and are released together.
   clocks, master MOSI, single-wire slave transfers and CRC. Other additions
   include I2C slave mode, clock synchronization, ARP address recognition and SMBus
   alert input. PIOC supports indirect addressing, arithmetic, code reads,
-  Timer0 output and WAITB timeouts, sleep, latched edges and buffered PWM and Manchester codecs.
+  Timer0 output and WAITB timeouts, sleep, latched edges and buffered PWM
+  and Manchester codecs.
   Flash supports sector, first 32 KiB and mass erase, option bytes, read and
   write protection and PC3 reset. USB PD gains CC filtering, wake-up
   and per-bit RX flags and BMC frames with DMA. USBFS adds isochronous
