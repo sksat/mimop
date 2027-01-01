@@ -937,9 +937,10 @@ DMA, wave generation, calibration and sample-and-hold halt.
 
 Instructions and CPU data reads wait for a busy bank. Code in SRAM or another
 bank can keep running. A second programming store can set a sequence error.
-The H7 has a queue and stalls when it fills. DMA streams and MDMA program H7 flash through the same queue.
-A stream waits on a busy source bank. The H7 model treats a second, different write to a programmed
-word as a double ECC error. Silicon may produce a different result.
+The H7 has a queue and stalls when it fills. DMA streams and MDMA program H7 flash
+through the same queue. A stream waits on a busy source bank. MDMA halts on a
+busy bank or an ECC fault. The H7 model treats a second, different write to a
+programmed word as a double ECC error. Silicon may produce a different result.
 
 **Option bytes.** On F103, unlock KEYR and OPTKEYR, erase with OPTER and
 program halfwords at `0x1fff_f800` with OPTPG. The controller supplies the
@@ -1045,26 +1046,30 @@ In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral
 The supply voltage is always sufficient, so the detectors never trigger.
 
 **DMA streams.** The F4 and H7 share a 16-byte FIFO per stream, priority arbitration,
-packing in both directions, double buffering and flushing on disable. Peripheral flow
-control starts at 65535. A routed last single or burst request flushes the stream. SDIO cannot
-supply a last-transfer signal yet. The bus grants requests immediately, so contention
-errors and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3 can send independent requests to DMA2. Multimode is unavailable.
+packing in both directions, double buffering and flushing on disable. Direct transmit
+preloads one item. Peripheral flow control starts at 65535. A final single or burst
+request through `dma_last_request` flushes the stream. SDIO cannot supply that
+signal yet. The bus grants requests immediately, so contention errors such as
+`DMEIF` and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3
+can send independent requests to DMA2. ADC multimode is unavailable.
 
 **DMAMUX.** Synchronization and request generators count acknowledgements, chain
-events and report overruns. EXTI, low-power timers and G071 TIM14 can drive requests. Some
-internal wake and interrupt sources need explicit input from the host. Writes take
-effect immediately.
+events and report overruns. EXTI, low-power timers and G071 TIM14 can drive
+requests. Some D3 wake and interrupt sources need explicit input through
+`dmamux_edge`. Configuration writes take effect immediately.
 
 **H743 and H753.** BDMA can use SRAM4 and backup SRAM with D3 running alone.
 SAI4 is missing. MDMA can follow a circular list one hardware request at a time.
-DMA completion, QUADSPI and DMA2D can trigger it. LTDC, JPEG and SDMMC are
-absent. DMA2D supports copying, filling, conversion, CLUTs, blending and YCbCr.
-It advances one pixel or palette entry per virtual tick plus programmed dead time.
-Bus contention and exact AXI timing are missing.
+Requesting the entire circular list at once halts. DMA completion, QUADSPI and
+DMA2D can trigger MDMA. LTDC, JPEG and SDMMC are absent. DMA2D supports
+copying, filling, conversion, CLUTs, blending and YCbCr. It advances a pixel,
+a pair of packed 4-bit pixels or a palette entry per virtual tick plus programmed
+dead time. Bus contention and exact AXI timing are missing.
 
-**Memory on the H743 and H753.** QUADSPI supports indirect transfers and mapped SDR
-reads through the wired NOR device. Mapped reads issue one transaction per access.
-Prefetch, access latency and continuous read mode are missing. The caches hold no data of their own, so a missing cache flush before a DMA transfer goes
+**Memory on the H743 and H753.** QUADSPI supports indirect transfers and mapped
+SDR reads through the wired NOR device. Mapped reads issue one transaction per
+access. Prefetch, access latency and continuous read mode are missing. The caches
+hold no data of their own, so a missing cache flush before a DMA transfer goes
 unnoticed.
 
 **RTC.** The clock follows virtual time and runs from the LSE, the LSI or the HSE. In Stop
