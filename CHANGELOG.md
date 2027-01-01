@@ -16,7 +16,7 @@ All crates in the workspace share one version and are released together.
 - CH32X035: the remaining timer modes (one-pulse, encoder, external clock, complementary PWM
   with dead time and break), ADC scans with hardware triggers and the analog watchdog, DMA
   memory copies and timer bursts, SPI and I2C slaves, synchronous, half-duplex, smart-card
-  and RTS/CTS serial modes, flash sector, first 32 KiB and mass erase, option bytes and write protection, Stop and
+  and RTS/CTS serial modes, flash sector, first 32 KiB and mass erase, option bytes and write protection, PVD, Stop and
   Standby, and isochronous USB transfers. GDB data watchpoints include XW and atomic accesses. USART1–4 use the SIR transceiver pin
   polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
   and report noise when the three samples disagree.

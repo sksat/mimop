@@ -149,6 +149,8 @@ impl Fabric {
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
         fresh.analog = self.analog;
+        fresh.power.mv = self.power.mv;
+        fresh.update_pvd();
         fresh.buses = std::mem::take(&mut self.buses);
         fresh.buses.reset_spi();
         fresh.buses.reset_i2c();

@@ -79,7 +79,8 @@ impl Fabric {
             }
             APB1PRSTR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1 | power::PWREN) == 0 => {
                 if v & power::PWREN != 0 {
-                    self.power.ctl = 1024
+                    self.power.ctl = 1024;
+                    self.update_pvd();
                 }
                 for (i, uart) in self.serial.iter_mut().enumerate().skip(1) {
                     if v & (1 << (16 + i)) != 0 {

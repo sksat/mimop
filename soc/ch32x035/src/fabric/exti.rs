@@ -7,9 +7,10 @@ const RTENR: u32 = 8;
 const FTENR: u32 = 12;
 const SWIEVR: u32 = 16;
 const INTFR: u32 = 20;
+const PVD: u32 = 1 << 26;
 const AWU: u32 = 1 << 27;
 const USB: u32 = 1 << 28;
-const LINES: u32 = 0xffffff | AWU | USB;
+const LINES: u32 = 0xffffff | PVD | AWU | USB;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Exti {
@@ -26,6 +27,11 @@ pub(super) struct Exti {
 impl Exti {
     pub(super) fn usb_resume(&mut self) {
         let edge = self.rising & USB;
+        self.pending |= edge;
+        self.pulses |= edge & self.events;
+    }
+    pub(super) fn pvd(&mut self, below: bool) {
+        let edge = PVD & if below { self.rising } else { self.falling };
         self.pending |= edge;
         self.pulses |= edge & self.events;
     }
@@ -52,6 +58,7 @@ impl Exti {
     }
 
     pub(super) fn lines(&self, p: &mut Pfic) {
+        p.line(17, self.pending & self.enabled & PVD != 0);
         p.line(46, self.pending & self.enabled & USB != 0);
         p.line(21, self.pending & self.enabled & AWU != 0);
         for (irq, mask) in [(20, 0xff), (40, 0xff00), (41, 0xff0000)] {
