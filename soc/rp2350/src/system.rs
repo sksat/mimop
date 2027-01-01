@@ -8537,7 +8537,7 @@ impl<'a, L> SystemBus<'a, L> {
             return Ok(());
         }
         if let Some(qmi) = self.periph.qmi.as_mut() {
-            if qmi.write_cache_ram(address, [value]) {
+            if qmi.write_alias(self.bus, address, [value]) {
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
@@ -8628,7 +8628,7 @@ impl<'a, L> SystemBus<'a, L> {
             return Ok(());
         }
         if let Some(qmi) = self.periph.qmi.as_mut() {
-            if qmi.write_cache_ram(address, value.to_le_bytes()) {
+            if qmi.write_alias(self.bus, address, value.to_le_bytes()) {
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {
@@ -8704,7 +8704,7 @@ impl<'a, L> SystemBus<'a, L> {
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
         {
-            if qmi.write_cache_ram(address, value.to_le_bytes()) {
+            if qmi.write_alias(self.bus, address, value.to_le_bytes()) {
                 return Ok(());
             }
             if (0x1800_0000..0x1c00_0000).contains(&address) {

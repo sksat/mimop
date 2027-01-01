@@ -188,6 +188,28 @@ impl Qmi {
         bytes.get(start..start + N)?.try_into().ok()
     }
 
+    pub(crate) fn write_alias<const N: usize>(
+        &mut self,
+        bus: &mut SimpleBus,
+        address: u32,
+        bytes: [u8; N],
+    ) -> bool {
+        if address >> 28 != 1 || !self.allowed(address) {
+            return false;
+        }
+        if matches!(address >> 24, 0x10 | 0x11 | 0x14 | 0x15 | 0x1c | 0x1d)
+            && self.xip_ctrl & (1024 << ((address >> 24) & 1)) == 0
+        {
+            return self.read_alias::<N>(bus, address).is_some();
+        }
+        let hit = self.cache.exact && self.read_cache_ram::<N>(address).is_some();
+        if !self.write_cache_ram(address, bytes) {
+            return false;
+        }
+        self.cache.record(hit);
+        true
+    }
+
     pub fn write_cache_ram<const N: usize>(&mut self, address: u32, bytes: [u8; N]) -> bool {
         if address >> 26 != 4 || self.xip_ctrl & 9 != 1 {
             return self.psram_write(address, &bytes);

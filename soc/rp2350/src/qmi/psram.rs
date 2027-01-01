@@ -149,7 +149,10 @@ impl Qmi {
                 return false;
             };
             dst.copy_from_slice(data);
-            let victim = self.cache.fill(offset, line, self.way(), false);
+            let victim = self.cache.fill(offset, line, self.way(), self.cache.exact);
+            if self.flash_override {
+                self.flash_override = self.cache.has_flash_override();
+            }
             self.writeback(victim);
             if self.cache.store(offset, line, self.way()) {
                 return true;
