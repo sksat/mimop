@@ -1390,7 +1390,7 @@ fn regular_dual_common_data() {
     for unit in [0, ADC2] {
         write_adc12(&mut a, unit + CR, ADVREGEN, 0);
     }
-    write_adc12(&mut a, CCR, 6, 100);
+    write_adc12(&mut a, CCR, 6 | 2 << 14, 100);
     for (unit, ch) in [(0, 0), (ADC2, 1)] {
         write_adc12(&mut a, unit + PCSEL, 1 << ch, 100);
         write_adc12(&mut a, unit + SQR1, ch << 6, 100);
@@ -1410,7 +1410,7 @@ fn interleaved_slave_starts_after_master_sampling() {
     for unit in [0, ADC2] {
         write_adc12(&mut a, unit + CR, ADVREGEN, 0);
     }
-    write_adc12(&mut a, CCR, 7, 100);
+    write_adc12(&mut a, CCR, 7 | 2 << 14, 100);
     for (unit, ch) in [(0, 0), (ADC2, 1)] {
         write_adc12(&mut a, unit + PCSEL, 1 << ch, 100);
         write_adc12(&mut a, unit + SQR1, ch << 6, 100);
@@ -1451,4 +1451,31 @@ fn alternate_injected_triggers() {
             write_adc12(&mut a, unit + ISR, JEOS, t + 24);
         }
     }
+}
+
+// RM0433 §25.4.32, one master DMA request per pair.
+#[test]
+fn packed_dma_waits_for_both_results() {
+    let mut a = clocked_adc();
+    a.set_pad(Pad::Pa0C, Some(825), Tick(0));
+    a.set_pad(Pad::Pa1C, Some(1650), Tick(0));
+    for unit in [0, ADC2] {
+        write_adc12(&mut a, unit + CR, ADVREGEN, 0);
+    }
+    write_adc12(&mut a, CCR, 7 | 2 << 14, 100);
+    write_adc12(&mut a, CFGR, DMA_ONE_SHOT, 100);
+    for (unit, ch) in [(0, 0), (ADC2, 1)] {
+        write_adc12(&mut a, unit + PCSEL, 1 << ch, 100);
+        write_adc12(&mut a, unit + SQR1, ch << 6, 100);
+        write_adc12(&mut a, unit + CR, ADVREGEN | ADEN, 100);
+    }
+    write_adc12(&mut a, CR, ADVREGEN | ADEN | ADSTART, 120);
+    assert_ne!(read_adc12(&mut a, ADC2 + CR, 120) & ADSTART, 0);
+    a.sync(Tick(149));
+    assert!(!a.request(0));
+    a.sync(Tick(150));
+    assert!(a.request(0));
+    assert!(!a.request(1));
+    assert_eq!(read_adc12(&mut a, CDR, 150), 0x80004000);
+    assert!(!a.request(0));
 }

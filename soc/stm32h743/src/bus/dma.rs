@@ -179,7 +179,11 @@ impl Stm32h743Bus {
                     && self
                         .rcc
                         .sleep_gate((crate::rcc::registers::AHB1ENR, c as u32));
-            let dr = [0x4002_2040, 0x4002_2140, 0x5802_6040][unit];
+            let dr = if unit == 0 && self.adc.model.packed() {
+                0x4002_230c
+            } else {
+                [0x4002_2040, 0x4002_2140, 0x5802_6040][unit]
+            };
             // Only the first beat reserves the four FIFO entries.
             let level = if stream.cr & bit::CR_PBURST != 0 && stream.ndtr.is_multiple_of(4) {
                 self.adc.model.burst_request(unit)
@@ -516,6 +520,9 @@ impl Stm32h743Bus {
             || self.rcc.bdma_enabled()
             || self.timer_requests.pending()
         {
+            return None;
+        }
+        if self.adc.model.packed() {
             return None;
         }
         let mut units = self.adc.model.circular_units()?;

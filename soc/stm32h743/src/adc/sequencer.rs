@@ -19,7 +19,14 @@ pub(super) struct Scan {
 }
 impl Adc {
     /// Zero-based converter index. Single-transfer request, for each unread word.
+    pub(crate) fn packed(&self) -> bool {
+        let ccr = self.common[0].ccr;
+        matches!(ccr & DUAL, 1..=3 | 6 | 7) && ccr & (2 << 14) != 0
+    }
     pub fn request(&self, i: usize) -> bool {
+        if i < 2 && self.packed() && (i == 1 || self.units[1].r[ISR] & (EOC | OVR) != EOC) {
+            return false;
+        }
         self.units.get(i).is_some_and(|u| {
             self.common[i / 2].clocks.bus
                 && matches!(u.r[CFGR] & DMNGT, DMA_ONE_SHOT | DMA_CIRCULAR)
@@ -86,7 +93,10 @@ impl Unit {
     }
     pub(super) fn arm(&mut self, i: usize, c: &Common, cmd: u32) -> Write {
         let cfg = self.r[CFGR];
-        if i < 2 && !matches!(c.ccr & DUAL, 0..=3 | 5..=7 | 9) {
+        if i < 2
+            && (!matches!(c.ccr & DUAL, 0..=3 | 5..=7 | 9)
+                || c.ccr & DUAL != 0 && c.ccr & DAMDF == 1 << 14)
+        {
             return Err("unsupported ADC dual mode");
         }
 

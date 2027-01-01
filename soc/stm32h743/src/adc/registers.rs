@@ -202,10 +202,14 @@ impl Adc {
                 v | (self.units[i].r[ISR] & INTERRUPTS) << (16 * j)
             })),
             CCR => Ok(c.ccr),
-            CDR if b as usize == 0 && matches!(c.ccr & DUAL, 1..=3 | 6 | 7) => {
+            CDR if b as usize == 0 && self.packed() => {
                 let lo = self.units[0].data_read(DR);
                 let hi = self.units[1].data_read(DR);
-                Ok((lo & 65535) | (hi << 16))
+                Ok(if c.ccr & DAMDF == DAMDF {
+                    (lo & 255) | ((hi & 255) << 8)
+                } else {
+                    (lo & 65535) | (hi << 16)
+                })
             }
             CDR | CDR2 => Err("unsupported ADC dual data"),
             _ => {

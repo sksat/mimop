@@ -730,3 +730,39 @@ fn comp_capture() {
     b.set_analog_input(14, Some(2000));
     assert_eq!(b.read32(&(), tim + 16).unwrap() & 2, 2);
 }
+
+// RM0351 §18.4.31, one master DMA request per pair.
+#[test]
+fn packed_dma_waits_for_both_results() {
+    let mut b = powered(A);
+    b.set_analog_input(1, Some(660));
+    b.set_analog_input(2, Some(1320));
+    write(&mut b, A + 0x108, 0);
+    write(&mut b, A + 0x108, REG);
+    b.sync(Tick(160));
+    write(&mut b, CCR, 1 << 16 | 7 | 2 << 14);
+    write(&mut b, A + 12, 1);
+    let c = DMA1_BASE + 8;
+    for (addr, v) in [
+        (RCC_BASE + 0x48, 1),
+        (c + 4, 1),
+        (c + 8, CCR + 4),
+        (c + 12, SRAM_BASE),
+        (c, 0xa01),
+    ] {
+        write(&mut b, addr, v);
+    }
+    for (unit, ch) in [(A, 1), (A + 256, 2)] {
+        write(&mut b, unit + 48, ch << 6);
+        write(&mut b, unit + 8, REG | 1);
+    }
+    b.sync(Tick(164));
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(182));
+    assert_eq!(b.read32(&(), c + 4), Ok(1));
+    b.sync(Tick(185));
+    assert_eq!(b.read32(&(), c + 4), Ok(0));
+    assert_eq!(b.read32(&(), SRAM_BASE), Ok(819 | 1638 << 16));
+    assert_eq!(b.read32(&(), A).unwrap() & 4, 0);
+    assert_eq!(b.read32(&(), ADC2_BASE).unwrap() & 4, 0);
+}

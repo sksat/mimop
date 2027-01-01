@@ -71,7 +71,7 @@ impl Stm32l476Bus {
                     0,
                 )
             }
-            Some(Adc1) => (m::ADC1_BASE + 64, 0),
+            Some(Adc1) => (m::ADC1_BASE + if self.adc.packed() { 0x30c } else { 64 }, 0),
             Some(Adc2) => (m::ADC2_BASE + 64, 0),
             Some(Adc3) => (m::ADC3_BASE + 64, 0),
             Some(SpiTx(id)) => (id.base() + crate::spi::reg::DR, DIR),

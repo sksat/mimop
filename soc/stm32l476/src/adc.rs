@@ -213,20 +213,33 @@ impl Adc {
         let r = &self.units[i].regs;
         r[ISR] & r[IER] != 0
     }
+    pub(crate) fn packed(&self) -> bool {
+        matches!(self.ccr & 31, 1..=3 | 6 | 7) && self.ccr & (2 << 14) != 0
+    }
     pub fn request(&self, i: usize) -> bool {
+        if i < 2 && self.packed() && (i == 1 || self.units[1].regs[ISR] & EOC == 0) {
+            return false;
+        }
         let u = &self.units[i];
         u.dma_armed && u.regs[CFGR] & DMAEN != 0 && u.regs[ISR] & EOC != 0
     }
     pub fn dma_done(&mut self, i: usize) {
-        let u = &mut self.units[i];
-        if u.regs[CFGR] & DMACFG == 0 {
-            u.dma_armed = false;
+        let circular = if i == 0 && self.packed() {
+            self.ccr & (1 << 13) != 0
+        } else {
+            self.units[i].regs[CFGR] & DMACFG != 0
+        };
+        if !circular {
+            self.units[i].dma_armed = false;
         }
     }
     pub fn peek(&self, off: u32) -> u32 {
         match off {
             0x300 => self.units[0].regs[ISR] | self.units[1].regs[ISR] << 16,
             0x308 => self.ccr,
+            0x30c if self.ccr >> 14 & 3 == 3 => {
+                self.units[0].regs[DR] & 255 | (self.units[1].regs[DR] & 255) << 8
+            }
             0x30c => self.units[0].regs[DR] | self.units[1].regs[DR] << 16,
             0..0x300 => self.units[(off >> 8) as usize]
                 .regs
@@ -292,6 +305,9 @@ impl Adc {
                 if i == 0 && cmd != 0 {
                     let mut master = u.clone();
                     let mut slave = self.units[1].clone();
+                    if cmd & ADSTART != 0 && self.ccr >> 14 & 3 == 1 {
+                        return Err("unsupported ADC dual DFSDM output");
+                    }
                     if slave.regs[CR] & ADEN == 0 {
                         return Err("unsupported ADC dual mode without ADC2");
                     }
