@@ -165,3 +165,39 @@ fn activity_timeout_and_retries() {
     }
     assert_eq!(r.read(8) & 128, 128);
 }
+
+// RM0390 §27.3.12 Table 172 and RM0433 §52.3.13 Table 446.
+#[test]
+fn live_masks_and_dma_preserve_queued_data() {
+    let mut r = locked(0);
+    frame(&mut r, 0xe8, 0x6001234);
+    assert!(r.data_dma());
+    r.write(0, 0x3fffb, !0).unwrap();
+    assert_eq!(r.read(0), 0x7c3);
+    assert!(!r.data_dma());
+    assert_eq!(r.read(16), 0x1d001234);
+    for n in 1..16 {
+        frame(&mut r, if n % 2 == 0 { 0xe2 } else { 0xe4 }, 0x6001234);
+        assert!(!r.data_dma());
+        if n < 15 {
+            assert_eq!(r.read(16), 0x1234);
+        }
+    }
+    assert!(r.control_dma());
+    r.write(0, 4, 0x404).unwrap();
+    assert!(r.data_dma() && !r.control_dma());
+    assert_eq!(r.read(16), 0x1234);
+    assert_eq!(r.read(20), 0x1ffffff);
+}
+
+// RM0390 §27.3.12 and RM0433 §52.3.13. Format and stereo lock at reception.
+#[test]
+fn protection_during_sync_and_receive() {
+    let mut r = Receiver::default();
+    r.write(0, 1, !0).unwrap();
+    r.write(0, 0x37fdd, !0).unwrap();
+    assert_eq!(r.read(0), 0x7dd);
+    r.write(0, 3, 3).unwrap();
+    r.write(0, 0, !3).unwrap();
+    assert_eq!(r.read(0), 0x1b);
+}

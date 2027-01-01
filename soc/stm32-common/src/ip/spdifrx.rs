@@ -56,8 +56,8 @@ impl Receiver {
             0 => {
                 let mask = lanes
                     & match self.cr & 3 {
-                        3 => 3,
-                        1 => 0x3b,
+                        3 => 0x7c7,
+                        1 => 0x7ff,
                         _ => 0x77fff,
                     };
                 let cr = self.cr & !mask | v & mask;
