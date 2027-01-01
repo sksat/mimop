@@ -118,3 +118,90 @@ fn error_confinement() {
     c.service(c.due().unwrap().0);
     assert_eq!(rd(&mut c, 24), 0);
 }
+
+// RM0390 §30.7.4 Fig. 391–392. Inactive banks still occupy FMI slots.
+#[test]
+fn short_filters_and_locked_fifo() {
+    for list in [false, true] {
+        let mut c = controller();
+        let key = 0x321 << 5;
+        for (o, v) in [
+            (0, 1),
+            (28, 0x40000000),
+            (0x204, if list { 2 } else { 0 }),
+            (0x248, 0xffff_ffff),
+            (0x24c, if list { key << 16 } else { 0xffff0000 | key }),
+            (0x21c, 2),
+            (0x200, 0),
+            (0, 8),
+        ] {
+            wr(&mut c, o, v)
+        }
+        for i in 0..5 {
+            wr(&mut c, 0x188, i);
+            wr(&mut c, 0x184, 1);
+            wr(
+                &mut c,
+                0x180,
+                if i == 0 {
+                    0x111 << 21 | 1
+                } else {
+                    0x321 << 21 | 1
+                },
+            );
+            run(&mut c, 400 * (1 + i as u64));
+        }
+        assert_eq!(rd(&mut c, 12), 27);
+        assert_eq!(rd(&mut c, 0x1b4) >> 8, if list { 5 } else { 3 });
+        for i in 1..=3 {
+            assert_eq!(rd(&mut c, 0x1b8), i);
+            wr(&mut c, 12, 32);
+        }
+        assert_eq!(rd(&mut c, 12), 24);
+        wr(&mut c, 12, 24);
+        assert_eq!(rd(&mut c, 12), 0);
+    }
+}
+
+// RM0390 §§30.4.3, 30.5, 30.8.
+#[test]
+fn automatic_wake_and_silent_receiver() {
+    let mut c = controller();
+    wr(&mut c, 20, 0x30000);
+    wr(&mut c, 0, 1);
+    wr(&mut c, 28, 1 << 31);
+    wr(&mut c, 0, 34);
+    assert_eq!(rd(&mut c, 4) & 18, 18);
+    let f = CanFrame::data(0, false, &[1, 2]).unwrap();
+    c.inject(0, 0, f.clone()).unwrap();
+    c.service(0);
+    assert_eq!(rd(&mut c, 0) & 2, 0);
+    assert_eq!(rd(&mut c, 4) & 8, 8);
+    assert!(c.irqs(0)[3]);
+    run(&mut c, 500);
+    assert_eq!(rd(&mut c, 4) & 3, 0);
+    wr(&mut c, 4, 8);
+    assert!(!c.irqs(0)[3]);
+    c.inject(0, 500, f).unwrap();
+    run(&mut c, 1000);
+    assert_eq!(rd(&mut c, 12) & 3, 0);
+}
+
+// RM0390 §§30.6, 30.7.1. Freeze in flight, then abort a successful attempt.
+#[test]
+fn abort_while_transmitting() {
+    let mut c = controller();
+    wr(&mut c, 0, 1);
+    wr(&mut c, 28, 1 << 30);
+    wr(&mut c, 0, 1 << 16);
+    wr(&mut c, 0x180, 1);
+    run(&mut c, 40);
+    let due = c.due().unwrap().0;
+    wr(&mut c, 8, 128);
+    c.clock(40, 1, 0, 1, 1, 0, true);
+    assert_eq!(c.due(), None);
+    c.clock(140, 1, 0, 1, 1, 0, false);
+    assert_eq!(c.due().unwrap().0, due + 100);
+    run(&mut c, due + 100);
+    assert_eq!(rd(&mut c, 8) & 15, 3);
+}

@@ -130,6 +130,8 @@ struct Cell {
     enabled: bool,
     pins: bool,
     paused: Option<u64>,
+    start: u64,
+    levels: Vec<bool>,
     host_ack: bool,
     wire: CanBus,
     external: bool,
@@ -164,6 +166,8 @@ impl Default for Cell {
             enabled: false,
             pins: false,
             paused: None,
+            start: 0,
+            levels: Vec::new(),
             host_ack: false,
             wire,
             external: false,
@@ -300,7 +304,21 @@ impl Cell {
             }
             4 => {
                 self.msr &= !(v & 28);
-                Ok(self.msr)
+                if self.levels.is_empty() {
+                    return Ok(self.msr);
+                }
+                let t = self.timing();
+                let elapsed = self.paused.unwrap_or(now).saturating_sub(self.start);
+                let level = |i: u64| {
+                    u32::from(
+                        self.levels
+                            .get((i / t.bit) as usize)
+                            .copied()
+                            .unwrap_or(true),
+                    )
+                };
+                let sample = elapsed.checked_sub(t.sample).map_or(1, level);
+                Ok(self.msr & !0xc00 | level(elapsed) << 11 | sample << 10)
             }
             8 => {
                 for i in 0..3 {
@@ -435,6 +453,8 @@ impl Cell {
                 }
                 return;
             }
+            self.start = now;
+            self.levels = e.levels();
             self.stamp = self.stamp(now);
             self.msr |= if tx { 256 } else { 512 };
             if tx || lost {
@@ -456,6 +476,7 @@ impl Cell {
         if self.msr & 0x300 == 0 {
             return;
         }
+        self.levels.clear();
         self.msr &= !0x300;
         let before = self.esr();
         match e.kind {
@@ -508,13 +529,31 @@ pub struct BxCan {
     cells: Vec<Cell>,
     filters: Filters,
     now: u64,
+    #[serde(skip)]
+    cache: std::cell::Cell<Option<Option<Tick>>>,
 }
 impl BxCan {
+    pub fn valid(&self, count: usize) -> bool {
+        self.cells.len() == count
+            && self.filters.master >> 8 & 63 <= 28
+            && self.cells.iter().all(|c| {
+                c.wire.valid(2)
+                    && c.current.is_none_or(|i| i < 3 && c.pending(i))
+                    && c.rx.iter().all(|q| q.len() <= 3)
+                    && c.log.len() <= 256
+                    && c.levels.len() <= 180
+                    && (1..=16).contains(&c.divider)
+                    && c.tec <= 263
+                    && c.rec <= 255
+                    && (0..3).all(|i| !c.pending(i) || c.tx[i][1] & 15 <= 8)
+            })
+    }
     pub fn new(count: usize) -> Self {
         Self {
             cells: vec![Cell::default(); count],
             filters: Filters::reset(count == 2),
             now: 0,
+            cache: Default::default(),
         }
     }
     fn reset(&mut self, n: usize) {
@@ -527,6 +566,7 @@ impl BxCan {
             pins: c.pins,
             divider: c.divider,
             external: c.external,
+            host_ack: c.host_ack,
             ..Cell::default()
         }
     }
@@ -541,6 +581,7 @@ impl BxCan {
         stop: u32,
         debug: bool,
     ) {
+        self.cache.set(None);
         self.now = now;
         for n in 0..self.cells.len() {
             if rst >> n & 1 != 0 {
@@ -553,7 +594,8 @@ impl BxCan {
             if !c.enabled || debug && (stop >> n & 1 != 0 || c.mcr & 65536 != 0) {
                 c.paused.get_or_insert(now);
             } else if let Some(t) = c.paused.take() {
-                let delta = now - t;
+                let delta = now.saturating_sub(t);
+                c.start += delta;
                 c.epoch += delta;
                 c.resume += delta;
                 if let Some(d) = &mut c.sync {
@@ -564,6 +606,7 @@ impl BxCan {
         }
     }
     pub fn access(&mut self, n: usize, o: u32, w: Option<u32>) -> Result<u32, &'static str> {
+        self.cache.set(None);
         if o & 3 != 0 {
             return Err("unaligned CAN register");
         }
@@ -596,7 +639,11 @@ impl BxCan {
         ]
     }
     pub fn due(&self) -> Option<Tick> {
-        self.cells
+        if let Some(d) = self.cache.get() {
+            return d;
+        }
+        let d = self
+            .cells
             .iter()
             .filter(|c| c.enabled && c.paused.is_none())
             .flat_map(|c| {
@@ -604,14 +651,17 @@ impl BxCan {
                 [
                     c.sync,
                     c.wire.next_event(),
-                    send.then_some(c.resume.max(self.now)),
+                    send.then_some(c.resume.max(self.now).max(c.wire.idle_at())),
                 ]
             })
             .flatten()
             .min()
-            .map(Tick)
+            .map(Tick);
+        self.cache.set(Some(d));
+        d
     }
     pub fn service(&mut self, now: u64) {
+        self.cache.set(None);
         self.now = now;
         for n in 0..self.cells.len() {
             let c = &mut self.cells[n];
@@ -629,7 +679,7 @@ impl BxCan {
             }
             let timing = c.timing();
             let local = !c.external || c.loopback();
-            if local && c.ready() && now >= c.resume {
+            if local && c.ready() && now >= c.resume.max(c.wire.idle_at()) {
                 c.wire.configure(0, timing, false, true, c.esr() & 2 != 0);
                 c.wire.configure(
                     1,
@@ -660,6 +710,7 @@ impl BxCan {
         self.cells[n].wire.fault_next(f)
     }
     pub fn event(&mut self, n: usize, now: u64, id: Node, e: &Event) {
+        self.cache.set(None);
         self.now = now;
         let hit = self
             .filters
@@ -667,7 +718,7 @@ impl BxCan {
         let c = &mut self.cells[n];
         if !c.enabled
             || c.paused.is_some()
-            || !c.pins && !c.loopback() && !e.transmitters.contains(&id)
+            || !c.pins && !c.loopback() && !e.transmitters.contains(&id) && c.msr & 0x300 == 0
         {
             return;
         }
@@ -684,6 +735,10 @@ impl BxCan {
         if c.external || c.loopback() {
             return Err("CAN port connected to another bus or in loopback");
         }
+        if !c.enabled || !c.pins {
+            return Err("CAN clock or pins disconnected");
+        }
+        self.cache.set(None);
         c.wire.configure(1, c.timing(), false, true, false);
         c.wire.inject(1, now, f)
     }
@@ -701,6 +756,7 @@ impl CanHost for BxCan {
         if c.external || c.wire.next_event().is_some() {
             return Err("CAN controller already connected or busy");
         }
+        self.cache.set(None);
         c.external = true;
         Ok(())
     }
