@@ -136,20 +136,22 @@ can use the public GPIO output levels and enables to supply their own wires.
 - All six parts test late MISO and passive probes. Driving MISO low after
   the fifth half cycle gives three high samples and five low samples.
   The probe tests also check that loopback still returns the original byte.
-- All 76 common SPI generation contracts and ten SAI contracts passed.
+- All 85 common SPI generation contracts and ten SAI contracts passed.
   Tests cover SPDIF clock recovery, retries and acquisition restore,
   F446 and H743 idle timeouts, H743 SAI master and slave edges, and F4
   and G071 board audio attachment.
-- All 384 common STM32 tests passed. The chip serial contracts cover
+- All 396 common STM32 tests passed. The chip serial contracts cover
   mid-word deselection, all four Motorola phases and polarities, bit order,
   H7 reload, randomized step versus batch execution and in-flight restore.
-  The H7 and L476 SVD tests pass. RM0433 §51.3 overrides inherited PDM
+  The H7 and L476 SVD tests pass. RM0433 §§50.11.3 and 50.11.10–13
+  override writable CRC results and full-width SPI4–6 fields in the H743
+  SVD. RM0433 §51.3 overrides inherited PDM
   registers on SAI2/3. Table 447 ends at DIR, so the three SVD-only
   SPDIFRX identification words remain unmapped.
 - All 26 targeted CLI, MB1364 and H743 firmware cases passed, including
   the four requested SPI examples, the I2S PAC fixture and H753 to nRF
   replay. Formatting, strict all-target Clippy and 80 Python tests passed.
-- Nextest passed all 4,093 selected tests across 401 binaries, with 434
+- Nextest passed all 4,105 selected tests across 401 binaries, with 434
   skipped. The PlatformIO registry returned HTTP 403. The Uno replay case
   passed with `PLATFORMIO_CORE_DIR=$HOME/avr-pio`, using platform-atmelavr
   5.1.0, ArduinoCore-avr 1.8.6, Debian AVR GCC 5.4.0 and SCons 4.8.1.
@@ -162,14 +164,14 @@ can use the public GPIO output levels and enables to supply their own wires.
   families. H743 replay restores SPI1 and SAI1 mid-transfer with different
   dividers on PC9 and compares step and batch state. Both PDM instances
   passed the GPIO clock and sample test.
-- Seven H7 I2S contracts cover all five formats, both bit orders, DMA,
+- Nine H7 I2S contracts cover all five formats, both bit orders, DMA,
   suspension, variable-length slots and restore in both data and padding.
   SPI6 and SPI4 transfer in both directions using the same half-duplex wire.
 
 ## Performance
 
 Callgrind 3.24 instruction counts for the same local mimop-icount firmware
-on 2ae1bff5 and the code in db231a1b. The CI baseline check rejected the host
+on 2ae1bff5 and the code in 5a4ab221. The CI baseline check rejected the host
 tool versions and lacks the nRF entries. These are direct measurements.
 None of the eight measured workloads increased its instruction count.
 
@@ -179,13 +181,13 @@ None of the eight measured workloads increased its instruction count.
 | nrf52840 | radio | run_until | 155,074,276 | 155,074,276 | +0.000% |
 | nrf52840 | uarte_dma | run_until | 370,538,539 | 370,487,011 | -0.014% |
 | stm32f411 | spi_loop | run_until | 156,717,801 | 155,252,505 | -0.935% |
-| stm32g071 | spi_loop | run_until | 748,507,930 | 740,393,062 | -1.084% |
+| stm32g071 | spi_loop | run_until | 748,507,930 | 740,465,007 | -1.075% |
 | stm32h743 | busy_loop | run_until | 182,533,728 | 182,533,728 | +0.000% |
 | stm32h743 | busy_loop | step_one | 101,728,373 | 101,728,373 | +0.000% |
-| stm32h743 | spi_loop | run_until | 55,935,484 | 55,467,301 | -0.837% |
+| stm32h743 | spi_loop | run_until | 55,935,484 | 55,586,349 | -0.624% |
 
 An optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
-at approximately 263,000 pairs/s during concurrent builds. The loop writes
+at approximately 564,000 pairs/s during concurrent builds. The loop writes
 packed 16-bit samples, advances 128 ticks per pair and checks both outputs.
-A separate Callgrind run used 148,335,883 instructions for 10,000 pairs.
+A separate Callgrind run used 147,475,925 instructions for 10,000 pairs.
 This excludes firmware execution, board routing and DMA.
