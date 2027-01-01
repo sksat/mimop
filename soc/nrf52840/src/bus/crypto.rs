@@ -145,6 +145,7 @@ impl Accelerator {
             }
             (0, Some(1)) if self.enable == 2 && self.mode & !0x1030001 == 0 => {
                 let k = Bus::sram_offset(self.config, 33)?;
+                self.check_scratch()?;
                 self.key.copy_from_slice(&ram[k..k + 16]);
                 self.nonce[..5].copy_from_slice(&ram[k + 16..k + 21]);
                 self.nonce[4] = (self.nonce[4] & 127) | (ram[k + 24] << 7);
@@ -176,6 +177,12 @@ impl Accelerator {
     pub fn encrypting(&self) -> bool {
         matches!(self.job, Job::Packet(_)) || matches!(self.job, Job::Key(_)) && self.shorts != 0
     }
+    fn check_scratch(&self) -> Option<usize> {
+        Bus::sram_offset(
+            self.scratch,
+            16 + if self.mode >> 24 == 0 { 27 } else { self.max },
+        )
+    }
     fn length(&self, ram: &[u8]) -> Option<(usize, usize, usize)> {
         let i = Bus::sram_offset(self.input, 3)?;
         let extended = self.mode >> 24 != 0;
@@ -184,7 +191,7 @@ impl Accelerator {
         if len > if extended { self.max as usize } else { 27 } {
             return None;
         }
-        Bus::sram_offset(self.scratch, 43.max(len as u32 + 16))?;
+        self.check_scratch()?;
         Bus::sram_offset(self.input, 3 + n as u32)?;
         Some((i, n, len))
     }

@@ -2254,3 +2254,23 @@ fn qspi_wip_and_extended_address() {
     b.set_now(done);
     assert_eq!(b.read32(&(), 0x12000000).unwrap(), !0);
 }
+
+// PS §§6.4.9.17–18. KSGEN needs space for the configured maximum even before CRYPT.
+#[test]
+fn ccm_extended_scratch_range() {
+    let mut b = Bus::default();
+    let c = 0x4000f000;
+    writes(
+        &mut b,
+        c,
+        &[
+            (0x500, 2),
+            (0x504, 1 << 24),
+            (0x508, 0x20000000),
+            (0x518, 128),
+            (0x514, 0x2003ff74),
+        ],
+    );
+    assert!(b.write32(&(), c, 1).is_err());
+    writes(&mut b, c, &[(0x514, 0x2003ff70), (0, 1)]);
+}
