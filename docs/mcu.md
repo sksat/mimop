@@ -546,8 +546,8 @@ OTP can be read but not programmed. HSTX lacks TMDS encoding.
 
 ## STM32
 
-The H753 is an H743 with HASH and CRYP. The F446 has only the peripherals that the F411
-also has; its USART3, UART4/5, TIM6–8, TIM12–14, ADC2/3 and others are missing.
+The H753 is an H743 with HASH and CRYP. The F446 also has USART3 and UART4/5.
+TIM6–8, TIM12–14 and ADC2/3 are still missing.
 
 Exceeding a clock or voltage limit prints a warning and continues. Pass
 `--op-limits strict` to halt on it.
@@ -667,7 +667,7 @@ includes smartcard NACK on TX. G071 and H7 use the selected NSS input
 and all CPOL and CPHA combinations in synchronous slave mode.
 
 L476 UART4 and UART5 use APB1 and DMA2. UART5 transmits on PC12 and receives on PD2.
-F446 USART3, UART4 and UART5 are absent from the SoC model.
+F446 USART3, UART4 and UART5 use APB1 and DMA1.
 UART4 and UART5 lack synchronous and smartcard modes on these chips.
 
 | Mode | Support |

@@ -109,6 +109,12 @@ pub enum PeripheralId {
     Usart2,
     /// USART6.
     Usart6,
+    /// F446 USART3.
+    Usart3,
+    /// F446 UART4.
+    Uart4,
+    /// F446 UART5.
+    Uart5,
     /// System configuration controller.
     Syscfg,
     /// Pwr peripheral clock and reset line.
@@ -133,7 +139,7 @@ pub enum PeripheralId {
 
 impl PeripheralId {
     /// Bus order of modelled reset and gate lines.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 33] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
@@ -154,6 +160,9 @@ impl PeripheralId {
         Self::Usart1,
         Self::Usart2,
         Self::Usart6,
+        Self::Usart3,
+        Self::Uart4,
+        Self::Uart5,
         Self::Syscfg,
         Self::Pwr,
         Self::Tim1,
@@ -190,6 +199,9 @@ impl PeripheralId {
             Self::Usart1 => PeripheralBlock::Usart(UsartId::One),
             Self::Usart2 => PeripheralBlock::Usart(UsartId::Two),
             Self::Usart6 => PeripheralBlock::Usart(UsartId::Six),
+            Self::Usart3 => PeripheralBlock::Usart(UsartId::Three),
+            Self::Uart4 => PeripheralBlock::Usart(UsartId::Four),
+            Self::Uart5 => PeripheralBlock::Usart(UsartId::Five),
             Self::Syscfg => PeripheralBlock::Syscfg,
             Self::Pwr => PeripheralBlock::Pwr,
             Self::Tim1 => PeripheralBlock::Tim(crate::tim::TimId::One),
@@ -672,6 +684,9 @@ impl<C: F4Chip> F4Rcc<C> {
             PeripheralId::I2c2 => (0x40 / 4, 22),
             PeripheralId::I2c3 => (0x40 / 4, 23),
             PeripheralId::Usart2 => (0x40 / 4, 17),
+            PeripheralId::Usart3 => (0x40 / 4, 18),
+            PeripheralId::Uart4 => (0x40 / 4, 19),
+            PeripheralId::Uart5 => (0x40 / 4, 20),
             PeripheralId::Usart1 => (0x44 / 4, 4),
             PeripheralId::Usart6 => (0x44 / 4, 5),
             PeripheralId::Syscfg => (0x44 / 4, 14),

@@ -82,7 +82,6 @@ fn unmodelled_blocks_and_common_adc() {
     for (addr, name, reset) in [
         (0x4001_2124, "ADC2", 0xfff),
         (0x4001_2224, "ADC3", 0xfff),
-        (0x4000_4800, "USART3", 0x00c0_0000),
         (0x4002_4000, "BKPSRAM", 0),
         (0xa000_1000, "QUADSPI", 0),
         (0x4004_0e00, "OTG_HS_PWRCLK", 0),
@@ -282,6 +281,9 @@ fn routes() {
                     let key = (controller, stream, channel, dir);
                     let expected = match key {
                         (0, 5, 4, 0) | (0, 6, 4, 1) => Some(1),
+                        (0, 1, 4, 0) | (0, 3, 4, 1) | (0, 4, 7, 1) => Some(3),
+                        (0, 2, 4, 0) | (0, 4, 4, 1) => Some(4),
+                        (0, 0, 4, 0) | (0, 7, 4, 1) => Some(5),
                         (1, 2 | 5, 4, 0) | (1, 7, 4, 1) => Some(0),
                         (1, 1 | 2, 5, 0) | (1, 6 | 7, 5, 1) => Some(2),
                         _ => None,

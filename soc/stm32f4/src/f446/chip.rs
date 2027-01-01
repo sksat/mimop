@@ -100,6 +100,7 @@ impl F4Chip for Stm32f446 {
     const DBGMCU_WRITABLE: [u32; 3] = [0xe7, 0x07e0_1dff, 0x0007_0003];
 
     // RM0390 Tables 28–29. FMPI2C1 at 0x4000_6000 remains unmodelled.
+    const USART_IRQS: &'static [usize] = &[37, 38, 71, 39, 52, 53];
     const SPI: &'static [crate::spi::SpiId] = &[
         crate::spi::SpiId::One,
         crate::spi::SpiId::Two,
@@ -129,10 +130,13 @@ impl F4Chip for Stm32f446 {
         channel: u32,
         direction: u32,
     ) -> Option<usize> {
-        if (controller, stream, channel) == (0, 7, 6) {
-            return None;
+        match (controller, stream, channel, direction) {
+            (0, 7, 6, _) => None,
+            (0, 1, 4, 0) | (0, 3, 4, 1) | (0, 4, 7, 1) => Some(UsartId::Three.index()),
+            (0, 2, 4, 0) | (0, 4, 4, 1) => Some(UsartId::Four.index()),
+            (0, 0, 4, 0) | (0, 7, 4, 1) => Some(UsartId::Five.index()),
+            _ => dma_map::dma_request_usart(controller, stream, channel, direction),
         }
-        dma_map::dma_request_usart(controller, stream, channel, direction)
     }
     fn bus_af(port: PortId, pin: usize, signal: af::BusSignal, id: u8) -> Option<u32> {
         // DS10693 Table 10, LQFP64.
@@ -147,8 +151,12 @@ impl F4Chip for Stm32f446 {
     }
     // GPIO-STM32F446_gpio_v1_0_Modes.xml describes the die, including unbonded pads.
     fn usart_route(port: PortId, pin: usize, signal: Signal) -> Option<(UsartId, u32)> {
-        match (port, pin) {
-            (PortId::A, 11 | 12 | 15) | (PortId::B, 3) => None,
+        use {PortId::*, Signal::*, UsartId::*};
+        match (port, pin, signal) {
+            (A, 11 | 12 | 15, _) | (B, 3, _) => None,
+            (B | C, 10, Tx) | (C, 5 | 11, Rx) => Some((Three, 7)),
+            (A, 0, Tx) | (A, 1, Rx) => Some((Four, 8)),
+            (C, 12, Tx) | (D, 2, Rx) => Some((Five, 8)),
             _ => af::route(port, pin, signal),
         }
     }

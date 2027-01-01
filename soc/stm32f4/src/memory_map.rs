@@ -55,6 +55,12 @@ pub const TIM10_BASE: u32 = 0x4001_4400;
 pub const TIM11_BASE: u32 = 0x4001_4800;
 /// USART2 base.
 pub const USART2_BASE: u32 = 0x4000_4400;
+/// F446 USART3.
+pub const USART3_BASE: u32 = 0x40004800;
+/// F446 UART4.
+pub const UART4_BASE: u32 = 0x40004c00;
+/// F446 UART5.
+pub const UART5_BASE: u32 = 0x40005000;
 /// USART1 base.
 pub const USART1_BASE: u32 = 0x4001_1000;
 /// USART6 base.

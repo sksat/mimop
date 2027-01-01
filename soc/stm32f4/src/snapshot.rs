@@ -111,7 +111,7 @@ pub struct Stm32f4Snapshot<C: F4Chip> {
     pub scs: F4ScsSnapshot<C::Irqs>,
     pub rcc: RccSnapshot,
     pub gpio: [GpioSnapshot; 6],
-    pub usart: [UsartSnapshot; 3],
+    pub usart: Vec<UsartSnapshot>,
     pub syscfg: [u32; 7],
     pub exti: [u32; 6],
     pub pwr: crate::pwr::F4Pwr<C>,
@@ -214,20 +214,22 @@ impl<C: F4Chip> Stm32f4Snapshot<C> {
                     afrh: g.config(gpio_reg::AFRH),
                 }
             }),
-            usart: std::array::from_fn(|index| {
-                let id = UsartId::ALL[index];
-                let (sr, cr1, cr2, cr3, brr, tx_in_flight) =
-                    sys.bus().usart(id).snapshot_registers();
-                UsartSnapshot {
-                    id,
-                    sr,
-                    cr1,
-                    cr2,
-                    cr3,
-                    brr,
-                    tx_in_flight,
-                }
-            }),
+            usart: UsartId::ALL[..C::USART_IRQS.len()]
+                .iter()
+                .map(|&id| {
+                    let (sr, cr1, cr2, cr3, brr, tx_in_flight) =
+                        sys.bus().usart(id).snapshot_registers();
+                    UsartSnapshot {
+                        id,
+                        sr,
+                        cr1,
+                        cr2,
+                        cr3,
+                        brr,
+                        tx_in_flight,
+                    }
+                })
+                .collect(),
             syscfg: [0, 4, 8, 12, 16, 20, 32].map(|offset| sys.bus().syscfg().read(offset)),
             exti: [0, 4, 8, 12, 16, 20].map(|offset| sys.bus().exti().read(offset)),
             pwr: sys.bus().pwr().clone(),

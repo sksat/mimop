@@ -243,7 +243,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     timer_routed_mask: u8,
     #[serde(skip)]
     capture_pin_masks: [u16; 6],
-    usart: [Usart; 3],
+    usart: [Usart; 6],
     ports: Box<spi_i2c::SerialPorts>,
     pin_tx: [[Vec<crate::usart::TxFrame>; 16]; 6],
     dbg: F4Dbgmcu<C>,
@@ -299,7 +299,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     attention: mimop::op_limits::BusAttention,
     now: Tick,
     #[serde(skip)]
-    usart_events: Deadlines<3>,
+    usart_events: Deadlines<6>,
     #[serde(with = "sorted_reset")]
     reset: HashSet<PeripheralId>,
     #[serde(skip)]
@@ -495,7 +495,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.tim_irq_active = 0;
         self.tim_irq_dirty = u8::MAX;
         self.serial_irq_active = 0;
-        self.serial_irq_dirty = 7;
+        self.serial_irq_dirty = (1 << C::USART_IRQS.len()) - 1;
         self.exti_sample_dirty = true;
         self.exti_irq_dirty = true;
         self.irq_sample_mask = IRQ_ALL;
@@ -789,7 +789,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             boundary_generation: 0,
             tim_irq_dirty: u8::MAX,
             tim_irq_active: 0,
-            serial_irq_dirty: 7,
+            serial_irq_dirty: (1 << C::USART_IRQS.len()) - 1,
             serial_irq_active: 0,
             exti_sample_dirty: true,
             exti_irq_dirty: true,
@@ -840,13 +840,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 fresh.gpio[port.index()].set_external(pin, level);
             }
         }
-        for id in UsartId::ALL {
+        for &id in &UsartId::ALL[..C::USART_IRQS.len()] {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.ports.inherit(&mut self.ports);
         fresh.refresh_links();
         fresh.refresh_cs();
-        fresh.invalidate_usarts(7);
+        fresh.invalidate_usarts((1 << C::USART_IRQS.len()) - 1);
         fresh.set_now(now);
         self.rtc.advance(now, !self.stopped);
         fresh.rtc = std::mem::take(&mut self.rtc);
@@ -1218,7 +1218,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn route_completed_tx(&mut self) {
-        for id in UsartId::ALL {
+        for &id in &UsartId::ALL[..C::USART_IRQS.len()] {
             for frame in self.usart[id.index()].take_tx() {
                 // A frame without a routed output pad never left the chip.
                 for port in PortId::ALL {
@@ -1284,7 +1284,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
-        use PortId::*;
+        use PortId::{A, B};
         use UsartId::*;
         if let Some(id) = self.routed(port, pin, crate::af::Signal::Tx) {
             return self.usart(id).tx_pad_at(self.now);
@@ -1292,7 +1292,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let id = match (port, pin, Self::pad_af(self.gpio(port), pin)?) {
             (A, 8, 7) => One,
             (A, 4, 7) => Two,
-            (C, 8, 8) => Six,
+            (PortId::C, 8, 8) => Six,
+            (B | PortId::C, 12, 7) if C::USART_IRQS.len() > 3 => Three,
             _ => return None,
         };
         self.usart(id).clock_level()
@@ -1306,6 +1307,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             })
     }
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
+        if C::USART_IRQS.len() > 3
+            && port == PortId::C
+            && pin == 10 + usize::from(signal == crate::af::Signal::Rx)
+            && Self::pad_af(self.gpio(port), pin) == Some(8)
+        {
+            return Some(UsartId::Four);
+        }
         let (id, af) = C::usart_route(port, pin, signal)?;
         (Self::pad_af(&self.gpio[port.index()], pin) == Some(af)).then_some(id)
     }
@@ -1524,9 +1532,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn sample_cts(&mut self) {
-        for (i, pins) in [(0, &[(0, 11)][..]), (1, &[(0, 0), (3, 3)][..])] {
+        for (i, pins, af) in [
+            (0, &[(0, 11)][..], 7),
+            (1, &[(0, 0), (3, 3)][..], 7),
+            (3, &[(1, 13)][..], 7),
+            (4, &[(1, 0)][..], 8),
+            (5, &[(2, 9)][..], 7),
+        ] {
+            if i >= C::USART_IRQS.len() {
+                continue;
+            }
             let high = pins.iter().any(|&(p, n)| {
-                Self::pad_af(&self.gpio[p], n) == Some(7)
+                Self::pad_af(&self.gpio[p], n) == Some(af)
                     && self.gpio[p].pad_levels() & (1 << n) != 0
             });
             if self.usart[i].sample_cts(high, self.now) {
@@ -1543,8 +1560,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             (1, 0, 4, 7, true),
             (1, 3, 7, 7, true),
             (2, 2, 8, 8, true),
+            (3, 1, 12, 7, true),
+            (3, 2, 12, 7, true),
+            (3, 1, 14, 7, false),
+            (4, 0, 15, 8, false),
+            (5, 2, 8, 7, false),
         ] {
-            if Self::pad_af(&self.gpio[p], n) == Some(af) {
+            if i < C::USART_IRQS.len() && Self::pad_af(&self.gpio[p], n) == Some(af) {
                 let u = &self.usart[i];
                 self.gpio[p].set_af_output(n, if ck { u.clock_level() } else { u.rts_high() });
             }
@@ -1706,7 +1728,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             IRQ_SERIAL => {
                 self.serial_irq_active = sample_lines(
-                    &[37, 38, 71],
+                    C::USART_IRQS,
                     std::mem::take(&mut self.serial_irq_dirty).into(),
                     self.serial_irq_active.into(),
                     |i| self.usart[i].irq_line(),
@@ -1924,7 +1946,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Gpio(index, address - base));
             }
         }
-        for (index, usart) in UsartId::ALL.iter().enumerate() {
+        for (index, usart) in UsartId::ALL[..C::USART_IRQS.len()].iter().enumerate() {
             let base = usart.base();
             if address >= base && address < base + 0x400 {
                 return Some(Target::Usart(index, address - base));
@@ -2132,6 +2154,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
         self.usart[2].set_apb_divider(clocks.apb2_div, self.now);
+        for u in &mut self.usart[3..C::USART_IRQS.len()] {
+            u.set_apb_divider(clocks.apb1_div, self.now);
+        }
         for (index, usart) in self.usart.iter_mut().enumerate() {
             let id = UsartId::ALL[index].peripheral_id();
             usart.set_clock_enabled(
@@ -2141,7 +2166,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.refresh_af_outputs();
         self.route_completed_tx();
-        self.invalidate_usarts(7);
+        self.invalidate_usarts((1 << C::USART_IRQS.len()) - 1);
         self.service_dma();
     }
 
@@ -2384,6 +2409,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Usart(index, offset) => {
                 if offset & !3 == crate::usart::reg::CR1 {
                     self.sync_adc_before_pad_change();
+                }
+                if index >= 4
+                    && (offset & !3 == crate::usart::reg::CR2
+                        && value & lanes & crate::usart::bit::CR2_CLKEN != 0
+                        || offset & !3 == crate::usart::reg::CR3
+                            && value & lanes & crate::usart::bit::CR3_SCEN != 0)
+                {
+                    self.attention.set_unsupported(format!(
+                        "UART{index} has no synchronous or smartcard mode"
+                    ));
+                    return Ok(());
                 }
                 self.usart[index].write(offset & !3, value, lanes, self.now);
                 if let Some(reason) = self.usart[index].unsupported() {
