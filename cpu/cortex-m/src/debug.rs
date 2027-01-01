@@ -302,13 +302,22 @@ fn thumb_watch_ranges() {
     assert_eq!(thumb_access(0x5808, r), Some((0x20000004, 4, false)));
     assert_eq!(thumb_access(0x2003f891, r), Some((0x20000003, 1, false)));
     assert_eq!(thumb_access(0x4770, r), None);
+    assert_eq!(thumb_access(0x0f01e851, r), Some((0x20000004, 4, false)));
+    assert_eq!(thumb_access(0x000ce8a1, r), Some((0x20000000, 8, true)));
+    let eq = |i| if i == 16 { Some(8 << 8) } else { r(i) };
+    assert_eq!(thumb_access(0x6048, eq), None);
 }
 
 /// Address, byte count and direction of a Thumb data transfer, before writeback.
 /// Only used while the debugger has armed a data comparator.
 pub fn thumb_access(raw: u32, r: impl Fn(u16) -> Option<u32>) -> Option<(u32, u32, bool)> {
+    use crate::v7m::{CortexM3, execute::eval_condition, state::Apsr};
+    let psr = r(16).unwrap_or_default();
+    let it = (psr >> 8 & 0xfc) | (psr >> 25 & 3);
+    if it & 15 != 0 && !eval_condition((it >> 4) as u8, &Apsr::<CortexM3>::from_xpsr_bits(psr)) {
+        return None;
+    }
     let op = raw as u16;
-    let hi = raw >> 16;
     let base = || r(op >> 3 & 7);
     let sp = || r(13);
     let pc = || Some(r(15)?.wrapping_add(4) & !3);
@@ -335,31 +344,95 @@ pub fn thumb_access(raw: u32, r: impl Fn(u16) -> Option<u32>) -> Option<(u32, u3
             (if store { sp()?.wrapping_sub(n) } else { sp()? }, n, store)
         }
         0xc000..=0xcfff => (r(op >> 8 & 7)?, (op & 255).count_ones() * 4, store),
-        0xf800..=0xf9ff
-            if op & 0x60 != 0x60 && (op & 0x100 == 0 || op & 0x10 != 0 && op & 0x60 != 0x40) =>
-        {
-            let n = 1 << (op >> 5 & 3);
-            let a = if op & 15 == 15 {
-                if op & 128 != 0 {
-                    pc()?.wrapping_add(hi & 4095)
-                } else {
-                    pc()?.wrapping_sub(hi & 4095)
-                }
-            } else {
-                let b = r(op & 15)?;
-                if op & 128 != 0 {
-                    b.wrapping_add(hi & 4095)
-                } else if hi & 0x800 == 0 {
-                    b.wrapping_add(r((hi & 15) as u16)? << (hi >> 4 & 3))
-                } else if hi & 0x400 == 0 {
-                    b
-                } else if hi & 0x200 != 0 {
-                    b.wrapping_add(hi & 255)
-                } else {
-                    b.wrapping_sub(hi & 255)
-                }
-            };
-            (a, n, op & 16 == 0)
+        0xe800..=0xffff => return wide_access(raw, r),
+        _ => return None,
+    })
+}
+
+fn wide_access(raw: u32, r: impl Fn(u16) -> Option<u32>) -> Option<(u32, u32, bool)> {
+    use crate::v7m::decode::{DecodedInsn::*, LoadStoreOp::*, decode};
+    let insn = decode(raw as u16, Some((raw >> 16) as u16)).ok()?;
+    let reg = |i: u8| r(i.into());
+    let pc = reg(15)?.wrapping_add(4);
+    let addr =
+        |rn, offset| Some((if rn == 15 { pc & !3 } else { reg(rn)? }).wrapping_add_signed(offset));
+    let single = |a, op| match op {
+        Ldr => (a, 4, false),
+        Str => (a, 4, true),
+        Ldrb | Ldrsb => (a, 1, false),
+        Strb => (a, 1, true),
+        Ldrh | Ldrsh => (a, 2, false),
+        Strh => (a, 2, true),
+    };
+    Some(match insn {
+        LoadStoreImm {
+            op, rn, imm, index, ..
+        } => single(addr(rn, if index { imm } else { 0 })?, op),
+        LoadStoreReg {
+            op, rn, rm, shift, ..
+        } => single(reg(rn)?.wrapping_add(reg(rm)? << shift), op),
+        LoadStoreLiteral { op, imm, .. } => single(addr(15, imm)?, op),
+        LoadStoreDual {
+            rn,
+            imm,
+            index,
+            load,
+            ..
+        } => (addr(rn, if index { imm } else { 0 })?, 8, !load),
+        LdrdLiteral { imm, .. } => (addr(15, imm)?, 8, false),
+        LoadExclusive { rn, size, imm, .. } | StoreExclusive { rn, size, imm, .. } => (
+            addr(rn, imm.into())?,
+            size.bytes(),
+            matches!(insn, StoreExclusive { .. }),
+        ),
+        LoadAcquire { rn, size, .. } | StoreRelease { rn, size, .. } => {
+            (reg(rn)?, size.bytes(), matches!(insn, StoreRelease { .. }))
+        }
+        LdmW {
+            rn,
+            register_list,
+            decrement_before,
+            ..
+        }
+        | StmW {
+            rn,
+            register_list,
+            decrement_before,
+            ..
+        } => {
+            let n = 4 * register_list.count_ones();
+            (
+                reg(rn)?.wrapping_sub(if decrement_before { n } else { 0 }),
+                n,
+                matches!(insn, StmW { .. }),
+            )
+        }
+        Vldr { rn, imm, .. } | Vstr { rn, imm, .. } => {
+            (addr(rn, imm)?, 4, matches!(insn, Vstr { .. }))
+        }
+        Vldr64 { rn, imm, .. } | Vstr64 { rn, imm, .. } => {
+            (addr(rn, imm)?, 8, matches!(insn, Vstr64 { .. }))
+        }
+        Vldm {
+            rn, count, add, fx, ..
+        }
+        | Vstm {
+            rn, count, add, fx, ..
+        } => {
+            let n = 4 * u32::from(count);
+            (
+                reg(rn)?.wrapping_sub(if add { 0 } else { n + 4 * u32::from(fx) }),
+                n,
+                matches!(insn, Vstm { .. }),
+            )
+        }
+        TableBranch { rn, rm, half } => {
+            let n = if half { 2 } else { 1 };
+            (
+                (if rn == 15 { pc } else { reg(rn)? }).wrapping_add(reg(rm)?.wrapping_mul(n)),
+                n,
+                false,
+            )
         }
         _ => return None,
     })

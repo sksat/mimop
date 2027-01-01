@@ -62,10 +62,10 @@ to SP and SREG.
 
 Use `watch`, `rwatch` and `awatch` for CPU writes, reads or both. For example,
 `watch *(unsigned int *)0x20000100` watches a word in RP SRAM. On Cortex-M,
-the server decodes common Thumb loads and stores, including 16-bit PUSH,
-POP, LDM and STM. It predicts the access before execution. Faults, skipped
-instructions, interrupts and sleep can give inaccurate stops. Exclusive,
-floating-point and some wide transfers are missing. For a change of value
+the server decodes common Thumb loads and stores, including PUSH, POP,
+LDM, STM, exclusive and floating-point transfers. It predicts the access
+before execution. Faults, failed exclusive stores, interrupts and sleep
+can give inaccurate stops. For a change of value
 on those instructions, use `set can-use-hw-watchpoints 0` before `watch`.
 Hazard3 and QingKe V4C also recognize atomic instructions. An attempted SC
 can trigger even if it fails. QingKe V4C recognizes XW. DMA is excluded. Software and hardware
