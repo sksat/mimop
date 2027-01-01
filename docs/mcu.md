@@ -131,6 +131,35 @@ cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware
 GDB sees both cores as threads. The RP2350 Arm view exposes Secure registers only.
 See [debugging](debugging.md) for the separate probe-rs chip names.
 
+### USB device
+
+The register audit covers RP2040 §§4.1.2–4.1.4 and RP2350 §§12.7.2–12.7.5.
+ADDR_ENDP1–15, SOF_WR, INT_EP_CTRL, NAK_POLL, host commands, speed, host
+interrupts and the polling interval are host-only. Enabling host mode stops execution.
+
+| Device function | RP2040 | RP2350 | Scope and gaps |
+|---|---|---|---|
+| ADDR_ENDP, MAIN_CTRL, SIE_CTRL and SIE_STATUS | 🟡 | 🟡 | Address, enable, SETUP, EP0 controls and status. No simulation timing or serial line sampling |
+| Endpoint enable, type, interrupt enables, aligned base | 🟡 | 🟡 | Control, bulk and interrupt share the same transaction engine. Type ignored |
+| Both buffer halves | ✅ | ✅ | FULL, LAST, PID, AVAILABLE, length, selector reset and STALL. EP0 buffers start at 0x100 |
+| Isochronous data and buffer 1 offset | ❌ | ❌ | Fixed 64-byte stride and packet limit, always expects handshake |
+| BUFF_STATUS, BUFF_CPU_SHOULD_HANDLE | ✅ | ✅ | Per-buffer and per-pair completion, queued second completion on clear |
+| EP_ABORT, EP_ABORT_DONE, EP_STALL_ARM, EP_STATUS_STALL_NAK | ✅ | ✅ | Per direction, abort cancels pending ownership immediately, SETUP disarms EP0 |
+| SOF_RD, INTR, INTE, INTF, INTS | ✅ | ✅ | Frame read clears SOF, status sources, mask and force |
+| Bus reset, suspend and resume | 🟡 | 🟡 | Reset cancels pending work, clears address and selectors. No missing-SOF timer or remote signalling to host |
+| Transaction errors | 🟡 | 🟡 | Overflow, PID and missing ACK. No CRC or stuffing injection |
+| USB_MUXING, USB_PWR | 🟡 | 🟡 | Internal PHY and VBUS override only. No GPIO input, overcurrent, external PHY or digital pad routing |
+| USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM | 🟡 | 🟡 | Register storage only. No DP/DM drive, receiver readback, analogue trim or slew effects |
+| Clocks and wake | 🟡 | 🟡 | Link requires 48 MHz. No clock crossing, oscillator restart or dedicated dormant wake model |
+| PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING | — | 🟡 | Isolation gates link. No swapping, pin routing, filter delays, double-read races or recovery tuning |
+| SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG | — | 🟡 | Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable |
+| Short OUT, EP_TX_ERROR, EP_RX_ERROR | — | 🟡 | Short packet stop, timeout count and sequence/transaction flags. No serial decode stages |
+| Virtual host | 🟡 | 🟡 | First configuration and CDC only |
+
+The manuals do not specify a complete bus-reset register image, the latency
+of abort acknowledgement or the numerical device state-machine encodings.
+The packet model preserves DPRAM and latched completions on bus reset.
+
 ### Cores and boot
 
 | | RP2040 | RP2350 |
