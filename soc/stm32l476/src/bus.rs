@@ -310,6 +310,9 @@ impl Stm32l476Bus {
     fn adc_enabled(&self) -> bool {
         self.rcc.gate(AHB2ENR, 13)
     }
+    pub(crate) fn mark_flash_irq(&mut self) {
+        self.dirty.flash = true;
+    }
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes);
     }

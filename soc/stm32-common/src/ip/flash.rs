@@ -101,6 +101,11 @@ pub struct DoubleWord {
     saved: Options,
     dual: bool,
     pub launch: bool,
+    ecc: u32,
+    erased: [u64; 8],
+    row: Vec<u32>,
+    row_start: usize,
+    fast_until: Tick,
     first: Option<(usize, u32)>,
     pending: Option<Operation>,
     #[serde(skip)]
@@ -120,6 +125,11 @@ impl DoubleWord {
             staged: options,
             optkey: 0,
             launch: false,
+            ecc: 0,
+            erased: [0; 8],
+            row: Vec::new(),
+            row_start: 0,
+            fast_until: Tick(0),
             pending: None,
             changed: false,
         }
@@ -150,6 +160,15 @@ impl DoubleWord {
             false
         }
     }
+    pub fn report_ecc(&mut self, offset: usize, double: bool) -> bool {
+        if self.ecc >> 30 != 0 {
+            return false;
+        }
+        let mask = if self.dual { 0xffff8 } else { 0xfff8 };
+        self.ecc =
+            (self.ecc & (1 << 24)) | (offset as u32 & mask) | (1 << (30 + u32::from(double)));
+        true
+    }
     pub fn deadline(&self) -> Option<Tick> {
         self.pending.as_ref().map(|op| op.due)
     }
@@ -165,7 +184,19 @@ impl DoubleWord {
     pub fn complete(&mut self, now: Tick, flash: &mut [u8]) {
         if self.deadline().is_some_and(|t| t <= now) {
             let op = self.pending.take().unwrap();
-            if self.cr & 0x20000 != 0 {
+            if !self.row.is_empty() {
+                if self.row.len() != 64 {
+                    self.abort_row(256);
+                    return;
+                }
+                for (word, bytes) in self
+                    .row
+                    .drain(..)
+                    .zip(flash[op.start..op.start + 256].chunks_exact_mut(4))
+                {
+                    bytes.copy_from_slice(&word.to_le_bytes());
+                }
+            } else if self.cr & 0x20000 != 0 {
                 if self.saved.optr & 255 != 0xaa && self.staged.optr & 255 == 0xaa {
                     let erase = self.staged.pcrop[0][1] >> 31 != 0;
                     for (i, page) in flash.chunks_mut(2048).enumerate() {
@@ -183,6 +214,11 @@ impl DoubleWord {
                     self.cr |= 1 << 30;
                 }
             } else {
+                if op.data.is_none() && (!self.dual || op.len >= 0x80000) {
+                    for p in (op.start..op.start + op.len).step_by(2048) {
+                        self.erased[p >> 17] |= 1 << ((p >> 11) & 63);
+                    }
+                }
                 op.apply(flash);
             }
             self.changed = true;
@@ -190,7 +226,8 @@ impl DoubleWord {
         }
     }
     pub fn irq(&self) -> bool {
-        self.sr & (1 << 14) != 0 && self.cr & (1 << 26) != 0
+        self.ecc & 0x41000000 == 0x41000000
+            || self.sr & (1 << 14) != 0 && self.cr & (1 << 26) != 0
             || self.sr & 1 != 0 && self.cr & (1 << 24) != 0
             || self.sr & 0x3fa != 0 && self.cr & (1 << 25) != 0
     }
@@ -198,6 +235,7 @@ impl DoubleWord {
         match o {
             16 => self.sr,
             20 => self.cr,
+            24 => self.ecc,
             _ => {
                 let mut ovals = self.staged;
                 ovals.field(self.dual, o).map_or(0, |(r, _)| *r)
@@ -242,6 +280,10 @@ impl DoubleWord {
                 }
             }
             12 => {}
+            24 => {
+                self.ecc = crate::ip::merge(self.ecc, v, lanes, 1 << 24);
+                self.ecc &= !(v & lanes & 0xc0000000);
+            }
             16 => self.sr &= !(v & lanes & 0xc3fb),
             20 if self.cr >> 31 == 0 => {
                 if v & lanes & 0x30000000 != 0 {
@@ -259,13 +301,16 @@ impl DoubleWord {
                         return None;
                     }
                 }
-                if v & lanes & 0x40000 != 0 {
-                    return Some("FLASH fast row programming");
+                if v & lanes & 0x40000 != 0 && self.cr & 0x40000 == 0 {
+                    if hz < 8_000_000 {
+                        return Some("FLASH fast row requires HCLK >= 8 MHz");
+                    }
+                    self.fast_until = Operation::new(now, hz, 7000, 0, 0, None).due;
                 }
                 if !dual && v & lanes & 0x8800 != 0 {
                     return Some("FLASH bank 2 on G071RB");
                 }
-                self.cr = crate::ip::merge(self.cr, v, lanes, 0xc7008fff);
+                self.cr = crate::ip::merge(self.cr, v, lanes, 0xc7048fff);
                 if self.cr >> 31 != 0 {
                     self.cr |= 1 << 30;
                 }
@@ -309,8 +354,51 @@ impl DoubleWord {
         }
         None
     }
+    fn abort_row(&mut self, error: u32) {
+        self.row.clear();
+        self.pending = None;
+        self.sr = (self.sr & !65536) | 512 | error;
+    }
+    fn fast_store(&mut self, i: usize, n: usize, v: u32, now: Tick, hz: u32, flash: &[u8]) {
+        if self.row.len() == 64 || self.pending.is_some() && self.row.is_empty() {
+            self.sr |= 128;
+            return;
+        }
+        if self.row.is_empty() {
+            self.row_start = i;
+            if self.erased[i >> 17] & (1 << ((i >> 11) & 63)) == 0 || self.sr & 0x3fa != 0 {
+                self.sr |= 128;
+                return;
+            }
+        }
+        if n != 4 {
+            self.abort_row(64);
+        } else if i != self.row_start + self.row.len() * 4 || self.row_start & 255 != 0 {
+            self.abort_row(32);
+        } else if now >= self.fast_until {
+            self.abort_row(0);
+        } else if self.active.blocked(self.dual, i, n) {
+            self.abort_row(16);
+        } else if flash[i..i + n] != [255; 4] {
+            self.abort_row(8);
+        } else {
+            self.row.push(v);
+            if self.row.len().is_multiple_of(2) {
+                let mut op = Operation::new(now, hz, 20, self.row_start, 256, None);
+                if self.row.len() < 64 {
+                    op.due = op.due.min(self.fast_until);
+                }
+                self.pending = Some(op);
+                self.sr |= 65536;
+            }
+        }
+    }
     // Standard programming requires consecutive low/high words in one aligned cell.
     pub fn store(&mut self, i: usize, n: usize, v: u32, now: Tick, hz: u32, flash: &[u8]) {
+        if self.cr & 0x80040007 == 0x40000 {
+            self.fast_store(i, n, v, now, hz, flash);
+            return;
+        }
         let first = self.first.take();
         if self.cr & 0x80000007 != 1 || self.pending.is_some() {
             self.sr |= 128

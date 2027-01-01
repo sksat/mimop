@@ -1681,7 +1681,7 @@ impl Stm32g071Bus {
                 (o & 3) * 8,
             ),
             Target::FlashIf(o) => (
-                if !matches!(o & !3, 0 | 8 | 12 | 16 | 20 | 32..=56) {
+                if !matches!(o & !3, 0 | 8 | 12 | 16 | 20 | 24 | 32..=56) {
                     let name = match o & !3 {
                         12 => "OPTKEYR",
                         24 | 28 => "ECCR",
@@ -1691,7 +1691,7 @@ impl Stm32g071Bus {
                     self.attention
                         .set_unsupported(format!("unsupported FLASH {name} at +{o:#x}"));
                     0
-                } else if matches!(o & !3, 16 | 20 | 32..=56) {
+                } else if matches!(o & !3, 16 | 20 | 24 | 32..=56) {
                     self.programmer.read(o & !3)
                 } else {
                     self.flash_if.get((o / 4) as usize).copied().unwrap_or(0)
@@ -2295,7 +2295,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::FlashIf(o) => {
-                if matches!(o & !3, 16 | 20 | 32..=56) {
+                if matches!(o & !3, 16 | 20 | 24 | 32..=56) {
                     self.programmer.read(o & !3)
                 } else {
                     self.flash_if.get((o / 4) as usize).copied().unwrap_or(0)

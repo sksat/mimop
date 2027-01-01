@@ -48,18 +48,6 @@ fn pending_word_survives_restore_but_not_reset() {
     assert_eq!(s.peek(a, 4), Some(42));
 }
 
-#[test]
-fn unsupported_flash_modes_are_named() {
-    let mut b = Bus::new(None);
-    b.read32(&(), 0x40022018).unwrap();
-    assert!(b.take_halt_reason().unwrap().contains("ECCR"));
-    for k in [0x45670123, 0xcdef89ab] {
-        b.write32(&(), 0x40022008, k).unwrap();
-    }
-    b.write32(&(), 0x40022014, 1 << 18).unwrap();
-    assert!(b.take_halt_reason().unwrap().contains("fast row"));
-}
-
 // RM0444 and RM0351 §§3.5, 3.7, option programming, loading and WRP.
 #[test]
 fn option_reload_protects_only_selected_pages() {
@@ -91,4 +79,56 @@ fn option_reload_protects_only_selected_pages() {
     s.cpu_write32(f + 16, 0xffff).unwrap();
     s.cpu_write32(f + 20, 0x10012).unwrap();
     assert_ne!(s.cpu_read32(f + 16).unwrap() & 65536, 0);
+}
+
+// RM0444 §3.3.5 and RM0351 §3.3, fast programming sequence and MISSERR.
+#[test]
+fn row_requires_erase_and_64_ordered_stores() {
+    let mut b = Bus::new(None);
+    let f = 0x40022000;
+    let a = 0x08000000;
+
+    for k in [0x45670123, 0xcdef89ab] {
+        b.write32(&(), f + 8, k).unwrap();
+    }
+    b.write32(&(), f + 20, 1 << 18).unwrap();
+    b.write32(&(), a, 0).unwrap();
+    assert_ne!(b.read32(&(), f + 16).unwrap() & 128, 0);
+    b.write32(&(), f + 16, 0xffff).unwrap();
+    b.write32(&(), f + 20, 0x10004).unwrap();
+    b.set_tick(Tick(500000));
+    b.write32(&(), f + 20, 1 << 18).unwrap();
+    for i in 0..64 {
+        b.write32(&(), a + i * 4, i).unwrap();
+    }
+    assert_ne!(b.read32(&(), f + 16).unwrap() & 65536, 0);
+    b.set_tick(Tick(540000));
+    assert_eq!(b.read32(&(), a + 252), Ok(63));
+    b.write32(&(), a + 256, 0).unwrap();
+    b.write32(&(), a + 260, 0).unwrap();
+    b.set_tick(Tick(541000));
+    assert_eq!(b.read32(&(), f + 16).unwrap() & 0x300, 0x300);
+}
+
+// RM0444 §3.3.3 and RM0351 §3.7. ECC flags latch the first failing cell.
+#[test]
+fn ecc_address_clear_and_nmi() {
+    use mimop_stm32g071::system::Stm32g071System as System;
+    let mut s = System::new(None);
+    s.bus_mut().load_flash(
+        0,
+        &[
+            0, 16, 0, 32, 13, 0, 0, 8, 17, 0, 0, 8, 254, 231, 0, 0, 254, 231,
+        ],
+    );
+    s.reset().unwrap();
+    let f = 0x40022018;
+    s.cpu_write32(f, 1 << 24).unwrap();
+    assert!(s.inject_flash_ecc(0x08000010 + BANK, false));
+    assert_eq!(s.cpu_read32(f).unwrap(), 0x41000010 + BANK);
+    s.cpu_write32(f, 1 << 30).unwrap();
+    assert!(s.inject_flash_ecc(0x08000008, true));
+    assert_eq!(s.cpu_read32(f).unwrap(), 0x80000008);
+    s.run_until(Tick(4));
+    assert_eq!(s.cpu().pc, 0x08000010);
 }

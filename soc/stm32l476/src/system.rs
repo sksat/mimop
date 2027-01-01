@@ -107,6 +107,20 @@ impl Stm32l476System {
     pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.bus.last_watchdog_reset
     }
+    /// Report a controller-detected error at a main flash byte address.
+    pub fn inject_flash_ecc(&mut self, address: u32, double: bool) -> bool {
+        let i = address.wrapping_sub(0x08000000) as usize;
+        if i >= crate::memory_map::FLASH_SIZE as usize || !self.bus.programmer.report_ecc(i, double)
+        {
+            return false;
+        }
+        self.boundary_dirty = true;
+        self.bus.mark_flash_irq();
+        if double {
+            let _ = self.scs.write(0xe000ed04, 1 << 31);
+        }
+        true
+    }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
     }

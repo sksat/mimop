@@ -88,7 +88,7 @@ impl Stm32l476Bus {
             m::RCC_BASE => Target::Rcc,
             m::PWR_BASE => Target::Pwr,
             m::DBGMCU_BASE if off <= 16 => Target::Dbg((off / 4) as usize),
-            m::FLASH_INTERFACE_BASE if matches!(off, 8 | 12 | 16 | 20 | 32..=48 | 68..=80) => {
+            m::FLASH_INTERFACE_BASE if matches!(off, 8 | 12 | 16 | 20 | 24 | 32..=48 | 68..=80) => {
                 Target::FlashIf
             }
             m::FLASH_INTERFACE_BASE if off == 0 => Target::Acr,
