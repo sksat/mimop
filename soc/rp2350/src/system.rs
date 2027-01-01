@@ -16095,6 +16095,41 @@ mod tests {
         }
     }
 
+    // RP2350 §3.2.1, Table 371. SEV wakes the peer before its processor clock restarts.
+    #[test]
+    fn peer_restart_matches_steps_inside_windows() {
+        let make = || {
+            let mut sys = dc_boot(&[0xbf20, 0x3001, 0xe7fc]);
+            dc_load(
+                &mut sys,
+                DC_CODE + 256,
+                &[0x3101, 0xbf00, 0xbf00, 0xbf40, 0xe7fa],
+            );
+            sys.launch_core1(DC_CODE + 257, 0x2007_0000, DC_CODE);
+            sys
+        };
+        let mut a = make();
+        let mut b = make();
+        let mut seed = 84u32;
+        for i in 0..48 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end = Tick(a.current_tick.0 + if i == 0 { 6 } else { 1 + u64::from(seed % 47) });
+            while a.current_tick < end {
+                assert!(a.step_one());
+            }
+            b.run_until(end);
+            compare_execution(&a, &b);
+            assert_eq!(
+                a.periph.sysctrl.clocks.restart(0),
+                b.periph.sysctrl.clocks.restart(0)
+            );
+            if i == 0 {
+                assert_eq!(a.periph.sysctrl.clocks.restart(0), 3);
+                b = b.fork().unwrap();
+            }
+        }
+    }
+
     // RP2350 §2.1.1, SRAM arbitration. Table 371, SLEEPCTRL.
     #[test]
     fn sram_windows_across_sleep_and_restore() {
