@@ -110,7 +110,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
-| Radio (BLE, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][mcu-nrf52840] |
+| Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][mcu-nrf52840] |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |

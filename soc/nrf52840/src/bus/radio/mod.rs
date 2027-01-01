@@ -2,8 +2,9 @@ use super::{Bus, Signal, V7mBus, register};
 use mimop::air::{Medium, Packet};
 use serde::{Deserialize, Serialize};
 
+mod coded;
 mod packet;
-pub(super) const MASK: u32 = 0x86ff4ff;
+pub(super) const MASK: u32 = 0x87ff4ff;
 
 impl Bus {
     /// Route a batch before the corresponding preambles reach this receiver.
@@ -92,7 +93,7 @@ impl Radio {
             && self
                 .pending
                 .iter()
-                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10 | 15 | 17))
+                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10 | 15 | 17 | 20))
     }
     fn scan(&mut self, now: u64, event: u32) -> Option<()> {
         if self.mode != 15
@@ -223,6 +224,15 @@ impl Radio {
         }
     }
     fn frame(&mut self, start: u64, duration: u64, prefix: usize) {
+        if matches!(self.mode, 5 | 6) {
+            self.queue(start + 336 * 64, 1);
+            if self.mode == 6 && self.state == 3 {
+                self.queue(start + 352 * 64, 20)
+            }
+            self.queue(start + duration - 27 * self.bit(), 2);
+            self.queue(start + duration, 3);
+            return;
+        }
         self.queue(start + prefix as u64 * 8 * self.bit(), 1);
         self.queue(
             start + duration - 8 * self.bit() * u64::from(self.reg[13] & 3),
@@ -234,14 +244,15 @@ impl Radio {
         self.cancel(1);
         self.cancel(2);
         self.cancel(3);
+        self.cancel(20);
         self.waiting = true;
         let mut best = None;
         for (i, p) in self.input.packets.iter().enumerate() {
             if p.frequency != self.frequency()
-                || p.mode != self.mode
+                || (p.mode != self.mode && !(matches!(self.mode, 5 | 6) && matches!(p.mode, 5 | 6)))
                 || p.start < now
                 || p.start.checked_add(p.duration).is_none()
-                || p.duration != p.bytes.len() as u64 * 8 * self.bit()
+                || (!matches!(p.mode, 5 | 6) && p.duration != p.bytes.len() as u64 * 8 * self.bit())
             {
                 continue;
             }
@@ -249,7 +260,18 @@ impl Radio {
                 if self.mode != 15 && self.reg[12] & (1 << index) == 0 {
                     continue;
                 }
-                let prefix = self.prefix(index);
+                let mut prefix = self.prefix(index);
+                if matches!(p.mode, 5 | 6) {
+                    prefix = coded::prefix(&prefix[10..], p.mode);
+                    let s = coded::spread(p.mode);
+                    if p.duration % 64 != 0
+                        || p.duration < 64 * (376 + 27 * s as u64)
+                        || p.duration.div_ceil(512) != p.bytes.len() as u64
+                        || !(p.duration / 64 - 376 - 3 * s as u64).is_multiple_of(8 * s as u64)
+                    {
+                        continue;
+                    }
+                }
                 if p.bytes.starts_with(&prefix)
                     && p.bytes.len() >= prefix.len() + (self.reg[13] & 3) as usize
                 {
@@ -260,6 +282,7 @@ impl Radio {
         }
         if let Some((start, i, index, n, duration)) = best {
             self.selected = i;
+            self.mode = self.input.packets[i].mode;
             self.matched = index as u32;
             self.frame(start, duration, n);
         }
@@ -340,11 +363,11 @@ impl Radio {
                     if rx {
                         self.signal.raise(if self.ok { 4096 } else { 8192 })
                     }
-                    if self.mode == 15 {
+                    if matches!(self.mode, 5 | 6 | 15) {
                         self.signal.raise(1 << 27)
                     }
                     let shorts = self.shorts
-                        | if self.mode == 15 {
+                        | if matches!(self.mode, 5 | 6 | 15) {
                             (self.shorts >> 19) & 6
                         } else {
                             0
@@ -353,7 +376,8 @@ impl Radio {
                         self.disable(now, true)
                     } else {
                         self.state = if rx { 2 } else { 10 };
-                        if self.shorts & 32 != 0 || self.mode == 15 && self.shorts & (1 << 21) != 0
+                        if self.shorts & 32 != 0
+                            || matches!(self.mode, 5 | 6 | 15) && self.shorts & (1 << 21) != 0
                         {
                             self.start(now, ram)?
                         }
@@ -460,8 +484,10 @@ impl Radio {
                     0x508 => 0x17f,
                     0x50c | 0x530 => 255,
                     0x544 => 1023,
-                    0x510 if w.is_some_and(|v| !matches!(v, 0 | 1 | 3 | 4 | 15)) => return None,
-                    0x514 => 0x71f010f,
+                    0x510 if w.is_some_and(|v| !matches!(v, 0 | 1 | 3 | 4 | 5 | 6 | 15)) => {
+                        return None;
+                    }
+                    0x514 => 0x67df010f,
                     0x518 => 0x307ffff,
                     0x52c => 7,
                     0x534 => 0x303,

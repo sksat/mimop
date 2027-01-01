@@ -1373,3 +1373,51 @@ fn ieee_scan() {
         assert_eq!(b.read32(&(), R + event).unwrap(), 1)
     }
 }
+
+// PS v1.1 §§6.20.1, 6.20.14 and Bluetooth Core Vol 6 Part B §§2.2, 3.3.
+#[test]
+fn coded_rates() {
+    const R: u32 = 0x40001000;
+    for (mode, s) in [(5, 8), (6, 2)] {
+        let setup = |mode| {
+            let mut b = Bus::default();
+            writes(
+                &mut b,
+                R,
+                &[
+                    (0x504, 0x20000000),
+                    (0x510, mode),
+                    (0x514, 0x63800108),
+                    (0x518, 0x20300ff),
+                    (0x51c, 0x89bed600),
+                    (0x524, 0x8e),
+                    (0x530, 1),
+                    (0x534, 0x103),
+                    (0x538, 0x100065b),
+                    (0x53c, 0x555555),
+                    (0x554, 37),
+                    (0x200, 1),
+                ],
+            );
+            b
+        };
+        let mut a = setup(mode);
+        a.ram[..4].copy_from_slice(&[2, 2, 8, 9]);
+        a.write32(&(), R, 1).unwrap();
+        next(&mut a);
+        let mut air = a.take_transmissions();
+        let p = &mut air.packets[0];
+        assert_eq!(p.duration, 64 * (376 + s * (56 + 3)));
+        assert_eq!(&p.bytes[..10], &[0x3c; 10]);
+        p.bytes[48] ^= 1;
+        let mut b = setup(5);
+        b.inject_air(air);
+        b.write32(&(), R + 4, 1).unwrap();
+        while b.next_event().is_some() {
+            next(&mut b)
+        }
+        assert_eq!(b.read32(&(), R + 0x130).unwrap(), 1);
+        assert_eq!(b.read32(&(), R + 0x150).unwrap(), u32::from(mode == 6));
+        assert_eq!(b.ram[..4], a.ram[..4]);
+    }
+}

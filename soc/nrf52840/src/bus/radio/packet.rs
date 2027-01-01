@@ -1,8 +1,12 @@
-use super::{Bus, Packet, Radio, V7mBus};
+use super::{Bus, Packet, Radio, V7mBus, coded};
 
 impl Radio {
     pub(super) fn bit(&self) -> u64 {
-        if self.mode == 15 {
+        if self.mode == 5 {
+            512
+        } else if self.mode == 6 {
+            128
+        } else if self.mode == 15 {
             256
         } else if matches!(self.mode, 1 | 4) {
             32
@@ -24,12 +28,23 @@ impl Radio {
         let base = self.reg[7 + usize::from(index != 0)].to_le_bytes();
         let mut address = base[4 - n..].to_vec();
         address.push(self.reg[9 + index / 4].to_le_bytes()[index % 4]);
+        if matches!(self.mode, 5 | 6) {
+            let mut bytes = vec![0x3c; 10];
+            bytes.extend(address);
+            return bytes;
+        }
         let mut bytes = vec![if address[0] & 1 == 0 { 0xaa } else { 0x55 }; self.preamble()];
         bytes.extend(address);
         bytes
     }
     pub(super) fn config(&self) -> Option<()> {
         let c = self.reg[5];
+        if matches!(self.mode, 5 | 6) {
+            return (c & !0x100000 == 0x63800108
+                && self.reg[13] == 0x103
+                && self.reg[6] >> 16 & 7 == 3)
+                .then_some(());
+        }
         if self.mode == 15 {
             return (c == 0x6000008 && self.reg[6] <= 127 && self.reg[13] == 0x202).then_some(());
         }
@@ -137,18 +152,34 @@ impl Radio {
         self.endian(&mut bytes[prefix..]);
         bytes.extend(self.crc(&bytes, prefix));
         self.whiten(&mut bytes[prefix..]);
+        let duration = if matches!(self.mode, 5 | 6) {
+            let s = coded::spread(self.mode);
+            let bits = (bytes.len() - prefix) * 8;
+            let mut air = coded::prefix(&bytes[10..prefix], self.mode);
+            air.extend(coded::encode(&bytes[prefix..], bits, s));
+            bytes = air;
+            64 * (376 + (bits + 3) * s) as u64
+        } else {
+            bytes.len() as u64 * 8 * self.bit()
+        };
         Some(Packet {
             frequency: self.frequency(),
             mode: self.mode,
             start: now,
-            duration: bytes.len() as u64 * 8 * self.bit(),
+            duration,
             bytes,
             level: self.reg[3] as i8,
         })
     }
     pub(super) fn receive(&mut self, ram: &mut [u8], prefix: usize) -> Option<()> {
         let p = self.input.packets.get(self.selected)?;
-        let mut bytes = p.bytes.clone();
+        let mut bytes = if matches!(self.mode, 5 | 6) {
+            let mut raw = self.prefix(self.matched as usize);
+            raw.extend(coded::decode(p.bytes.get(47..)?, coded::spread(self.mode))?);
+            raw
+        } else {
+            p.bytes.clone()
+        };
         self.whiten(bytes.get_mut(prefix..)?);
         let end = bytes.len().checked_sub((self.reg[13] & 3) as usize)?;
         if end < prefix + self.header() {
