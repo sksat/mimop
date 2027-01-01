@@ -1,4 +1,12 @@
 use super::*;
+use mimop::components::audio::{AudioPort, AudioSample};
+
+impl Bus {
+    /// Capture SDOUT and supply samples when no SDIN pin is selected.
+    pub fn audio_port(&mut self) -> &mut AudioPort {
+        self.i2s.audio.get_or_insert_with(Default::default)
+    }
+}
 
 const RATIOS: [u32; 9] = [32, 48, 64, 96, 128, 192, 256, 384, 512];
 fn divider(freq: u32) -> Option<u32> {
@@ -53,6 +61,7 @@ pub(super) struct I2s {
     ptr: [u32; 2],
     count: u32,
     run: Option<Stream>,
+    pub(super) audio: Option<Box<AudioPort>>,
 }
 impl Default for I2s {
     fn default() -> Self {
@@ -73,6 +82,7 @@ impl Default for I2s {
             ptr: [0; 2],
             count: 0,
             run: None,
+            audio: None,
         }
     }
 }
@@ -145,8 +155,24 @@ impl I2s {
         }
         Some(())
     }
-    fn finish_slot(&mut self, s: &mut Stream, ram: &mut Dma<'_>) -> Option<()> {
+    fn finish_slot(&mut self, now: u64, s: &mut Stream, ram: &mut Dma<'_>) -> Option<()> {
         let n = 1 << self.width;
+        let width = self.width();
+        let channel = u8::from(s.right);
+        let tick = Tick(now);
+        let disconnected = self.pin(3) == 0;
+        if let Some(port) = self.audio.as_mut() {
+            if self.txen != 0 {
+                port.capture(AudioSample {
+                    tick,
+                    channel,
+                    value: (s.tx as i32) >> (32 - width),
+                });
+            }
+            if self.rxen != 0 && disconnected {
+                s.rx = port.input(tick, channel) as u32;
+            }
+        }
         if self.rxen != 0 && (self.channels == 0 || self.channels == 1 + u32::from(s.right)) {
             let width = if self.align == 0 {
                 self.width()
@@ -204,7 +230,7 @@ impl I2s {
             if s.sck {
                 self.sample(&mut s, pads);
                 if s.bits == self.width() {
-                    self.finish_slot(&mut s, ram)?
+                    self.finish_slot(now, &mut s, ram)?
                 }
             } else {
                 self.send(&mut s)
@@ -214,7 +240,7 @@ impl I2s {
         self.schedule(s);
         Some(())
     }
-    pub fn slave_edge(&mut self, pads: u64, ram: &mut Dma<'_>) -> Option<bool> {
+    pub fn slave_edge(&mut self, now: u64, pads: u64, ram: &mut Dma<'_>) -> Option<bool> {
         if self.slave == 0 || self.run.is_none() {
             return Some(false);
         }
@@ -231,7 +257,7 @@ impl I2s {
         }
         if !clk {
             if self.format != 0 && s.synced && lr != s.lr && s.bits != 0 {
-                self.finish_slot(&mut s, ram)?
+                self.finish_slot(now, &mut s, ram)?
             }
             if s.synced {
                 self.send(&mut s)
@@ -242,7 +268,7 @@ impl I2s {
             }
             if self.format == 0 && lr != s.lr {
                 if s.synced {
-                    self.finish_slot(&mut s, ram)?
+                    self.finish_slot(now, &mut s, ram)?
                 } else if !lr {
                     s.synced = true
                 }
@@ -321,6 +347,7 @@ impl I2s {
     }
     pub fn valid(&self) -> bool {
         self.signal.valid(38)
+            && self.audio.as_deref().is_none_or(AudioPort::valid)
             && self.width <= 2
             && self.ratio <= 8
             && divider(self.freq).is_some()

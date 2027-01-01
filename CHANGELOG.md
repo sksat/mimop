@@ -41,6 +41,7 @@ All crates in the workspace share one version and are released together.
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
+  I2S exposes timestamped samples through the Rust audio port.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
   OFF with RAM retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB,

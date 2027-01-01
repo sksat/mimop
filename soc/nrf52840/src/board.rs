@@ -429,7 +429,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
 }
 
 use mimop::state::{SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with};
-const SCHEMA: u32 = 7;
+const SCHEMA: u32 = 8;
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
@@ -747,6 +747,7 @@ mod target_replay {
         fn i2s_replay(cut in 20..500u64,word in any::<u32>()){
             let mut a=Board::<TestBoard>::new();
             let bus=&mut a.system.bus;
+            bus.audio_port();
             bus.load_flash(0,&[0x30,0xbf]);
             bus.write32(&(),RAM,word).unwrap();
             for (o,v) in [(0x50c,1),(0x518,0),(0x540,RAM),(0x550,1),(0x570,3),(0x500,1),(0,1)]{bus.write32(&(),0x40025000+o,v).unwrap()}
