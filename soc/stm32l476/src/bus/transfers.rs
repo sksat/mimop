@@ -390,7 +390,13 @@ impl Stm32l476Bus {
             }
             Target::Syscfg => {
                 self.syscfg.write(off, v, lanes);
-                if off == MEMRMP && self.syscfg.read(MEMRMP) != 0 {
+                if off == MEMRMP && self.programmer.deadline().is_some() {
+                    self.attention
+                        .set_unsupported("STM32L476 MEMRMP during flash operation".into());
+                } else if off == MEMRMP {
+                    self.remap_flash(self.syscfg.read(MEMRMP) & 256 != 0);
+                }
+                if off == MEMRMP && self.syscfg.read(MEMRMP) & 7 != 0 {
                     self.attention
                         .set_unsupported("unsupported STM32L476 MEMRMP remap".into());
                 }

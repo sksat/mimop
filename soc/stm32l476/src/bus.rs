@@ -260,6 +260,10 @@ impl Stm32l476Bus {
             .programmer
             .reset(self.programmer.launch || self.power.shutdown());
         bus.flash = std::mem::take(&mut self.flash);
+        bus.programmer.swapped = self.programmer.swapped;
+        let swap = bus.programmer.options() & (1 << 20) != 0;
+        bus.remap_flash(swap);
+        bus.syscfg.write(0, u32::from(swap) << 8, !0);
         bus.sram = std::mem::take(&mut self.sram);
         if self.power.resets() {
             bus.sram[..m::SRAM1_SIZE as usize].fill(0);
@@ -309,6 +313,13 @@ impl Stm32l476Bus {
     }
     fn adc_enabled(&self) -> bool {
         self.rcc.gate(AHB2ENR, 13)
+    }
+    fn remap_flash(&mut self, swap: bool) {
+        if self.programmer.swapped != swap {
+            self.flash.rotate_left(0x80000);
+            self.programmer.swapped = swap;
+            self.programmer.changed = true;
+        }
     }
     pub(crate) fn mark_flash_irq(&mut self) {
         self.dirty.flash = true;
@@ -780,6 +791,7 @@ impl Stm32l476Bus {
             }
             APB2RSTR if reset & (1 << crate::rcc::bit::SYSCFGEN) != 0 => {
                 self.syscfg = Syscfg::default();
+                self.remap_flash(false);
                 self.sample_exti(true);
             }
             _ => {}

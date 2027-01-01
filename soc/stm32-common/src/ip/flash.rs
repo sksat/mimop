@@ -100,6 +100,7 @@ pub struct DoubleWord {
     staged: Options,
     saved: Options,
     dual: bool,
+    pub swapped: bool,
     pub launch: bool,
     ecc: u32,
     erased: [u64; 8],
@@ -124,6 +125,7 @@ impl DoubleWord {
             saved: options,
             staged: options,
             optkey: 0,
+            swapped: false,
             launch: false,
             ecc: 0,
             erased: [0; 8],
@@ -145,6 +147,9 @@ impl DoubleWord {
             ..Self::new(self.dual)
         }
     }
+    pub fn physical(&self, i: usize) -> usize {
+        i ^ ((self.swapped as usize) << 19)
+    }
     pub fn options(&self) -> u32 {
         self.active.optr
     }
@@ -153,7 +158,7 @@ impl DoubleWord {
         self.options() & (1 << (bit + mode.saturating_sub(2))) == 0
     }
     pub fn data_blocked(&mut self, i: usize) -> bool {
-        if self.active.code(self.dual, i, 1) {
+        if self.active.code(self.dual, self.physical(i), 1) {
             self.sr |= 1 << 14;
             true
         } else {
@@ -165,8 +170,9 @@ impl DoubleWord {
             return false;
         }
         let mask = if self.dual { 0xffff8 } else { 0xfff8 };
-        self.ecc =
-            (self.ecc & (1 << 24)) | (offset as u32 & mask) | (1 << (30 + u32::from(double)));
+        self.ecc = (self.ecc & (1 << 24))
+            | (self.physical(offset) as u32 & mask)
+            | (1 << (30 + u32::from(double)));
         true
     }
     pub fn deadline(&self) -> Option<Tick> {
@@ -200,7 +206,7 @@ impl DoubleWord {
                 if self.saved.optr & 255 != 0xaa && self.staged.optr & 255 == 0xaa {
                     let erase = self.staged.pcrop[0][1] >> 31 != 0;
                     for (i, page) in flash.chunks_mut(2048).enumerate() {
-                        if erase || !self.saved.code(self.dual, i * 2048, 2048) {
+                        if erase || !self.saved.code(self.dual, self.physical(i * 2048), 2048) {
                             page.fill(255);
                         }
                     }
@@ -216,6 +222,7 @@ impl DoubleWord {
             } else {
                 if op.data.is_none() && (!self.dual || op.len >= 0x80000) {
                     for p in (op.start..op.start + op.len).step_by(2048) {
+                        let p = self.physical(p);
                         self.erased[p >> 17] |= 1 << ((p >> 11) & 63);
                     }
                 }
@@ -338,6 +345,7 @@ impl DoubleWord {
                         self.sr |= 16;
                         return None;
                     }
+                    let i = if n == len { i } else { self.physical(i) };
                     self.pending = Some(Operation::new(now, hz, us, i, n, None));
                     self.sr |= 65536;
                 }
@@ -366,6 +374,7 @@ impl DoubleWord {
         }
         if self.row.is_empty() {
             self.row_start = i;
+            let i = self.physical(i);
             if self.erased[i >> 17] & (1 << ((i >> 11) & 63)) == 0 || self.sr & 0x3fa != 0 {
                 self.sr |= 128;
                 return;
@@ -377,7 +386,7 @@ impl DoubleWord {
             self.abort_row(32);
         } else if now >= self.fast_until {
             self.abort_row(0);
-        } else if self.active.blocked(self.dual, i, n) {
+        } else if self.active.blocked(self.dual, self.physical(i), n) {
             self.abort_row(16);
         } else if flash[i..i + n] != [255; 4] {
             self.abort_row(8);
@@ -402,7 +411,7 @@ impl DoubleWord {
         let first = self.first.take();
         if self.cr & 0x80000007 != 1 || self.pending.is_some() {
             self.sr |= 128
-        } else if self.active.blocked(self.dual, i, n) {
+        } else if self.active.blocked(self.dual, self.physical(i), n) {
             self.sr |= 16;
         } else if n != 4 {
             self.sr |= 64

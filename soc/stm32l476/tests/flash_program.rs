@@ -132,3 +132,22 @@ fn ecc_address_clear_and_nmi() {
     s.run_until(Tick(4));
     assert_eq!(s.cpu().pc(), 0x08000010);
 }
+
+// RM0351 §2.6 and SYSCFG_MEMRMP.FB_MODE. BKER still selects the physical bank.
+#[test]
+fn remap_swaps_aliases_but_preserves_erase_selection() {
+    let mut b = Bus::new(true);
+    b.load_flash(0, &[1]);
+    b.load_flash(0x80000, &[2]);
+    b.write32(&(), 0x40021060, 1).unwrap();
+    b.write32(&(), 0x40010000, 256).unwrap();
+    assert_eq!(b.read8(&(), 0), Ok(2));
+    assert_eq!(b.read8(&(), 0x08080000), Ok(1));
+    for k in [0x45670123, 0xcdef89ab] {
+        b.write32(&(), 0x40022008, k).unwrap();
+    }
+    b.write32(&(), 0x40022014, 0x10802).unwrap();
+    b.set_now(Tick(100000));
+    assert_eq!(b.read8(&(), 0x08000000), Ok(255));
+    assert_eq!(b.read8(&(), 0x80000), Ok(1));
+}
