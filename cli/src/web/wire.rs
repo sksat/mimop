@@ -262,7 +262,7 @@ pub fn metadata(
     live["components"] = json!(components);
     json!({
     "sessionId":id, "firmware":firmware, "loaded":true,
-    "board":name.trim_start_matches("rp-"), "rtt":args.rtt, "project":project,
+    "board":if crate::cli::registered(name).is_some(){name}else{name.trim_start_matches("rp-")}, "rtt":args.rtt, "project":project,
     "config":{"components":components,"controlPins":control_pins,"bootRom":rom}, "live":live
     })
 }
@@ -389,6 +389,14 @@ pub fn packet(
             state["display"] = json!({"width":f.width,"height":f.height,"flags":f.display_on as u8|((f.backlight as u8)<<1)});
             out.push(binary(IMAGE as u8, 1, seq, &rgba));
         }
+    }
+    if cut.snapshot
+        && let Some(name) = state["board"].as_str()
+        && let Some(factory) = crate::cli::web_board(name)
+    {
+        let view = json!(crate::cli::board_view(name));
+        state["inventory"] = super::native::inventory::inventory(b, factory.web_profile());
+        state["view"] = view;
     }
     state["type"] = json!(if cut.snapshot {
         "connect_snapshot"

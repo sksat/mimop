@@ -105,3 +105,24 @@ Set `--drawing-scale` (default `1`) on a zoomed container to keep touch targets 
 ## License
 
 [MPL-2.0](./LICENSE). The Pico family drawings derive from [twisst/Pico-pinout-posters](https://github.com/twisst/Pico-pinout-posters) (CC0 1.0). See [NOTICE.md](./NOTICE.md).
+
+## Custom boards
+
+Pass version 1 JSON from the native snapshot to the validator. The TOML fields are
+described in [the board guide](../../../docs/boards.md). Use empty arrays for omitted tables.
+
+```tsx
+import { Board, BoardPicture, outline, parseBoardView } from "@sksat/mimop-component-view";
+
+const { board, inventory, inputs } = snapshot;
+const view = snapshot.view
+  ? parseBoardView(snapshot.view)
+  : outline(board, inventory.pins, inventory.leds, inputs.buttons);
+
+<Board view={view} state={state} input={input} />;
+<BoardPicture view={view} />;
+```
+
+Use the same state and callbacks as for `<Board id="pico" />`. Pass the set of drivable
+GPIO indices as `input.pins`. The thumbnail has no input handlers. Image backgrounds
+are data URLs rendered in an isolated image element.

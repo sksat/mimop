@@ -23,6 +23,7 @@ class Socket {
   snapshot(board:string, epoch:number, sequence:number, role="observe") {
     const state = {
       type:"connect_snapshot", sessionId:"test", role, epoch, sequence, board,
+      inventory:board==="panel"?{pins:[{name:"PA1",gpio:1,port:"PA",aliases:[],kind:"gpio"}],leds:1,ports:[0,7],profile:"nucleo-f411re"}:undefined,
       capabilities:{...workerAccess.capabilities, scenarios:false},
       loaded:false, firmware:null, resetAvailable:false, running:false, tick:0,
       halted:false, sysClkHz:125000000, targetSpeed:"unlimited", truncated:[],
@@ -70,4 +71,8 @@ it("changes the board of the only emulator, for this client and for others", asy
   await waitFor(() => expect(before).not.toBeInTheDocument());
   expect(board(pico)).toBeInTheDocument();
   expect(sockets).toHaveLength(1);
+  act(()=>{socket.snapshot("panel",4,1,"control");});
+  expect(await screen.findByLabelText(/Board: panel/)).toBeInTheDocument();
+  expect(screen.getAllByText("PA1")[0]).toBeInTheDocument();
+  expect(screen.getByText("UART7")).toBeInTheDocument();
 });

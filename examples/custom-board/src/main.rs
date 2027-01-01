@@ -9,7 +9,10 @@ impl Wiring for Panel {
     const LED_PIN: u8 = 1;
 }
 fn cli() -> Cli {
-    Cli::new().board(Panel::ID, Board::<Panel>::new)
+    let cli = Cli::new().board(Panel::ID, Board::<Panel>::new);
+    #[cfg(feature = "view")]
+    let cli = cli.view(include_str!("panel.toml"));
+    cli
 }
 fn main() {
     cli().run()
@@ -23,6 +26,26 @@ mod tests {
         bus_component::BusSignal::{self, *},
         components::{external::Component, i2c_target::I2cTarget, spi_target::SpiTarget},
     };
+
+    // RM0383 §8.4 and §19.6. Compare both execution paths during serial transfers.
+    #[test]
+    fn panel_steps() {
+        use mimop::{Board as _, state::SaveState};
+        let mut a = Board::<Panel>::new();
+        let mut b = Board::<Panel>::new();
+        for board in [&mut a, &mut b] {
+            board.load_elf(&firmware()).unwrap();
+        }
+        let mut seed = 42u32;
+        for _ in 0..12 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 31 {
+                assert!(a.step_one());
+            }
+            b.run_until(a.current_tick());
+            assert!(a.save_state().unwrap() == b.save_state().unwrap());
+        }
+    }
 
     #[test]
     fn resume() {

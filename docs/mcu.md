@@ -1,5 +1,7 @@
 # MCU support
 
+The native browser client uses each MCU board’s reported GPIO and UART inputs. See [custom boards](boards.md#run-firmware-on-your-own-board).
+
 This page lists the supported features of each MCU. The
 [feature table](../README.md#mcu-features) compares the MCUs at a glance.
 

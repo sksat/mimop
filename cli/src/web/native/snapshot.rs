@@ -114,7 +114,10 @@ impl Native {
                 packet.push(binary(IMAGE as u8, self.epoch, c.sequence, &f[5..]));
             }
             v["type"] = json!(if cut.snapshot {
-                v["inventory"] = inventory::inventory(self.emu.scenario_board_ref());
+                v["inventory"] = inventory::inventory(
+                    self.emu.scenario_board_ref(),
+                    self.emu.scenario_board_ref().web_profile(),
+                );
                 v["view"] = json!(crate::cli::board_view(&self.board));
                 "connect_snapshot"
             } else {

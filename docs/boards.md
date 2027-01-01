@@ -244,3 +244,29 @@ own mimop command with `--board panel`. The installed mimop binary keeps its own
 
 [The custom board example](../examples/custom-board/README.md) explains each step, lists the
 crate for each MCU and shows how to test firmware on the board.
+
+Run `custom-board run blink.elf --board panel --web`. Without artwork the browser groups the
+reported GPIOs by port and draws the LEDs and buttons. To specify the layout, use
+[panel.toml](../examples/custom-board/src/panel.toml) alongside the Rust source.
+
+```rust
+Cli::new().board(Panel::ID, Board::<Panel>::new)
+    .view(include_str!("panel.toml"))
+    .run()
+```
+
+Set `version = 1`, a display `name` and `size = { width = 32, height = 45 }`.
+Distances are millimetres from the top left, increasing right and down. Use
+`background = { kind = "outline", color = "#176b50" }` or set `kind = "image"`
+and supply `data` as a base64 PNG or SVG data URL (up to 349524 base64 characters).
+The whole file must fit in 512 KiB. Colours use six hexadecimal digits after #.
+
+| Table | Fields |
+| --- | --- |
+| `[[pins]]` | `name`, quoted `number`, `side` (left or right), `at = { x = 2, y = 5 }` for the centre and `kind` (gpio, power or ground). For gpio use the board's canonical name and linear `gpio` index, e.g. PB0 is 16. |
+| `[[leds]]` | Zero-based `index` in `led_states()` order, `color`, `shape` (circle or square), centre `at`. |
+| `[[buttons]]` | Input `name` or RESET, top left `at`, and `size`. |
+| `[[connectors]]` | `kind` (usb or rj45), top left `at`, and `size`. The board must support the connector. |
+| `[[uarts]]` | Numeric `port` and optional terminal `label`. |
+
+Projects and links use the registered ID. Connect to a runner with that ID to open them.

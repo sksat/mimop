@@ -1,7 +1,10 @@
 use super::*;
 use mimop::board::LedStates;
 
-pub(super) fn inventory(board: &dyn crate::web_json::WebBoard) -> Value {
+pub(crate) fn inventory(
+    board: &(impl mimop::board_io::BoardInput + mimop::board_io::BoardSignals + ?Sized),
+    profile: &str,
+) -> Value {
     let caps = board.input_capabilities();
     let leds = match board.led_states() {
         LedStates::None => 0,
@@ -31,5 +34,5 @@ pub(super) fn inventory(board: &dyn crate::web_json::WebBoard) -> Value {
             .collect();
         pins.push(json!({"gpio":gpio,"name":name,"port":port,"aliases":aliases,"kind":"gpio"}));
     }
-    json!({"pins":pins,"ports":ports,"leds":leds,"profile":board.web_profile()})
+    json!({"pins":pins,"ports":ports,"leds":leds,"profile":profile})
 }

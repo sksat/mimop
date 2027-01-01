@@ -72,6 +72,7 @@ Hello from mimop!
 | Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
 
 ピン配置、LED、ボタン、シリアルポートなどの詳細は[対応ボード](docs/boards.md)を参照してください。
+Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-firmware-on-your-own-board)できます。省略するとポートごとに端子を描画します。
 
 ## MCU ごとの対応機能
 
