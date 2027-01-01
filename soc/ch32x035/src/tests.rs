@@ -1790,3 +1790,49 @@ fn polling_registers_without_rescheduling_changes_nothing() {
         assert_eq!(quiet, full);
     }
 }
+
+// CH32X035 RM §§14.5, 14.9, 14.10.1–6. A peer sinks the open-drain
+// TX during one full bit and one outer sample of the next bit.
+#[test]
+fn usart_shared_pad_vote() {
+    for peer in [false, true] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.drive_pad(PortId::B, 10, Drive::PullUp).unwrap();
+        for (a, v) in [
+            (0x40021018, 0x4009),
+            (0x40010c04, 0x44444f44),
+            (0x40013808, 32),
+            (0x40013814, 8),
+            (0x4001380c, 0x200c),
+            (0x40013804, 0xff),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.run_until(353 * 6).unwrap();
+        if peer {
+            s.drive_pad(PortId::B, 10, Drive::Low).unwrap();
+        }
+        s.run_until(399 * 6).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = 17u32;
+        for sys in [&mut s, &mut r] {
+            sys.drive_pad(PortId::B, 10, Drive::PullUp).unwrap();
+        }
+        while s.bus.cycles < 641 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 31 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        let status = s.bus.access(0x40013800, 2, None).unwrap();
+        assert_eq!(status & 0x2f, if peer { 36 } else { 32 });
+        assert_eq!(
+            s.bus.access(0x40013804, 2, None).unwrap(),
+            if peer { 0xfe } else { 0xff }
+        );
+        assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 0x2f, 0);
+    }
+}

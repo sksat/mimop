@@ -1002,7 +1002,7 @@ CPU cycle when the divider changes.
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
-| USART1–4 | 🟡 | Shared-line readback, LIN sync break generation, noise voting and optical pulse timing (RM §14) |
+| USART1–4 | 🟡 | LIN sync break generation and optical pulse timing (RM §14) |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |

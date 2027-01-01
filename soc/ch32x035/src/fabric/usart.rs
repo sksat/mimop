@@ -23,6 +23,7 @@ const BRR: u32 = 8;
 const CTLR1: u32 = 12;
 const CTLR2: u32 = 16;
 const CTLR3: u32 = 20;
+const NE: u32 = 4;
 const FE: u32 = 2;
 const ORE: u32 = 8;
 const IDLE: u32 = 16;
@@ -70,6 +71,9 @@ pub(super) struct Usart {
     paused: Option<u64>,
     preamble: Option<u64>,
     idle: Option<u64>,
+    samples: u8,
+    votes: u8,
+    noisy: bool,
     last_high: bool,
     half: bool,
     sampled: u16,
@@ -98,6 +102,9 @@ impl Default for Usart {
             paused: None,
             preamble: None,
             idle: None,
+            samples: 0,
+            votes: 0,
+            noisy: false,
             last_high: false,
             half: false,
             sampled: 0,
@@ -148,6 +155,8 @@ impl Usart {
         }
 
         self.ctl & !CONTROL == 0
+            && self.samples <= 2
+            && self.votes <= self.samples
             && self.gpr <= 65535
             && self
                 .clock_edge
@@ -156,7 +165,7 @@ impl Usart {
             && self.ctl2 & !0x7f6f == 0
             && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN | IRLP) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
-            && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE | CTS | LBD) == 0
+            && (self.status | self.seen) & !(IRQ_MASK | PE | FE | NE | ORE | CTS | LBD) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
             && self.tx.iter().chain(&self.rx).all(|f| {
                 f.bit < self.format().len()
@@ -225,7 +234,7 @@ impl Usart {
                 || self.status & self.ctl & IRQ_MASK != 0
                 || self.status & PE != 0 && self.ctl & 256 != 0
                 || self.status & ORE != 0 && self.ctl & RXNEIE != 0
-                || self.status & (ORE | FE) != 0 && self.ctl3 & EIE != 0)
+                || self.status & (ORE | FE | NE) != 0 && self.ctl3 & EIE != 0)
     }
 
     fn ir_held(&self) -> bool {
@@ -313,10 +322,13 @@ impl Usart {
             {
                 let period = self.baud as u64;
                 self.idle = None;
+                self.samples = 0;
+                self.votes = 0;
+                self.noisy = false;
                 self.rx = Some(Frame {
                     data: 0,
                     bit: 0,
-                    next: now + period / 2,
+                    next: now + period / 2 - period / 16,
                     period,
                 });
             }
@@ -372,7 +384,18 @@ impl Usart {
         if let Some(f) = &mut self.rx
             && f.next == now
         {
-            if f.bit == 0 && self.last_high {
+            let spacing = f.period / 16;
+            self.votes += u8::from(self.last_high);
+            if self.samples < 2 {
+                self.samples += 1;
+                f.next += spacing;
+                return changed;
+            }
+            self.samples = 0;
+            let votes = std::mem::take(&mut self.votes);
+            self.noisy |= matches!(votes, 1 | 2);
+            let high = votes >= 2;
+            if f.bit == 0 && high {
                 self.rx = None
             } else if f.bit == fmt.stop() {
                 if self.ctl & (RWU | WAKE) == RWU | WAKE
@@ -382,7 +405,10 @@ impl Usart {
                     self.ctl &= !RWU;
                 }
                 if self.ctl & RWU == 0 {
-                    if !self.last_high {
+                    if self.noisy {
+                        self.status |= NE;
+                    }
+                    if !high {
                         self.status |= FE
                     }
                     if self.status & RXNE != 0 {
@@ -402,10 +428,11 @@ impl Usart {
                 self.idle = Some(now + fmt.duration(f.period));
                 self.rx = None;
             } else {
-                if f.bit > 0 && self.last_high {
+                if f.bit > 0 && high {
                     f.data |= 1 << (f.bit - 1)
                 }
                 f.bit += 1;
+                f.next -= 2 * spacing;
                 f.next += if f.bit == fmt.stop() && fmt.stop_halves == 1 {
                     f.period - f.period / 4
                 } else {
@@ -517,7 +544,7 @@ impl Usart {
                     self.status &= !(TXE | (self.seen & TC));
                     self.start(now);
                 } else {
-                    self.status &= !(RXNE | (self.seen & (PE | FE | ORE | IDLE)))
+                    self.status &= !(RXNE | (self.seen & (PE | FE | NE | ORE | IDLE)))
                 }
                 self.seen = 0;
                 return Ok(self.rdr as u32);
@@ -705,7 +732,9 @@ impl Fabric {
             {
                 u.status |= FE
             }
-            let level = if u.ir_held() || (half || ir) && (u.tx.is_some() || u.nack_end.is_some()) {
+            let level = if u.ir_held()
+                || (u.ctl3 & SCEN != 0 || ir) && (u.tx.is_some() || u.nack_end.is_some())
+            {
                 None
             } else {
                 level
