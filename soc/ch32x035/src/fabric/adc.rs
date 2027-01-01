@@ -18,6 +18,7 @@ const CONT: u32 = 2;
 pub(crate) struct Adc {
     charge_offset: u8,
     charging: bool,
+    touch_mv: Option<u32>,
     status: u32,
     ctl: u32,
     config: u32,
@@ -42,6 +43,7 @@ impl Default for Adc {
         Self {
             charge_offset: 0,
             charging: false,
+            touch_mv: None,
             status: 0,
             ctl: 0,
             config: 0,
@@ -211,7 +213,7 @@ impl Fabric {
         let mut mv = if c == 15 {
             1200
         } else {
-            self.analog[c].unwrap_or(0)
+            a.touch_mv.take().or(self.analog[c]).unwrap_or(0)
         };
         if self.g8u6 && c == 10 {
             mv = if self.pads[1][9].high { mv / 2 } else { 0 };
@@ -324,14 +326,27 @@ impl Fabric {
                 }
                 let code = (adc.sample[channel / 10] >> (3 * (channel % 10))) & 7;
                 let charge = [4, 6, 8, 10, 5, 7, 9, 11][code as usize];
+                let discharge = u64::from(v) * adc.divider();
+                let charge = charge as u64 * adc.divider() + u64::from(adc.charge_offset);
+                let mut samples = self
+                    .touch
+                    .iter()
+                    .filter(|s| usize::from(s.0) == channel)
+                    .peekable();
+                adc.touch_mv = if samples.peek().is_some() {
+                    Some(
+                        samples
+                            .find(|s| (s.1, s.2) == (discharge, charge))
+                            .ok_or("missing TKEY measurement for configured timing")?
+                            .3,
+                    )
+                } else {
+                    None
+                };
                 adc.group = 0;
+                adc.rank[0] = 0;
                 adc.charging = true;
-                adc.pending = Some((
-                    self.cycles
-                        + u64::from(v + charge) * adc.divider()
-                        + u64::from(adc.charge_offset),
-                    0,
-                ));
+                adc.pending = Some((self.cycles + discharge + charge, 0));
                 return Ok(0);
             }
             0 => {

@@ -2816,3 +2816,23 @@ fn pioc_pwm_codec() {
     assert_eq!(&high[first + 16..first + 28], &[true; 12]);
     assert_eq!(&high[first + 28..first + 32], &[false; 4]);
 }
+
+// RM §§11.1, 11.3.3–4. Measured voltages use the configured charge and discharge times.
+#[test]
+fn touch_response_table() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_touch_samples(1, &[(20, 32, 1650), (20, 40, 3300)])
+        .unwrap();
+    s.bus.access(0x40021018, 4, Some(512)).unwrap();
+    for (off, v) in [(8, 1), (4, 1 << 24), (52, 1), (16, 1 << 3)] {
+        s.bus.access(0x40012400 + off, 4, Some(v)).unwrap();
+    }
+    for (offset, expected) in [(8, 2048), (16, 4095)] {
+        s.bus.access(0x4001243c, 4, Some(offset)).unwrap();
+        s.bus.access(0x4001244c, 4, Some(5)).unwrap();
+        s.run_until(s.now + 720).unwrap();
+        assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), expected);
+    }
+    assert!(s.bus.access(0x4001244c, 4, Some(6)).is_err());
+}

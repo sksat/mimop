@@ -47,6 +47,7 @@ pub struct Fabric {
     usb_due: u64,
     pub g8u6: bool,
     pub buses: Buses,
+    pub touch: Vec<(u8, u64, u64, u32)>,
     pub analog: [Option<u32>; 14],
     pub(crate) adc: Adc,
     #[serde(skip)]
@@ -98,6 +99,7 @@ impl Default for Fabric {
             usb_due: u64::MAX,
             g8u6: false,
             buses: Default::default(),
+            touch: Vec::new(),
             analog: Default::default(),
             adc: Default::default(),
             fallback: Default::default(),
@@ -165,6 +167,7 @@ impl Fabric {
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
         fresh.analog = self.analog;
+        fresh.touch = std::mem::take(&mut self.touch);
         fresh.amplifiers.band = self.amplifiers.band;
         fresh.amplifiers.extra = self.amplifiers.extra;
         fresh.pd.mv = self.pd.mv;

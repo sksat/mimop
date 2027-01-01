@@ -282,6 +282,28 @@ impl System {
     }
 }
 impl System {
+    /// Set measured (discharge clocks, charge clocks, millivolts) for one electrode.
+    /// Both durations use system clocks. An empty table restores the live ADC input.
+    pub fn set_touch_samples(
+        &mut self,
+        channel: u8,
+        samples: &[(u64, u64, u32)],
+    ) -> Result<(), String> {
+        if channel >= 14
+            || samples
+                .iter()
+                .enumerate()
+                .any(|(i, &(d, c, _))| samples[..i].iter().any(|&(x, y, _)| (x, y) == (d, c)))
+        {
+            return Err("invalid TKEY channel or duplicate measurement".into());
+        }
+        self.bus.touch.retain(|s| s.0 != channel);
+        self.bus
+            .touch
+            .extend(samples.iter().map(|&(d, c, mv)| (channel, d, c, mv)));
+        Ok(())
+    }
+
     /// Supply millivolts to AIN0–13. XIAO AIN10 takes the undivided battery voltage.
     pub fn set_adc_mv(&mut self, channel: u8, mv: u32) -> Result<(), String> {
         *self

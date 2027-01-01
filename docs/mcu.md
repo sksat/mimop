@@ -1053,7 +1053,7 @@ CPU cycle when the divider changes.
 | Flash writing | 🟡 | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
 | Programmable protocol I/O (PIOC) | 🟡 | Codec receive and alternate modulation, Timer0 output and level interrupts, sleep, nonzero code spaces and watchdog. RM §22 omits opcode and flag semantics |
-| Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
+| Touch key detection (TKEY) | 🟡 | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | 🟡 | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | 🟡 | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
 
@@ -1125,7 +1125,11 @@ greater-than comparison. With HYEN, `set_cmp_hysteresis_mv` supplies the half-wi
 
 TKEY uses the first regular rank. Write CHGOFFSET and ACT_DCG, then read
 RDATAR after EOC. The model samples the voltage supplied through `set_adc_mv`
-at the end of charging. RM §11 gives no electrode capacitance curve. Discharge
+at the end of charging. Alternatively, supply an electrode response with
+`set_touch_samples(channel, &[(discharge_clocks, charge_clocks, mv)])`.
+Both durations use system clocks. The table selects an exact measurement at
+startup and rejects missing timings. An empty table restores the ADC input.
+RM §11 gives no electrode capacitance curve. Discharge
 and TKCG use ADC clocks. CHGOFFSET uses system clocks per §11.3.3, although
 §11.1 describes the sum in ADC clocks.
 
