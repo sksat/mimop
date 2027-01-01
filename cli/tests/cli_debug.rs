@@ -916,6 +916,46 @@ fn rv_packets() {
     assert!(l.contains("watch:") && l.contains("$04000000#"), "{l}");
 }
 
+// CH32X035 RM §§2, 23. Use the physical USR range selected by ch32-x0-usr.
+#[test]
+#[ignore = "requires localhost TCP and probe-rs 0.32"]
+fn ch32x035_bmp_download() {
+    assert!(probe_032());
+    let (dir, path) = write_elf(0);
+    let mut elf = debug_elf(0, &[]);
+    elf[18..20].copy_from_slice(&243u16.to_le_bytes());
+    elf[24..28].copy_from_slice(&0u32.to_le_bytes());
+    let start = elf.len() - (CODE_OFFSET as usize + 6);
+    elf[start..start + 4].copy_from_slice(&0x6fu32.to_le_bytes());
+    std::fs::write(&path, elf).unwrap();
+    let image = dir.join("replacement.bin");
+    let mut bytes = [0x5a; 512];
+    bytes[..4].copy_from_slice(&0x6fu32.to_le_bytes());
+    std::fs::write(&image, bytes).unwrap();
+    let (_server, probe) = bmp::start(&path, "xiao-ch32x035");
+    let result = Command::new("timeout")
+        .args([
+            "60",
+            "probe-rs",
+            "download",
+            "--verify",
+            "--probe",
+            &probe,
+            "--protocol",
+            "jtag",
+            "--chip",
+            "CH32X035G8U6",
+            "--binary-format",
+            "bin",
+            "--base-address",
+            "0x08000000",
+        ])
+        .arg(image)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
 #[test]
 fn rv_clients() {
     for (board, base) in [("pico2", 0x10000000), ("xiao-ch32x035", 0)] {

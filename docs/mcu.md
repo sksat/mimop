@@ -1039,7 +1039,7 @@ CPU cycle when the divider changes.
 | Feature | Mark | Missing |
 |---|:-:|---|
 | GDB | ✅ | CPU data watchpoints include XW, LR, SC and read-modify-write atomics |
-| probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection. The 0.32.0 user flash algorithm passes a direct CPU test. End-to-end flashing unverified |
+| probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection. The 0.32.0 user flash algorithm passes a direct CPU test. End-to-end flashing unverified. Run the ignored CLI test `ch32x035_bmp_download` with localhost TCP and probe-rs 0.32 |
 | QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty |
