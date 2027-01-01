@@ -11,12 +11,12 @@ fn bus() -> Stm32f103Bus {
 }
 
 #[test]
-fn lanes_edges_and_bonding() {
+fn apb_edges_and_bonding() {
     let mut b = bus();
     b.set_pad_edge_recording(true);
     b.write8(&(), GPIOA_BASE + 1, 0x11).unwrap();
     b.write16(&(), GPIOA_BASE + 16, 4).unwrap();
-    assert_eq!(b.read16(&(), GPIOA_BASE).unwrap(), 0x1144);
+    assert_eq!(b.read16(&(), GPIOA_BASE).unwrap(), 0x1111);
     assert_eq!(b.read8(&(), GPIOA_BASE + 8).unwrap(), 4);
     assert_eq!(b.take_pad_edges()[0].pin, 2);
     for (p, mask) in [(C, 0xe000), (D, 3), (E, 0)] {
@@ -40,8 +40,7 @@ fn swj_ownership_and_write_only_rmw() {
         (2, [PullUp, PullDown, Low, Low, Low]),
         (4, [Low; 5]),
     ] {
-        b.write8(&(), AFIO_BASE + 7, mode).unwrap();
-        b.write8(&(), AFIO_BASE + 4, 4).unwrap();
+        b.write32(&(), AFIO_BASE + 4, mode << 24 | 4).unwrap();
         let a = b.gpio(A).drive();
         let d = b.gpio(B).drive();
         assert_eq!([a[13], a[14], a[15], d[3], d[4]], expected);

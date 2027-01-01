@@ -768,13 +768,15 @@ proptest! {
 }
 
 #[test]
-fn unsupported_modes_halt_at_enable_and_subword_bridge_uses_lanes() {
-    // RM0383 §9.5 word access is required by silicon; this bus uses APB byte enables.
+fn unsupported_modes_and_narrow_dma_registers_halt() {
+    // RM0383 §9.5 requires word transfers on the AHB programming port.
     let mut bus = Stm32f411Bus::new(None);
     write(&mut bus, m::RCC_BASE + reg::AHB1ENR, (1 << 21) | (1 << 22));
     bus.write8(&(), m::DMA2_BASE + 0x14, 0x34).unwrap();
-    bus.write8(&(), m::DMA2_BASE + 0x15, 0x12).unwrap();
-    assert_eq!(read(&mut bus, m::DMA2_BASE + 0x14), 0x1234);
+    assert!(bus.take_unsupported().unwrap().contains("word"));
+    bus.read16(&(), m::DMA2_BASE + 0x14).unwrap();
+    assert!(bus.take_unsupported().unwrap().contains("word"));
+    assert_eq!(read(&mut bus, m::DMA2_BASE + 0x14), 0);
     for (controller, cr, reason) in [
         (0, 2 << 6, "unsupported: DMA1 memory-to-memory"),
         (1, 1 << 5, "unsupported: DMA PFCTRL"),

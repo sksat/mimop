@@ -105,3 +105,4 @@ fn observer_sees_watchdog_reset() {
     );
     assert_eq!(s.last_watchdog_reset(), Some(("WWDG", Tick(4096))));
 }
+include!("stm32_narrow.rs");
