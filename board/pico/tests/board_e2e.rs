@@ -225,3 +225,23 @@ fn rtt_capability_advertises_rp2040_window_and_working_memory() {
 }
 
 use mimop::board::BoardSignals as _;
+
+#[test]
+fn usb_peer_board_round_trip() {
+    use mimop::{board_io::BoardInput, state::SaveState};
+    let Some(elf) = BLINK_SIMPLE_ELF.as_ref() else {
+        return;
+    };
+    let mut h = Pico::new();
+    h.load_elf(elf).unwrap();
+    h.usb_peer("board", elf).unwrap();
+    assert_eq!(h.usb_peer_state().unwrap().device, "board");
+    h.run_until(Tick(120));
+    let mut restored = Pico::new();
+    restored.restore_state(&h.save_state().unwrap()).unwrap();
+    restored.run_until(Tick(240));
+    h.run_until(Tick(240));
+    assert_eq!(h.save_state().unwrap(), restored.save_state().unwrap());
+    h.usb_peer("detach", &[]).unwrap();
+    assert!(!h.usb_attached());
+}

@@ -20,7 +20,7 @@ pub enum BusError {
 }
 mod host;
 mod pair;
-pub use pair::{Pair, Participant};
+pub use pair::{Companion, Pair, Participant};
 mod phy;
 mod transfer;
 use transfer::Pending;

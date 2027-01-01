@@ -38,6 +38,7 @@ const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 /// Raspberry Pi Pico 2 board: a thin wrapper that delegates to
 /// [`Rp2350System`] and adds the GPIO25 LED.
 pub struct Board<W: Wiring> {
+    companion: Option<Box<mimop_rp_common::usb::Companion<150, Rp2350System>>>,
     wiring: std::marker::PhantomData<W>,
     pub system: Rp2350System,
     host_drive: mimop::board_io::GpioDrive,
@@ -52,6 +53,18 @@ pub struct Board<W: Wiring> {
 pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant = crate::errata::REGISTRY.default;
 
 impl<W: Wiring> Board<W> {
+    fn step_usb_pair<R: Default>(&mut self, step: impl FnOnce(&mut Rp2350System) -> R) -> R {
+        let Some(c) = self.companion.as_mut() else {
+            return step(&mut self.system);
+        };
+        match c.step(&mut self.system, step) {
+            Ok(value) => value,
+            Err(msg) => {
+                self.system.usb_pair_failed(msg);
+                R::default()
+            }
+        }
+    }
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -72,6 +85,7 @@ impl<W: Wiring> Board<W> {
     ) -> Result<Self, mimop::errata::ErrataError> {
         let system = Rp2350System::with_resolved(Default::default(), resolved)?;
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
             system,
             host_drive: Default::default(),
@@ -89,6 +103,7 @@ impl<W: Wiring> Board<W> {
 
     pub fn new() -> Self {
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
             system: Rp2350System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
@@ -110,6 +125,7 @@ impl<W: Wiring> Board<W> {
 
     pub fn with_arch(arch: ArchSel) -> Self {
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
             firmware_fingerprint: None,
             system: Rp2350System::with_arch_and_errata(
@@ -172,18 +188,22 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 
     fn step_one(&mut self) -> bool {
-        self.system.step_one()
+        self.step_usb_pair(Rp2350System::step_one)
     }
 
     fn step_one_observed(
         &mut self,
         obs: &mut dyn mimop::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
-        Ok(self.system.step_one_observed(obs))
+        Ok(self.step_usb_pair(|sys| sys.step_one_observed(obs)))
     }
 
     fn run_until(&mut self, limit: Tick) {
-        self.system.run_until(limit);
+        if self.companion.is_none() {
+            self.system.run_until(limit);
+        } else {
+            while self.system.current_tick < limit && self.step_one() {}
+        }
     }
 
     fn is_halted(&self) -> bool {
@@ -344,12 +364,31 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     }
 
     fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError::InvalidArgument;
+        if spec == "board" && bytes.len() <= 4194304 {
+            let mut device = Self::new();
+            mimop::board::Board::load_elf(&mut device, bytes).map_err(InvalidArgument)?;
+            let c = mimop_rp_common::usb::Companion::new(&mut self.system, device.system)
+                .map_err(|e| InvalidArgument(e.into()))?;
+            self.companion = Some(Box::new(c));
+            return Ok(());
+        }
+        if spec == "detach"
+            && bytes.is_empty()
+            && let Some(c) = self.companion.take()
+        {
+            c.detach(&mut self.system);
+            return Ok(());
+        }
         self.system
             .usb_peer_input(spec, bytes)
             .map_err(mimop::board_io::InputError::InvalidArgument)
     }
     fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
-        self.system.usb_peer_state()
+        self.companion.as_ref().map_or_else(
+            || self.system.usb_peer_state(),
+            |c| c.device.usb_peer_state(),
+        )
     }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         Some(&mut self.system)

@@ -86,6 +86,10 @@ impl Rp2040System {
         self.periph.usb.lose_host_status();
         true
     }
+    pub(crate) fn usb_pair_failed(&mut self, msg: &str) {
+        self.halted = true;
+        self.halt_reason = Some(format!("USB peer: {msg}"));
+    }
     pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
         self.periph.usb.peer_input(spec, data)?;
         self.periph.schedule_usb(self.current_tick.0);
@@ -293,7 +297,8 @@ fn board_pair_setup() {
     let mut h = Rp2040System::new();
     let mut d = Rp2040System::new();
     h.restore_state(&pair.host.save_state().unwrap()).unwrap();
-    d.restore_state(&pair.device.save_state().unwrap()).unwrap();
+    d.restore_state(&pair.port.device.save_state().unwrap())
+        .unwrap();
     let mut restored = Pair::resume(h, d).unwrap();
     pair.run_until(2500).unwrap();
     restored.run_until(2500).unwrap();
@@ -302,10 +307,13 @@ fn board_pair_setup() {
         restored.host.save_state().unwrap()
     );
     assert_eq!(
-        pair.device.save_state().unwrap(),
-        restored.device.save_state().unwrap()
+        pair.port.device.save_state().unwrap(),
+        restored.port.device.save_state().unwrap()
     );
-    assert_eq!(pair.device.periph.usb.word(DPRAM.start), Some(0x1000680));
+    assert_eq!(
+        pair.port.device.periph.usb.word(DPRAM.start),
+        Some(0x1000680)
+    );
     assert_ne!(
         pair.host.make_dma_bus().read32(REGS.start + 0x50).unwrap() & 1 << 18,
         0

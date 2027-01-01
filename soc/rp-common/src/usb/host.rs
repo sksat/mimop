@@ -67,6 +67,16 @@ impl<const F: u64> Link<F> {
         self.device.power()
     }
     pub fn peer_state(&self) -> Option<PeerState> {
+        if self.external {
+            return Some(PeerState {
+                device: "board",
+                address: (self.device.registers[ADDR_ENDP] & 127) as u8,
+                configured: false,
+                pending: usize::from(self.device.pending.is_some()),
+                output: vec![],
+                ports: vec![],
+            });
+        }
         self.port.peer.as_ref().map(Peer::state)
     }
     pub fn peer_input(&mut self, spec: &str, bytes: &[u8]) -> Result<(), String> {

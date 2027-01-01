@@ -87,6 +87,10 @@ impl Rp2350System {
         self.periph.sysctrl.usb.lose_host_status();
         true
     }
+    pub(crate) fn usb_pair_failed(&mut self, msg: &str) {
+        self.halted = true;
+        self.halt_reason = Some(format!("USB peer: {msg}"));
+    }
     pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
         self.periph.sysctrl.usb.peer_input(spec, data)?;
         self.periph.schedule_usb(self.current_tick.0);

@@ -76,6 +76,7 @@ impl From<RuntimeError> for ComponentError {
 /// Uses explicit delegation (not `Deref`) to maintain board-level boundary.
 /// `soc()` / `soc_mut()` provide escape hatches for direct SoC access.
 pub struct Board<W: Wiring> {
+    companion: Option<Box<mimop_rp_common::usb::Companion<125, Rp2040System>>>,
     wiring: std::marker::PhantomData<W>,
     system: Rp2040System,
     bootsel_pressed: bool,
@@ -92,6 +93,18 @@ pub struct Board<W: Wiring> {
 pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant = crate::errata::REGISTRY.default;
 
 impl<W: Wiring> Board<W> {
+    fn step_usb_pair<R: Default>(&mut self, step: impl FnOnce(&mut Rp2040System) -> R) -> R {
+        let Some(c) = self.companion.as_mut() else {
+            return step(&mut self.system);
+        };
+        match c.step(&mut self.system, step) {
+            Ok(value) => value,
+            Err(msg) => {
+                self.system.usb_pair_failed(msg);
+                R::default()
+            }
+        }
+    }
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -122,6 +135,7 @@ impl<W: Wiring> Board<W> {
     }
     pub fn new() -> Self {
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
             system: Rp2040System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
@@ -143,6 +157,7 @@ impl<W: Wiring> Board<W> {
     /// temporarily and need to return it to a board wrapper afterwards.
     pub fn from_soc(system: Rp2040System) -> Self {
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
             firmware_fingerprint: None,
             system,
@@ -271,7 +286,7 @@ impl<W: Wiring> Board<W> {
     }
 
     pub fn step_one(&mut self) -> Option<Tick> {
-        let tick = self.system.step_one();
+        let tick = self.step_usb_pair(Rp2040System::step_one);
         if let Some(circuit) = &mut self.circuit {
             circuit.propagate_output(u64::from(self.system.pin_levels()));
         }
@@ -281,7 +296,7 @@ impl<W: Wiring> Board<W> {
     pub fn run_until(&mut self, limit: Tick) {
         // Fast path: no circuit to propagate — run the tight SoC loop
         // without per-step circuit checks and Option construction.
-        if self.circuit.is_none() {
+        if self.circuit.is_none() && self.companion.is_none() {
             self.system.run_until(limit);
             return;
         }
@@ -359,7 +374,7 @@ impl<W: Wiring> mimop::board::Board for Board<W> {
         &mut self,
         obs: &mut dyn mimop::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
-        let tick = self.system.step_one_observed(obs);
+        let tick = self.step_usb_pair(|sys| sys.step_one_observed(obs));
         if let Some(circuit) = &mut self.circuit {
             circuit.propagate_output(u64::from(self.system.pin_levels()));
         }
@@ -567,12 +582,31 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     }
 
     fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError::InvalidArgument;
+        if spec == "board" && bytes.len() <= 4194304 {
+            let mut device = Self::new();
+            mimop::board::Board::load_elf(&mut device, bytes).map_err(InvalidArgument)?;
+            let c = mimop_rp_common::usb::Companion::new(&mut self.system, device.system)
+                .map_err(|e| InvalidArgument(e.into()))?;
+            self.companion = Some(Box::new(c));
+            return Ok(());
+        }
+        if spec == "detach"
+            && bytes.is_empty()
+            && let Some(c) = self.companion.take()
+        {
+            c.detach(&mut self.system);
+            return Ok(());
+        }
         self.system
             .usb_peer_input(spec, bytes)
             .map_err(mimop::board_io::InputError::InvalidArgument)
     }
     fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
-        self.system.usb_peer_state()
+        self.companion.as_ref().map_or_else(
+            || self.system.usb_peer_state(),
+            |c| c.device.usb_peer_state(),
+        )
     }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         if W::VBUS.is_some() {
