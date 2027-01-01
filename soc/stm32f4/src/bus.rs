@@ -1025,11 +1025,24 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let vref = self.adc.vref_mv;
         let internal = self.adc.internal;
         let ccr = self.adc.peek(crate::adc::reg::CCR);
+        let concerned = if Self::EXTRA_ADCS != 0 {
+            crate::adc::multi::Multi::concerned(ccr)
+        } else {
+            0
+        };
+        let overrun = ccr & 0xc000 != 0
+            && self
+                .adcs()
+                .take(concerned)
+                .any(|a| a.peek(crate::adc::reg::SR) & crate::adc::bit::OVR != 0);
+        if overrun {
+            self.multi.unpair();
+        }
         for (i, adc) in std::iter::once(&mut self.adc)
             .chain(&mut self.extra_adc)
             .enumerate()
         {
-            let regular = Self::EXTRA_ADCS != 0 && adc.regular_due(tick);
+            let collects = i < concerned && !overrun && adc.regular_due(tick);
             adc.advance(
                 tick,
                 |ch| match (i, ch) {
@@ -1074,14 +1087,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 },
                 |_| {},
             );
-            if regular
-                && let Err(reason) = self.multi.collect(
-                    adc.peek(crate::adc::reg::CCR),
-                    i,
-                    adc.peek(crate::adc::reg::DR),
-                )
-            {
-                self.attention.set_unsupported(reason.into());
+            if collects && self.multi.collect(ccr, adc.peek(crate::adc::reg::DR)) {
+                adc.overrun();
             }
         }
     }

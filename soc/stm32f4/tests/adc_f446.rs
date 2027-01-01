@@ -62,6 +62,36 @@ fn multimode_rank_order_and_interleaving() {
     }
 }
 
+// RM0390 §13.9: after an overrun the requests stop, and the data that waited stay valid.
+#[test]
+fn common_dma_overrun_keeps_valid_data() {
+    let mut b = Bus::new(None);
+    w(&mut b, R + 0x44, 3 << 8);
+    for i in 0..2 {
+        b.set_analog_input(i, Some(660 * (u32::from(i) + 1)));
+        w(&mut b, A + 256 * u32::from(i) + 52, u32::from(i));
+        w(&mut b, A + 256 * u32::from(i) + 8, 3);
+    }
+    w(&mut b, A + 0x304, 6 | 2 << 14 | 1 << 13);
+    w(&mut b, A + 8, 3 | 1 << 30);
+    for end in 1..=4 {
+        assert_eq!(r(&mut b, A + 0x300) & 0x2020, 0);
+        b.set_now(Tick(30 * end));
+    }
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(r(&mut b, A + 0x300) & 0x2020, 0x2000);
+    b.set_now(Tick(300));
+    for _ in 0..3 {
+        assert_eq!(r(&mut b, A + 0x308), 819 | (1638 << 16));
+    }
+    w(&mut b, A + 0x100, 0);
+    w(&mut b, A + 8, 1);
+    b.set_analog_input(0, Some(3300));
+    w(&mut b, A + 8, 3 | 1 << 30);
+    b.set_now(Tick(330));
+    assert_eq!(r(&mut b, A + 0x308), 4095 | (1638 << 16));
+}
+
 // RM0390 §14. Dual holding registers share storage. SWTRIG transfers in one PCLK.
 #[test]
 fn dual_dac_software_and_direct_timing() {

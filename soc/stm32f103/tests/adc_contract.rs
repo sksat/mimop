@@ -511,3 +511,33 @@ fn injected_timer_updates() {
         }
     }
 }
+
+// RM0008 §11.3.3: the conversion in progress is reset and the new group starts.
+#[test]
+fn a_changed_sequence_restarts_its_group() {
+    let mut b = Bus::new(None);
+    setup(&mut b);
+    write(&mut b, A + 4, 256);
+    write(&mut b, A + 44, 1 << 20);
+    write(&mut b, A + 8, 1);
+    write(&mut b, A + 8, SW);
+    b.set_now(Tick(38));
+    write(&mut b, A + 52, 1);
+    b.set_now(Tick(65));
+    assert_eq!(read(&mut b, A + 76), 2048);
+    b.set_now(Tick(66));
+    assert_eq!(read(&mut b, A + 76), 4095);
+    write(&mut b, A + 8, JSW);
+    b.set_now(Tick(70));
+    write(&mut b, A + 56, 1 << 15);
+    // The interrupted regular group starts again after the injected one.
+    write(&mut b, A + 52, 0);
+    b.set_now(Tick(97));
+    assert_eq!(read(&mut b, A) & 4, 0);
+    b.set_now(Tick(98));
+    assert_eq!(read(&mut b, A) & 4, 4);
+    assert_eq!(read(&mut b, A + 60), 4095);
+    b.set_now(Tick(126));
+    assert_eq!(read(&mut b, A + 76), 2048);
+    assert_eq!(b.take_unsupported(), None);
+}

@@ -650,7 +650,6 @@ fn mid_conversion_registers_latch_and_apb_change_syncs() {
     bus.set_analog_input(1, Some(3300));
     start(&mut bus, 1 | 1 << 30);
     bus.set_now(Tick(5));
-    write(&mut bus, ADC + 0x34, 1);
     write(&mut bus, ADC + 4, 3 << 24);
     write(&mut bus, ADC + 0x10, 7);
     write(&mut bus, RCC + 8, 0b100 << 13);
@@ -788,6 +787,37 @@ fn injected_scan_restarts_interrupted_regular_sample() {
     b.set_now(Tick(100));
     assert_eq!(read(&mut b, ADC + 76), 4095);
     assert_eq!(b.next_event(), None);
+}
+
+// RM0383 §11.3.3: the conversion in progress is reset and the new group starts.
+#[test]
+fn a_changed_sequence_restarts_its_group() {
+    let mut b = Stm32f411Bus::new(None);
+    write(&mut b, RCC + 0x44, 1 << 8);
+    b.set_analog_input(0, Some(1650));
+    b.set_analog_input(1, Some(3300));
+    write(&mut b, ADC + 4, 1 << 8);
+    write(&mut b, ADC + 0x2c, 1 << 20);
+    start(&mut b, 1 | 1 << 30);
+    b.set_now(Tick(40));
+    write(&mut b, ADC + 0x34, 1);
+    b.set_now(Tick(69));
+    assert_eq!(read(&mut b, ADC) & 2, 0);
+    assert_eq!(read(&mut b, ADC + 0x4c), 2048);
+    b.set_now(Tick(70));
+    assert_eq!(read(&mut b, ADC + 0x4c), 4095);
+    b.set_now(Tick(100));
+    assert_eq!(read(&mut b, ADC + 0x4c), 2048);
+    assert_eq!(b.next_event(), None);
+
+    write(&mut b, ADC + 8, 1 | 1 << 22);
+    b.set_now(Tick(110));
+    write(&mut b, ADC + 0x38, 1 << 15);
+    b.set_now(Tick(139));
+    assert_eq!(read(&mut b, ADC) & 4, 0);
+    b.set_now(Tick(140));
+    assert_eq!(read(&mut b, ADC + 0x3c), 4095);
+    assert_eq!(b.take_unsupported(), None);
 }
 
 // RM0383 §§11.3.9–10 and RM0390 §§13.3.10–11.

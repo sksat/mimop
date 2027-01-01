@@ -278,17 +278,6 @@ impl Adc {
         if o == CR2 && v & CONT != 0 && self.peek(CR1) & DISCEN != 0 {
             return Err("unsupported: ADC discontinuous mode");
         }
-        let in_use = match self.phase {
-            Sampling(group, _) | Converting(group, _, _) => match o {
-                JSQR => matches!(group, Injected { .. }),
-                SQR1 | SQR2 | SQR3 => !matches!(group, Injected { resume: None, .. }),
-                _ => false,
-            },
-            _ => false,
-        };
-        if in_use && v != old {
-            return Err("unsupported: ADC sequence change during conversion");
-        }
         if v != old {
             if matches!(o, SQR1 | SQR2 | SQR3)
                 || (o == CR1 && (old ^ v) & (SCAN | DISCEN | 7 << 13) != 0)
@@ -300,6 +289,31 @@ impl Adc {
             }
         }
         self.set(o, v);
+        if v != old
+            && let Sampling(group, _) | Converting(group, _, _) = &mut self.phase
+        {
+            // RM0008 §11.3.3: a change resets the conversion and starts the new group.
+            let restart = match (o, &mut *group) {
+                (SQR1 | SQR2 | SQR3, Regular(rank)) | (JSQR, Injected { rank, .. }) => {
+                    *rank = 0;
+                    true
+                }
+                (
+                    SQR1 | SQR2 | SQR3,
+                    Injected {
+                        resume: Some(r), ..
+                    },
+                ) => {
+                    *r = 0;
+                    false
+                }
+                _ => false,
+            };
+            if restart {
+                let group = *group;
+                return self.begin(group, now);
+            }
+        }
         if matches!(o, CR1 | CR2) {
             self.check_triggers(mapr)?;
         }

@@ -25,10 +25,17 @@ impl Multi {
     pub(crate) fn pending(&self) -> bool {
         !self.fifo.is_empty()
     }
-    pub(crate) fn collect(&mut self, ccr: u32, unit: usize, raw: u32) -> Result<(), &'static str> {
-        if !matches!(ccr & 15, 1 | 2 | 6 | 7) || (unit == 2 && ccr & 16 == 0) {
-            return Ok(());
+    /// The converters that share the common data register in this mode.
+    pub(crate) fn concerned(ccr: u32) -> usize {
+        match ccr & 31 {
+            1 | 2 | 6 | 7 => 2,
+            17 | 18 | 22 | 23 => 3,
+            _ => 0,
         }
+    }
+    /// Returns true when `raw` is lost. RM0390 §13.9: the requests stop until software
+    /// clears OVR, and the data already waiting stay valid.
+    pub(crate) fn collect(&mut self, ccr: u32, raw: u32) -> bool {
         let dma = ccr >> 14 & 3;
         let data = if dma == 1 {
             raw
@@ -40,16 +47,20 @@ impl Multi {
             }
         } else {
             self.first = Some(raw);
-            return Ok(());
+            return false;
         };
         if dma == 0 {
             self.last = data;
         } else if self.fifo.len() < 3 {
             self.fifo.push_back(data);
         } else {
-            return Err("unsupported: ADC common DMA overrun");
+            return true;
         }
-        Ok(())
+        false
+    }
+    /// Results after an overrun start a new pair.
+    pub(crate) fn unpair(&mut self) {
+        self.first = None;
     }
     pub(crate) fn propagate(&mut self, master: &mut Adc, slaves: &mut [Adc], now: Tick) {
         let mode = master.ccr & 15;

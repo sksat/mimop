@@ -34,6 +34,7 @@ pub mod reg {
     pub const SQR1: u32 = 0x2c;
     pub const SQR2: u32 = 0x30;
     pub const SQR3: u32 = 0x34;
+    pub const JSQR: u32 = 0x38;
     pub const DR: u32 = 0x4c;
     pub const CDR: u32 = 0x308;
     pub const CCR: u32 = 0x304;
@@ -345,9 +346,6 @@ impl Adc {
         if cr1 & (1 << 10) != 0 && cr2 & (3 << 20 | bit::JSWSTART) != 0 {
             return Some("unsupported: ADC automatic injection with injected trigger");
         }
-        if i == 14 && self.injected && new != self.regs[14] {
-            return Some("unsupported: ADC injected sequence change during conversion");
-        }
         if i == 2 && !has_tim8 && new & (3 << 20) != 0 && matches!(new >> 16 & 15, 12..=14) {
             return Some("unsupported: ADC reserved injected trigger");
         }
@@ -387,13 +385,26 @@ impl Adc {
                 self.start_injected(now);
             }
         } else {
-            if i == 14 && self.regs[i] != new {
-                self.injected_rank = 0;
-            }
+            let changed = self.regs[i] != new;
             self.regs[i] = new;
-            if matches!(offset, reg::SQR1 | reg::SQR2 | reg::SQR3) {
-                // A rewritten sequence starts from its first rank.
-                self.position = 0;
+            // RM0383 §11.3.3: a change resets the conversion and starts the new group.
+            match offset {
+                reg::SQR1 | reg::SQR2 | reg::SQR3 if changed || !self.running => {
+                    self.position = 0;
+                    if self.running {
+                        self.subgroup_remaining = self.subgroup();
+                        if !self.injected {
+                            self.restart(now);
+                        }
+                    }
+                }
+                reg::JSQR if changed => {
+                    self.injected_rank = 0;
+                    if self.injected {
+                        self.restart(now);
+                    }
+                }
+                _ => {}
             }
         }
         None
@@ -459,7 +470,9 @@ impl Adc {
         self.begin();
     }
     pub(crate) fn external(&mut self, edges: u32, now: Tick) -> bool {
-        if (self.running && !self.injected) || edges & (self.regs[2] >> 28) == 0 {
+        // RM0390 §13.8.1: an overrun with DMA ignores triggers until OVR is cleared.
+        let overrun = self.regs[0] & bit::OVR != 0 && self.regs[2] & bit::DMA != 0;
+        if (self.running && !self.injected) || overrun || edges & (self.regs[2] >> 28) == 0 {
             return false;
         }
         self.start_regular(now);
@@ -473,19 +486,34 @@ impl Adc {
         if self.regs[1] & (1 << 11) == 0 {
             self.position = 0;
         }
-        self.subgroup_remaining = if self.regs[1] & (1 << 11) != 0 {
-            ((self.regs[1] >> 13) & 7) as u8 + 1
-        } else {
-            0
-        };
+        self.subgroup_remaining = self.subgroup();
         if self.injected {
             self.resume_regular = true;
             self.regs[2] &= !bit::SWSTART;
             return;
         }
+        self.restart(now);
+    }
+    fn subgroup(&self) -> u8 {
+        if self.regs[1] & (1 << 11) != 0 {
+            ((self.regs[1] >> 13) & 7) as u8 + 1
+        } else {
+            0
+        }
+    }
+    fn restart(&mut self, now: Tick) {
         self.phase = 0;
         self.last_tick = now;
         self.begin();
+    }
+    /// The common data register lost a result of this converter.
+    pub(crate) fn overrun(&mut self) {
+        self.regs[0] |= bit::OVR;
+        if self.injected {
+            self.resume_regular = false;
+        } else {
+            self.running = false;
+        }
     }
     pub fn advance<F, G>(&mut self, now: Tick, mut voltage: F, mut completed: G)
     where
