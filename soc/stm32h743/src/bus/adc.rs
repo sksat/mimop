@@ -24,6 +24,8 @@ pub(super) struct Port {
     #[serde(skip)]
     dirty: bool,
     #[serde(skip)]
+    dfsdm_lines_live: bool,
+    #[serde(skip)]
     sleep_changes: bool,
     #[serde(skip)]
     pub(super) pads: bool,
@@ -135,6 +137,7 @@ impl Stm32h743Bus {
     }
     pub(crate) fn rebuild_adc(&mut self) {
         self.cache_adc_sleep();
+        self.adc.dfsdm_lines_live = true;
         self.adc_changed()
     }
     pub(super) fn adc_changed(&mut self) {
@@ -192,6 +195,11 @@ impl Stm32h743Bus {
     }
     pub(crate) fn take_adc_change(&mut self) -> bool {
         std::mem::take(&mut self.adc.dirty)
+    }
+    pub(crate) fn sample_dfsdm_lines(&mut self) -> bool {
+        // A falling gate must release any lines asserted at the previous boundary.
+        let enabled = self.adc.model.dfsdm_enabled;
+        std::mem::replace(&mut self.adc.dfsdm_lines_live, enabled) || enabled
     }
     pub(super) fn adc_deadline(&self) -> Option<Tick> {
         if self.adc.watched == 0 {

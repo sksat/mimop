@@ -1149,3 +1149,34 @@ fn dfsdm_injected_timer_pulse() {
     }
     assert_eq!(r(&mut b, d + 0x118), 33 << 8);
 }
+
+// RM0433 §§8.7, 30.4. Closing the APB2 gate masks an unread DFSDM result.
+#[test]
+fn dfsdm_irq_across_gate_and_restore() {
+    use mimop::state::SaveState;
+    let mut s = program(&[0xe7fe]);
+    const D: u32 = 0x40017000;
+    for (a, v) in [
+        (R + 0xf0, 1 << 28),
+        (D, 0x80002080),
+        (D + 0x104, 2),
+        (D + 0x100, 0x20001),
+        (D + 16, 17),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    assert!(s.step_one());
+    assert!(s.scs().nvic.is_pending(110));
+    s.cpu_write32(R + 0xf0, 0).unwrap();
+    s.cpu_write32(0xe000_e28c, 1 << 14).unwrap();
+    assert!(s.step_one());
+    assert!(!s.scs().nvic.is_pending(110));
+    let state = s.save_state().unwrap();
+    s.restore_state(&state).unwrap();
+    assert!(s.step_one());
+    assert!(!s.scs().nvic.is_pending(110));
+    s.cpu_write32(R + 0xf0, 1 << 28).unwrap();
+    assert!(s.step_one());
+    assert!(s.scs().nvic.is_pending(110));
+    assert_eq!(s.cpu_read32(D + 0x11c).unwrap(), 17 << 8);
+}

@@ -761,8 +761,13 @@ impl Stm32h743System {
                     .set_line(103 + i, self.bus.hrtim.as_ref().is_some_and(|h| h.irq(i)));
             }
             if self.bus.take_adc_change() {
-                for irq in [18, 127, 110, 111, 112, 113] {
+                for irq in [18, 127] {
                     self.scs.nvic.set_line(irq, self.bus.adc_irq(irq));
+                }
+                if self.bus.sample_dfsdm_lines() {
+                    for irq in 110..=113 {
+                        self.scs.nvic.set_line(irq, self.bus.adc_irq(irq));
+                    }
                 }
             }
             if self.bus.flash_if.take_line_change() {
