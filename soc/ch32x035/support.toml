@@ -19,7 +19,7 @@ watchdogs = "full"
 sleep = { status = "full", note = "RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters" }
 flash = { status = "full", note = "MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered" }
 usb-device = { status = "full", note = "EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token" }
-usb-host = { status = "partial", note = "DMA, SOF, PRE through a full-speed hub and forced SE0/J/K. No bit stuffing, analog line qualification or automatic resume timing" }
+usb-host = { status = "full", note = "DMA for control, bulk, interrupt and isochronous transfers, SOF, low-speed PRE through a full-speed hub, forced SE0/J/K. Packet times do not include stuffed bits" }
 pioc = { status = "full", note = "The WCH manuals leave codec rounding and the first Manchester polarity open. mimop moves a fractional edge to the next HCLK. A Manchester zero stays low and a one goes high, then low" }
 touch-key = { status = "full", note = "RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent" }
 analog = { status = "full", note = "External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band" }

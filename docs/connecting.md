@@ -371,7 +371,46 @@ The Pico and Pico 2 have a **USB serial** sample to try it with.
 Limits:
 
 - Only the first serial port of the firmware is connected. HID devices can enumerate,
-  but the host does not read HID reports. USB host firmware is unsupported.
+  but the host does not read HID reports.
+
+## USB devices
+
+`--usb-peer` attaches a virtual device to firmware that acts as USB host. The XIAO CH32X035
+supports it:
+
+```sh
+mimop run usb_host.elf --board xiao-ch32x035 --usb-peer keyboard
+mimop run usb_host.elf --board xiao-ch32x035 --usb-peer hub:keyboard,cdc,storage
+mimop run usb_host.elf --board xiao-ch32x035 --usb-peer board:usb_device.elf
+```
+
+| Value | Device |
+|---|---|
+| `keyboard` | HID keyboard, low speed |
+| `cdc` | Serial port (CDC ACM) |
+| `storage` | USB drive with 2048 sectors, empty at the start. Saved states keep what the firmware writes |
+| `iso` | Isochronous test device with packets of up to 64 bytes |
+| `hub:A,B,…` | A hub with one to seven of these devices, on ports 1, 2 and so on |
+| `board:FILE` | A second XIAO CH32X035 that runs FILE as USB device |
+
+`--usb-peer` cannot be combined with `--usb`. In a [project](projects.md), set `usb_peer` in
+`[[boards]]` to the same value.
+
+An [input file](testing.md#timed-input) sends data from the device. This line presses the A key
+on port 1 of a hub:
+
+```jsonl
+{"tick":4800000,"usb":"peer","text":"input:1","bytes":[0,0,4,0,0,0,0,0]}
+```
+
+| `text` | `bytes` | Effect |
+|---|---|---|
+| `input:PORT` | An 8-byte keyboard report or serial data | The host receives them |
+| `sector:PORT:N` | 512 bytes | Writes sector N of a drive |
+| `connect:PORT`, `disconnect:PORT` | empty | Plugs a device into the hub or unplugs it |
+| `detach` | empty | Unplugs everything |
+
+PORT is 0 for a device without a hub.
 
 ## Ethernet
 

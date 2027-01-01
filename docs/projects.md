@@ -62,6 +62,7 @@ A project has one board.
 | `revision`, `package`, `errata` | [Chip revision and errata](../README.md#chip-revisions-and-errata), for example `package = "qfn60"` and `errata = ["RP2350-E2=off"]` |
 | `boot` | `"direct"` (default), or `"rom-flash"` to start through the [boot ROM](debugging.md#boot-roms) that you pass with `--bootrom` |
 | `mmio` | `"strict"` (default) or `"lenient"`, see [When a run halts](debugging.md#when-a-run-halts) |
+| `usb_peer` | [USB device](connecting.md#usb-devices) for host firmware, such as `"keyboard"` or `"board:device.elf"` |
 | `position` | See [positions](#positions) |
 
 ### `[[components]]`

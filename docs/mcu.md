@@ -1330,7 +1330,7 @@ The CLI rejects `--revision` and `--errata` for this board.
 | Sleep, Stop and Standby | ✅ | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
-| USB host | 🟡 | DMA, SOF, PRE through a full-speed hub and forced SE0/J/K. No bit stuffing, analog line qualification or automatic resume timing |
+| USB host | ✅ | DMA for control, bulk, interrupt and isochronous transfers, SOF, low-speed PRE through a full-speed hub, forced SE0/J/K. Packet times do not include stuffed bits |
 | Programmable protocol I/O (PIOC) | ✅ | The WCH manuals leave codec rounding and the first Manchester polarity open. mimop moves a fractional edge to the next HCLK. A Manchester zero stays low and a one goes high, then low |
 | Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
@@ -1460,21 +1460,10 @@ and completion events on IRQ49. Hard and cable reset follow RM §3.1.
 RM §21 does not specify the filter width, when IF_RX_BIT reports one
 versus five bits, or wake input qualification. IF_RX_BIT is set on each decoded bit, including the preamble. RX_STATE and the nibble indicator follow symbol progress. PD_FILT_EN delays comparator updates by two stable HCLK cycles. IE_PD_IO routes a transition to WAKE_POLAR on the selected comparator to EXTI29. The BMC API takes decoded half-bit levels and cannot represent shorter glitches.
 
-XIAO CH32X035 のホスト端子には `--usb-peer hub:keyboard,cdc,storage` または
-`mimop.toml` の `[[boards]]` に `usb_peer = "hub:keyboard,cdc,storage"` を指定する。
-単体は `keyboard`、`cdc`、`storage`、`iso`、別の CH32X035 は `board:device.elf`。
-内蔵 FS PHY を使い、`--usb` とは併用しない。ハブは 1 段、最大 7 ポート。
-ディスクは初期値がゼロの 2048 セクタで、書き込みは保存状態に残る。
-
-Rust の `BoardInput::usb_peer` とブラウザの `usb_peer(spec, bytes)` は同じ指定を使う。
-別基板は `board` と ELF バイト列を渡す。入力は `input:1`（ポート 1 の 8 バイトの
-キー報告または CDC パケット）、`sector:3:0`（ポート 3 の LBA 0 に 512 バイト）、
-`disconnect:1`、`connect:1`、`detach`。直結はポート 0。出力は `usb_state_json()`
-の `peer` で読み、`drain:0` で取り出し済みの分を消す。記録例は次の通り。
-
-```jsonl
-{"tick":4800000,"usb":"peer","text":"input:1","bytes":[0,0,4,0,0,0,0,0]}
-```
+To attach a device to the host port, see [USB devices](connecting.md#usb-devices).
+The chip uses its internal full-speed PHY. RM §18.2.3.9 mentions `bUH_TX_BUS_RESUME`, which
+sends a 30 ms wake-up signal, but no register of the manual contains this bit. Firmware can
+drive the wake-up signal (K) with `BASE_CTRL`.
 
 In USBFS host mode, use `System::set_usb_peer` with
 `Some(mimop::usb::link::Peer::keyboard())`, `Some(Peer::cdc())`,
