@@ -596,9 +596,16 @@ impl Stm32g071Bus {
         if self.rtc.domain.rtc.watching_pins() {
             self.sample_rtc();
         }
-        let edge = self
-            .exti
-            .sample(self.gpio.each_ref().map(GpioPort::pad_levels));
+        let edge = self.exti.sample_with_edges(
+            self.gpio.each_ref().map(GpioPort::pad_levels),
+            |line, high| {
+                if self.rcc.gate(rcc::reg::AHBENR, 0) {
+                    self.dmamux.edge(Some(line), Some(line), high);
+                    self.irq_dirty |= 1 << 15;
+                    self.next_due.set(None);
+                }
+            },
+        );
         if edge != 0
             && self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
         {
@@ -822,7 +829,10 @@ impl Stm32g071Bus {
             }
         }
         for (i, pins) in levels.into_iter().enumerate().take(2) {
-            self.lptim.route(i, outputs[i]);
+            self.lptim.route(
+                i,
+                outputs[i] || self.dmamux.listens(Some(20 + i as u8), Some(20 + i as u8)),
+            );
             for (pin, high) in pins.into_iter().enumerate() {
                 self.lptim.input(i, pin, high, at);
             }
@@ -831,6 +841,7 @@ impl Stm32g071Bus {
         self.next_due.set(None);
     }
     fn sync_lptim(&mut self, at: Tick) {
+        let old = [self.lptim.output(0), self.lptim.output(1)];
         use crate::rcc::reg::*;
         for (i, (en, rst, bit)) in [(APBENR1, APBRSTR1, 31), (APBENR1, APBRSTR1, 30)]
             .into_iter()
@@ -857,6 +868,14 @@ impl Stm32g071Bus {
         self.irq_dirty |= 0x30;
         self.next_due.set(None);
         self.route_lptim(at);
+        for (i, prev) in old.into_iter().enumerate() {
+            let high = self.lptim.output(i) == Some(true);
+            if high != (prev == Some(true)) && self.rcc.gate(AHBENR, 0) {
+                let input = Some(20 + i as u8);
+                self.dmamux.edge(input, input, high);
+                self.irq_dirty |= 1 << 15;
+            }
+        }
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.tick);
@@ -1457,7 +1476,7 @@ impl Stm32g071Bus {
                     }
                     13 => self.dma.irq(0),
                     14 => self.dma.irq(1) || self.dma.irq(2),
-                    _ => (3..7).any(|ch| self.dma.irq(ch)),
+                    _ => self.dmamux.irq() || (3..7).any(|ch| self.dma.irq(ch)),
                 },
                 |irq, high| levels = (levels & !(1 << irq)) | (u32::from(high) << irq),
             );
@@ -2133,11 +2152,15 @@ impl Stm32g071Bus {
                 }
             }
             Target::Dmamux(o) => {
+                self.irq_dirty |= 1 << 15;
                 if self.rcc.gate(rcc::reg::AHBENR, 0)
                     && let Some(s) = self.dmamux.write(o & !3, shifted, lanes)
                 {
                     self.attention
                         .set_unsupported(format!("unsupported STM32G071 {s}"))
+                }
+                if self.lptim.configured() {
+                    self.route_lptim(self.tick);
                 }
                 if self.rcc.gate(rcc::reg::AHBENR, 0) && o < 28 {
                     let ch = (o / 4) as usize;
@@ -2477,6 +2500,12 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         let Some(id) = self.dmamux.selected_request(ch) else {
             return false;
         };
+        if !self.dmamux.open(ch) {
+            return false;
+        }
+        if id <= 4 {
+            return self.dmamux.generated(id);
+        }
         if let Some((spi_i2c, tx)) = crate::dma_map::serial_request(id) {
             return self.serial_dma(spi_i2c, tx);
         }
@@ -2499,6 +2528,12 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
     fn write(&mut self, address: u32, width: usize, value: u32) -> Result<(), DmaPortError> {
         self.write_access(address, width, value)
             .map_err(|_| DmaPortError)
+    }
+    fn item_transferred(&mut self, _: usize, ch: usize) {
+        if self.dma.read(8 + 20 * ch as u32) & (1 << 14) == 0 {
+            self.dmamux.acknowledge(ch);
+            self.irq_dirty |= 1 << 15;
+        }
     }
     fn dma_irq_dirty(&mut self) {
         self.irq_dirty |= 7 << 13;

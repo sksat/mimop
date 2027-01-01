@@ -151,6 +151,9 @@ impl Stm32h743Bus {
     }
     fn route(&self, c: usize, s: usize, dir: u32) -> Option<(u32, bool)> {
         let request = self.mux.selected_request(8 * c + s)?;
+        if request <= 8 {
+            return Some((0, self.mux.generated(request)));
+        }
         if let Some(unit) = adc_unit(request) {
             let stream = &self.dma[c].streams[s];
             if dir != 0 || stream.peripheral_size().is_none() {
@@ -223,8 +226,26 @@ impl Stm32h743Bus {
         }
     }
 
+    /// Deliver an internal signal transition using RM0433 Tables 126–127 or 129–130.
+    pub fn dmamux_edge(&mut self, d3: bool, sync: Option<u8>, trigger: Option<u8>, high: bool) {
+        if d3 && self.rcc.bdma_enabled() {
+            self.mux2.edge(sync, trigger, high);
+            self.service_bdma();
+        }
+        if !d3 && self.rcc.dma_clocks() != 0 {
+            self.mux.edge(sync, trigger, high);
+            self.service_dma();
+        }
+        self.lines_dirty = true;
+        self.deadline.set(None);
+    }
     pub(super) fn mux_changed(&mut self, channel: usize) -> Result<(), &'static str> {
         self.deadline.set(None);
+        self.lines_dirty = true;
+        self.adc_changed();
+        if self.lptim.configured() {
+            self.route_lptim(self.now);
+        }
         if let Some(request) = self.mux.selected_request(channel) {
             let s = &self.dma[channel / 8].streams[channel % 8];
             if s.enabled() && s.direction() != 2 && adc_unit(request).is_some() {
@@ -273,6 +294,9 @@ impl DmaPort for Stm32h743Bus {
     const DMA1_M2M: bool = true;
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
         let request = self.mux.selected_request(c * 8 + s)?;
+        if !self.mux.open(c * 8 + s) {
+            return Some(false);
+        }
         if (95..=100).contains(&request) {
             return Some(
                 self.hrtim
@@ -320,7 +344,8 @@ impl DmaPort for Stm32h743Bus {
         self.route(c, s, dir).map(|(reg, _)| reg)
     }
     fn request(&self, c: usize, s: usize, _channel: u32, dir: u32) -> Option<bool> {
-        self.route(c, s, dir).map(|(_, level)| level)
+        self.route(c, s, dir)
+            .map(|(_, level)| level && self.mux.open(c * 8 + s))
     }
     fn memory_accessible(&mut self, a: u32, width: usize, write: bool) -> bool {
         if !a.is_multiple_of(width as u32) {
@@ -398,6 +423,9 @@ impl DmaPort for Stm32h743Bus {
         self.read(src, width)
             .and_then(|value| self.write(dst, width, value))
             .map_err(|_| DmaPortError)
+    }
+    fn acknowledge(&mut self, c: usize, s: usize) {
+        self.mux.acknowledge(c * 8 + s);
     }
     fn dma_irq_dirty(&mut self) {
         self.dma_lines_dirty = u16::MAX;

@@ -76,6 +76,13 @@ impl Exti {
         }
     }
     pub fn sample(&mut self, levels: [u16; 5]) -> u32 {
+        self.sample_with_edges(levels, |_, _| {})
+    }
+    pub(crate) fn sample_with_edges(
+        &mut self,
+        levels: [u16; 5],
+        mut on_edge: impl FnMut(u8, bool),
+    ) -> u32 {
         let mut edge = 0;
         for pin in 0..16 {
             let port = (self.exticr[pin / 4] >> ((pin % 4) * 8)) & 15;
@@ -90,6 +97,9 @@ impl Exti {
             let bit = 1u16 << pin;
             let was = self.prev[index] & bit != 0;
             let now = levels[index] & bit != 0;
+            if was != now {
+                on_edge(pin as u8, now);
+            }
             if pin == 11 {
                 edge = mimop_stm32_common::ip::tim::trgo::pad_edge(was, now);
             }

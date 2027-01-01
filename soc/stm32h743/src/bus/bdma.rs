@@ -4,13 +4,8 @@ use super::*;
 use mimop_stm32_common::ip::dma_channel::{
     self as channel, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*,
 };
-use mimop_stm32_common::ip::dmamux::reg as mux;
 
 pub type Bdma = channel::ChannelDma<8, 8>;
-const EGE: u32 = 1 << 9;
-const SE: u32 = 1 << 16;
-const GE: u32 = 1 << 16;
-
 const fn control(i: usize) -> u32 {
     CHANNEL_BASE + CHANNEL_STRIDE * i as u32
 }
@@ -29,8 +24,8 @@ impl Stm32h743Bus {
         }
         Err(match self.mux2.selected_request(i) {
             Some(9..=14) if cr & PINC != 0 => "BDMA incrementing serial peripheral address",
-            None | Some(9..=12) => return Ok(()),
-            Some(1..=8) => "DMAMUX2 request generator",
+            None | Some(1..=12) => return Ok(()),
+
             Some(13 | 14) if cr & (3 << 8) == 0 => return Ok(()),
             Some(13 | 14) => "I2C4 BDMA peripheral width",
             Some(15 | 16) => "SAI4 BDMA request",
@@ -70,18 +65,18 @@ impl Stm32h743Bus {
         lanes: u32,
     ) -> Result<(), &'static str> {
         let old = self.mux2.read(offset);
+        self.lines_dirty = true;
         let result = match self.mux2.write(offset, value, lanes) {
-            Some(_) if offset >= mux::RG_BASE => Err("DMAMUX2 request generator (GE)"),
-            Some(_) => Err("DMAMUX2 synchronization (SE)"),
-            None if offset < 32 && self.mux2.read(offset) & EGE != 0 => {
-                Err("DMAMUX2 event generation (EGE)")
-            }
+            Some(reason) => Err(reason),
             None if offset < 32 => self.bdma_route(offset as usize / 4),
             None => Ok(()),
         };
         if result.is_err() {
             self.mux2.write(offset, old, !0);
         } else {
+            if self.lptim.configured() {
+                self.route_lptim(self.now);
+            }
             self.service_bdma();
         }
         result
@@ -89,12 +84,8 @@ impl Stm32h743Bus {
     pub(super) fn valid_bdma(&self) -> bool {
         self.bdma.valid_saved_state()
             && self.mux2.valid_saved_state()
-            && self.mux2.read(mux::CSR) == 0
-            && self.mux2.read(mux::RGSR) == 0
             && (0..8).all(|i| {
-                self.mux2.read(4 * i as u32) & (SE | EGE) == 0
-                    && self.mux2.read(mux::RG_BASE + 4 * i as u32) & GE == 0
-                    && self.bdma_route(i).is_ok()
+                self.bdma_route(i).is_ok()
                     && (self.bdma.read(control(i)) & EN == 0
                         || channel::validate_start(self, 0, i) == DmaStart::Valid)
             })
@@ -105,9 +96,16 @@ impl Stm32h743Bus {
         }
         // D3 MMIO writes may themselves change a request level.
         self.servicing_bdma = true;
+        let mut passes = 0;
         while self.rcc.bdma_enabled()
             && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
         {
+            passes += 1;
+            if passes > 65535 {
+                self.attention
+                    .set_unsupported_if_absent(|| "unsupported: BDMA request cycle".into());
+                break;
+            }
             channel::service(self, 0);
         }
         self.servicing_bdma = false;
@@ -145,6 +143,12 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         let Some(request) = self.mux2.selected_request(i) else {
             return false;
         };
+        if !self.mux2.open(i) {
+            return false;
+        }
+        if request <= 8 {
+            return self.mux2.generated(request);
+        }
         if request == 17 {
             return cr & MEM2MEM == 0
                 && self.adc.model.request(2)
@@ -196,6 +200,12 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
             return Err(DmaPortError);
         }
         self.write(a, d3(a, size)?, v).map_err(|_| DmaPortError)
+    }
+    fn item_transferred(&mut self, _: usize, i: usize) {
+        if self.bdma.read(control(i)) & MEM2MEM == 0 {
+            self.mux2.acknowledge(i);
+            self.lines_dirty = true;
+        }
     }
     fn dma_irq_dirty(&mut self) {
         self.lines_dirty = true;

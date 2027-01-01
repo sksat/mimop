@@ -109,27 +109,13 @@ fn d3_only() {
 }
 #[test]
 fn mux_errors() {
-    for (id, name) in [
-        (1, "generator"),
-        (15, "SAI4"),
-        (17, "ADC3 BDMA requires ADC3_DR"),
-    ] {
+    for (id, name) in [(15, "SAI4"), (17, "ADC3 BDMA requires ADC3_DR")] {
         let mut b = bus();
         enable(&mut b);
         w(&mut b, M, id);
         assert_eq!(b.take_unsupported(), None);
         start(&mut b, 0, L + 36, S, 1, 0);
         halt(&mut b, name);
-    }
-    for (a, v, reason) in [
-        (M, 512, "event"),
-        (M + 28, 65536, "synchronization"),
-        (M + 0x11c, 65536, "generator"),
-    ] {
-        let mut b = bus();
-        enable(&mut b);
-        w(&mut b, a, v);
-        halt(&mut b, reason);
     }
 }
 #[test]
@@ -200,19 +186,16 @@ fn peripheral_request_with_d2_address_faults() {
 }
 
 #[test]
-fn unsupported_modes_halt_under_either_policy() {
-    use mimop::board::MmioPolicy;
-    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
-        for (addr, value) in [(M, 512), (M + 28, 1 << 16), (M + 0x11c, 1 << 16)] {
-            let mut s = program(&[0x6008]);
-            s.set_mmio_policy(policy);
-            enable(s.bus_mut());
-            s.cpu_mut().r[0] = value;
-            s.cpu_mut().r[1] = addr;
-            assert!(!s.step_one());
-            assert!(s.halt_reason().unwrap().contains("DMAMUX2"));
-        }
-    }
+fn generated_transfer() {
+    // RM0433 Tables 128–130. LPTIM2_OUT selects SIG_ID 10.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, M, 1);
+    w(&mut b, M + 256, 10 | 0x30000 | 3 << 19);
+    w(&mut b, S, 0x41);
+    start(&mut b, 0, S, S + 4, 4, 128);
+    b.dmamux_edge(true, Some(8), Some(10), true);
+    assert_eq!(r(&mut b, S + 4), 0x41414141);
 }
 
 #[test]

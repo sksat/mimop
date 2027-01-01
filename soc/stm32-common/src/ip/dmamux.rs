@@ -19,6 +19,10 @@ pub mod reg {
     pub const RGCFR: u32 = 0x144;
 }
 use reg::*;
+const ENABLE: u32 = 1 << 16;
+fn quota(v: u32) -> u8 {
+    ((v >> 19) & 31) as u8 + 1
+}
 const CHANNEL_MASK: u32 = 0x1fff_03ff;
 const GENERATOR_MASK: u32 = 0x00ff_011f;
 
@@ -27,6 +31,8 @@ const GENERATOR_MASK: u32 = 0x00ff_011f;
 pub struct Dmamux<const CHANNELS: usize, const GENERATORS: usize> {
     channels: Vec<u32>,
     generators: Vec<u32>,
+    quota: Vec<u8>,
+    pending: Vec<u8>,
     csr: u32,
     rgsr: u32,
 }
@@ -41,6 +47,8 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
         Self {
             channels: vec![0; C],
             generators: vec![0; G],
+            quota: vec![0; C],
+            pending: vec![0; G],
             csr: 0,
             rgsr: 0,
         }
@@ -51,6 +59,87 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
             .get(channel)
             .map(|v| *v as u8)
             .filter(|v| *v != 0)
+    }
+    /// True if a peripheral request may pass through this channel.
+    pub fn open(&self, i: usize) -> bool {
+        self.channels[i] & ENABLE == 0 || self.quota[i] != 0
+    }
+    /// Generator outputs occupy DMAREQ_ID 1 through G.
+    pub fn generated(&self, id: u8) -> bool {
+        self.pending
+            .get(id.wrapping_sub(1) as usize)
+            .is_some_and(|n| *n != 0)
+    }
+    /// Interrupt output after applying the individual overrun masks.
+    pub fn irq(&self) -> bool {
+        let enabled = |flags: u32, configs: &[u32]| {
+            flags != 0
+                && configs
+                    .iter()
+                    .enumerate()
+                    .any(|(i, v)| flags & (1 << i) != 0 && v & 256 != 0)
+        };
+        enabled(self.csr, &self.channels) || enabled(self.rgsr, &self.generators)
+    }
+    /// A connected internal output must schedule transitions even without a bonded pad.
+    pub fn listens(&self, sync: Option<u8>, trigger: Option<u8>) -> bool {
+        self.channels
+            .iter()
+            .any(|v| v & ENABLE != 0 && Some((v >> 24) as u8) == sync)
+            || self
+                .generators
+                .iter()
+                .any(|v| v & ENABLE != 0 && Some((v & 31) as u8) == trigger)
+    }
+    /// Deliver one transition using the SoC's separate SYNC_ID and SIG_ID tables.
+    pub fn edge(&mut self, sync: Option<u8>, trigger: Option<u8>, rising: bool) {
+        let polarity = if rising { 1 << 17 } else { 1 << 18 };
+        for (configs, counts, flags, input, shift) in [
+            (&self.channels, &mut self.quota, &mut self.csr, sync, 24),
+            (
+                &self.generators,
+                &mut self.pending,
+                &mut self.rgsr,
+                trigger,
+                0,
+            ),
+        ] {
+            let Some(id) = input else { continue };
+            for (i, &v) in configs.iter().enumerate() {
+                if v & ENABLE != 0 && v & polarity != 0 && (v >> shift) & 31 == u32::from(id) {
+                    if counts[i] == 0 {
+                        counts[i] = quota(v);
+                    } else {
+                        *flags |= 1 << i;
+                    }
+                }
+            }
+        }
+    }
+    /// Consume a request on DMA acknowledgement, never on a speculative poll.
+    pub fn acknowledge(&mut self, i: usize) {
+        let v = self.channels[i];
+        let id = (v as u8).wrapping_sub(1) as usize;
+        if let Some(n) = self.pending.get_mut(id) {
+            *n = n.saturating_sub(1);
+        }
+        if v & (ENABLE | 512) == 0 {
+            return;
+        }
+        if v & ENABLE == 0 && self.quota[i] == 0 {
+            self.quota[i] = quota(v);
+        }
+        self.quota[i] = self.quota[i].saturating_sub(1);
+        if self.quota[i] == 0 && v & 512 != 0 {
+            let (sync, trigger) = match (C, i) {
+                (16, 0..3) | (8, 0..6) => (Some(i as u8), Some(i as u8)),
+                (8, 6) => (None, Some(6)),
+                (7, 0..4) => (Some(16 + i as u8), Some(16 + i as u8)),
+                _ => return,
+            };
+            self.edge(sync, trigger, true);
+            self.edge(sync, trigger, false);
+        }
     }
     /// Read an architected register.
     pub fn read(&self, offset: u32) -> u32 {
@@ -97,7 +186,7 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
             _ => 0,
         }
     }
-    /// Write a register; enabling a feature outside pass-through returns its diagnostic.
+    /// Update routing and clear the corresponding counter on reconfiguration.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) -> Option<&'static str> {
         if offset == CFR {
             self.csr &= !(value & lanes);
@@ -109,21 +198,31 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
         }
         if offset < CSR && offset.is_multiple_of(4) {
             if let Some(v) = self.channels.get_mut((offset / 4) as usize) {
-                *v = merge(*v, value, lanes, CHANNEL_MASK);
-                // RM0444 DMAMUX: EGE events feed request-generator or synchronization
-                // inputs on G0; those consumers already halt as unsupported when enabled.
-                if *v & (1 << 16) != 0 {
-                    return Some("DMAMUX synchronization");
+                let mask = if *v & (ENABLE | 512) != 0 {
+                    CHANNEL_MASK & !(31 << 19)
+                } else {
+                    CHANNEL_MASK
+                };
+                let next = merge(*v, value, lanes, mask);
+                if (*v ^ next) & !256 != 0 {
+                    self.quota[offset as usize / 4] = 0;
                 }
+                *v = next;
             }
         } else if (RG_BASE..RGSR).contains(&offset)
             && offset.is_multiple_of(4)
             && let Some(v) = self.generators.get_mut(((offset - RG_BASE) / 4) as usize)
         {
-            *v = merge(*v, value, lanes, GENERATOR_MASK);
-            if *v & (1 << 16) != 0 {
-                return Some("DMAMUX request generator");
+            let mask = if *v & ENABLE != 0 {
+                GENERATOR_MASK & !(31 << 19)
+            } else {
+                GENERATOR_MASK
+            };
+            let next = merge(*v, value, lanes, mask);
+            if (*v ^ next) & !256 != 0 {
+                self.pending[(offset - RG_BASE) as usize / 4] = 0;
             }
+            *v = next;
         }
         None
     }
@@ -131,6 +230,16 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
     pub fn valid_saved_state(&self) -> bool {
         C <= 32
             && G <= 32
+            && self.quota.len() == C
+            && self.pending.len() == G
+            && self.csr & !Self::writable_mask(CFR) == 0
+            && self.rgsr & !Self::writable_mask(RGCFR) == 0
+            && self
+                .quota
+                .iter()
+                .zip(&self.channels)
+                .chain(self.pending.iter().zip(&self.generators))
+                .all(|(&n, &v)| n <= quota(v))
             && self.channels.len() == C
             && self.generators.len() == G
             && self.channels.iter().all(|v| v & !CHANNEL_MASK == 0)

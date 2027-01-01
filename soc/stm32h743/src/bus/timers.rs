@@ -329,6 +329,13 @@ impl Stm32h743Bus {
         for (i, t) in self.tim.iter_mut().enumerate() {
             let changed = if self.adc.watched & (1 << i) != 0 {
                 let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
+                if i == TimId::Tim12 as usize {
+                    for edge in [1, 2] {
+                        if edges.trgo() & edge != 0 {
+                            self.mux.edge(Some(7), Some(7), edge == 1);
+                        }
+                    }
+                }
                 self.adc.model.timer_edges(i, edges, now);
                 if edges.trgo() & 1 != 0 {
                     dac |= self.adc.dac_mask & (1 << i);
@@ -478,6 +485,19 @@ impl Stm32h743Bus {
             }
             let levels = self.gpio[port].pad_levels();
             let changed = self.exti.sample(port, levels, &self.exticr);
+            for line in [0, 2] {
+                if changed & (1 << line) != 0 && (self.exticr[0] >> (line * 4)) & 15 == port as u32
+                {
+                    let high = levels & (1 << line) != 0;
+                    if line == 0 && self.rcc.dma_clocks() != 0 {
+                        self.mux.edge(Some(6), Some(6), high);
+                    }
+                    if self.rcc.bdma_enabled() {
+                        let n = (line / 2) as u8;
+                        self.mux2.edge(Some(14 + n), Some(20 + n), high);
+                    }
+                }
+            }
             if self.adc.pads {
                 for line in [11, 15] {
                     let bit = 1 << line;
@@ -579,6 +599,13 @@ impl Stm32h743Bus {
         }
         if let Some(before) = before {
             let e = self.tim[i].write_edges(before, offset, value & lanes);
+            if i == TimId::Tim12 as usize {
+                for edge in [1, 2] {
+                    if e.trgo() & edge != 0 {
+                        self.mux.edge(Some(7), Some(7), edge == 1);
+                    }
+                }
+            }
             self.adc.model.timer_edges(i, e, self.now);
             if self.adc.dac_mask & (1 << i) != 0 && e.trgo() & 1 != 0 {
                 self.dac_edge(crate::dac::Trigger::Tim(i), self.now);

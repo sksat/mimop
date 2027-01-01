@@ -141,6 +141,7 @@ All crates in the workspace share one version and are released together.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
+  DMAMUX1 and DMAMUX2 gate requests, chain channel events and report overruns.
   DMA streams buffer and pack transfers, arbitrate requests and flush on suspension.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.

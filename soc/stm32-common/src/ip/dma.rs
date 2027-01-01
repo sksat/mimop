@@ -54,6 +54,8 @@ pub trait DmaPort {
         channel: u32,
         direction: u32,
     ) -> Option<bool>;
+    /// Consume one request after a successful transfer.
+    fn acknowledge(&mut self, _controller: usize, _stream: usize) {}
     /// Transfer one item; return an error when either bus access fails.
     fn transfer(
         &mut self,
@@ -371,6 +373,9 @@ pub fn service(port: &mut impl DmaPort) {
                         port.dma_mut(controller).set_flag(stream, bit::TEIF);
                     } else if port.dma(controller).streams[stream].enabled() {
                         // A timer-paced write can reset its own controller via RCC.
+                        if dir != 2 && beat == 0 {
+                            port.acknowledge(controller, stream);
+                        }
                         let done = port.dma_mut(controller).streams[stream].finish_item();
                         if done.half {
                             port.dma_mut(controller).set_flag(stream, bit::HTIF);

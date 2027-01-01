@@ -703,6 +703,8 @@ impl Stm32h743Bus {
             || (irq == 61 && self.eth_line())
             || (irq == 77 && self.usb_irq(0))
             || (irq == 101 && self.usb_irq(1))
+            || (irq == 102 && self.rcc.dma_clocks() != 0 && self.mux.irq())
+            || (irq == 128 && self.rcc.bdma_enabled() && self.mux2.irq())
             || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
             || dma::IRQS
@@ -826,8 +828,14 @@ impl Stm32h743Bus {
             }
         }
         for (i, pins) in levels.into_iter().enumerate().take(5) {
-            self.lptim
-                .route(i, outputs[i] || self.adc.lp_mask & (1 << i) != 0);
+            self.lptim.route(
+                i,
+                outputs[i]
+                    || (i < 3 && self.mux.listens(Some(i as u8 + 3), Some(i as u8 + 3)))
+                    || ((1..=2).contains(&i)
+                        && self.mux2.listens(Some(7 + i as u8), Some(8 + 2 * i as u8)))
+                    || self.adc.lp_mask & (1 << i) != 0,
+            );
             for (pin, high) in pins.into_iter().enumerate() {
                 self.lptim.input(i, pin, high, at);
             }
@@ -867,6 +875,16 @@ impl Stm32h743Bus {
         self.route_lptim(at);
         for (i, old) in before.into_iter().enumerate() {
             let high = self.lptim.output(i) == Some(true);
+            if old != high {
+                if self.rcc.dma_clocks() != 0 {
+                    self.mux.edge(Some(i as u8 + 3), Some(i as u8 + 3), high);
+                }
+                if i != 0 && self.rcc.bdma_enabled() {
+                    self.mux2
+                        .edge(Some(i as u8 + 7), Some(8 + 2 * i as u8), high);
+                }
+                self.lines_dirty = true;
+            }
             if old != high && self.adc.lp_mask & (1 << i) != 0 {
                 self.adc.model.lptim_edge(i, if high { 1 } else { 2 }, at);
                 if high

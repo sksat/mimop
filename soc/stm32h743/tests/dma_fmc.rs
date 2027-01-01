@@ -105,12 +105,6 @@ fn mux_routes() {
             assert_eq!(r(&mut b, D + 16) & 1, 1);
         }
     }
-    for (o, msg) in [(60, "synchronization"), (0x11c, "generator")] {
-        let mut b = bus();
-        w(&mut b, R + 0xd8, 2);
-        w(&mut b, M + o, 65536);
-        halt(&mut b, msg);
-    }
     let mut b = bus();
     w(&mut b, R + 0xd8, 1);
     w(&mut b, M, 46);
@@ -152,20 +146,14 @@ fn rng_polling() {
 #[test]
 fn staged_and_external() {
     use mimop::board::MmioPolicy;
-    for a in [
-        0x60000000, 0x70000000, 0x80000000, 0xc0000000, 0xd0000000, 0x58025800, 0x58025900,
-    ] {
+    for a in [0x60000000, 0x70000000, 0x80000000, 0xc0000000, 0xd0000000] {
         let mut s = program(&[0x6008, 0x2401]);
         s.set_mmio_policy(MmioPolicy::Lenient);
         s.cpu_mut().r[0] = 1 << 16;
         s.cpu_mut().r[1] = a;
         s.cpu_write32(R + 0xe0, 1 << 21).unwrap();
         assert!(!s.step_one(), "{a:x}");
-        assert!(
-            s.halt_reason()
-                .unwrap()
-                .contains(if a < 0x60000000 { "DMAMUX2" } else { "FMC" })
-        );
+        assert!(s.halt_reason().unwrap().contains("FMC"));
     }
 }
 
@@ -267,4 +255,42 @@ fn lisr_poll_ends_at_usart_tx_dma_completion() {
     b.sync(Tick(1000));
     assert_eq!(r(&mut b, D + 20), 0);
     assert_ne!(r(&mut b, D) & 32, 0);
+}
+
+#[test]
+fn generated_request_and_overrun() {
+    // RM0433 Tables 124–127 and §17.4.5. EXTI0 clocks generator zero.
+    let mut b = bus();
+    w(&mut b, R + 0xd8, 1);
+    w(&mut b, M, 1);
+    w(&mut b, M + 256, 6 | 0x30100 | 1 << 19);
+    w(&mut b, AXI, 0x55);
+    start(&mut b, D + 16, AXI, AXI + 4, 2, 1 << 10);
+    b.dmamux_edge(false, Some(6), Some(6), true);
+    assert_eq!(r(&mut b, AXI + 4), 0x5555);
+    for _ in 0..2 {
+        b.dmamux_edge(false, Some(6), Some(6), true);
+    }
+    assert!(b.irq_line(102));
+    w(&mut b, M + 0x144, 1);
+    assert!(!b.irq_line(102));
+}
+
+#[test]
+fn lptim1_drives_generator_without_output_pin() {
+    // RM0433 Table 126, §§17.4.5 and 43. LPTIM1_OUT clocks generator zero.
+    let mut s = program(&[0xe7fe]);
+    let t = 0x40002400;
+    let b = s.bus_mut();
+    w(b, R + 0xd8, 1);
+    w(b, R + 0xe8, 1 << 9);
+    w(b, M, 1);
+    w(b, M + 256, 3 | 0x30000);
+    w(b, AXI, 0x42);
+    start(b, D + 16, AXI, AXI + 4, 2, 1 << 10);
+    for (a, v) in [(t + 16, 1), (t + 24, 20), (t + 20, 8), (t + 16, 5)] {
+        w(b, a, v);
+    }
+    s.run_until(Tick(65));
+    assert_eq!(s.cpu_read32(AXI + 4), Ok(0x4242));
 }
