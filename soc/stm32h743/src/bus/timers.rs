@@ -263,9 +263,33 @@ impl Stm32h743Bus {
         }
     }
 
+    pub(crate) fn core_lockup(&mut self, now: Tick) {
+        if self.break_locks & 64 != 0 {
+            self.system_break(true, now);
+        }
+    }
+    pub(super) fn system_break(&mut self, active: bool, now: Tick) {
+        for id in [
+            TimId::Tim1,
+            TimId::Tim8,
+            TimId::Tim15,
+            TimId::Tim16,
+            TimId::Tim17,
+        ] {
+            self.tim[id as usize].system_break(active, now);
+        }
+        if self.rcc.link_enabled(crate::hrtim::GATE) {
+            let clock = self.hrtim_clock();
+            let h = self.hrtim.get_or_insert_with(Default::default);
+            h.configure(now, clock);
+            h.system_fault(active);
+        }
+        self.invalidate_linked_timers();
+        self.drive_timers();
+    }
     pub(super) fn drive_hrtim(&mut self) {
         for &(port, pin, line) in &self.routes.hr {
-            self.gpio[port].set_af_output(pin, self.hrtim.as_ref().map(|h| h.pad(line)));
+            self.gpio[port].set_af_output(pin, self.hrtim.as_ref().and_then(|h| h.drive(line)));
             self.dirty_ports |= 1 << port;
         }
     }

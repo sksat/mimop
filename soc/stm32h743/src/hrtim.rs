@@ -186,6 +186,10 @@ pub(crate) struct Hrtim {
     burst: [u32; 6],
     cursor: u8,
     outputs: u32,
+    faulted: u32,
+    system_fault: bool,
+    isr: u32,
+    ier: u32,
     pub(crate) requests: u8,
     pub(crate) pulses: u8,
     pub(crate) dac: u8,
@@ -218,7 +222,32 @@ impl Hrtim {
             .min()
             .map(Tick)
     }
-    pub(crate) fn pad(&self, line: usize) -> bool {
+    pub(crate) fn system_fault(&mut self, active: bool) {
+        if active && !self.system_fault {
+            self.isr |= 32;
+        }
+        self.system_fault = active;
+        if active {
+            for line in 0..10 {
+                if self.units[1 + line / 2].regs[25] & (48 << (16 * (line % 2))) != 0 {
+                    self.faulted |= 1 << line;
+                }
+            }
+            self.outputs &= !self.faulted;
+        }
+    }
+    pub(crate) fn drive(&self, line: usize) -> Option<bool> {
+        let control = self.units[1 + line / 2].regs[25] >> (16 * (line % 2));
+        if self.faulted & (1 << line) != 0 {
+            return match control & 48 {
+                16 => Some(control & 2 == 0),
+                32 => Some(control & 2 != 0),
+                _ => None,
+            };
+        }
+        Some(self.pad(line))
+    }
+    fn pad(&self, line: usize) -> bool {
         let u = &self.units[1 + line / 2];
         let ch = line % 2;
         let control = u.regs[25];
@@ -238,6 +267,9 @@ impl Hrtim {
         active ^ (control & (2 << (16 * ch)) != 0)
     }
     pub(crate) fn irq(&self, i: usize) -> bool {
+        if i == 6 {
+            return self.isr & self.ier != 0;
+        }
         let r = &self.units[i].regs;
         r[1] & r[3] & 0x3fff != 0
     }
@@ -363,14 +395,23 @@ impl Hrtim {
         if (0x3bc..=0x3c8).contains(&off) {
             return self.adc[((off - 0x3bc) / 4) as usize];
         }
+        if off == 0x388 {
+            return self.isr;
+        }
+        if off == 0x390 {
+            return self.ier;
+        }
+        if off == 0x39c {
+            return self.faulted;
+        }
         if off == 0x394 {
             return self.outputs;
         }
         let i = (off / 128) as usize;
         if i > 0 && i < 6 && off % 128 == 4 {
             return self.units[i].regs[1]
-                | (u32::from(self.pad(2 * i - 2)) << 18)
-                | (u32::from(self.pad(2 * i - 1)) << 19);
+                | (u32::from(self.drive(2 * i - 2).unwrap_or(false)) << 18)
+                | (u32::from(self.drive(2 * i - 1).unwrap_or(false)) << 19);
         }
         let word = (off % 128 / 4) as usize;
         self.units
@@ -398,9 +439,23 @@ impl Hrtim {
         if off == 0x3f0 {
             return self.burst_write(v);
         }
+        if off == 0x38c {
+            self.isr &= !v;
+            return Ok(());
+        }
+        if off == 0x390 {
+            if v & !32 != 0 {
+                return Err("HRTIM common interrupt source");
+            }
+            self.ier = v;
+            return Ok(());
+        }
         if off == 0x394 || off == 0x398 {
             if off == 0x394 {
-                self.outputs |= v & 1023;
+                if !self.system_fault {
+                    self.faulted &= !v;
+                }
+                self.outputs |= v & 1023 & !self.faulted;
             } else {
                 self.outputs &= !v;
             }
@@ -513,13 +568,21 @@ impl Hrtim {
                         u.start_until[ch] = 0;
                     }
                 }
-                if v & !0x004a014a != 0 {
+                if (u.regs[25] ^ v) & 0x00300030 != 0
+                    && (enabled & (1 << i) != 0 || self.faulted & (3 << (2 * i - 2)) != 0)
+                {
+                    return Err("HRTIM live fault state change");
+                }
+                if v & !0x007a017a != 0 {
                     return Err("HRTIM output control");
                 }
                 if (u.regs[25] ^ v) & 256 != 0 && enabled & (1 << i) != 0 {
                     return Err("HRTIM live dead time enable");
                 }
                 u.regs[25] = v;
+                if self.system_fault {
+                    self.system_fault(true);
+                }
             }
             15..=18 if i != 0 => {
                 if v & !0x1f_fffd != 0 {

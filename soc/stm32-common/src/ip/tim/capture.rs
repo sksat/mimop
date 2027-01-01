@@ -351,7 +351,7 @@ impl<I: TimInstance> Tim<I> {
     pub fn drives_break(&self, pin: usize) -> bool {
         self.bridge
             .as_ref()
-            .is_some_and(|b| b.break_drive & (1 << pin) != 0)
+            .is_some_and(|b| pin != 0 && b.breaks & (1 << pin) != 0)
     }
     pub(super) fn break_request(&mut self, pin: usize) {
         let bd = self.get(reg::BDTR);
@@ -361,7 +361,7 @@ impl<I: TimInstance> Tim<I> {
             && self.uses_aux(pin)
             && (bd & polarity != 0) == (self.route_register(0x5c + pin as u32 * 4) & 512 != 0)
         {
-            self.bridge.get_or_insert_with(Default::default).break_drive |= 1 << pin;
+            self.bridge.get_or_insert_with(Default::default).breaks |= 1 << pin;
         }
     }
     pub(super) fn disarm_break(&mut self, pin: usize) {
@@ -372,7 +372,7 @@ impl<I: TimInstance> Tim<I> {
         }
         let b = self.bridge.get_or_insert_with(Default::default);
         if bd & 0x8000 == 0 && bd & (1 << (27 + pin)) != 0 {
-            b.break_drive &= !(1 << pin);
+            b.breaks &= !(1 << pin);
         }
         if !b.aux[pin] || bd & 0x8000 != 0 {
             self.set(reg::BDTR, bd & !disarm);
@@ -380,7 +380,7 @@ impl<I: TimInstance> Tim<I> {
     }
     pub(super) fn broken(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| {
-            b.break_drive != 0 || (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2))
+            b.breaks != 0 || (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2))
         })
     }
     pub(super) fn cancel_filter(&mut self, source: usize) {

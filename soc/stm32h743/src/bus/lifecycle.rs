@@ -45,6 +45,7 @@ impl Stm32h743Bus {
         self.power = PowerState::Run;
         self.reset_rtc();
         self.pwr.system_reset(standby);
+        self.break_locks = 0;
         self.cccsr = 0;
         self.pmcr = syscfg::pmcr_reset(self.package);
         self.reset_adc();
@@ -204,6 +205,7 @@ impl Stm32h743Bus {
                 .zip(ramecc::COUNTS)
                 .any(|(r, n)| !r.valid(n))
             || !self.axi.valid()
+            || self.break_locks & !0xfecc != 0
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0
             || self
                 .memory

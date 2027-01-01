@@ -1390,7 +1390,7 @@ impl Stm32g071Bus {
             return;
         }
         for id in [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen] {
-            self.tim[id.index()].lockup_break(now);
+            self.tim[id.index()].system_break(true, now);
             self.invalidate_timer(id.index());
         }
         self.route_timer_outputs();

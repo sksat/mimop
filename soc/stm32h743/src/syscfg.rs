@@ -11,7 +11,10 @@ pub(crate) fn pmcr_reset(package: Package) -> u32 {
 }
 pub(crate) const PMCR_MASK: u32 = 0x0fe0_03ff;
 pub fn implemented(offset: u32) -> bool {
-    matches!(offset, 4 | 8 | 12 | 16 | 20 | 0x20 | 0x2c | 0x124 | 0x308)
+    matches!(
+        offset,
+        4 | 8 | 12 | 16 | 20 | 0x18 | 0x20 | 0x2c | 0x124 | 0x308
+    )
 }
 
 pub fn read(

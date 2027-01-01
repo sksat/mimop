@@ -46,7 +46,7 @@ impl Stm32l476Bus {
             TimId::Sixteen,
             TimId::Seventeen,
         ] {
-            self.tim[id.index()].lockup_break(now);
+            self.tim[id.index()].system_break(true, now);
             self.dirty.tim.insert(id);
         }
         self.timer_cache.events.invalidate_all();

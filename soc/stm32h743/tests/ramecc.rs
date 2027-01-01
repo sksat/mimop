@@ -65,3 +65,70 @@ fn log_and_interrupt_enables_are_independent() {
         w(&mut b, base, 0);
     }
 }
+
+// RM0433 §§12.3.6, 37.3.15, 38.4.5. AXISRAML selects only AXI double errors.
+#[test]
+fn axi_double_error_holds_system_break_until_monitor_clear() {
+    let mut b = bus();
+    let tim = 0x4001_0000;
+    let h = 0x4001_7400;
+    let cfg = 0x5800_0418;
+    for (a, v) in [
+        (R + 0xf4, 2),
+        (R + 0xf0, 1 | (1 << 29)),
+        (cfg, 1 << 15),
+        (cfg, 0),
+        (tim + 0x44, 0x8000),
+        (tim + 12, 128),
+        (h + 0x390, 32),
+        (h + 0xe4, 32),
+        (h + 0xbc, 1),
+        (h + 0x394, 1),
+    ] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(r(&mut b, cfg), 1 << 15);
+    assert!(b.report_ram_error(0x24000000, RamError::Single));
+    assert!(b.report_ram_error(0x38000000, RamError::Double));
+    assert_eq!(r(&mut b, tim + 0x44), 0x8000);
+    assert_ne!(r(&mut b, h + 0x84) & (1 << 18), 0);
+    assert!(b.report_ram_error(0x24000000, RamError::Double));
+    assert_eq!(r(&mut b, tim + 0x44), 0);
+    assert_eq!(r(&mut b, h + 0x84) & (1 << 18), 0);
+    assert_eq!(r(&mut b, h + 0x388), 32);
+    assert!(b.irq_line(109));
+    assert!(b.irq_line(24));
+    w(&mut b, tim + 16, 0);
+    w(&mut b, tim + 0x44, 0x8000);
+    assert_eq!(r(&mut b, tim + 16), 1 << 13);
+    assert_eq!(r(&mut b, tim + 0x44), 0);
+    w(&mut b, D1 + 0x24, 0);
+    w(&mut b, tim + 16, 0);
+    w(&mut b, tim + 0x44, 0x8000);
+    w(&mut b, h + 0x38c, 32);
+    assert_eq!(r(&mut b, tim + 0x44), 0x8000);
+    assert!(!b.irq_line(24));
+    assert!(!b.irq_line(109));
+}
+
+// RM0433 §12.3.6. CM7L also applies when HardFault itself faults.
+#[test]
+fn lockup_break_bypasses_bke() {
+    let mut s = program(&[0xde00]);
+    s.bus_mut().load_flash(0x200, &0xde00u16.to_le_bytes());
+    for (a, v) in [
+        (R + 0xf4, 2),
+        (R + 0xf0, 1),
+        (0x58000418, 64),
+        (0x40010044, 0x8000),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(mimop::time::Tick(20));
+    assert!(
+        s.halt_reason().is_some_and(|r| r.starts_with("lockup:")),
+        "{:?}",
+        s.halt_reason()
+    );
+    assert_eq!(s.cpu_read32(0x40010044), Ok(0));
+}

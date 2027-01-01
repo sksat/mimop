@@ -174,6 +174,7 @@ pub struct Stm32h743Bus {
     pwr: Pwr,
     rtc: rtc::Domain,
     pub(crate) power: PowerState,
+    break_locks: u32,
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
     pub(crate) exti: Exti,
@@ -351,6 +352,7 @@ impl Stm32h743Bus {
             pwr: Pwr::default(),
             rtc: Default::default(),
             power: PowerState::Run,
+            break_locks: 0,
             cccsr: 0,
             exticr: [0; 4],
             exti: Exti::default(),
@@ -685,7 +687,7 @@ impl Stm32h743Bus {
     }
     pub fn irq_line(&self, irq: usize) -> bool {
         self.adc_irq(irq)
-            || ((103..=108).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
+            || ((103..=109).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
             || (irq == 145 && self.ramecc_irq)
             || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
@@ -1100,6 +1102,7 @@ impl Stm32h743Bus {
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
+            Target::Syscfg if self.rcc.syscfg_enabled() && offset == 0x18 => self.break_locks,
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
                 offset,
                 &self.exticr,
@@ -1346,6 +1349,11 @@ impl Stm32h743Bus {
                 self.dbg.write(offset, shifted, lanes);
                 Ok(())
             }
+            Target::Syscfg if self.rcc.syscfg_enabled() && offset == 0x18 => {
+                self.break_locks |= shifted & lanes & 0xfecc;
+                self.refresh_ramecc();
+                Ok(())
+            }
             Target::Syscfg if self.rcc.syscfg_enabled() => {
                 self.sample_ports();
                 syscfg::write(
@@ -1502,6 +1510,9 @@ impl Stm32h743Bus {
                 t.reset(self.now);
             }
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
+        }
+        if self.break_locks & 0xfe80 != 0 {
+            self.refresh_ramecc();
         }
         self.refresh_eth();
         self.schedule_usb();

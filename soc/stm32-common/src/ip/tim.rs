@@ -790,7 +790,14 @@ impl<I: TimInstance> Tim<I> {
             reg::DCR if (n & 31) + (n >> 8 & 31) > 17 => {
                 return Some("unsupported: TIM DMA burst outside CR1..BDTR");
             }
-            reg::SR => self.set(offset, old & (value | !lanes)),
+            reg::SR => {
+                let held = if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) {
+                    self.system_break_flag()
+                } else {
+                    0
+                };
+                self.set(offset, old & (value | !lanes) | held);
+            }
             reg::EGR => {
                 if n & 32 != 0 {
                     self.transfer_controls();
@@ -938,17 +945,28 @@ impl<I: TimInstance> Tim<I> {
     pub fn irq(&self) -> bool {
         self.get(reg::SR) & self.get(reg::DIER) & 0x7f != 0 || self.break_irq()
     }
-    /// Apply a system break at core lockup. No timer clocks follow until reset.
-    pub fn lockup_break(&mut self, now: Tick) {
-        let caps = self.id.capabilities();
-        if !caps.advanced {
+    fn system_break_flag(&self) -> u32 {
+        if self.id.capabilities().sr & 0x2000 != 0 {
+            0x2000
+        } else {
+            128
+        }
+    }
+    /// A system break bypasses the application break filter and enable.
+    pub fn system_break(&mut self, active: bool, now: Tick) {
+        if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) == active {
             return;
         }
         self.sync(now);
-        self.break_request(1);
-        self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
-        let flag = if caps.sr & 0x2000 != 0 { 0x2000 } else { 128 };
-        self.set(reg::SR, self.get(reg::SR) | flag);
+        let bridge = self.bridge.get_or_insert_with(Default::default);
+        if active {
+            bridge.breaks |= 1;
+            self.break_request(1);
+            self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
+            self.set(reg::SR, self.get(reg::SR) | self.system_break_flag());
+        } else {
+            bridge.breaks &= !1;
+        }
     }
     /// Whether the break interrupt is pending.
     pub fn break_irq(&self) -> bool {

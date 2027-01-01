@@ -654,6 +654,13 @@ impl Stm32h743System {
         self.halt.is_none()
     }
 
+    #[cold]
+    fn exception_halt(&mut self, reason: String) {
+        if reason.starts_with("lockup:") {
+            self.bus.core_lockup(self.tick);
+        }
+        self.halt = Some(reason);
+    }
     fn service_boundary(&mut self) {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
@@ -681,7 +688,7 @@ impl Stm32h743System {
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
             } else {
                 self.finish_exception();
                 self.sleep.event = true;
@@ -708,7 +715,7 @@ impl Stm32h743System {
             1 << 10,
             None,
         ) {
-            self.halt = Some(reason)
+            self.exception_halt(reason)
         } else {
             self.sleep.event = true;
             self.finish_exception();
@@ -755,7 +762,7 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
-            for i in 0..6 {
+            for i in 0..7 {
                 self.scs
                     .nvic
                     .set_line(103 + i, self.bus.hrtim.as_ref().is_some_and(|h| h.irq(i)));
@@ -915,7 +922,7 @@ impl Stm32h743System {
                 if let Err(reason) =
                     exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
                 {
-                    self.halt = Some(reason);
+                    self.exception_halt(reason);
                 } else {
                     self.finish_exception();
                     self.sleep.event = true;
@@ -931,7 +938,7 @@ impl Stm32h743System {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
             {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
                 return;
             }
             self.finish_exception();
@@ -957,7 +964,7 @@ impl Stm32h743System {
                 }
             }
             None => {}
-            Some(Exit::Halt(reason)) => self.halt = Some(reason),
+            Some(Exit::Halt(reason)) => self.exception_halt(reason),
             Some(Exit::Reset) => {
                 if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software)
                 {
