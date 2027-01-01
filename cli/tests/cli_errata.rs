@@ -53,7 +53,7 @@ fn invalid_variants_and_overrides_are_cli_errors() {
             "duplicate",
         ),
         (
-            &["--board", "pico", "--errata", "RP2040-E2=on"][..],
+            &["--board", "pico", "--errata", "RP2040-E3=on"][..],
             "not modelled",
         ),
     ];

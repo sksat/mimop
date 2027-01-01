@@ -2952,6 +2952,11 @@ impl Rp2040System {
                 })
             || system.bus.sram().is_read_only()
             || system.periph.io_bank0.pin_count() != 30
+            || system.periph.usb.errata()
+                != (
+                    system.errata.has(crate::errata::RP2040_E2),
+                    system.errata.has(crate::errata::RP2040_E5),
+                )
             || system.periph.sysinfo_variant != system.variant.into()
             || system.variant.mcu != crate::errata::REGISTRY.mcu
             || system.periph.stubs.len() != expected_stubs.len()
@@ -3042,7 +3047,10 @@ impl Rp2040System {
                 clocks: Clocks::new(),
                 xosc: Xosc::new(),
                 pll_sys: Pll::new(0x4002_8000),
-                usb: usb::Link::default(),
+                usb: usb::Link::rp2040(
+                    errata.has(crate::errata::RP2040_E2),
+                    errata.has(crate::errata::RP2040_E5),
+                ),
                 pll_usb: Pll::new(0x4002_c000),
                 watchdog,
                 leniency: LeniencyBits::default(),

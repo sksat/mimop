@@ -48,6 +48,19 @@ impl<const MHZ: u64> RestoreState for Link<MHZ> {
     }
 }
 
+impl Link<125> {
+    pub fn rp2040(e2: bool, e5: bool) -> Self {
+        let mut link = Self::default();
+        link.device.configure_rp2040(e2, e5);
+        link
+    }
+    pub fn errata(&self) -> (bool, bool) {
+        match self.device.variant {
+            super::Silicon::Early { e2, e5, .. } => (e2, e5),
+            _ => (false, false),
+        }
+    }
+}
 impl<const MHZ: u64> Link<MHZ> {
     const VARIANT: Variant = match MHZ {
         125 => Variant::Rp2040,

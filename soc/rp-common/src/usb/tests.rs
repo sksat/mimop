@@ -386,3 +386,41 @@ proptest! {
         }
     }
 }
+
+// RP2040 B.5.1. A token for the aborted direction wedges unrelated endpoints.
+#[test]
+fn e2_abort_latch() {
+    for on in [false, true] {
+        let mut d = device(Variant::Rp2040);
+        d.configure_rp2040(on, false);
+        d.write(0x60, 4, Normal).unwrap();
+        assert!(!d.can_skip_nak(input(1)) || !on);
+        assert_eq!(d.token(0, input(1)), Answer::Nak);
+        d.write(0x60, 0, Normal).unwrap();
+        let mut d: Controller = postcard::from_bytes(&postcard::to_allocvec(&d).unwrap()).unwrap();
+        assert_eq!(
+            d.token(1, setup()),
+            if on { Answer::Nak } else { Answer::Ack }
+        );
+        d.reset();
+        assert!(!matches!(d.variant, Silicon::Early { wedged: true, .. }));
+    }
+}
+
+// RP2040 B.5.4. At 12 MHz the required 800 µs idle interval is 9600 bits.
+#[test]
+fn e5_busy_bus() {
+    for on in [false, true] {
+        let mut d = device(Variant::Rp2040);
+        d.configure_rp2040(false, on);
+        d.bus_reset(0);
+        let mut other = input(1);
+        other.address = 3;
+        assert_eq!(d.token(125000, other), Answer::Silent);
+        assert_eq!(
+            d.token(134599, setup()),
+            if on { Answer::Silent } else { Answer::Ack }
+        );
+        assert_eq!(d.token(144199, setup()), Answer::Ack);
+    }
+}

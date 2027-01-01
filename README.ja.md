@@ -133,24 +133,13 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | RP2040 | `b0`, `b1`, `b2` | B2 |
 | RP2350 | `a2`, `a3`, `a4` | A4 |
 
-次の errata を、該当する revision で再現します。
+[再現する errata と対象 revision](docs/mcu.md#modelled-errata)
 
-| Errata | Revision | |
-|---|---|:-:|
-| ATMEGA328P-OSC32K: 32 kHz 水晶で CPU が起動しない。非同期 Timer2 は警告 | A, B | 🟡 |
-| ATMEGA328P-TWI-SETUP: TWI スレーブ送信のセットアップ時間不足を警告 | D | 🟡 |
-| ATMEGA328P-ACME-MUX: ACME 設定時に MUX3 が 1 なら ADC と比較器の入力を切断 | A, B, D | 🟡 |
-| RP2040-E1: watchdog のカウンタが 1 tick に 2 減る | B0, B1, B2 | ✅ |
-| RP2350-E2: SIO の上位レジスタに書き込むと対応するスピンロックも解放される | A2, A3, A4 | ✅ |
-| RP2350-E3: QFN60 パッドを制御する GPIO_NSMASK のビットがずれる | A2 | 🟡 |
-| RP2350-E5: DMA channel を abort しても `CHAIN_TO` が発火することがある | A2, A3, A4 | 🟡 |
-| RP2350-E6: Hazard3 の PMP の R、W、X bit の並びが逆になっている | A2, A3, A4 | ✅ |
-| RP2350-E7: Hazard3 は U-mode でも mstatus.MIE を確認する | A2, A3, A4 | ✅ |
-| RP2350-E8: 長さ 0 の転送で `CHAIN_TO` が発火しないことがある | A2, A3, A4 | ✅ |
-| RP2350-E17: ECC の guarded read が隣接行も検査する | A2, A3, A4 | 🟡 |
-| RP2350-E19: `FRCE_OFF` の特定の bit が立っていると reboot が止まる | A2 | 🟡 |
-| RP2350-E28: ページ 62 と 63 の鍵がロックワードの読み出しを制御する | A2, A3, A4 | 🟡 |
-| RP2350-E29: ハードウェアブレークポイントでも CSR 書き込みが実行される | A2, A3, A4 | 🟡 |
+| MCU | 対応する errata |
+|---|---|
+| ATmega328P | 32 kHz 発振器、TWI、ACME |
+| RP2040 | watchdog、USB デバイス |
+| RP2350 | SIO、PADS、DMA、Hazard3、OTP、再起動 |
 
 `mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で個別に有効または無効にできます。
 

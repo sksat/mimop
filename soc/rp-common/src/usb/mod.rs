@@ -28,8 +28,20 @@ mod registers;
 use registers::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Silicon {
+    Rp2040,
+    Rp2350,
+    Early {
+        e2: bool,
+        e5: bool,
+        wedged: bool,
+        idle_until: Option<u64>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Controller {
-    variant: Variant,
+    variant: Silicon,
     #[serde(with = "mimop::state::array")]
     ram: [u8; 4096],
     #[serde(with = "mimop::state::array")]
@@ -55,7 +67,11 @@ impl Controller {
             registers[LINESTATE_TUNING] = 248;
         }
         Self {
-            variant,
+            variant: if variant == Variant::Rp2350 {
+                Silicon::Rp2350
+            } else {
+                Silicon::Rp2040
+            },
             ram: [0; 4096],
             registers,
             cable: false,
@@ -68,14 +84,31 @@ impl Controller {
             deadline: None,
         }
     }
+    fn configure_rp2040(&mut self, e2: bool, e5: bool) {
+        if e2 || e5 {
+            self.variant = Silicon::Early {
+                e2,
+                e5,
+                wedged: false,
+                idle_until: None,
+            };
+        }
+    }
     pub fn variant(&self) -> Variant {
-        self.variant
+        if self.is_rp2350() {
+            Variant::Rp2350
+        } else {
+            Variant::Rp2040
+        }
     }
     fn is_rp2350(&self) -> bool {
-        self.variant == Variant::Rp2350
+        self.variant == Silicon::Rp2350
     }
     pub fn reset(&mut self) {
-        let mut fresh = Self::new(self.variant);
+        let mut fresh = Self::new(self.variant());
+        if let Silicon::Early { e2, e5, .. } = self.variant {
+            fresh.configure_rp2040(e2, e5);
+        }
         fresh.ram = self.ram;
         fresh.set_link(self.cable, self.clock, self.vbus);
         *self = fresh;

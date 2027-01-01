@@ -90,6 +90,20 @@ impl Controller {
             u32::from_le_bytes(self.ram[i * 4..i * 4 + 4].try_into().unwrap())
         }
     }
+    fn reset_busy(&mut self, at: u64) -> bool {
+        if let Silicon::Early {
+            idle_until: until @ Some(_),
+            ..
+        } = &mut self.variant
+        {
+            if at < until.unwrap() {
+                *until = Some(until.unwrap().max(at.saturating_add(9600)));
+                return true;
+            }
+            *until = None;
+        }
+        false
+    }
     fn decide(&self, t: Token) -> Decision {
         if !self.pull_up()
             || t.ep >= 16
@@ -234,7 +248,16 @@ impl UsbDevicePort for Controller {
             && self.registers[SIE_CTRL] & (SIE_CTRL_PULLUP_EN | SIE_CTRL_TRANSCEIVER_PD)
                 == SIE_CTRL_PULLUP_EN
     }
-    fn bus_reset(&mut self, _: u64) {
+    fn bus_reset(&mut self, at: u64) {
+        // The host starts 10 ms of SE0 here, followed by E5's idle interval.
+        if let Silicon::Early {
+            e5: true,
+            idle_until,
+            ..
+        } = &mut self.variant
+        {
+            *idle_until = Some(at.saturating_add(120000 + 9600));
+        }
         self.cancel();
         self.select = 0;
         self.registers[ADDR_ENDP] = 0;
@@ -243,6 +266,9 @@ impl UsbDevicePort for Controller {
         self.registers[SIE_STATUS] |= SIE_STATUS_BUS_RESET;
     }
     fn sof(&mut self, at: u64, frame: u16) {
+        if self.reset_busy(at) {
+            return;
+        }
         self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
         self.registers[SOF_RD] = u32::from(frame & FRAME_NUMBER as u16);
         self.edges |= INTR_DEV_SOF;
@@ -258,12 +284,40 @@ impl UsbDevicePort for Controller {
         self.registers[SIE_STATUS] |= SIE_STATUS_RESUME;
     }
     fn can_skip_nak(&self, t: Token) -> bool {
+        if let Silicon::Early {
+            e2,
+            wedged,
+            idle_until,
+            ..
+        } = self.variant
+            && (wedged || idle_until.is_some() || e2 && self.registers[EP_ABORT] != 0)
+        {
+            return false;
+        }
         self.pending.is_none() && matches!(self.decide(t), Decision::Reject(Answer::Nak, false))
     }
     fn token(&mut self, at: u64, t: Token) -> Answer {
         // A fresh SETUP supersedes an unfinished EP0 transaction. Already
         // completed buffers precede SETUP_REC and remain pending until W1C.
         self.cancel();
+        if self.reset_busy(at) {
+            return Answer::Silent;
+        }
+        if let Silicon::Early {
+            e2: true,
+            ref mut wedged,
+            ..
+        } = self.variant
+            && (*wedged || self.registers[EP_ABORT] != 0)
+            && t.ep < 16
+            && u32::from(t.address) == self.registers[ADDR_ENDP] & ADDR_ENDP_ADDRESS
+        {
+            let index = t.ep * 2 + u8::from(t.kind != Kind::In);
+            if *wedged || self.registers[EP_ABORT] & (1 << index) != 0 {
+                *wedged = true;
+                return Answer::Nak;
+            }
+        }
         match self.decide(t) {
             Decision::Ignore => Answer::Silent,
             // Treat a repeated OUT PID as a lost ACK. Acknowledge the

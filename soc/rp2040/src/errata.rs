@@ -90,7 +90,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.1",
         fixed_by: "RP2040B2",
-        model: ModelStatus::NotModelled("USB erratum is not emulated"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2040-E3",
@@ -102,7 +102,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.2",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB erratum is not emulated"),
+        model: ModelStatus::NotModelled("USB host mode is unsupported"),
     },
     ErratumInfo {
         id: "RP2040-E4",
@@ -114,7 +114,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.3",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB erratum is not emulated"),
+        model: ModelStatus::NotModelled("USB host mode is unsupported"),
     },
     ErratumInfo {
         id: "RP2040-E5",
@@ -126,7 +126,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.4",
         fixed_by: "RP2040B2. Software workaround on RP2040B0, RP2040B1. The workaround isn’t present in the USB mass storage code in the bootrom. The software workaround requires use of GPIO15 during USB bus reset.",
-        model: ModelStatus::NotModelled("USB erratum is not emulated"),
+        model: ModelStatus::Partial("800 us idle checked at token boundaries, no hub waveform"),
     },
     ErratumInfo {
         id: "RP2040-E6",
@@ -309,7 +309,7 @@ mod tests {
             assert!(entry.id.starts_with("RP2040-"));
             assert!(!entry.affects.revisions.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
-                assert_eq!(entry.id, "RP2040-E1");
+                assert!(matches!(entry.id, "RP2040-E1" | "RP2040-E2"));
             }
         }
         for (step, affected) in [("B0", true), ("B1", true), ("B2", false)] {
@@ -345,7 +345,7 @@ mod tests {
             Err(ErrataError::DuplicateOverride(_))
         ));
         assert!(matches!(
-            ErrataSet::resolve(&c.with_override("RP2040-E2", Override::ForceOn), ERRATA),
+            ErrataSet::resolve(&c.with_override("RP2040-E3", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
     }
