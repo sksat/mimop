@@ -825,7 +825,36 @@ impl Stm32h743Bus {
             rx.read(o)
         }
     }
-    pub(super) fn spdif_pad(&mut self, port: usize, pin: usize) {
+    pub(super) fn audio_pad(&mut self, port: usize, pin: usize) {
+        if (port, pin) == (2, 9)
+            && mimop_stm32_common::pin_functions::clock_input(
+                crate::pin_functions::SIGNALS,
+                &self.gpio,
+                41,
+                "I2S_CKIN",
+            )
+        {
+            let mut changed = false;
+            for id in SpiId::ALL.into_iter().take(3) {
+                if !self.rcc.spi_ckin(id) {
+                    continue;
+                }
+                let i = id.index();
+                let data = self.routes.spi[i]
+                    .miso
+                    .is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
+                if self.links.spi[i].audio_ckin(self.now, data) {
+                    self.drive_audio(i);
+                    self.links.dirty |= 1 << i;
+                    changed = true;
+                }
+            }
+            if changed {
+                self.links_dirty = true;
+                self.deadline.set(None);
+                self.service_dma();
+            }
+        }
         if let Some(a) = &mut self.links.audio
             && a.sai.external(port * 16 + pin, &mut self.gpio, self.now)
         {
@@ -888,6 +917,14 @@ impl Stm32h743Bus {
             let spi = &mut self.links.spi[id.index()];
             if self.rcc.link_reset(id.gate()) {
                 spi.reset();
+            }
+            if !spi.is_audio()
+                && spi.peek(crate::spi::reg::CR1).unwrap() & crate::spi::bit::CR1_SPE != 0
+                && self.rcc.spi_ckin(id)
+            {
+                self.attention.set_unsupported_if_absent(|| {
+                    format!("unsupported STM32H743 {} SPI I2S_CKIN", id.name())
+                });
             }
             let ratio = self.rcc.spi_ratio(id).unwrap_or_else(|reason| {
                 self.attention.set_unsupported_if_absent(|| {
@@ -970,6 +1007,14 @@ impl Stm32h743Bus {
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
+            if !spi.is_audio()
+                && spi.peek(crate::spi::reg::CR1).unwrap() & crate::spi::bit::CR1_SPE != 0
+                && self.rcc.spi_ckin(id)
+            {
+                self.attention.set_unsupported_if_absent(|| {
+                    format!("unsupported STM32H743 {} SPI I2S_CKIN", id.name())
+                });
+            }
             if let Some(reason) = spi.unsupported() {
                 self.attention
                     .set_unsupported(format!("unsupported STM32H743 {} {reason}", id.name()));

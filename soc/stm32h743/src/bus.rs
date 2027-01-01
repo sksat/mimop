@@ -246,7 +246,7 @@ impl GpioMut<'_> {
                 self.bus.dirty_ports |= 1 << self.index;
                 self.bus.sample_ports();
             }
-            self.bus.spdif_pad(self.index, pin);
+            self.bus.audio_pad(self.index, pin);
             self.bus.slave_input(self.index, pin);
         }
         if changed && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin) {

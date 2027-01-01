@@ -15,6 +15,7 @@ pub(super) struct Audio {
     pins: AudioPins,
     due: Option<Tick>,
     phase: u128,
+    external_phase: u32,
     sub: u8,
     startup: u8,
     running: bool,
@@ -45,13 +46,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
     pub(super) fn reset_audio_phase(&mut self) {
         if let Some(a) = &mut self.audio {
             a.phase = 0;
+            a.external_phase = 0;
         }
     }
     pub(super) fn audio_valid(&self) -> bool {
         self.port.as_deref().is_none_or(AudioPort::valid)
             && self.audio.is_some() == (self.is_audio() && self.audio_error().is_none())
             && self.audio.as_ref().is_none_or(|a| {
-                a.bit < self.slot()
+                a.external_phase < self.divider()
+                    && a.bit < self.slot()
                     && a.startup <= 4
                     && a.sub < 128 / self.slot()
                     && a.phase < 2 * u128::from(self.den)
@@ -344,43 +347,61 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return;
         };
         while let Some(at) = a.due.filter(|t| *t <= now) {
-            if self.mck() {
-                a.pins.mck = !a.pins.mck;
-            }
-            if a.running {
-                a.sub += 1;
-                if a.sub == if self.mck() { 128 / self.slot() } else { 1 } {
-                    a.sub = 0;
-                    a.pins.ck = !a.pins.ck;
-                    if a.pins.ck != self.idle() {
-                        if a.synced {
-                            a.synced = false;
-                        } else if a.startup == 0 {
-                            self.audio_sample(&mut a, at, data);
-                        }
-                    } else if a.startup != 0 {
-                        a.startup -= 1;
-                        if a.startup == 0 {
-                            if matches!(self.standard(), AudioStandard::Left | AudioStandard::Right)
-                            {
-                                self.audio_send(&mut a);
-                            } else {
-                                a.pins.ws = !self.idle_ws();
-                                a.synced = true;
-                            }
-                        }
-                    } else if a.bit == 0 && a.completed && self.cr1 & CR1_CSUSP != 0 {
-                        self.stop(SR_SUSP);
-                        a.running = false;
-                        a.pins.ws = self.idle_ws();
-                        a.pins.sd = false;
-                    } else {
-                        self.audio_send(&mut a);
-                    }
-                }
-            }
+            self.audio_clock(&mut a, at, data);
             self.schedule_audio(&mut a, at);
         }
         self.audio = Some(a);
+    }
+
+    pub fn audio_ckin(&mut self, now: Tick, data: bool) -> bool {
+        if !self.audio_master() || !self.audio.as_ref().is_some_and(|a| a.running || self.mck()) {
+            return false;
+        }
+        let mut a = self.audio.take().unwrap();
+        a.due = None;
+        a.external_phase += 2;
+        while a.external_phase >= self.divider() {
+            a.external_phase -= self.divider();
+            self.audio_clock(&mut a, now, data);
+        }
+        self.audio = Some(a);
+        true
+    }
+
+    fn audio_clock(&mut self, a: &mut Audio, at: Tick, data: bool) {
+        if self.mck() {
+            a.pins.mck = !a.pins.mck;
+        }
+        if a.running {
+            a.sub += 1;
+            if a.sub == if self.mck() { 128 / self.slot() } else { 1 } {
+                a.sub = 0;
+                a.pins.ck = !a.pins.ck;
+                if a.pins.ck != self.idle() {
+                    if a.synced {
+                        a.synced = false;
+                    } else if a.startup == 0 {
+                        self.audio_sample(a, at, data);
+                    }
+                } else if a.startup != 0 {
+                    a.startup -= 1;
+                    if a.startup == 0 {
+                        if matches!(self.standard(), AudioStandard::Left | AudioStandard::Right) {
+                            self.audio_send(a);
+                        } else {
+                            a.pins.ws = !self.idle_ws();
+                            a.synced = true;
+                        }
+                    }
+                } else if a.bit == 0 && a.completed && self.cr1 & CR1_CSUSP != 0 {
+                    self.stop(SR_SUSP);
+                    a.running = false;
+                    a.pins.ws = self.idle_ws();
+                    a.pins.sd = false;
+                } else {
+                    self.audio_send(a);
+                }
+            }
+        }
     }
 }

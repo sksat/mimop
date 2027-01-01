@@ -1089,3 +1089,34 @@ fn spi6_interleaved_nss_replay() {
         }
     }
 }
+
+// RM0433 RCC_D2CCIP1R.SPI123SEL and §50.9.7. Stopping CKIN freezes the divider.
+#[test]
+fn external_audio_kernel() {
+    use mimop_stm32h743::{gpio::PortId::C, spi::bit::*};
+    let mut b = bus();
+    b.audio_port(SpiId::Spi1).unwrap();
+    w(&mut b, R + 0xe0, 4);
+    w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+    w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+    w(&mut b, R + 0x50, 3 << 12);
+    w(&mut b, R + 0xf0, 1 << 12);
+    w(&mut b, SPI1_BASE + 0x50, 5 | (2 << 16));
+    w(&mut b, SPI1_BASE, CR1_SPE);
+    w(&mut b, SPI1_BASE + 32, 0x12345678);
+    w(&mut b, SPI1_BASE, CR1_SPE | CR1_CSTART);
+    assert_eq!(b.take_unsupported(), None);
+    for n in 1..=82 {
+        b.gpio_mut(C).set_external(9, Some(false));
+        b.gpio_mut(C).set_external(9, Some(true));
+        if n == 81 {
+            b.sync(Tick(10000));
+            assert_eq!(b.next_event(), None);
+            assert!(b.audio_port(SpiId::Spi1).unwrap().take().is_none());
+        }
+    }
+    assert_eq!(
+        b.audio_port(SpiId::Spi1).unwrap().take().unwrap().value,
+        0x5678
+    );
+}

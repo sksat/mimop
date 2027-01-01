@@ -716,6 +716,9 @@ impl Rcc {
         .map(|hz| self.kernel_ratio(hz))
         .unwrap_or_default()
     }
+    pub(crate) fn spi_ckin(&self, id: SpiId) -> bool {
+        id.index() < 3 && self.reg(D2CCIP1R) >> 12 & 7 == 3 && self.link_enabled(id.gate())
+    }
     pub fn spi_ratio(&self, id: SpiId) -> Result<Option<(u64, u64)>, &'static str> {
         if !self.link_enabled(id.gate()) {
             return Ok(None);
@@ -726,7 +729,7 @@ impl Rcc {
             match sel {
                 0 => self.pll_output(1, Output::Q),
                 1 | 2 => self.pll_output(sel as usize + 1, Output::P),
-                3 => return Err("RCC_D2CCIP1R.SPI123SEL I2S_CKIN"),
+                3 => return Ok(None),
                 4 => self.per_ck()?,
                 _ => return Err("reserved RCC_D2CCIP1R.SPI123SEL"),
             }
