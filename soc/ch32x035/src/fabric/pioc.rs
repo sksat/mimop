@@ -739,6 +739,98 @@ mod contracts {
             (0, 2, 16)
         );
     }
+    // PIOC §§3.5, 5.15–16. A change to TX_O0 queues the next bit.
+    #[test]
+    fn tail_and_double_buffer() {
+        let mut p = Pioc::default();
+        p.write(12, 128).unwrap();
+        p.write(8, 15).unwrap();
+        for i in 0..32 {
+            p.codec(0);
+            if i == 1 {
+                p.write(8, 143).unwrap();
+            }
+            assert_eq!(p.output() == 1, if i < 16 { i < 4 } else { i < 28 });
+            assert_eq!(p.tail(), i % 16 >= 12);
+            assert_eq!(p.read(12, 0).unwrap() & 15, (i % 16) / 8);
+        }
+        p.write(8, 0).unwrap();
+        assert!(p.tail());
+        assert_eq!(p.codec_phase, 0);
+    }
+
+    // CHRISC8B §§2–3. Exercise both destinations with C and Z initially set.
+    #[test]
+    fn alu_flags_and_skips() {
+        for (op, value, flags, skip) in [
+            (2, 255, 1, false),
+            (4, 0, 5, false),
+            (5, 254, 1, false),
+            (6, 0, 5, true),
+            (7, 254, 5, false),
+            (8, 255, 5, false),
+            (9, 1, 1, false),
+            (10, 255, 1, false),
+            (11, 254, 1, false),
+            (12, 0, 5, false),
+            (13, 254, 0, false),
+            (14, 255, 5, false),
+            (15, 255, 5, false),
+        ] {
+            for dest in [0, 4096] {
+                let mut p = Pioc {
+                    acc: 1,
+                    ..Default::default()
+                };
+                p.data[0] = 255;
+                p.sfr[3] = 5;
+                issue(&mut p, op << 8 | dest | 32, 0).unwrap();
+                assert_eq!(
+                    (p.acc, p.data[0]),
+                    if dest == 0 { (value, 255) } else { (1, value) }
+                );
+                assert_eq!((p.sfr[3], p.stall), (flags, skip));
+            }
+        }
+        for (op, value, flags) in [
+            (0x2800, 0, 1),
+            (0x2900, 0, 5),
+            (0x2a80, 129, 1),
+            (0x2b01, 0, 5),
+            (0x2cff, 0, 5),
+            (0x2d00, 255, 1),
+            (0x2eff, 1, 5),
+            (0x2f01, 1, 4),
+        ] {
+            let mut p = Pioc {
+                acc: 1,
+                ..Default::default()
+            };
+            p.sfr[3] = 1;
+            issue(&mut p, op, 0).unwrap();
+            assert_eq!((p.acc, p.sfr[3], p.stall), (value, flags, false));
+        }
+    }
+
+    // PIOC §§3.2–5.4. The clock gate transfers ownership even during sleep.
+    #[test]
+    fn rom_and_reset() {
+        let mut f = Fabric::default();
+        f.access(SRAM + 0x4000, 2, Some(0xffff)).unwrap();
+        f.pioc_access(28, 1, Some(1)).unwrap();
+        assert!(f.access(SRAM + 0x4000, 2, None).is_err());
+        assert!(f.quiet_access(SRAM + 0x4000, 2, Some(0)).is_none());
+        for op in 12..=15 {
+            let mut p = Pioc::default();
+            issue(&mut p, op, 0).unwrap();
+            assert!(p.sleeping);
+        }
+        f.pioc.sfr[3] = 47;
+        f.pioc.sfr[4] = 45;
+        f.reset().unwrap();
+        assert_eq!((f.pioc.sfr[3], f.pioc.sfr[4]), (10, 45));
+        assert_eq!(f.access(SRAM + 0x4000, 2, None).unwrap(), 0xffff);
+    }
 }
 
 #[cfg(test)]
