@@ -57,7 +57,6 @@ impl Radio {
         if (self.devices[16] & 255 != 0 && (self.reg[6] & (1 << 24) != 0 || c & 256 == 0))
             || l > 8
             || s > 8
-            || !(l + s).is_multiple_of(8)
             || c & !0x011f010f != 0
             || c >> 24 != u32::from(self.mode == 4)
             || !(2..=4).contains(&(self.reg[6] >> 16 & 7))
@@ -69,7 +68,7 @@ impl Radio {
     }
     fn header(&self) -> usize {
         (self.reg[5] >> 8 & 1) as usize
-            + ((self.reg[5] & 15) + (self.reg[5] >> 16 & 15)) as usize / 8
+            + ((self.reg[5] & 15) + (self.reg[5] >> 16 & 15)).div_ceil(8) as usize
     }
     fn payload(&self, length: u8) -> Option<usize> {
         let n = u32::from(length);
@@ -80,28 +79,52 @@ impl Radio {
         Some((n + (self.reg[6] >> 8 & 255)).min(self.reg[6] & 255) as usize)
     }
     // LENGTH and S1 follow each other bit by bit, each in the order that ENDIAN selects.
+    pub(super) fn padding(&self) -> u64 {
+        let (l, s) = self.widths();
+        u64::from((l + s).next_multiple_of(8) - l - s)
+    }
+    fn field(&self, value: u8, bits: u32) -> u8 {
+        if bits == 0 || self.reg[6] & (1 << 24) == 0 {
+            value & low(bits)
+        } else {
+            value.reverse_bits() >> (8 - bits)
+        }
+    }
     fn join(&self, length: u8, s1: u8) -> Vec<u8> {
         let (l, s) = self.widths();
-        let length = length & low(l);
-        let s1 = s1 & low(s);
-        match (l + s, self.reg[6] >> 24 & 1) {
-            (0, _) => vec![],
-            (16, _) => vec![length, s1],
-            (_, 0) if l < 8 => vec![length | s1 << l],
-            (_, 1) if s < 8 => vec![length << s | s1],
-            _ => vec![length | s1],
-        }
+        let word = u16::from(self.field(length, l)) | u16::from(self.field(s1, s)) << l;
+        word.to_le_bytes()[..(l + s).div_ceil(8) as usize].to_vec()
     }
     fn split(&self, air: &[u8]) -> (u8, u8) {
         let (l, s) = self.widths();
-        match (l + s, self.reg[6] >> 24 & 1) {
-            (0, _) => (0, 0),
-            (16, _) => (air[0], air[1]),
-            (_, _) if l == 0 => (0, air[0]),
-            (_, _) if s == 0 => (air[0], 0),
-            (_, 0) => (air[0] & low(l), air[0] >> l),
-            _ => (air[0] >> s, air[0] & low(s)),
+        let word = u16::from_le_bytes([
+            air.first().copied().unwrap_or(0),
+            air.get(1).copied().unwrap_or(0),
+        ]);
+        (self.field(word as u8, l), self.field((word >> l) as u8, s))
+    }
+    // Keep the payload byte-aligned internally. Only the air representation is packed.
+    fn pack_air(&self, data: &mut [u8]) {
+        let pad = self.padding();
+        if pad == 0 {
+            return;
         }
+        let h = self.header();
+        for i in h..data.len() {
+            data[i - 1] |= data[i] << (8 - pad);
+            data[i] >>= pad;
+        }
+    }
+    fn unpack_air(&self, data: &mut [u8]) {
+        let pad = self.padding();
+        if pad == 0 {
+            return;
+        }
+        let h = self.header();
+        for i in (h..data.len()).rev() {
+            data[i] = data[i] << pad | data[i - 1] >> (8 - pad);
+        }
+        data[h - 1] &= 255 >> pad;
     }
     fn widths(&self) -> (u32, u32) {
         (self.reg[5] & 15, self.reg[5] >> 16 & 15)
@@ -119,8 +142,13 @@ impl Radio {
             self.preamble()
         };
         let mut crc = self.reg[15];
-        for &b in &bytes[start..] {
-            for i in 0..8 {
+        for (index, &b) in bytes.iter().enumerate().skip(start) {
+            let pad = if index + 1 == prefix + self.header() {
+                self.padding()
+            } else {
+                0
+            };
+            for i in 0..8 - pad {
                 let feedback = (crc >> (8 * n - 1) ^ u32::from(b >> i)) & 1;
                 crc <<= 1;
                 if feedback != 0 {
@@ -167,9 +195,12 @@ impl Radio {
         bytes.extend(&data[..s0]);
         bytes.extend(self.join(length, if s1 { data[head - 1] } else { 0 }));
         bytes.extend(ram.get(head..head + n)?);
-        self.endian(&mut bytes[prefix..]);
+        self.endian(&mut bytes[prefix..prefix + s0]);
+        self.endian(&mut bytes[prefix + self.header()..]);
         bytes.extend(self.crc(&bytes, prefix));
+        self.pack_air(&mut bytes[prefix..]);
         self.whiten(&mut bytes[prefix..]);
+        *bytes.last_mut()? &= 255 >> self.padding();
         let duration = if matches!(self.mode, 5 | 6) {
             let s = coded::spread(self.mode);
             let bits = (bytes.len() - prefix) * 8;
@@ -178,7 +209,7 @@ impl Radio {
             bytes = air;
             64 * (376 + (bits + 3) * s) as u64
         } else {
-            bytes.len() as u64 * 8 * self.bit()
+            (bytes.len() as u64 * 8 - self.padding()) * self.bit()
         };
         Some(Packet {
             frequency: self.frequency(),
@@ -210,6 +241,7 @@ impl Radio {
             self.ok &= checkpoint.is_some();
             return Some(());
         }
+        self.unpack_air(&mut bytes[prefix..]);
         if checkpoint.is_none() {
             self.ok = !self.input.collision(self.selected)
                 && self.crc(&bytes[..end], prefix) == bytes[end..];
@@ -218,8 +250,9 @@ impl Radio {
                 .fold(0, |x, b| x << 8 | u32::from(b.reverse_bits()));
         }
         let data = &mut bytes[prefix..end];
-        self.endian(data);
         let (s0, l, s1) = self.packing();
+        self.endian(&mut data[..s0]);
+        self.endian(&mut data[self.header()..]);
         let (length, s1_value) = self.split(&data[s0..]);
         let n = match self.payload(length) {
             Some(n) => n.min(data.len() - self.header()),
@@ -244,7 +277,8 @@ impl Radio {
             } else {
                 prefix as u64 * 8 * self.bit()
             };
-            let available = (now - p.start).saturating_sub(lead) / (8 * self.bit());
+            let available =
+                ((now - p.start).saturating_sub(lead) / self.bit() + self.padding()) / 8;
             if let Some(count) = (available as usize).checked_sub(self.header()) {
                 out.extend(&payload[..count.min(n)]);
                 let i = Bus::sram_offset(self.ptr, out.len() as u32)?;

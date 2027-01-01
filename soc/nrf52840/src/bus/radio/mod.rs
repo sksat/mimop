@@ -308,7 +308,9 @@ impl Radio {
                 || (p.mode != self.mode && !(matches!(self.mode, 5 | 6) && matches!(p.mode, 5 | 6)))
                 || p.start < now
                 || p.start.checked_add(p.duration).is_none()
-                || (!matches!(p.mode, 5 | 6) && p.duration != p.bytes.len() as u64 * 8 * self.bit())
+                || (!matches!(p.mode, 5 | 6)
+                    && p.duration
+                        != (p.bytes.len() as u64 * 8).saturating_sub(self.padding()) * self.bit())
             {
                 continue;
             }
@@ -349,7 +351,7 @@ impl Radio {
             } else {
                 n as u64 * 8 * self.bit()
             };
-            self.next_byte(start + lead);
+            self.next_byte(start + lead - self.padding() * self.bit());
         }
     }
     fn next_byte(&mut self, now: u64) {

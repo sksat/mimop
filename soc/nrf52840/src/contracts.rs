@@ -1852,6 +1852,9 @@ fn radio_header_fields() {
     const R: u32 = 0x40001000;
     // (PCNF0, ENDIAN, LENGTH and S1 in RAM, header on air with the first bit in bit 0)
     for (pcnf0, endian, ram, header) in [
+        (0x10003, 0, [2, 1], vec![0x1a]),
+        (0x10003, 1, [2, 1], vec![0x8a]),
+        (0x30007, 0, [2, 5], vec![0x82, 0x46]),
         (0x80008, 0, [2, 0xa5], vec![2, 0xa5]),
         (0x80008, 1, [2, 0xa5], vec![2u8.reverse_bits(), 0xa5]),
         (0x20006, 0, [2, 1], vec![2 | 1 << 6]),
@@ -1881,6 +1884,11 @@ fn radio_header_fields() {
         next(&mut tx);
         let air = tx.take_transmissions();
         let prefix = air.packets[0].bytes.len() - header.len() - 4;
+        let bits = (pcnf0 & 15) + (pcnf0 >> 16 & 15);
+        assert_eq!(
+            air.packets[0].duration,
+            64 * ((prefix + 4) as u64 * 8 + u64::from(bits))
+        );
         assert_eq!(air.packets[0].bytes[prefix..][..header.len()], header);
         let mut rx = board(false);
         rx.inject_air(air);
