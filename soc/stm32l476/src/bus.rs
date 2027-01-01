@@ -754,6 +754,38 @@ impl Stm32l476Bus {
         &mut self.attention
     }
 
+    // RM0351 §6.4.28. A routed external driver can be in either clock phase.
+    fn sai_clock_lanes(&mut self, value: u32, mut lanes: u32) -> u32 {
+        let old = self.rcc.read(CCIPR);
+        for (shift, signal) in [(22, "SAI1_EXTCLK"), (24, "SAI2_EXTCLK")] {
+            let mask = 3 << shift;
+            if old & mask != mask || (old ^ value) & lanes & mask == 0 {
+                continue;
+            }
+            let connected = crate::pin_functions::SIGNALS
+                .iter()
+                .any(|&(key, af, names)| {
+                    if !names.contains(&signal) {
+                        return false;
+                    }
+                    let port = &self.gpio[usize::from(key / 16)];
+                    let n = usize::from(key % 16);
+                    let [mode, low, high] = gpio_mux(port);
+                    let afr = if n < 8 { low } else { high };
+                    port.external_inputs()[n].is_some()
+                        && mode >> (2 * n) & 3 == 2
+                        && afr >> (4 * (n % 8)) & 15 == u32::from(af)
+                });
+            if !connected {
+                lanes &= !mask;
+                self.attention.set_unsupported_if_absent(|| {
+                    format!("STM32L476 cannot switch away from disconnected {signal}")
+                });
+            }
+        }
+        lanes
+    }
+
     fn write_rcc(&mut self, off: u32, v: u32, lanes: u32) {
         self.rcc.sync(self.now);
         let clocks = self.clocks();
@@ -766,6 +798,11 @@ impl Stm32l476Bus {
             return;
         }
         self.sync_rtc();
+        let lanes = if off == CCIPR {
+            self.sai_clock_lanes(v, lanes)
+        } else {
+            lanes
+        };
         self.rcc.write(off, v, lanes);
         if off == BDCR && self.rcc.read(BDCR) & 65536 != 0 {
             let old = self.rtc_lines();

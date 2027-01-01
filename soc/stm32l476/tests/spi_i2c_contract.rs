@@ -416,3 +416,37 @@ fn passive_probe_mid_word() {
         );
     }
 }
+
+// RM0351 §6.4.28. An absent EXTCLK blocks only its own clock selector.
+#[test]
+fn sai_clock_switch_requires_external_source() {
+    use mimop::bus::BusAccessor as _;
+    for (shift, port, base, pin) in [
+        (22, PortId::A, GPIOA_BASE, 0),
+        (24, PortId::A, GPIOA_BASE, 2),
+        (24, PortId::C, GPIOC_BASE, 9),
+    ] {
+        let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+        let sel = 3 << shift;
+        let ccipr = RCC_BASE + 0x88;
+        b.write32(&(), RCC_BASE + 0x4c, 5).unwrap();
+        b.write32(&(), ccipr, sel).unwrap();
+        b.write32(&(), ccipr, 1).unwrap();
+        assert_eq!(b.rcc().read(0x88), sel | 1);
+        assert!(b.take_unsupported().unwrap().contains("EXTCLK"));
+        b.gpio_mut(port).set_external(pin, Some(true));
+        b.write32(&(), ccipr, 2).unwrap();
+        assert_eq!(b.rcc().read(0x88), sel | 2);
+        assert!(b.take_unsupported().is_some());
+        let afr = base + 32 + (pin as u32 / 8) * 4;
+        b.write32(&(), afr, 13 << (4 * (pin % 8))).unwrap();
+        b.write32(&(), base, 2 << (pin * 2)).unwrap();
+        for level in [false, true] {
+            b.write32(&(), ccipr, sel).unwrap();
+            b.gpio_mut(port).set_external(pin, Some(level));
+            b.write32(&(), ccipr, 1 << shift).unwrap();
+            assert_eq!(b.rcc().read(0x88), 1 << shift);
+            assert_eq!(b.take_unsupported(), None);
+        }
+    }
+}
