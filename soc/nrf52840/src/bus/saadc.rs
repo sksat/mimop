@@ -53,6 +53,9 @@ impl Default for Saadc {
     }
 }
 impl Saadc {
+    pub(crate) fn requests_hf(&self) -> bool {
+        self.phase != Phase::Idle
+    }
     /// Analog inputs that the channels select, bit 0 for AIN0.
     pub fn inputs(&self) -> u32 {
         if self.enabled == 0 {

@@ -285,6 +285,9 @@ impl Bus {
         self.propagate()
     }
     pub(super) fn propagate(&mut self) {
+        if self.pofcon & 1 != 0 {
+            self.check_supply();
+        }
         for event in self.events.drain(..) {
             let base = event & !4095;
             if let Some(i) = TIMER.iter().position(|&b| b == base) {

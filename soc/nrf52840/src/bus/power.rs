@@ -210,6 +210,12 @@ impl Bus {
             || self.clock.active[0]
             || self.clock.due[0].is_some()
             || (self.clock.active[1] && self.clock.retained_source() & 3 == 2)
+            || self.uart.iter().any(|u| u.requests_hf())
+            || self.i2s.requests_hf()
+            || self.adc.requests_hf()
+            || self.radio.requests_hf()
+            || self.trace.due.is_some()
+            || self.qspi.xip_due.is_some()
             || self.serial_due.iter().any(Option::is_some)
             || self
                 .timers
@@ -217,9 +223,6 @@ impl Bus {
                 .enumerate()
                 .any(|(i, t)| t.deadline(channels(i)).is_some())
             || [
-                self.adc.signal.due,
-                self.radio.signal.due,
-                self.i2s.signal.due,
                 self.pdm.signal.due,
                 self.ecb.signal.due,
                 self.crypto.signal.due,
@@ -232,7 +235,7 @@ impl Bus {
             .any(|d| d.is_some())
             || self.pwm.iter().any(|p| p.signal.due.is_some())
     }
-    fn check_supply(&mut self) {
+    pub(super) fn check_supply(&mut self) {
         if self.off_mode() || self.pofcon & 1 == 0 || !self.hf_requested() {
             return;
         }

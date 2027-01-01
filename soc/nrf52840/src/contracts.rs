@@ -2743,3 +2743,14 @@ fn pdm_edges_and_delay() {
     b.set_now(Tick(324000));
     assert_eq!(b.read32(&(), 0x20000000).unwrap(), 0x80008000);
 }
+
+// PS §§5.3.1.6, 5.4. A listening UART needs HFCLK even between frames.
+#[test]
+fn sleeping_uart_keeps_pof() {
+    let mut b = Bus::default();
+    writes(&mut b, 0x40002000, &[(0x514, 8), (0x500, 4), (0, 1)]);
+    b.write32(&(), 0x40000510, 0x1f).unwrap();
+    b.cpu_sleep(true);
+    b.set_supply_mv(2500, None);
+    assert_eq!(b.read32(&(), 0x40000108).unwrap(), 1);
+}

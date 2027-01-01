@@ -138,6 +138,9 @@ pub fn endpoint(o: u32, task: bool, mode: u32) -> bool {
     }
 }
 impl Uart {
+    pub(crate) fn requests_hf(&self) -> bool {
+        self.receiving || self.sending
+    }
     pub fn irq(&self) -> bool {
         self.mode != 0 && irq(self.events, |o| endpoint(o, false, self.mode))
     }

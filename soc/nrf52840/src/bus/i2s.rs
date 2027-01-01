@@ -77,6 +77,9 @@ impl Default for I2s {
     }
 }
 impl I2s {
+    pub(crate) fn requests_hf(&self) -> bool {
+        self.run.is_some()
+    }
     pub fn pins(&self) -> u64 {
         if self.enable == 0 {
             return 0;

@@ -148,6 +148,9 @@ impl Default for Radio {
 }
 
 impl Radio {
+    pub(crate) fn requests_hf(&self) -> bool {
+        self.state != 0
+    }
     pub fn valid(&self) -> bool {
         self.tx
             .as_ref()
