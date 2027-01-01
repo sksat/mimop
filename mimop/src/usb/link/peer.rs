@@ -53,6 +53,7 @@ const CDC: &[u8] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Peer {
     keyboard: bool,
+    stream: bool,
     address: u8,
     configured: bool,
     setup: Option<[u8; 8]>,
@@ -81,19 +82,26 @@ impl Peer {
             ..Self::default()
         }
     }
+    /// Full-speed vendor interface with 64-byte isochronous IN and OUT on EP2.
+    pub fn isochronous() -> Self {
+        Self {
+            stream: true,
+            ..Self::default()
+        }
+    }
     pub fn low_speed(&self) -> bool {
         self.keyboard
     }
     pub fn last_frame(&self) -> Option<u16> {
         self.frame
     }
-    /// Queue one boot report or bulk packet.
+    /// Queue one boot report, bulk packet or isochronous packet.
     pub fn enqueue(&mut self, data: &[u8]) -> Result<(), &'static str> {
         if self.keyboard && data.len() != 8 {
             return Err("expected an eight-byte boot report");
         }
         self.input
-            .push_back(Packet::new(data).ok_or("bulk packet exceeds 64 bytes")?);
+            .push_back(Packet::new(data).ok_or("USB packet exceeds 64 bytes")?);
         Ok(())
     }
     pub fn take_output(&mut self) -> Vec<u8> {
@@ -108,7 +116,7 @@ impl Peer {
                 1,
                 0,
                 2,
-                if self.keyboard { 0 } else { 2 },
+                if self.keyboard || self.stream { 0 } else { 2 },
                 0,
                 0,
                 8,
@@ -123,6 +131,10 @@ impl Peer {
                 0,
                 1,
             ],
+            [128, 6, 0, 2, ..] if self.stream => vec![
+                9, 2, 32, 0, 1, 1, 0, 128, 25, 9, 4, 0, 0, 2, 255, 0, 0, 0, 7, 5, 2, 1, 64, 0, 1,
+                7, 5, 130, 1, 64, 0, 1,
+            ],
             [128, 6, 0, 2, ..] => if self.keyboard { HID } else { CDC }.to_vec(),
             [129, 6, 0, 34, ..] if self.keyboard => REPORT.to_vec(),
             [129, 6, 0, 33, ..] if self.keyboard => HID[18..27].to_vec(),
@@ -130,8 +142,8 @@ impl Peer {
             [128..=130, 0, ..] => vec![0, 0],
             [0, 5, 0..=127, 0, 0, 0, 0, 0] | [0, 9, 0..=1, 0, 0, 0, 0, 0] => vec![],
             [33, 10 | 11, ..] if self.keyboard => vec![],
-            [33, 32 | 34, ..] if !self.keyboard => vec![],
-            [161, 33, ..] if !self.keyboard => self.line.to_vec(),
+            [33, 32 | 34, ..] if !self.keyboard && !self.stream => vec![],
+            [161, 33, ..] if !self.keyboard && !self.stream => self.line.to_vec(),
             _ => {
                 self.setup = None;
                 vec![]
@@ -142,6 +154,24 @@ impl Peer {
     }
 }
 impl UsbDevicePort for Peer {
+    fn iso(&mut self, _at: u64, address: u8, endpoint: u8, data: &mut [u8]) -> Option<usize> {
+        if !self.stream || !self.configured || address != self.address {
+            return None;
+        }
+        match endpoint {
+            0x82 => {
+                let packet = self.input.pop_front()?;
+                let bytes = packet.bytes();
+                data.get_mut(..bytes.len())?.copy_from_slice(bytes);
+                Some(bytes.len())
+            }
+            2 if data.len() <= 64 => {
+                self.output.extend_from_slice(data);
+                Some(data.len())
+            }
+            _ => None,
+        }
+    }
     fn pull_up(&self) -> bool {
         true
     }
@@ -151,6 +181,7 @@ impl UsbDevicePort for Peer {
         } else {
             Self::cdc()
         };
+        fresh.stream = self.stream;
         fresh.input = std::mem::take(&mut self.input);
         fresh.output = std::mem::take(&mut self.output);
         *self = fresh;
@@ -178,6 +209,7 @@ impl UsbDevicePort for Peer {
             {
                 Answer::Ack
             }
+            (_, _) if self.stream => Answer::Silent,
             (_, _) if !self.configured => Answer::Stall,
             (1, Kind::In) if !self.keyboard => Answer::Nak,
             (ep, Kind::In) if ep == if self.keyboard { 1 } else { 2 } => self
