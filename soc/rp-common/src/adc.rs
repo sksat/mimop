@@ -706,10 +706,10 @@ impl Adc {
     }
 
     /// Whether the ADC FIFO is currently requesting DMA (DREQ).
-    /// Asserted when FCS.DREQ_EN is set and the FIFO is non-empty.
+    /// FCS.THRESH counts from 1. The datasheet gives no meaning to 0, which acts as 1 here.
     #[inline]
     pub fn dreq_asserted(&self) -> bool {
-        self.fcs_dreq_en && self.fifo_len > 0
+        self.fcs_dreq_en && self.fifo_len as u8 >= self.thresh.max(1)
     }
 }
 
@@ -1080,6 +1080,10 @@ mod tests {
         adc.set_channel_mv(0, 3300);
         start_once(&mut adc, 0);
         adc.step(Tick(TICKS_PER_CONV));
+        assert!(adc.dreq_asserted());
+        adc.write(Tick(TICKS_PER_CONV), 0x08, FCS_EN | FCS_DREQ_EN | 2 << 24);
+        assert!(!adc.dreq_asserted());
+        adc.write(Tick(TICKS_PER_CONV), 0x08, FCS_EN | FCS_DREQ_EN | 1 << 24);
         assert!(adc.dreq_asserted());
     }
 
