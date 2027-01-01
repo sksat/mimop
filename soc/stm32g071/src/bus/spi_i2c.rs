@@ -336,6 +336,23 @@ impl Stm32g071Bus {
     pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
         self.serial.spi[id.index()].audio_port()
     }
+    pub(super) fn spi_external(&mut self, key: usize) {
+        let t = self.tick;
+        if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
+            &mut self.serial.spi,
+            &mut self.gpio,
+            crate::pin_functions::SIGNALS,
+            key,
+            t,
+        ) {
+            self.serial
+                .events
+                .update(i, self.serial.spi[i].next_event());
+            self.serial.dirty |= 1 << i;
+            self.invalidate_event_cache();
+            super::dma_channel::service(self, 0);
+        }
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.serial.spi_ports[id.index()]
     }
@@ -525,6 +542,9 @@ impl Stm32g071Bus {
                     return s.read_lanes(o, lanes, now);
                 };
                 s.write(o, v, lanes, now);
+                if self.serial.wire.as_ref().is_some_and(|w| w.observes(i)) {
+                    s.observe_frame();
+                }
                 let mut reason = s.unsupported();
                 if o == spi::reg::I2SCFGR && s.i2s_selected() {
                     match self.rcc.i2s_ratio() {

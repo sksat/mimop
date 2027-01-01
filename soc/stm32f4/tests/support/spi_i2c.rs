@@ -747,3 +747,31 @@ fn sai2_hsi_stereo() {
     assert_eq!(port.take().unwrap().value, 0x4321);
     assert_eq!(port.take().unwrap().value, 0x3456);
 }
+
+// RM0383 §20.3 and RM0390 §26. NSS releases a partial byte independently of SCK.
+#[test]
+fn spi1_gpio_deselect() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, RCC + 68, 4096);
+    w(&mut b, PA, 0xaa00);
+    w(&mut b, PA + 32, 0x55550000);
+    b.gpio_mut(PortId::A).set_external(4, Some(true));
+    b.gpio_mut(PortId::A).set_external(5, Some(false));
+    w(&mut b, SPI, 64);
+    for bits in [4, 8] {
+        b.gpio_mut(PortId::A).set_external(4, Some(false));
+        for j in 0..bits {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(7, Some(0xa7 & (128 >> j) != 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        b.gpio_mut(PortId::A).set_external(4, Some(true));
+        assert_eq!(r(&mut b, SPI + 8) & 1, u32::from(bits == 8));
+    }
+    assert_eq!(r(&mut b, SPI + 12), 0xa7);
+    w(&mut b, SPI, 68);
+    b.gpio_mut(PortId::A).set_external(4, Some(false));
+    assert_ne!(r(&mut b, SPI + 8) & 32, 0);
+}

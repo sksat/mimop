@@ -439,6 +439,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
         self.ports.spi[id.index()].audio_port()
     }
+    pub(super) fn spi_external(&mut self, key: usize) {
+        let t = self.now;
+        if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
+            &mut self.ports.spi,
+            &mut self.gpio,
+            C::PIN_SIGNALS,
+            key,
+            t,
+        ) {
+            self.ports.update(i, true);
+            self.invalidate_ports();
+            self.service_dma();
+        }
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         assert!(C::SPI.contains(&id));
         &self.ports.spi_ports[id.index()]
@@ -804,6 +818,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let offset = o & !3;
                 let value = if let Some(v) = write {
                     spi.write(offset, v, lanes, now);
+                    if self.ports.wire.as_ref().is_some_and(|w| w.observes(i)) {
+                        spi.observe_frame();
+                    }
                     0
                 } else if offset == crate::spi::reg::SR
                     && let Some(sr) = spi.poll_status()

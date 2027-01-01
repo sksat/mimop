@@ -415,6 +415,48 @@ impl Stm32f103Bus {
         }
     }
 
+    pub(super) fn spi_external(&mut self, key: usize) {
+        use crate::gpio::PinMode;
+        let remap = self.afio.read(crate::afio::reg::MAPR) & 1 != 0;
+        for (id, [nss, ck, di, dout]) in [
+            (
+                SpiId::One,
+                if remap {
+                    [15, 19, 21, 20]
+                } else {
+                    [4, 5, 7, 6]
+                },
+            ),
+            (SpiId::Two, [28, 29, 31, 30]),
+        ] {
+            if key != nss && key != ck {
+                continue;
+            }
+            let level = |p: usize| {
+                let port = &self.gpio[p / 16];
+                let pin = p % 16;
+                (matches!(
+                    port.pin_mode(pin),
+                    PinMode::InputFloating | PinMode::InputPull { .. }
+                ) && self.afio.debug_drive(PortId::ALL[p / 16], pin).is_none())
+                .then(|| port.pad_levels() & (1 << pin) != 0)
+            };
+            let Some(clock) = level(ck) else { continue };
+            let output = self.devices.spi[id.index()].slave_pads(
+                level(nss).unwrap_or(true),
+                clock,
+                level(di).unwrap_or(false),
+            );
+            if matches!(
+                self.gpio[dout / 16].pin_mode(dout % 16),
+                PinMode::OutputAf { .. }
+            ) {
+                self.gpio[dout / 16].set_af_output(dout % 16, output);
+            }
+            self.devices.update(Instance::Spi(id));
+            self.service_dma(false);
+        }
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.devices.spi_ports[id.index()]
     }
@@ -543,6 +585,14 @@ impl Stm32f103Bus {
             Instance::Spi(id) => {
                 let s = &mut self.devices.spi[id.index()];
                 s.write(o & !3, v, lanes, self.now);
+                if self
+                    .devices
+                    .wire
+                    .as_ref()
+                    .is_some_and(|w| w.observes(id.index()))
+                {
+                    s.observe_frame();
+                }
                 s.unsupported()
             }
             Instance::I2c(id) => {

@@ -157,6 +157,21 @@ impl Stm32l476Bus {
     pub(super) fn clocked(&self, (en, bit): (u32, u8)) -> bool {
         !self.power.stopped() && self.rcc.gate(en, bit)
     }
+    pub(super) fn spi_external(&mut self, key: usize) {
+        let t = self.link_time();
+        if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
+            &mut self.links.spi,
+            &mut self.gpio,
+            crate::pin_functions::SIGNALS,
+            key,
+            t,
+        ) {
+            self.links.events.update(i, self.links.spi[i].next_event());
+            self.dirty.links();
+            self.deadline.set(None);
+            self.service_dma();
+        }
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.links.spi_ports[id.index()]
     }
@@ -506,6 +521,14 @@ impl Stm32l476Bus {
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
+            if self
+                .links
+                .wire
+                .as_ref()
+                .is_some_and(|w| w.observes(id.index()))
+            {
+                spi.observe_frame();
+            }
             if let Some(reason) = spi.unsupported() {
                 self.attention
                     .set_unsupported(format!("unsupported STM32L476 {} {reason}", id.name()));

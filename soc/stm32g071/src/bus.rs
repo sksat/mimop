@@ -567,6 +567,7 @@ impl Stm32g071Bus {
             self.usart[i].rx_pad(high, self.tick);
         }
         if changed {
+            self.spi_external(port.index() * 16 + pin);
             self.slave_input(port, pin);
         }
         self.sample_wkup(port, before);
