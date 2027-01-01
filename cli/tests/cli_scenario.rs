@@ -771,3 +771,20 @@ fn wire_slave_records_and_replays_host_write() {
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("x42"));
 }
+
+#[test]
+fn reads_pixels_after_pio_reset_gap() {
+    let Some(bytes) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "ws2812_strip")
+    else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ws2812_strip");
+        return;
+    };
+    let dir = scratch("ws2812");
+    let fw = dir.path().join("strip.elf");
+    std::fs::write(&fw, bytes).unwrap();
+    passed(&run_example(
+        &fw,
+        &fixture("ws2812.ts"),
+        &["--component", "ws2812,pin=GP16,width=4,height=2"],
+    ));
+}
