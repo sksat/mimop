@@ -102,6 +102,7 @@ pub struct Peripherals {
     pub rtc: Rtc,
     pub io_bank0: IoBank0,
     pub stubs: Vec<StubPeripheral>,
+    pub rosc: crate::clocks::Rosc,
     pub clocks: Clocks,
     pub xosc: Xosc,
     pub pll_sys: Pll,
@@ -190,6 +191,7 @@ impl mimop::state::RestoreState for Peripherals {
             resets,
             vreg,
             uart_clock_refresh_at: _,
+            rosc: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
@@ -203,14 +205,14 @@ impl mimop::state::RestoreState for Peripherals {
         }
         check!(&qspi.io.bank);
         qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
-        if !self.sys_clock.valid() || !watchdog.valid() {
+        if !self.sys_clock.valid() || !watchdog.valid() || !self.rosc.valid() {
             return Err(mimop::state::StateError::InvalidState("clocks".into()));
         }
         Ok(())
     }
     fn rebuild_caches(&mut self) {
         self.refresh_bus();
-        self.sample_rosc();
+        self.clocks.rosc = self.rosc.output_hz();
         self.clocks.sys_hz = self.sys_clock.hz();
         let Self {
             qspi,
@@ -251,6 +253,7 @@ impl mimop::state::RestoreState for Peripherals {
             resets,
             vreg,
             uart_clock_refresh_at: _,
+            rosc: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::rebuild_caches($item);)+ }; }
         qspi.source.out = sio.gpio_hi.out();
@@ -320,18 +323,12 @@ impl Peripherals {
             .set_stopped(self.clocks.off & gate::WATCHDOG != 0, now);
     }
 
-    fn sample_rosc(&mut self) {
-        const ROSC: u32 = 0x4006_0000;
-        let rosc = self.stubs.iter().find(|s| s.contains(ROSC));
-        self.clocks.rosc_off = rosc.is_some_and(|s| s.read(ROSC) >> 12 & 0xfff == 0xd1e);
-    }
-
     /// A source of `clk_sys` or `clk_ref` changed. Without a source the chip stops
     /// until RESUS, the source or a reset brings the clock back (§2.15.5).
     #[cold]
     pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
         use mimop_rp_common::Dormant;
-        self.sample_rosc();
+        self.clocks.rosc = self.rosc.output_hz();
         let time = self.sys_clock.time(now);
         let hz = |id| {
             self.clocks
@@ -3207,6 +3204,7 @@ impl Rp2040System {
                 rtc: Rtc::new(),
                 io_bank0: IoBank0::new(0x40014000, 30),
                 stubs: crate::stubs::create_all_stubs(),
+                rosc: Default::default(),
                 clocks: Clocks::new(),
                 xosc: Xosc::new(),
                 pll_sys: Pll::new(0x4002_8000),
@@ -7130,7 +7128,7 @@ impl Rp2040System {
                     );
                     self.periph.xosc.stable_at().unwrap_or(time + 1)
                 } else {
-                    time + crate::timer::SYS_CLK_HZ.div_ceil(crate::clocks::ROSC_HZ)
+                    time + self.periph.rosc.wake()
                 };
                 let ready = self.periph.sys_clock.tick(ready);
                 self.periph.xosc.power = Dormant::Starting(ready);
@@ -7150,7 +7148,9 @@ impl Rp2040System {
         let n = end - now;
         self.periph
             .defer(if external { !gate::RTC } else { u64::MAX }, now, n);
-        self.periph.usb.defer(self.periph.sys_clock.span(now, n));
+        let span = self.periph.sys_clock.span(now, n);
+        self.periph.usb.defer(span);
+        self.periph.rosc.defer(time, span);
         self.core0.scs.systick.defer(now, n);
         self.core1.scs.systick.defer(now, n);
         self.periph.watchdog.defer(now, n);

@@ -139,7 +139,8 @@ impl Rp2350System {
             s.rom.accessctrl = Default::default();
         }
         if domains & (1 << 2) != 0 {
-            s.rom.rosc = Default::default();
+            let time = s.sys_clock.time(now.0);
+            s.rom.rosc.reset(time);
         }
         if domains & (1 << 1) != 0 {
             s.rom.otp.reset_control();
@@ -152,7 +153,7 @@ impl Rp2350System {
             s.xosc = Default::default();
         }
         if domains & (1 << 5) != 0 {
-            s.clocks = Default::default();
+            s.clocks = sysctrl::Clocks::for_variant(self.variant);
             s.sys_clock.reset();
             s.ticks.reset(now.0);
         }

@@ -7,8 +7,8 @@ const XOSC: u32 = 0x4002_4000;
 const PLL: u32 = 0x4002_8000;
 const ROSC: u32 = 0x4006_0000;
 const RESUS: u32 = CLOCKS + 0x78;
-/// 255 cycles of the 6 MHz ring oscillator.
-const TIMEOUT: u64 = 5_313;
+/// 255 cycles of the 6.5 MHz ring oscillator.
+const TIMEOUT: u64 = 4_904;
 
 fn poke(s: &mut System, address: u32, value: u32) {
     assert_eq!(s.write_memory(address, &value.to_le_bytes()), 4);
@@ -190,7 +190,7 @@ fn a_slow_clk_sys_trips_resus() {
 // §2.15.6.2: the frequency counter sees no edges from a stopped oscillator.
 #[test]
 fn a_restored_chip_knows_that_the_ring_oscillator_is_off() {
-    for (rosc, khz) in [(0xfab, 6_000), (0xd1e, 0)] {
+    for (rosc, khz) in [(0xfab, 6_500), (0xd1e, 0)] {
         // The core selects the oscillator as the input of the counter.
         let mut s = breaking(CLOCKS + 0x94, 3);
         poke(&mut s, CLOCKS + 0x30, 2);

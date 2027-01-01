@@ -143,16 +143,18 @@ fn nominal_hz() -> u64 {
 }
 
 /// Frequency of the ring oscillator after a reset (§2.17.1).
-pub(crate) const ROSC_HZ: u64 = 6_000_000;
+pub(crate) const ROSC_HZ: u64 = Rosc::RESET_HZ;
+
+pub type Rosc = mimop_rp_common::rosc::Rosc<{ SYS_CLK_HZ }, false>;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     /// The clocks interrupt is asserted.
     pub(crate) irq: bool,
-    /// Refreshed from ROSC CTRL with every change of a clock source.
+    /// `rosc_clksrc` and `rosc_clksrc_ph`, a copy from the oscillator.
     #[serde(skip)]
-    pub(crate) rosc_off: bool,
+    pub(crate) rosc: [u64; 2],
     /// Frequency of clk_sys, a copy from `SysClock`.
     #[serde(skip, default = "nominal_hz")]
     pub(crate) sys_hz: u64,
@@ -174,7 +176,7 @@ impl Default for Clocks {
         Self {
             resus: Default::default(),
             irq: false,
-            rosc_off: false,
+            rosc: [ROSC_HZ; 2],
             sys_hz: SYS_CLK_HZ,
             count: None,
             gpin: [0; 2],
@@ -261,7 +263,7 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            3 | 4 => (!self.rosc_off).then_some(ROSC_HZ),
+            3 | 4 => Some(self.rosc[src as usize - 3]).filter(|&hz| hz != 0),
             5 => stable.then_some(XOSC_HZ),
             6 | 7 => Some(u64::from(self.gpin[(src - 6) as usize])).filter(|v| *v != 0),
             8 => {
@@ -295,7 +297,7 @@ impl Clocks {
                 if ctrl & 0xc00 != 0x800 {
                     return None;
                 }
-                let id = *[2, 1, 3, 5, 6, 7].get((ctrl >> 5 & 7) as usize)?;
+                let id = *[2, 1, 4, 5, 6, 7].get((ctrl >> 5 & 7) as usize)?;
                 Some(divide(source(id)?, off + 4))
             }
             _ => None,
@@ -381,6 +383,7 @@ impl Clocks {
             0 => Some(self.sys_hz),
             1 => pll_sys.output_hz(xosc.stable(now)),
             2 => pll_usb.output_hz(xosc.stable(now)),
+            3 => Some(self.rosc[1]).filter(|&hz| hz != 0),
             i @ (5 | 6) => Some(u64::from(self.gpin[(i - 5) as usize])).filter(|v| *v != 0),
             4 if xosc.stable(now) => Some(XOSC_HZ),
             _ => None,

@@ -36,21 +36,22 @@ struct Replay {
 fn advance(sys: &mut Rp2040System, target: u64, partitioned: bool) {
     if partitioned {
         let mut stride = 37_111u64;
-        while sys.current_tick.0 < target {
-            let next = (sys.current_tick.0 + stride).min(target);
-            sys.run_until(Tick(next));
+        while sys.time().0 < target {
+            let next = (sys.time().0 + stride).min(target);
+            sys.run_until_time(Tick(next));
             assert!(!sys.is_halted(), "halt at {next}: {:?}", sys.halt_reason());
             stride = (stride * 7 / 5 + 13) % 97_001 + 11_003;
         }
     } else {
-        sys.run_until(Tick(target));
+        sys.run_until_time(Tick(target));
         assert!(
             !sys.is_halted(),
             "halt at {target}: {:?}",
             sys.halt_reason()
         );
     }
-    assert_eq!(sys.current_tick.0, target);
+    // One cycle of the ring oscillator takes up to 20 periods of 125 MHz.
+    assert!((target..target + 20).contains(&sys.time().0));
 }
 
 fn drain(sys: &mut Rp2040System, bytes: &mut Vec<u8>, lines: &mut Vec<(Vec<u8>, u64, u64)>) {
@@ -64,7 +65,7 @@ fn drain(sys: &mut Rp2040System, bytes: &mut Vec<u8>, lines: &mut Vec<(Vec<u8>, 
         .map_or(0, |i| i + 1);
     for index in start..bytes.len() {
         if bytes[index] == b'\n' {
-            lines.push((bytes[line_start..=index].to_vec(), sys.current_tick.0, us));
+            lines.push((bytes[line_start..=index].to_vec(), sys.time().0, us));
             line_start = index + 1;
         }
     }
@@ -77,8 +78,8 @@ fn advance_watching_tx(
     bytes: &mut Vec<u8>,
     lines: &mut Vec<(Vec<u8>, u64, u64)>,
 ) {
-    while sys.current_tick.0 < target {
-        let now = sys.current_tick.0;
+    while sys.time().0 < target {
+        let now = sys.time().0;
         let due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 125);
         let next = due.max(now + 1).min(target);
         advance(sys, next, partitioned);
@@ -88,7 +89,7 @@ fn advance_watching_tx(
 
 fn replay(sys: &Rp2040System, bytes: Vec<u8>, lines: Vec<(Vec<u8>, u64, u64)>) -> Replay {
     Replay {
-        tick: sys.current_tick.0,
+        tick: sys.time().0,
         bytes,
         registers: sys.core0.cpu.reg.clone(),
         line_times: lines,
@@ -102,7 +103,7 @@ fn replay(sys: &Rp2040System, bytes: Vec<u8>, lines: Vec<(Vec<u8>, u64, u64)>) -
                 &sys.periph.pll_sys,
                 &sys.periph.pll_usb,
                 &sys.periph.xosc,
-                sys.current_tick.0,
+                sys.time().0,
             )
             .expect("clk_peri must be active"),
     }
@@ -177,13 +178,14 @@ fn embassy_hello_e2e() {
             .unwrap()
             .parse::<u64>()
             .unwrap();
+        // The firmware rounds its time down to milliseconds.
         let lower = t * 1000 + (line.len() as u64 * frame).div_ceil(125);
         assert!(
-            (*us >= lower && *us <= lower + 200),
+            (*us >= lower && *us <= lower + 1_200),
             "tick {i} completed at tick {tick}, {us} us; bound {lower}..{}",
-            lower + 200
+            lower + 1_200
         );
-        eprintln!("tick {i}: {us} us, bound {lower}..{} us", lower + 200);
+        eprintln!("tick {i}: {us} us, bound {lower}..{} us", lower + 1_200);
     }
     assert_eq!(first, run_hello(&fw.hello, true));
     eprintln!(
@@ -223,17 +225,17 @@ fn embassy_hello_step_one_reference_through_first_alarms() {
     let make = || {
         let mut sys = Rp2040System::new();
         sys.load_elf(&fw.hello).unwrap();
-        sys.run_until(Tick(16_000_000));
+        sys.run_until_time(Tick(16_000_000));
         sys.periph.uart0.drain_tx();
         sys
     };
     let mut reference = make();
     let mut candidate = make();
     let target = 17_625_000;
-    while reference.current_tick.0 < target {
+    while reference.time().0 < target {
         reference.step_one().expect("step_one halted");
     }
-    candidate.run_until(Tick(target));
+    candidate.run_until_time(Tick(target));
     assert_eq!(reference.current_tick, candidate.current_tick);
     assert_eq!(reference.core0.cpu.reg, candidate.core0.cpu.reg);
     assert_eq!(
@@ -258,11 +260,11 @@ fn embassy_hello_sleep_fast_forward() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&fw.hello).unwrap();
     // XOSC startup occupies the first 16M ticks, so inspect 7.5M ticks after it.
-    sys.run_until(Tick(16_000_000));
+    sys.run_until_time(Tick(16_000_000));
     let before_steps = sys.profile.cpu_steps;
     let before_batch = sys.batched_ticks();
     let before_poll = sys.poll_ff_ticks();
-    sys.run_until(Tick(23_500_000));
+    sys.run_until_time(Tick(23_500_000));
     let steps = sys.profile.cpu_steps - before_steps;
     let batched = sys.batched_ticks() - before_batch;
     let poll = sys.poll_ff_ticks() - before_poll;

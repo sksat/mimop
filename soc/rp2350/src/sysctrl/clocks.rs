@@ -129,8 +129,8 @@ pub enum Clock {
     Hstx,
 }
 
-/// Nominal (§8.3); the ring oscillator varies with voltage and temperature.
-pub(crate) const ROSC_HZ: u64 = 11_000_000;
+/// Frequency of the ring oscillator after a reset.
+pub(crate) const ROSC_HZ: u64 = super::Rosc::RESET_HZ;
 const LPOSC_HZ: u64 = 32_768;
 
 pub const FC0_RUNNING: u32 = 1 << 8;
@@ -173,6 +173,9 @@ pub struct Clocks {
     fc0_flags: u32,
     hstx: HstxRate,
     hstx_nudges: u8,
+    /// `rosc_clksrc` and `rosc_clksrc_ph`, a copy from the oscillator.
+    #[serde(skip)]
+    pub(crate) rosc: [u64; 2],
 }
 
 /// `source / sys / div` cycles of clk_hstx per cycle of clk_sys.
@@ -213,10 +216,24 @@ impl Default for Clocks {
             fc0_flags: 0,
             hstx: HstxRate::default(),
             hstx_nudges: 0,
+            rosc: [ROSC_HZ; 2],
         }
     }
 }
 impl Clocks {
+    pub(crate) fn for_variant(variant: crate::errata::ChipVariant) -> Self {
+        let mut clocks = Self::default();
+        if variant.revision == "A2" {
+            // §8.1.1: clk_sys runs from clk_ref after a reset.
+            clocks.regs[0x3c / 4] = 0;
+        }
+        clocks
+    }
+
+    fn ring(&self, output: usize) -> Option<u64> {
+        Some(self.rosc[output]).filter(|&hz| hz != 0)
+    }
+
     pub(crate) fn refresh_cpu(&mut self) {
         self.cpu_until = if self.restart == [0; 2] {
             self.bus_until.max(self.apb.wait[0]).max(self.apb.wait[1])
@@ -292,16 +309,14 @@ impl Clocks {
         sys: &Pll,
         usb: &Pll,
         xosc: &Xosc,
-        rosc: bool,
         now: u64,
     ) -> (Option<u64>, Option<u64>) {
         let stable = xosc.stable(now);
         let crystal = stable.then_some(XOSC_HZ);
-        let ring = rosc.then_some(ROSC_HZ);
         let auxiliary = |offset| self.read(offset, now) >> 5 & 7;
         // GPIN pins carry no clock.
         let reference = match self.read(0x30, now) & 3 {
-            0 => ring,
+            0 => self.ring(1),
             1 => match auxiliary(0x30) & 3 {
                 0 => usb.output_hz(stable),
                 3 => crystal,
@@ -317,7 +332,7 @@ impl Clocks {
             match auxiliary(0x3c) {
                 0 => sys.output_hz(stable),
                 1 => usb.output_hz(stable),
-                2 => ring,
+                2 => self.ring(0),
                 3 => crystal,
                 _ => None,
             }
@@ -418,7 +433,7 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            3 | 4 => Some(ROSC_HZ),
+            3 | 4 => self.ring(usize::from(src) - 3),
             14 => Some(LPOSC_HZ),
             5 => stable.then_some(XOSC_HZ),
             8 => self.frequency_hz(Clock::Ref, sys, usb, xosc, now),
@@ -467,7 +482,7 @@ impl Clocks {
                         _ => None, // GPIN, pll_usb primary ref OPCG
                     },
                     3 => Some(LPOSC_HZ),
-                    _ => Some(ROSC_HZ),
+                    _ => self.ring(1),
                 }?;
                 Some(div_int(source, (self.read(0x34, now) >> 16) & 0xff, 256))
             }
@@ -479,7 +494,7 @@ impl Clocks {
                     match (ctrl >> 5) & 7 {
                         0 => sys.output_hz(stable),
                         1 => usb.output_hz(stable),
-                        2 => Some(ROSC_HZ),
+                        2 => self.ring(0),
                         3 if stable => Some(XOSC_HZ),
                         _ => None, // GPIN
                     }
@@ -495,7 +510,7 @@ impl Clocks {
                     0 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
                     1 => sys.output_hz(stable),
                     2 => usb.output_hz(stable),
-                    3 => Some(ROSC_HZ),
+                    3 => self.ring(1),
                     4 if stable => Some(XOSC_HZ),
                     _ => None, // GPIN
                 }?;
@@ -522,7 +537,7 @@ impl Clocks {
                 let source = match (ctrl >> 5) & 7 {
                     0 => usb.output_hz(stable),
                     1 => sys.output_hz(stable),
-                    2 => Some(ROSC_HZ),
+                    2 => self.ring(1),
                     3 if stable => Some(XOSC_HZ),
                     _ => None, // GPIN
                 }?;
@@ -536,7 +551,7 @@ impl Clocks {
                 let source = match (ctrl >> 5) & 7 {
                     0 => usb.output_hz(stable),
                     1 => sys.output_hz(stable),
-                    2 => Some(ROSC_HZ),
+                    2 => self.ring(1),
                     3 if stable => Some(XOSC_HZ),
                     _ => None, // GPIN
                 }?;

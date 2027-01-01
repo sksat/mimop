@@ -2,7 +2,7 @@
 
 use super::{Leniency, Peripherals, StepEffects, WriteKind, write_psm};
 use crate::bus::ArbitratedBus;
-use crate::clocks::Clocks;
+use crate::clocks::{Clocks, Rosc};
 use crate::psm::Psm;
 use crate::resets::Resets;
 use crate::syscfg::Syscfg;
@@ -139,19 +139,17 @@ pub(super) fn read_timed(
         0x4006_0018 if periph.warn_badwrite => periph.leniency.record(Leniency::UnreliableBadwrite),
         _ => {}
     }
-    if matches!(addr, 0x4006_0018 | 0x4006_0020) {
-        periph.leniency.record(Leniency::RoscStub);
+    if Rosc::contains(addr) {
+        let time = periph.sys_clock.time(now);
+        return Some(periph.rosc.read(addr & 0xfff, time));
     }
     read(periph, addr, now)
 }
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
-    if addr == 0x4006000c {
-        return Some(if periph.xosc.power == mimop_rp_common::Dormant::Rosc {
-            0x636f6d61
-        } else {
-            0x77616b65
-        });
+    if Rosc::contains(addr) {
+        let time = periph.sys_clock.time(now);
+        return Some(periph.rosc.peek(addr & 0xfff, time));
     }
     if addr == 0x14000008 {
         return Some(periph.qspi.status(now));
@@ -262,8 +260,10 @@ fn write_register(
     kind: WriteKind,
     now: u64,
 ) -> bool {
-    if addr == 0x4006000c {
-        if kind.apply(0x77616b65, value) == 0x636f6d61 {
+    if Rosc::contains(addr) {
+        let time = periph.sys_clock.time(now);
+        periph.rosc.write(addr & 0xfff, value, kind, time);
+        if periph.rosc.dormant() {
             periph.xosc.power = mimop_rp_common::Dormant::Rosc;
             effects.batch_break = true;
         }
@@ -553,7 +553,6 @@ mod oscillator_tests {
                     s.periph.leniency.has(Leniency::UnreliableBadwrite),
                     affected
                 );
-                assert!(s.periph.leniency.has(Leniency::RoscStub));
             }
         }
     }

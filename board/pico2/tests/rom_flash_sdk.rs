@@ -73,7 +73,7 @@ fn synthetic_rom_flash_batch_matches_step_and_odd_chunks() {
     let mut batch = synthetic_board(&fw.hello_serial);
     let mut chunks = synthetic_board(&fw.hello_serial);
     let end = 100_000;
-    for _ in 0..end {
+    while stepped.current_tick() < Tick(end) {
         assert!(stepped.step_one(), "{:?}", stepped.halt_reason());
     }
     batch.run_until(Tick(end));
@@ -119,7 +119,7 @@ fn synthetic_rom_reset_mmio_fast_paths_match_step_one() {
             };
             core.reg.set_pc(base);
         }
-        for _ in 0..1_000 {
+        while stepped.current_tick() < Tick(1_000) {
             assert!(stepped.step_one(), "{:?}", stepped.halt_reason());
         }
         batched.run_until(Tick(1_000));

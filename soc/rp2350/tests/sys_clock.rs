@@ -20,6 +20,8 @@ impl Chip for Rp2350 {
         resets: 0x4002_0000,
         clocks: 0x4001_0000,
         xosc: 0x4004_8000,
+        rosc: [0x400e_8014, 0x400e_8024],
+        rosc_div1: 0xaa01,
         pll_sys: 0x4005_0000,
         timer: 0x400b_0000,
         timer_intr: 0x3c,

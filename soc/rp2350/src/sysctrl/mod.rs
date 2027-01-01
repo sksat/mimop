@@ -11,7 +11,6 @@ mod powman;
 mod psm;
 mod resets;
 mod rom;
-mod rosc;
 mod sha256;
 mod syscfg;
 mod sysinfo;
@@ -43,8 +42,8 @@ pub use self::{
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;
-pub(crate) use clocks::ROSC_HZ;
 pub use rom::{PendingRomAction, RomMmio};
+pub type Rosc = mimop_rp_common::rosc::Rosc<{ SYS_CLK_HZ }, true>;
 /// Converts between clk_sys cycles and time.
 pub(crate) type SysClock =
     mimop_rp_common::sys_clock::SysClock<{ SYS_CLK_HZ }, { clocks::ROSC_HZ }>;
@@ -132,7 +131,7 @@ impl mimop::state::RestoreState for SysCtrl {
                 "POWMAN power domain".into(),
             ));
         }
-        if !self.sys_clock.valid() || !ticks.valid() {
+        if !self.sys_clock.valid() || !ticks.valid() || !rom.rosc.valid() {
             return Err(mimop::state::StateError::InvalidState("clocks".into()));
         }
         check!(
@@ -143,6 +142,7 @@ impl mimop::state::RestoreState for SysCtrl {
     }
     fn rebuild_caches(&mut self) {
         self.refresh_bus();
+        self.clocks.rosc = self.rom.rosc.output_hz();
         let Self {
             rom,
             clocks,
@@ -340,6 +340,10 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
         if addr & !0xfff == 0x400f8000 {
             periph.sysctrl.rom.sha.sync(now);
         }
+        if addr & !0xfff == ROSC_BASE {
+            let s = &mut periph.sysctrl;
+            return Some(s.rom.rosc.read(addr & 0xfff, s.sys_clock.time(now)));
+        }
         return Some(periph.sysctrl.rom.read(addr));
     }
     if addr & !0xfff == USB_REGS {
@@ -362,10 +366,8 @@ impl Peripherals {
         use mimop_rp_common::Dormant;
         let s = &mut self.sysctrl;
         let time = s.sys_clock.time(now);
-        let rosc = s.rom.rosc.read(0) >> 12 & 0xfff != 0xd1e;
-        let (sys, reference) = s
-            .clocks
-            .running(&s.pll_sys, &s.pll_usb, &s.xosc, rosc, time);
+        s.clocks.rosc = s.rom.rosc.output_hz();
+        let (sys, reference) = s.clocks.running(&s.pll_sys, &s.pll_usb, &s.xosc, time);
         let ctrl = s.clocks.read(0x84, time);
         s.clocks
             .resus
@@ -504,6 +506,13 @@ fn write_register(
             sha.sync(now);
             let off = addr & 0xfff;
             sha.write_at(now, off, kind.apply(sha.read(off), value));
+        } else if addr & !0xfff == ROSC_BASE {
+            let s = &mut periph.sysctrl;
+            let time = s.sys_clock.time(now);
+            s.rom.rosc.write(addr & 0xfff, value, kind, time);
+            if s.rom.rosc.dormant() {
+                s.xosc.power = mimop_rp_common::Dormant::Rosc;
+            }
         } else {
             periph.sysctrl.rom.write(addr, value, kind);
             if addr & !0xfff == 0x40060000 {
@@ -534,9 +543,6 @@ fn write_register(
                 }
                 periph.refresh_irq_poll();
             }
-        }
-        if addr == 0x400e8010 && periph.sysctrl.rom.rosc.read(16) == 0x636f6d61 {
-            periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
         }
         return true;
     }

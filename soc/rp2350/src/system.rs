@@ -3081,6 +3081,9 @@ impl Rp2350System {
         bootrom::install_variant(&mut bus, variant);
         let mut periph_sysctrl = SysCtrl::default();
         periph_sysctrl.rom.image_handoff();
+        periph_sysctrl.clocks = crate::sysctrl::Clocks::for_variant(variant);
+        let randomised = variant.revision != "A2";
+        periph_sysctrl.rom.rosc.set_randomised(randomised, 0);
         periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(variant);
         Self {
             lenient_mmio: None,
@@ -3371,12 +3374,7 @@ impl Rp2350System {
                     );
                     self.periph.sysctrl.xosc.stable_at().unwrap_or(time + 1)
                 } else {
-                    self.periph.sysctrl.rom.rosc.write(
-                        16,
-                        0x77616b65,
-                        mimop_rp_common::write_kind::WriteKind::Normal,
-                    );
-                    time + crate::timer::SYS_CLK_HZ.div_ceil(sysctrl::ROSC_HZ)
+                    time + self.periph.sysctrl.rom.rosc.wake()
                 };
                 let ready = self.periph.sysctrl.sys_clock.tick(ready);
                 self.periph.sysctrl.xosc.power = Dormant::Starting(ready);
@@ -3395,6 +3393,7 @@ impl Rp2350System {
         p.timer0.defer(now, n, true, true);
         p.timer1.defer(now, n, true, true);
         p.sysctrl.usb.defer(span);
+        p.sysctrl.rom.rosc.defer(time, span);
         p.adc.defer(span);
         p.uart0.defer(time, span);
         p.uart1.defer(time, span);

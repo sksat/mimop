@@ -8,6 +8,9 @@ pub struct Layout {
     pub resets: u32,
     pub clocks: u32,
     pub xosc: u32,
+    /// DIV and COUNT of the ring oscillator, and the value that divides DIV by 1.
+    pub rosc: [u32; 2],
+    pub rosc_div1: u32,
     pub pll_sys: u32,
     pub timer: u32,
     /// Raw interrupts of TIMER.
@@ -195,6 +198,25 @@ pub fn dma_changes_clk_sys<C: Chip>() {
     assert!(counts[0].abs_diff(counts[1] * 2) <= 2, "{counts:?}");
 }
 
+/// clk_sys and COUNT of the ring oscillator follow its divider.
+pub fn the_ring_divider_changes_clk_sys<C: Chip>() {
+    let l = C::LAYOUT;
+    let counts = [16, 4].map(|div| {
+        let mut c: C = clocked(2);
+        c.poke(l.clocks + 0x3c, 0);
+        c.poke(l.clocks + 0x3c, 2 << 5);
+        c.poke(l.clocks + 0x3c, 1 | 2 << 5);
+        c.poke(l.rosc[0], l.rosc_div1 - 1 + div);
+        c.poke(l.rosc[1], 200);
+        let (start, before) = (c.time(), c.reg(7));
+        let count = elapsed(&mut c, start, |c| c.peek(l.rosc[1]) == 0);
+        c.run_until_time(start + 100_000);
+        (count, c.reg(7) - before)
+    });
+    assert!(counts[0].0.abs_diff(counts[1].0 * 4) <= 100, "{counts:?}");
+    assert!(counts[1].1.abs_diff(counts[0].1 * 4) <= 4, "{counts:?}");
+}
+
 /// Makes a test of each rule for a [`Chip`].
 #[macro_export]
 macro_rules! sys_clock_contract {
@@ -213,6 +235,7 @@ macro_rules! sys_clock_contract {
             a_fixed_clk_sys_ignores_the_registers,
             batches_and_restores_match_steps_across_changes,
             dma_changes_clk_sys,
+            the_ring_divider_changes_clk_sys,
         );
     };
 }

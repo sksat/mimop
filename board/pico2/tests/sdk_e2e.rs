@@ -117,8 +117,9 @@ fn sdk_hello_timer() {
     let expected = STARTUP_US * TICKS_PER_US + 14 * frame_ticks(&board);
     assert!((expected..=expected + 7_500).contains(&times[0]));
     let timer = &board.soc().periph.timer0;
-    let tick = board.current_tick();
-    assert_eq!(timer.debug_read(tick, 0x28), 400_000);
+    let tick = board.soc().current_tick;
+    // The startup code runs TICKS from the slower ring oscillator for a few microseconds.
+    assert_eq!(timer.debug_read(tick, 0x28), 399_999);
     assert_eq!(timer.debug_read(tick, 0x20), 1 << 3);
     assert_eq!(timer.debug_read(tick, 0x3c), 0);
     assert_eq!(timer.debug_read(tick, 0x40) & (1 << 3), 1 << 3);

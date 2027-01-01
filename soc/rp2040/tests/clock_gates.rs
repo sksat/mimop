@@ -159,10 +159,10 @@ fn watchdog_waits_while_its_clock_is_stopped() {
         s.periph.watchdog.write(4, 2_000, WriteKind::Normal, 0);
         s.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
         s.refresh_system_deadline();
-        s.run_until(Tick(125_000));
+        s.run_until(Tick(100_000));
         assert!(s.in_deep_sleep());
         let mut slow = s.fork().unwrap();
-        s.run_until(Tick(125_300));
+        s.run_until(Tick(100_300));
         for _ in 0..300 {
             slow.step_one();
         }
@@ -174,10 +174,11 @@ fn watchdog_waits_while_its_clock_is_stopped() {
             // RP2040-E1 takes two per microsecond.
             let left = s.periph.watchdog.read(0, now) & 0xff_ffff;
             assert!((1_990..=2_000).contains(&left), "{left}");
+            // Six periods of the ring oscillator make a tick, so the rest takes 923 us.
             gate(&mut s, 0x2000 + SLEEP, bit);
-            s.run_until(Tick(1_000_000 + 124_000));
+            s.run_until(Tick(1_000_000 + 114_000));
             assert_eq!(s.periph.watchdog.read(8, s.current_tick.0), 0);
-            s.run_until(Tick(1_000_000 + 126_000));
+            s.run_until(Tick(1_000_000 + 116_000));
             assert_ne!(s.periph.watchdog.read(8, s.current_tick.0), 0);
         }
     }

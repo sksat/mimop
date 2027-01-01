@@ -11,6 +11,8 @@ impl Chip for Rp2040 {
         resets: 0x4000_c000,
         clocks: 0x4000_8000,
         xosc: 0x4002_4000,
+        rosc: [0x4006_0010, 0x4006_0020],
+        rosc_div1: 0xaa1,
         pll_sys: 0x4002_8000,
         timer: 0x4005_4000,
         timer_intr: 0x34,

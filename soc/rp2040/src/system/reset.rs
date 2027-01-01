@@ -80,7 +80,7 @@ impl Rp2040System {
         }
         let p = &mut self.periph;
         if domains & 1 != 0 {
-            Self::reset_stub(p, 0x4006_0000);
+            p.rosc.reset(p.sys_clock.time(now.0));
         }
         if domains & (1 << 1) != 0 {
             p.xosc = Xosc::new();
