@@ -2745,30 +2745,6 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
     }
 }
 
-#[cfg(test)]
-mod memory_fast_path_contract {
-    use super::*;
-
-    #[test]
-    fn sram_write_range_covers_disjoint_stores_and_resets_on_take() {
-        let mut bus = Stm32g071Bus::new(None);
-        assert_eq!(bus.take_sram_writes(), None);
-        bus.write32(&(), m::SRAM_BASE + 0x100, 0x1234_5678).unwrap();
-        bus.write8(&(), m::SRAM_BASE + 0x10, 0xaa).unwrap();
-        bus.write16(&(), m::SRAM_BASE + 0x180, 0xbbcc).unwrap();
-        assert_eq!(
-            bus.take_sram_writes(),
-            Some((m::SRAM_BASE + 0x10, m::SRAM_BASE + 0x182))
-        );
-        assert_eq!(bus.take_sram_writes(), None);
-        bus.write8(&(), m::SRAM_BASE + 0x20, 0xdd).unwrap();
-        assert_eq!(
-            bus.take_sram_writes(),
-            Some((m::SRAM_BASE + 0x20, m::SRAM_BASE + 0x21))
-        );
-    }
-}
-
 fn dac_trigger(cr: u32) -> Option<mimop_stm32_common::ip::dac::Trigger> {
     use crate::tim::TimId::*;
     use mimop_stm32_common::ip::dac::Trigger::*;
@@ -2908,5 +2884,29 @@ impl Stm32g071Bus {
     }
     pub(crate) fn comp_irq(&self) -> bool {
         self.exti.comp_irq()
+    }
+}
+
+#[cfg(test)]
+mod memory_fast_path_contract {
+    use super::*;
+
+    #[test]
+    fn sram_write_range_covers_disjoint_stores_and_resets_on_take() {
+        let mut bus = Stm32g071Bus::new(None);
+        assert_eq!(bus.take_sram_writes(), None);
+        bus.write32(&(), m::SRAM_BASE + 0x100, 0x1234_5678).unwrap();
+        bus.write8(&(), m::SRAM_BASE + 0x10, 0xaa).unwrap();
+        bus.write16(&(), m::SRAM_BASE + 0x180, 0xbbcc).unwrap();
+        assert_eq!(
+            bus.take_sram_writes(),
+            Some((m::SRAM_BASE + 0x10, m::SRAM_BASE + 0x182))
+        );
+        assert_eq!(bus.take_sram_writes(), None);
+        bus.write8(&(), m::SRAM_BASE + 0x20, 0xdd).unwrap();
+        assert_eq!(
+            bus.take_sram_writes(),
+            Some((m::SRAM_BASE + 0x20, m::SRAM_BASE + 0x21))
+        );
     }
 }
