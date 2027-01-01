@@ -892,7 +892,9 @@ fn symbols(h: &mut Hstx, cycles: u64) -> Vec<u32> {
         .filter(|s| s.shifted)
         .collect();
     shifted
-        .chunks_exact(5)
+        .as_chunks::<5>()
+        .0
+        .iter()
         .map(|word| {
             (0..30).fold(0, |w, i| {
                 let (lane, bit) = (i / 10, i % 10);

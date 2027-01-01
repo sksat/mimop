@@ -53,7 +53,9 @@ fn pico_examples_dvi_output_carries_the_image() {
         .collect();
     // The board puts lane 0 on GP12, lane 1 on GP18 and lane 2 on GP16.
     let symbols: Vec<[u16; 3]> = samples
-        .chunks_exact(5)
+        .as_chunks::<5>()
+        .0
+        .iter()
         .map(|word| {
             for s in word {
                 for pair in [0, 2, 4, 6] {
