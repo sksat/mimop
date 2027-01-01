@@ -74,7 +74,8 @@ impl Radio {
     fn payload(&self, length: u8) -> Option<usize> {
         let n = u32::from(length);
         if self.mode == 15 {
-            return Some((n.checked_sub(2)?).min(self.reg[6]) as usize);
+            // Bit 7 of the PHR is reserved.
+            return Some(((n & 127).checked_sub(2)?).min(self.reg[6]) as usize);
         }
         Some((n + (self.reg[6] >> 8 & 255)).min(self.reg[6] & 255) as usize)
     }

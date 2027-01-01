@@ -292,7 +292,7 @@ impl Radio {
                 if p.bytes.starts_with(&prefix)
                     && p.bytes.len() >= prefix.len() + (self.reg[13] & 3) as usize
                     // IEEE 802.15.4 frames of length zero are discarded without FRAMESTART.
-                    && (self.mode != 15 || p.bytes.get(prefix.len()) != Some(&0))
+                    && (self.mode != 15 || p.bytes.get(prefix.len()).is_none_or(|n| n & 127 != 0))
                 {
                     let entry = (p.start, i, index, prefix.len(), p.duration);
                     best = Some(best.map_or(entry, |old| entry.min(old)));

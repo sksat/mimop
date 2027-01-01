@@ -1932,7 +1932,7 @@ fn late_air_batch_keeps_the_packet_in_progress() {
 #[test]
 fn ieee_short_frames() {
     const R: u32 = 0x40001000;
-    for length in [0, 1] {
+    for length in [0, 1, 0x80, 0x81] {
         let mut b = Bus::default();
         let setup = [
             (0x504, 0x20000000),
@@ -1959,7 +1959,7 @@ fn ieee_short_frames() {
             }],
         });
         b.set_now(Tick(start + 9 * 2048));
-        let started = u32::from(length != 0);
+        let started = u32::from(length & 127 != 0);
         assert_eq!(b.read32(&(), R + 0x138).unwrap(), started);
         assert_eq!(b.read32(&(), R + 0x130).unwrap(), 0);
         assert_eq!(b.read32(&(), R + 0x134).unwrap(), started);
