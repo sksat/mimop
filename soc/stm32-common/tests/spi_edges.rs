@@ -57,3 +57,33 @@ fn asynchronous_release_and_fault() {
     s.slave_pads(false, false, false);
     assert_ne!(s.read(SR, Tick(4)) & SR_MODF, 0);
 }
+
+// RM0383 §20.3 slave start sequence and RM0444 §35.5.8. Selection can precede DR.
+#[test]
+fn slave_loads_on_first_clock() {
+    fn check<I: Generation>(mut s: Controller<I>, mode: u32) {
+        let idle = mode & CR1_CPOL != 0;
+        s.write(CR2, 0x1700, !0, Tick(0));
+        s.write(CR1, mode | CR1_SPE, !0, Tick(0));
+        assert_eq!(s.slave_pads(false, idle, false), None);
+        assert_eq!(s.read(SR, Tick(0)) & SR_BSY, 0);
+        s.write(DR, 0x93, 255, Tick(1));
+        if mode & CR1_CPHA == 0 {
+            assert_eq!(s.slave_pads(false, idle, false), Some(true));
+        }
+        s.slave_pads(true, idle, false);
+        s.slave_pads(false, idle, false);
+        let mut received = 0u8;
+        for _ in 0..8 {
+            let first = s.slave_pads(false, !idle, false);
+            let second = s.slave_pads(false, idle, false);
+            let bit = if mode & CR1_CPHA == 0 { first } else { second };
+            received = received << 1 | u8::from(bit.unwrap());
+        }
+        assert_eq!(received, 0x93);
+    }
+    for mode in 0..4 {
+        check(Spi::new(), mode);
+        check(SpiV2::new(SpiV2Capabilities::I2S), mode);
+    }
+}

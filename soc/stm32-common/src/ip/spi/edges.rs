@@ -87,6 +87,19 @@ impl<I: Generation> Controller<I> {
             let bits = self.bits();
             let drive = !self.receiving_only()
                 && (!self.tx.is_empty() || self.crc_phase.remaining().is_some());
+            // Present CPHA=0 data without consuming a word on an unclocked NSS pulse.
+            if !ti && clock == idle {
+                if phase || !drive {
+                    return None;
+                }
+                let word = if self.crc_phase.remaining().is_some() {
+                    self.outgoing(bits)
+                } else {
+                    self.tx.clone().pop_word(Self::width(bits)) as u16
+                };
+                let bit = if lsb { 0 } else { bits - 1 };
+                return Some(word & (1 << bit) != 0);
+            }
             let sent = self.outgoing(bits);
             self.active = Shift::Slave(Slave {
                 clock: idle,
