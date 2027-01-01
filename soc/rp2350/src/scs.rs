@@ -52,6 +52,9 @@
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Scs {
+    dwt_ctrl: u32,
+    cycles: u32,
+    cycle_epoch: u32,
     pub(crate) itm: crate::itm::Itm,
     /// Secure attribution registers are visible only for RomFlash cores.
     #[serde(default)]
@@ -339,6 +342,9 @@ impl Default for Scs {
         Self {
             sau: None,
             ns_mpu: crate::mpu::Mpu::new(),
+            dwt_ctrl: 0,
+            cycles: 0,
+            cycle_epoch: 0,
             itm: Default::default(),
             vtor: 0,
             aircr_prigroup: 0,
@@ -370,6 +376,35 @@ impl Default for Scs {
 }
 
 impl Scs {
+    pub(crate) fn cycles(&self, now: u64) -> u32 {
+        if self.itm.trace && self.dwt_ctrl & 0x800001 == 1 {
+            self.cycles
+                .wrapping_add((now as u32).wrapping_sub(self.cycle_epoch))
+        } else {
+            self.cycles
+        }
+    }
+
+    pub(crate) fn defer_cycles(&mut self, n: u64) {
+        self.cycle_epoch = self.cycle_epoch.wrapping_add(n as u32);
+    }
+
+    pub(crate) fn dwt_control(&self) -> u32 {
+        (4 << 28) | self.dwt_ctrl
+    }
+
+    // Settle elapsed processor time before changing either enable.
+    pub(crate) fn write_trace(&mut self, addr: u32, value: u32, now: u64) {
+        self.cycles = self.cycles(now);
+        self.cycle_epoch = now as u32;
+        match addr {
+            0xe0001000 => self.dwt_ctrl = value & 0x8c0001,
+            0xe0001004 => self.cycles = value,
+            0xe000edfc => self.itm.trace = value & (1 << 24) != 0,
+            _ => unreachable!(),
+        }
+    }
+
     /// Drain the host recording of software ITM packets. Recordings are excluded from snapshots.
     pub fn take_itm_packets(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.itm.packets)

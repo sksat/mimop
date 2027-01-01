@@ -68,13 +68,14 @@ impl Target {
             return Some(StopReason::Breakpoint(pc));
         }
         c.skip = None;
-        let enabled = (if i == 0 {
+        let scs = if i == 0 {
             &self.sys.scs0
         } else {
             &self.sys.scs1
-        })
-        .itm
-        .trace;
+        };
+        let enabled = scs.itm.trace;
+        let cycles = scs.cycles(self.sys.current_tick.0);
+        c.dwt.control = scs.dwt_control();
         let sleep = self.sys.is_asleep(i);
         let armed = enabled && !sleep && c.dwt.armed();
         let mut raw = [0; 4];
@@ -115,7 +116,7 @@ impl Target {
                     .then(|| u32::from_le_bytes(bytes))
             });
             let c = &mut self.cores[i];
-            let hit = armed && !exception && c.dwt.check(pc, access, value);
+            let hit = armed && !exception && c.dwt.check(pc, access, value, cycles);
             c.dwt.tick(sleep, exception);
             let events = c.dwt.events;
             let stop = hit && c.regs.debug_enabled();
@@ -220,6 +221,11 @@ impl DebugTarget for Target {
             return StopReason::HaltRequest;
         }
         self.halt(c);
+        if c == 0 {
+            self.sys.scs1.defer_cycles(1);
+        } else {
+            self.sys.scs0.defer_cycles(1);
+        }
         if let Some(reason) = self.execute(c as usize, true) {
             return reason;
         }
@@ -285,7 +291,16 @@ impl DebugTarget for Target {
                     return reason;
                 }
             }
-            if !active || !self.sys.finish_tick() {
+            if !active {
+                break;
+            }
+            if self.cores[0].halted {
+                self.sys.scs0.defer_cycles(1);
+            }
+            if self.cores[1].halted || !self.sys.core1_running {
+                self.sys.scs1.defer_cycles(1);
+            }
+            if !self.sys.finish_tick() {
                 break;
             }
         }
@@ -434,6 +449,8 @@ impl Target {
             FP_CTRL_ADDR => 0x10000080 | c.fp as u32,
             FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize],
             0xe000ee08 => c.dscsr | 1 << 16,
+            0xe0001000 => scs.dwt_control(),
+            0xe0001004 => scs.cycles(self.sys.current_tick.0),
             0xe0001000..=0xe0001058 => c.dwt.read(a & 4095),
             0xe000e000..=0xe000efb8 => scs.read(a & 4095),
             0xe00ff000 => 0xfff0f003,
@@ -471,13 +488,19 @@ impl Target {
             0xe000_ed08 if c.dscsr == 1 => eprintln!("warning: Non-secure VTOR unavailable"),
             0xe0042000..=0xe0042fff => self.cti_write(i, a, v),
             0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
+            0xe0001000 | 0xe0001004 => {
+                scs.write_trace(a, v, self.sys.current_tick.0);
+                if a == 0xe0001000 {
+                    c.dwt.write(0, v);
+                }
+            }
             0xe0001000..=0xe0001058 => c.dwt.write(a & 4095, v),
             DFSR_ADDR => c.dfsr &= !v,
             DEMCR_ADDR => {
                 if v & !(DEMCR_VC_CORERESET | DEMCR_TRCENA) != 0 {
                     eprintln!("warning: only reset vector catch and TRCENA are supported in DEMCR")
                 }
-                scs.write(0xdfc, v);
+                scs.write_trace(a, v, self.sys.current_tick.0);
                 c.regs.write_demcr(v & !DEMCR_TRCENA)
             }
             DCRDR_ADDR => c.regs.write_dcrdr(v),

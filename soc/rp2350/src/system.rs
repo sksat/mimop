@@ -3300,6 +3300,8 @@ impl Rp2350System {
             end = end.min(ready);
         }
         let n = end - now;
+        self.scs0.defer_cycles(n);
+        self.scs1.defer_cycles(n);
         self.scs0.systick.defer(n);
         self.scs1.systick.defer(n);
         let p = &mut self.periph;
@@ -7881,6 +7883,8 @@ impl<'a, L> SystemBus<'a, L> {
                     .unwrap_or_else(|| local.scs.read(offset)),
             ),
             MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
+            MmioRegion::Ppb if address == 0xe0001000 => Some(local.scs.dwt_control()),
+            MmioRegion::Ppb if address == 0xe0001004 => Some(local.scs.cycles(self.tick.0)),
             MmioRegion::Ppb if address < 0xe0001000 => Some(local.scs.itm.read(address & 4095)),
             MmioRegion::Ppb if address == 0xe002_e004 => {
                 Some(local.scs.read(crate::scs::OFFSET_ICTR))
@@ -8043,6 +8047,10 @@ impl<'a, L> SystemBus<'a, L> {
                 if offset == 0xdfc && value & !(1 << 24) != 0 {
                     self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
                 }
+                if offset == 0xdfc {
+                    local.scs.write_trace(address, value, self.tick.0);
+                    return true;
+                }
                 let handled = local.scs.write(offset, value);
                 // AIRCR (§3.7.5) requests a warm reset of this core only.
                 if offset == 0xd0c && local.scs.sysresetreq {
@@ -8059,6 +8067,11 @@ impl<'a, L> SystemBus<'a, L> {
                 if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
                 {
                     local.scs.ns_mpu.write(address - 0xe002_ed90, value);
+                } else if matches!(address, 0xe0001000 | 0xe0001004) {
+                    if address == 0xe0001000 && value & 0xff_ffff & !0x800001 != 0 {
+                        self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
+                    }
+                    local.scs.write_trace(address, value, self.tick.0);
                 } else if address < 0xe0001000 {
                     if !local.scs.itm.write(address & 4095, value, 4) {
                         self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
@@ -11345,6 +11358,40 @@ mod tests {
         state.reg.set_pc(0x2000_0000);
         state.reg.set_sp_main(0x2008_0000);
         state.reg.set_lr(0xDEAD_BEEF);
+    }
+
+    // RP2350 §3.7.5 Tables 149–150. Both enables gate CYCCNT.
+    #[test]
+    fn firmware_cycle_counter() {
+        use mimop::state::SaveState;
+        const CTRL: u32 = 0xe0001000;
+        const CNT: u32 = CTRL + 4;
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        sysbus_write32(&mut sys, CTRL, 1);
+        sysbus_write32(&mut sys, CNT, u32::MAX);
+        sys.run_until(Tick(7));
+        assert_eq!(sysbus_read32(&mut sys, CNT), u32::MAX);
+        sysbus_write32(&mut sys, 0xe000_edfc, 1 << 24);
+        let mut seed = 11u32;
+        for _ in 0..16 {
+            let saved = sys.save_state().unwrap();
+            let mut other = Rp2350System::new();
+            other.restore_state(&saved).unwrap();
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end = Tick(sys.current_tick.0 + 1 + u64::from(seed % 71));
+            sys.run_until(end);
+            while other.current_tick < end {
+                other.step_one();
+            }
+            for m in [&mut sys, &mut other] {
+                assert_eq!(sysbus_read32(m, CNT), end.0 as u32 - 8);
+            }
+        }
+        sysbus_write32(&mut sys, CTRL, 0x800001);
+        let stopped = sysbus_read32(&mut sys, CNT);
+        sys.step_one();
+        assert_eq!(sysbus_read32(&mut sys, CNT), stopped);
     }
 
     // RP2350 §§3.5.7, 3.7.4.11–12. Firmware PPB programming must be visible in the report.
