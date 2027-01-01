@@ -49,3 +49,16 @@ panic = "abort"
 [[bin]]
 name = "flash"
 path = "../../../../third_party/stm32g0xx-hal/examples/flash.rs"
+
+[features]
+default = ["stm32g071"]
+stm32g071 = []
+stm32g081 = []
+
+[[bin]]
+name = "dac"
+path = "../../../../third_party/stm32g0xx-hal/examples/dac.rs"
+
+[[bin]]
+name = "comp"
+path = "../../../../third_party/stm32g0xx-hal/examples/comp.rs"

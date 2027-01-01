@@ -46,3 +46,19 @@ fn firmware_continuous_adc_circular_dma_tracks_changed_voltage() {
 }
 
 use mimop::board::BoardDebug as _;
+
+// RM0444 §§16.4, 18.4. External PA4 stimulus stays latched behind the DAC.
+#[test]
+fn dac_observation_does_not_replace_host_stimulus() {
+    let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "dac_pad") else {
+        return;
+    };
+    let mut b = NucleoG071rb::new();
+    b.set_adc_voltage(4, 0.25).unwrap();
+    b.load_elf(&elf).unwrap();
+    assert_eq!(b.analog_output_millivolts(4), None);
+    b.run_until(Tick(128));
+    assert_eq!(b.analog_output_millivolts(4), Some(1650));
+    assert_eq!(b.analog_output_millivolts(5), None);
+    assert_eq!(b.host_adc_millivolts(4), Some(250));
+}

@@ -251,3 +251,36 @@ fn hal_uart_pad() {
         b"0: 65\r\n"
     );
 }
+
+// RM0444 §§16.4, 18.4. PA5 follows the CPU, PA2 follows COMP2 in hardware.
+#[test]
+fn comparator_pad_and_dac_sweep() {
+    use mimop::board_io::BoardSignals;
+    if firmware().is_none() {
+        return;
+    }
+    let elf = |name: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/firmware-hal/target/thumbv6m-none-eabi/release")
+                .join(name),
+        )
+        .unwrap()
+    };
+    let mut b = board(&elf("comp"));
+    b.set_adc_voltage(0, 1.).unwrap();
+    b.set_adc_voltage(1, 2.).unwrap();
+    b.set_adc_voltage(3, 0.1).unwrap();
+    advance(&mut b, 10000);
+    assert_eq!(b.gpio_output_state().output & 36, 36);
+    b.set_adc_voltage(1, 0.2).unwrap();
+    b.set_adc_voltage(3, 1.5).unwrap();
+    advance(&mut b, 12000);
+    assert_eq!(b.gpio_output_state().output & 36, 0);
+    let mut b = board(&elf("dac"));
+    advance(&mut b, 250000);
+    let mv = b.analog_output_millivolts(4).unwrap();
+    advance(&mut b, 255000);
+    assert_ne!(b.analog_output_millivolts(4), Some(mv));
+    assert!(b.analog_output_millivolts(5).is_some());
+}
