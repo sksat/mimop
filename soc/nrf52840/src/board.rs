@@ -851,6 +851,26 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS §6.4.4. Restore after the first byte and before the last.
+        fn ccm_dma_replay(cut in 4737..8319u64, key in any::<u32>()) {
+            let mut a = Board::<TestBoard>::new();
+            let bus = &mut a.system.bus;
+            bus.load_flash(0, &[0x30, 0xbf]);
+            for (r, v) in [
+                (RAM, key), (RAM+64, 0x0600080f),
+                (0x4000f500, 2), (0x4000f504, 0), (0x4000f508, RAM), (0x4000f50c, RAM+64),
+                (0x4000f510, RAM+128), (0x4000f514, RAM+256), (0x4000f200, 1), (0x4000f000, 1),
+            ] { bus.write32(&(), r, v).unwrap() }
+            a.run_until(Tick(cut));
+            let save = |b: &Board<TestBoard>| b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b = Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick() < Tick(8400) { assert!(a.step_one()) }
+            b.run_until(Tick(8400));
+            prop_assert!(save(&a) == save(&b));
+            prop_assert_eq!(b.system.bus.read32(&(), 0x4000f104).unwrap(), 1);
+        }
+        #[test]
         // PS v1.1 §6.4.5. Restore across READY, PPI, ADDRESS and ENDKSGEN.
         fn ccm_replay(cut in 8900..13600u64,key in any::<u32>()){
             let mut a=Board::<TestBoard>::new();

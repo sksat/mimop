@@ -1825,8 +1825,17 @@ fn ccm_rate_override() {
     next(&mut b);
     b.set_now(Tick(58 * 64));
     writes(&mut b, C, &[(12, 1)]);
+    assert_eq!(b.next_event(), Some(Tick(66 * 64)));
+    next(&mut b);
+    assert_eq!(b.ram[129], 6);
+    assert_eq!(b.ram[131], b.ram[272]);
+    assert_eq!(b.ram[132], 0);
+    b.ram[67] = 0x41;
+    b.ram[68] = 0x42;
     assert_eq!(b.next_event(), Some(Tick(70 * 64)));
     next(&mut b);
+    assert_eq!(b.ram[131], b.ram[272]);
+    assert_eq!(b.ram[132], b.ram[273] ^ 0x42);
     assert_eq!(b.read32(&(), C + 0x504).unwrap(), 0);
 }
 

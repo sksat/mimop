@@ -9,7 +9,7 @@ enum Job {
     Idle,
     Resolve(Option<u32>),
     Key(Option<u64>),
-    Packet(u64),
+    Packet(u64, usize, Vec<u8>),
     Receive,
 }
 
@@ -60,7 +60,14 @@ impl Accelerator {
             && matches!(self.enable, 0 | 2 | 3)
             && matches!(self.job, Job::Idle) == self.signal.due.is_none()
             && self.rate <= 3
-            && !matches!(self.job, Job::Packet(0))
+            && match &self.job {
+                Job::Packet(t, n, data) => {
+                    matches!(t, 32 | 64 | 128 | 512)
+                        && *n <= 251
+                        && (data.is_empty() || (4..3 + n).contains(&data.len()))
+                }
+                _ => true,
+            }
             && self.mode & !0x103001f == 0
             && (27..=251).contains(&self.max)
     }
@@ -101,7 +108,7 @@ impl Accelerator {
             }
             (12, Some(1)) if self.enable == 2 => {
                 // In RX the radio's PAYLOAD deadline already follows the coding indicator.
-                if let Job::Packet(ticks) = &mut self.job {
+                if let Job::Packet(ticks, ..) = &mut self.job {
                     let new_ticks = [64, 32, 512, 128][self.rate as usize];
                     let remaining = self.signal.due?.checked_sub(now)?;
                     self.signal.due =
@@ -181,7 +188,7 @@ impl Accelerator {
         Some(data)
     }
     pub fn encrypting(&self) -> bool {
-        matches!(self.job, Job::Packet(_)) || matches!(self.job, Job::Key(_)) && self.shorts != 0
+        matches!(self.job, Job::Packet(..)) || matches!(self.job, Job::Key(_)) && self.shorts != 0
     }
     fn stream_size(&self) -> usize {
         16 + if self.mode >> 24 == 0 {
@@ -220,8 +227,8 @@ impl Accelerator {
     fn start(&mut self, now: u64, ram: &Dma<'_>) -> Option<()> {
         let (_, _, len) = self.length(ram)?;
         let bit_ticks = [64, 32, 512, 128][(self.mode as usize >> 16) & 3];
-        self.signal.due = Some(now + (2 + len as u64) * 8 * bit_ticks);
-        self.job = Job::Packet(bit_ticks);
+        self.signal.due = Some(now + (2 + u64::from(len != 0)) * 8 * bit_ticks);
+        self.job = Job::Packet(bit_ticks, len, Vec::new());
         Some(())
     }
     pub fn finish(&mut self, now: u64, ram: &mut Dma<'_>) -> Option<()> {
@@ -249,7 +256,38 @@ impl Accelerator {
                     self.start(now, ram)?
                 }
             }
-            Job::Packet(_) | Job::Receive => {
+            Job::Packet(ticks, len, mut plain) if len != 0 => {
+                let decrypt = self.mode & 1 != 0;
+                let input =
+                    Bus::sram_offset(self.input, (3 + len + 4 * usize::from(decrypt)) as u32)?;
+                let output =
+                    Bus::sram_offset(self.output, (3 + len + 4 * usize::from(!decrypt)) as u32)?;
+                let scratch = self.check_scratch(ram)?;
+                if plain.is_empty() {
+                    plain.extend_from_slice(ram.get(input..input + 3)?);
+                    plain[1] = (len + 4 * usize::from(!decrypt)) as u8;
+                    ram.get_mut(output..output + 3)?.copy_from_slice(&plain);
+                }
+                let index = plain.len();
+                let byte = ram.byte(input + index)?;
+                let result = byte ^ ram.byte(scratch + 16 + index - 3)?;
+                ram.get_mut(output + index..output + index + 1)?[0] = result;
+                plain.push(if decrypt { result } else { byte });
+                if plain.len() < len + 3 {
+                    self.signal.due = Some(now + ticks * 8);
+                    self.job = Job::Packet(ticks, len, plain);
+                } else {
+                    let tag = self.tag(&plain, ram.get(scratch..scratch + 4)?);
+                    if decrypt {
+                        self.status = u32::from(ram.get(input + 3 + len..input + 7 + len)? == tag);
+                    } else {
+                        ram.get_mut(output + 3 + len..output + 7 + len)?
+                            .copy_from_slice(&tag);
+                    }
+                    self.signal.raise(2);
+                }
+            }
+            Job::Packet(..) | Job::Receive => {
                 let data = if self.mode & 1 == 0 {
                     self.tx_packet(ram, self.output)?
                 } else {
@@ -284,6 +322,14 @@ impl Accelerator {
             ram.get(start..start + self.stream_size())?
         };
         let (mask, payload) = stream.split_at(16);
+        let tag = (!decrypt).then(|| self.tag(data, mask));
+        for (b, stream) in data[3..].iter_mut().zip(payload) {
+            *b ^= stream;
+        }
+        Some(tag.unwrap_or_else(|| self.tag(data, mask)))
+    }
+
+    fn tag(&self, data: &[u8], mask: &[u8]) -> [u8; 4] {
         let mut mac = [0; 16];
         mac[1..14].copy_from_slice(&self.nonce);
         mac[0] = 0x49;
@@ -292,14 +338,12 @@ impl Accelerator {
         mac[1] ^= 1;
         mac[2] ^= data[0] & 0xe3;
         mac = encrypt(self.key, mac);
-        for (block, stream) in data[3..].chunks_mut(16).zip(payload.chunks(16)) {
-            for (i, b) in block.iter_mut().enumerate() {
-                let old = *b;
-                *b ^= stream[i];
-                mac[i] ^= if decrypt { *b } else { old };
+        for block in data[3..].chunks(16) {
+            for (m, b) in mac.iter_mut().zip(block) {
+                *m ^= b;
             }
             mac = encrypt(self.key, mac);
         }
-        Some(std::array::from_fn(|i| mac[i] ^ mask[i]))
+        std::array::from_fn(|i| mac[i] ^ mask[i])
     }
 }
