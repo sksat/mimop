@@ -94,6 +94,7 @@ pub struct Bus {
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
     temp: temp::Temp,
+    pub(crate) temperature: i32,
     egu: [Signal; 6],
     qdec: qdec::Qdec,
     nfct: Box<nfct::Tag>,
@@ -154,6 +155,7 @@ impl Default for Bus {
             nvmc: Default::default(),
             adc: Default::default(),
             temp: Default::default(),
+            temperature: 100,
             egu: Default::default(),
             qdec: Default::default(),
             nfct: Default::default(),
@@ -263,6 +265,7 @@ impl Bus {
         fresh.inherit_usb(self);
         fresh.resetreas = self.resetreas;
         fresh.analog = self.analog;
+        fresh.temperature = self.temperature;
         fresh.pullups = self.pullups;
         fresh.pressed = self.pressed;
         fresh.drive = self.drive;
@@ -593,6 +596,7 @@ impl Bus {
             && self.nvmc.valid()
             && self.adc.valid()
             && self.temp.valid()
+            && (-160..=340).contains(&self.temperature)
             && self.qdec.valid()
             && self.ecb.valid()
             && self.crypto.valid()

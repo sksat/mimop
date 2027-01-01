@@ -46,6 +46,7 @@ impl InputSchedule {
                 } => *pin >= 64 || caps.gpio_drive_mask & (1u64 << pin) == 0,
                 Action::Gpio { .. } => true,
                 Action::Button { name, .. } => !caps.buttons.contains(name),
+                Action::Temperature(c) => !c.is_finite(),
                 Action::Adc { channel, .. } => {
                     *channel >= 32 || caps.adc_channels & (1u32 << channel) == 0
                 }
@@ -230,6 +231,7 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
             ..
         } => return Err(InputError::InvalidArgument("unresolved pin".into())),
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
+        Action::Temperature(c) => board.set_temperature(*c)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
         Action::Spi(x) => board.spi_transfer(x.clone())?,
         Action::I2c(x) => board.i2c_transfer(x.clone())?,

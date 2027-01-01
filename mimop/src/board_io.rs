@@ -211,6 +211,9 @@ pub trait BoardInput {
     fn set_button(&mut self, _name: &str, _pressed: bool) -> Result<(), InputError> {
         Err(InputError::Unsupported("button".into()))
     }
+    fn set_temperature(&mut self, _celsius: f64) -> Result<(), InputError> {
+        Err(InputError::Unsupported("die temperature".into()))
+    }
     fn set_adc_voltage(&mut self, _channel: u8, _volts: f64) -> Result<(), InputError> {
         Err(InputError::Unsupported("ADC".into()))
     }

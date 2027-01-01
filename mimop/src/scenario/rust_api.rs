@@ -171,6 +171,17 @@ impl Scenario {
         })
     }
     #[track_caller]
+    pub fn set_temperature(&self, celsius: f64) -> Result<(), Failure> {
+        if !celsius.is_finite() {
+            return Err(self.error("invalid temperature"));
+        }
+        self.shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Temperature(celsius));
+        Ok(())
+    }
+    #[track_caller]
     pub fn adc(&self, channel: u8) -> Result<AdcInput, Failure> {
         let supported =
             channel < 32 && self.shared.borrow().caps.adc_channels & (1u32 << channel) != 0;

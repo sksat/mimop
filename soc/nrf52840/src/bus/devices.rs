@@ -158,6 +158,12 @@ impl Bus {
                 (WDT, 0x600..=0x61c) => "reload key or disabled request",
                 (WDT, 0x504..=0x50c) => "locked configuration or reserved bits",
                 (TEMP, 0x520..=0x570) => "calibration coefficient",
+                (_, 0x504) if PWM.contains(&base) && w == Some(0) => {
+                    "MODE change while counting down (PS table 72)"
+                }
+                (_, 0x50c) if PWM.contains(&base) && w.is_some_and(|v| v <= 7) => {
+                    "PRESCALER change between counter ticks (PS table 72)"
+                }
                 (_, 0x504 | 0x50c) if PWM.contains(&base) => {
                     "MODE or PRESCALER value or transition phase"
                 }
@@ -229,7 +235,7 @@ impl Bus {
             self.finish_device(23, QDEC);
         }
         if self.temp.signal.due == Some(now) {
-            self.temp.advance(now);
+            self.temp.advance(self.temperature);
             self.finish_device(13, TEMP);
         }
         if self.rng.signal.due == Some(now) {

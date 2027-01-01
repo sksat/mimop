@@ -1598,3 +1598,72 @@ fn cryptocell_host() {
         b.soft_reset();
     }
 }
+
+// PS v1.1 §§6.28.1.6, 6.28.2.
+#[test]
+fn signed_temperature() {
+    let mut b = Bus::default();
+    for c in [-40., -3.25, 0., 85.] {
+        b.set_temperature(c).unwrap();
+        writes(&mut b, TEMP, &[(0, 1)]);
+        next(&mut b);
+        assert_eq!(b.read32(&(), TEMP + 0x508).unwrap() as i32, (c * 4.) as i32);
+    }
+    assert!(b.set_temperature(86.).is_err());
+}
+
+// PS v1.1 §6.17, table 72 names only stopped intervals as safe.
+#[test]
+fn pwm_ambiguous_clock_transitions() {
+    for (tick, reg, v, reason) in [
+        (44, 0x504, 0, "counting down"),
+        (5, 0x50c, 2, "between counter ticks"),
+    ] {
+        let mut b = Bus::default();
+        writes(
+            &mut b,
+            PWM,
+            &[
+                (0x504, 1),
+                (0x508, 10),
+                (0x520, 0x20000000),
+                (0x524, 1),
+                (0x500, 1),
+                (8, 1),
+            ],
+        );
+        b.set_now(Tick(tick));
+        assert!(b.write32(&(), PWM + reg, v).is_err());
+        assert!(b.failure.unwrap().contains(reason));
+    }
+}
+
+// PS v1.1 §§4.3.1–2 and 4.3.9.2. READYNEXT is the permission to buffer a write.
+#[test]
+fn nvmc_no_write_slot_during_erase() {
+    for erase in [0x508, 0x518, 0x514, 0x50c] {
+        let mut b = Bus::default();
+        writes(
+            &mut b,
+            NVMC,
+            &[
+                (0x504, 2),
+                (
+                    erase,
+                    if matches!(erase, 0x514 | 0x50c) {
+                        1
+                    } else {
+                        4096
+                    },
+                ),
+                (0x504, 1),
+            ],
+        );
+        assert_eq!(b.read32(&(), NVMC + 0x408).unwrap(), 0);
+        assert!(b.write32(&(), 8192, 0).is_err());
+        assert!(b.failure.take().unwrap().contains("READYNEXT"));
+        next(&mut b);
+        assert_eq!(b.peek(8192, 4), Some(!0));
+        assert_eq!(b.read32(&(), NVMC + 0x408).unwrap(), 1);
+    }
+}

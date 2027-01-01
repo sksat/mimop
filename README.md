@@ -121,7 +121,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-The nRF52840 DK and XIAO nRF52840 can execute code from QSPI flash. Rust tests can inject PDM microphone samples and exchange NFC-A frames. CryptoCell support covers the host registers only.
+The nRF52840 DK and XIAO nRF52840 can execute code from QSPI flash. Rust tests can inject PDM microphone samples and exchange NFC-A frames. CryptoCell support covers the host registers only. Set the die temperature with `--temperature -2.25` or `s.setTemperature(-2.25)` in a TypeScript scenario.
 
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
 

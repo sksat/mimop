@@ -800,7 +800,7 @@ because the bootloader and UF2 files are not supported.
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Shared virtual chip identity. No access protection or regulator effects |
-| System OFF with reset, GPIO, LPCOMP and USB wake, selective RAM retention | 🟡 | NFC wake. RAM power switching in System ON |
+| System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention | 🟡 | RAM power switching in System ON |
 | GDB and LLDB | ✅ | Software watchpoints only |
 | probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
@@ -809,11 +809,11 @@ because the bootloader and UF2 files are not supported.
 | TWI0/1, TWIM0/1 with EasyDMA and clock stretching | ✅ | |
 | TWIS0/1 with two addresses and clock stretching | ✅ | |
 | SAADC | ✅ | Oversampling and the sample timer require one channel |
-| PWM0–3 | 🟡 | Changing mode while counting down or changing the divider between counter ticks |
-| Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution |
+| PWM0–3 | 🟡 | Stop before changing MODE while counting down or PRESCALER between counter ticks. Table 72 does not define how the phase transfers. |
+| Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution with READYNEXT low (§4.3.9.2) |
 | Watchdog | ✅ | |
 | RNG | ✅ | |
-| TEMP | 🟡 | Always 25 °C |
+| TEMP | ✅ | Defaults to 25 °C. Set −40 to 85 °C with `--temperature`, `BoardInput::set_temperature`, a `temperature` input event, or scenario `set_temperature` (Rust) or `setTemperature` (TypeScript). Values are rounded to 0.25 °C. |
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
 | Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. BLE coded S=2 and S=8 require an intact access address and coding indicator. No MHR matching or CCA correlator. |

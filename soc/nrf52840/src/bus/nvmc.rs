@@ -98,6 +98,12 @@ impl Bus {
         let n = &mut self.nvmc;
         let idle = n.due.is_none();
         let mut us = 41;
+        if n.erase.is_some() && w.is_some() && matches!(a,0..=0xfffff | 0x10001000..=0x10001fff) {
+            self.failure = Some(format!(
+                "NVMC write during erase at {a:#010x} with READYNEXT=0"
+            ));
+            return None;
+        }
 
         match a {
             0x4001e400 if w.is_none() => return Some(idle.into()),

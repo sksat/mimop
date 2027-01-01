@@ -340,6 +340,9 @@ pub struct RunArgs {
     /// Set initial GPIO input pins (hex value)
     #[arg(long, value_parser = parse_hex_u32)]
     pub gpio_in: Option<u32>,
+    /// Initial die temperature in degrees Celsius (nRF52840).
+    #[arg(long, allow_negative_numbers = true)]
+    pub temperature: Option<f64>,
 
     /// Record selected board signals as VCD.
     #[arg(long)]
@@ -1267,6 +1270,12 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
             });
         }
     }
+    if let Some(c) = args.temperature {
+        startup.push(InputEvent {
+            at: At::Tick(0),
+            action: Action::Temperature(c),
+        })
+    }
     startup.extend(args.ethernet.startup());
     sources.push(startup);
     for path in &args.input {
@@ -1447,6 +1456,9 @@ pub(crate) fn validate_state_options(args: &RunArgs, check: bool) -> Result<(), 
     }
     if args.semihosting {
         incompatible.push("--semihosting");
+    }
+    if args.temperature.is_some() {
+        incompatible.push("--temperature");
     }
     if args.gpio_in.is_some() {
         incompatible.push("--gpio-in");

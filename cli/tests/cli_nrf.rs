@@ -187,3 +187,47 @@ await s.sleep("13ms");
     }
     assert_eq!(traces[0], traces[1]);
 }
+
+// PS v1.1 §6.28.1.6.
+#[test]
+fn temperature_input() {
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "dk-blinky") else {
+        return;
+    };
+    let dir = ScratchDir::new("nrf-temperature");
+    let path = dir.join("blink.elf");
+    let record = dir.join("record.toml");
+    let ts = dir.join("temperature.ts");
+    std::fs::write(&path, elf).unwrap();
+    std::fs::write(
+        &ts,
+        "export default async function(s) { s.setTemperature(-2.25); await s.sleep('1ms'); }",
+    )
+    .unwrap();
+    for (flag, value) in [
+        ("--temperature", "-2.25"),
+        ("--scenario", ts.to_str().unwrap()),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .arg("run")
+            .arg(&path)
+            .args([
+                "--board",
+                "nrf52840-dk",
+                "--timeout",
+                "2ms",
+                flag,
+                value,
+                "--record-input",
+            ])
+            .arg(&record)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            std::fs::read_to_string(&record)
+                .unwrap()
+                .contains("temperature = -2.25")
+        );
+    }
+}

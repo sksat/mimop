@@ -427,6 +427,9 @@ impl Host {
                     pressed: field(v, "pressed")?.as_bool().ok_or("invalid pressed")?,
                 }
             }
+            "temperature" => {
+                Action::Temperature(field(v, "celsius")?.as_f64().ok_or("invalid temperature")?)
+            }
             "adc" => {
                 let channel = small(v, "channel")?;
                 let volts = field(v, "volts")?.as_f64().ok_or("invalid voltage")?;

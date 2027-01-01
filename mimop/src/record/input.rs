@@ -115,6 +115,7 @@ pub enum Action {
         /// An explicit baud persists for later UART events on this port until changed.
         baud: Option<u32>,
     },
+    Temperature(f64),
     Adc {
         channel: u8,
         volts: f64,
@@ -174,6 +175,8 @@ struct RawEvent {
     i2c: Option<crate::board_io::I2cTransfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     adc: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     volts: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -247,6 +250,7 @@ impl InputScript {
                     + usize::from(r.spi.is_some())
                     + usize::from(r.i2c.is_some())
                     + usize::from(r.adc.is_some())
+                    + usize::from(r.temperature.is_some())
                     + usize::from(r.reset.is_some())
                     + usize::from(r.fault.is_some());
                 if count != 1 {
@@ -516,6 +520,18 @@ impl InputScript {
                         bytes,
                         baud: r.baud,
                     }
+                } else if let Some(c) = r.temperature {
+                    if !c.is_finite()
+                        || r.volts.is_some()
+                        || r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                    {
+                        return Err("invalid temperature event".into());
+                    }
+                    Action::Temperature(c)
                 } else if let Some(channel) = r.adc {
                     if r.level.is_some()
                         || r.pressed.is_some()
@@ -574,6 +590,7 @@ impl InputScript {
                     spi: None,
                     i2c: None,
                     adc: None,
+                    temperature: None,
                     volts: None,
                     reset: None,
                     fault: None,
@@ -653,6 +670,7 @@ impl InputScript {
                             r.bytes = Some(bytes.clone())
                         }
                     }
+                    Action::Temperature(c) => r.temperature = Some(*c),
                     Action::Adc { channel, volts } => {
                         r.adc = Some(*channel);
                         r.volts = Some(*volts)
@@ -910,6 +928,7 @@ mod all_action_properties {
             any::<bool>().prop_map(|v| Action::Ethernet(EthernetInput::Cable(v))),
             prop::collection::vec(any::<u8>(), 14..=1518)
                 .prop_map(|v| Action::Ethernet(EthernetInput::Frame(v))),
+            (-160i32..=340).prop_map(|v| Action::Temperature(f64::from(v) / 4.)),
             Just(Action::Reset),
             Just(Action::Fault(Fault::WatchdogReset)),
             (any::<u64>(), 1u8..=255)

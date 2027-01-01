@@ -109,6 +109,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         let mut system = System::default();
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
         system.bus.analog = self.system.bus.analog;
+        system.bus.temperature = self.system.bus.temperature;
         system.bus.pullups = self.system.bus.pullups;
         system.bus.inherit_usb(&mut self.system.bus);
         system.bus.keep_components(&mut self.system.bus);
@@ -276,6 +277,9 @@ impl<W: Wiring> BoardInput for Board<W> {
             reset: true,
             ..Default::default()
         }
+    }
+    fn set_temperature(&mut self, celsius: f64) -> Result<(), InputError> {
+        self.system.bus.set_temperature(celsius)
     }
     fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
         if channel >= 8 || !volts.is_finite() {
@@ -751,6 +755,21 @@ mod target_replay {
             for board in [&mut a,&mut b]{for i in 1..4{board.system.bus.write32(&(),0x5002ba50+i*4,key).unwrap()}}
             while a.current_tick()<Tick(100) {assert!(a.step_one())}
             b.run_until(Tick(100));
+            prop_assert!(save(&a)==save(&b));
+        }
+        #[test]
+        // PS v1.1 §6.28.
+        fn temperature_replay(cut in 1..2300u64,key in -160i32..=340){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.set_temperature(f64::from(key)/4.).unwrap();bus.load_flash(0,&[0x30,0xbf]);
+            bus.write32(&(),0x4000c000,1).unwrap();
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(10000) {assert!(a.step_one())}
+            b.run_until(Tick(10000));
             prop_assert!(save(&a)==save(&b));
         }
         #[test]

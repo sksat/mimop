@@ -13,16 +13,16 @@ pub(super) struct Temp {
 impl Temp {
     pub fn valid(&self) -> bool {
         self.signal.valid(1)
-            && matches!(self.value, 0 | 100)
+            && (-160..=340).contains(&(self.value as i32))
             && self
                 .coeff
                 .iter()
                 .zip(FACTORY)
                 .all(|(&v, f)| v == 0 || v == f)
     }
-    pub fn advance(&mut self, _now: u64) {
+    pub fn advance(&mut self, temperature: i32) {
         self.signal.due = None;
-        self.value = 100;
+        self.value = temperature as u32;
         self.signal.raise(1);
     }
     pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
@@ -49,5 +49,17 @@ impl Temp {
                 register(&mut self.coeff[i as usize], w, !0)
             }
         }
+    }
+}
+
+impl Bus {
+    pub fn set_temperature(&mut self, celsius: f64) -> Result<(), mimop::board_io::InputError> {
+        if !(-40.0..=85.0).contains(&celsius) {
+            return Err(mimop::board_io::InputError::InvalidArgument(format!(
+                "TEMP {celsius} outside -40..=85 °C"
+            )));
+        }
+        self.temperature = (celsius * 4.).round() as i32;
+        Ok(())
     }
 }
