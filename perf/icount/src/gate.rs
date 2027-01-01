@@ -23,6 +23,18 @@ pub struct Row {
     pub status: Status,
     pub path: Option<PathStats>,
 }
+/// Growth in percent that no host or firmware toolchain difference explains.
+pub const LARGE_REGRESSION_PCT: f64 = 15.0;
+impl Row {
+    /// Growth over the baseline beyond [`LARGE_REGRESSION_PCT`]. It counts for changed firmware
+    /// and hosts too, because a lost fast path costs far more than either.
+    pub fn large_regression(&self) -> Option<f64> {
+        let per_tick = |e: &Entry| e.ir as f64 / e.ticks as f64;
+        let old = self.old.as_ref().map(per_tick)?;
+        let percent = (self.new.as_ref().map(per_tick)? / old - 1.0) * 100.0;
+        (percent > LARGE_REGRESSION_PCT).then_some(percent)
+    }
+}
 /// Complete comparison and any environment mismatch.
 pub struct Report {
     pub rows: Vec<Row>,
@@ -353,6 +365,11 @@ mod tests {
         )]);
         let report = compare(&b, &changed, &BTreeMap::new(), "v", "r");
         assert_eq!(report.rows[0].status, Status::FirmwareChanged);
+        assert_eq!(report.rows[0].large_regression(), None);
+        let mut slow = changed.clone();
+        slow.get_mut("x").unwrap().ir = 11_501;
+        let slow = compare(&b, &slow, &BTreeMap::new(), "other", "r");
+        assert!(slow.rows[0].large_regression().is_some_and(|p| p > 15.0));
         assert!(report.failed());
         assert!(report.plain().contains("FirmwareChanged"));
         // A baseline entry without a fingerprint never passes.

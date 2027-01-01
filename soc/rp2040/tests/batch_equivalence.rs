@@ -623,6 +623,80 @@ fn dma_firmware_fuses() {
     }
 }
 
+// RP2040 §2.13. A processor in reset executes nothing, like a sleeping one.
+#[test]
+fn dma_batches_while_the_psm_holds_both_processors() {
+    let name = "dma_psm_held";
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+        mimop_testkit::toolchain::require_toolchain_or_skip(name);
+        return;
+    };
+    let mut probe = elf_system(&elf);
+    while probe.core0.is_running() {
+        probe.step_one();
+    }
+    let start = probe.current_tick.0;
+    compare(
+        elf_system(&elf),
+        elf_system(&elf),
+        &[start - 1, start + 1, start + 300, start + 20_000],
+    );
+    let before = probe.batched_ticks();
+    probe.run_until(Tick(start + 100_000));
+    let batched = probe.batched_ticks() - before;
+    assert!(batched > 90_000, "{batched} batched ticks");
+}
+
+// The remaining blocks run on while processor 0 is in reset, until DMA releases it.
+#[test]
+fn held_processor_windows_match_step_one() {
+    for (pio, core1) in [(false, false), (true, false), (false, true), (true, true)] {
+        let boot = |alarm_irq: u32| {
+            let mut sys = if pio { toggling_pio() } else { parked_loop() };
+            if core1 {
+                sys.launch_core1(0x2000_0001, 0x2003_0000, 0x2000_0000);
+            }
+            sys.periph.timer.write(Tick(0), 0x38, alarm_irq);
+            sys.periph.timer.write(Tick(0), 0x10, 20);
+            for (i, v) in [1 << 15, 0].into_iter().enumerate() {
+                sys.bus.sram_mut().write32(0x2001_0000 + 4 * i as u32, v);
+            }
+            dma_channel(&mut sys, 0, 0x2001_0000, 0x4001_0004, 1, 2, 0x3f, 0);
+            sys
+        };
+        let mut held = boot(0);
+        held.step_one();
+        assert!(!held.core0.is_running());
+        let start = held.current_tick.0;
+        let before = held.batched_ticks();
+        held.run_until(Tick(start + 20_000));
+        let batched = held.batched_ticks() - before;
+        assert!(batched > 15_000, "pio {pio} core1 {core1}: {batched}");
+        for alarm_irq in [0, 1] {
+            let make = || boot(alarm_irq);
+            let release = || {
+                let mut sys = make();
+                sys.run_until(Tick(start + 3_000));
+                dma_channel(&mut sys, 0, 0x2001_0004, 0x4001_0004, 1, 2, 0x3f, 0);
+                sys
+            };
+            compare(
+                make(),
+                make(),
+                &[start, start + 1, start + 400, start + 9_000],
+            );
+            compare(
+                release(),
+                release(),
+                &[start + 3_001, start + 3_010, start + 6_000],
+            );
+            let mut sys = release();
+            sys.run_until(Tick(start + 3_010));
+            assert!(sys.core0.is_running());
+        }
+    }
+}
+
 #[test]
 fn dma_uart_escape_short_batch_backoff() {
     let make = || {

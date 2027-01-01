@@ -4150,7 +4150,7 @@ impl Rp2040System {
                 self.core1.is_running(),
                 "core 1 run state changed inside a CPU-only batch"
             );
-            if !self.core0.is_sleeping() && (!core1_running || self.core1.is_sleeping()) {
+            if !self.core0.is_parked() && self.core1.is_parked() {
                 if self.poll_ff_armed {
                     if INLINE_DMA {
                         // Active DMA always implies inline PIO, so INLINE_PIO is true.
@@ -4184,7 +4184,7 @@ impl Rp2040System {
                 // Both cores' IRQ, exception and SysTick barriers exclude wakes
                 // until a DMA escape or instruction exit. SEV/FIFO exits leave
                 // only CPU1's slot after CPU0, and no CPU slot after CPU1.
-                let window_ended = if self.core0.is_sleeping() {
+                let window_ended = if self.core0.is_parked() {
                     self.run_single_quiet::<1, INLINE_PIO, INLINE_DMA, false, false>(end)
                 } else {
                     self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end)
@@ -4205,10 +4205,7 @@ impl Rp2040System {
         self.flush_dirty();
         if self.bus.attention() == 0 {
             None
-        } else if self.bus.protected(0)
-            && !self.core0.is_sleeping()
-            && (!self.core1.is_running() || self.core1.is_sleeping())
-        {
+        } else if self.bus.protected(0) && !self.core0.is_parked() && self.core1.is_parked() {
             let done = self.run_single_quiet::<0, P, D, false, true>(end);
             // Checked reads must not arm the poll fast-forward, which knows no MPU.
             self.effects.poll_hint = false;
@@ -4225,14 +4222,11 @@ impl Rp2040System {
         end: Tick,
     ) -> bool {
         let core1_running = self.core1.is_running();
-        let sleep = (self.core0.is_sleeping(), self.core1.is_sleeping());
+        let sleep = (self.core0.is_parked(), self.core1.is_sleeping());
         let protected = self.bus.attention() & !1 != 0;
         while self.current_tick < end {
             self.profile.inc_total_steps();
-            if !INLINE_PIO
-                && self.core0.is_sleeping()
-                && (!core1_running || self.core1.is_sleeping())
-            {
+            if !INLINE_PIO && self.core0.is_parked() && self.core1.is_parked() {
                 // Every running core sleeps and nothing inside the window
                 // can wake one: an actionable NVIC pending bit is excluded
                 // by the window, SEV needs an awake core, and FIFO events
@@ -4257,7 +4251,7 @@ impl Rp2040System {
             // tick through the tail *including* CPU1's instruction (as in
             // step_one), and CPU1 only runs on a tick CPU0 did not break.
             self.effects.batch_break = false;
-            if !self.core0.is_sleeping() {
+            if !self.core0.is_parked() {
                 self.step_cpu(0);
                 if self.effects.batch_break {
                     self.batch_exits += 1;
@@ -4295,7 +4289,7 @@ impl Rp2040System {
             self.count_quiet_tick_probes();
             self.bus.reset_banks();
             self.current_tick.advance_one();
-            if sleep != (self.core0.is_sleeping(), self.core1.is_sleeping())
+            if sleep != (self.core0.is_parked(), self.core1.is_sleeping())
                 || (protected && self.bus.attention() & !1 == 0)
             {
                 return false;
@@ -5090,9 +5084,8 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        if !self.core0.is_running()
-            || self.periph.clocks.bus_until > self.current_tick.0
-                && (!GATED || self.dma.has_active_channels() || !self.in_deep_sleep())
+        if self.periph.clocks.bus_until > self.current_tick.0
+            && (!GATED || self.dma.has_active_channels() || !self.in_deep_sleep())
         {
             return None;
         }

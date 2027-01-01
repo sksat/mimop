@@ -24,6 +24,8 @@ Commands:
   gate --fw-dir DIR --baseline FILE --out-dir DIR [--jobs N]
        [--valgrind PATH] [--only SUBSTR] [--update]
       --only compares selected workloads; --update --only merges them.
+      --only rp2040/dma_cpu_game/run_until measures the web sample dma-cpu-gamepico,
+      which has to be in DIR as rp2040/dma_cpu_game.elf.
 ";
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -238,6 +240,10 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
     let ids: Vec<_> = workloads::ids()
         .into_iter()
         .filter(|id| only.as_ref().is_none_or(|s| id.contains(s)))
+        .chain(
+            only.clone()
+                .filter(|s| s.as_str() == workloads::DMA_CPU_GAME),
+        )
         .collect();
     if ids.is_empty() {
         return Err("no workloads selected".into());
@@ -336,6 +342,14 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
         println!(
             "::error::baseline missing: run gate --update in the pinned CI environment, or take icount-baseline.toml from the icount-report artifact"
         );
+    }
+    for row in &report.rows {
+        if let Some(percent) = row.large_regression() {
+            println!(
+                "::error::{} large regression: {percent:+.1}% instructions per tick",
+                row.id
+            );
+        }
     }
     print!("{}", report.plain());
     if let Ok(summary) = std::env::var("GITHUB_STEP_SUMMARY") {
@@ -440,16 +454,11 @@ fn main_result() -> Result<i32, String> {
         "run" => {
             reject_unknown(rest, &["--workload", "--fw-dir", "--amount", "--warmup"])?;
             let id = required(rest, "--workload")?;
-            let default = if id.ends_with("/step_one") {
-                workloads::STEP_CALLS
-            } else {
-                workloads::MEASURED_TICKS
-            };
             let result = workloads::run(
                 &id,
                 &path(rest, "--fw-dir")?,
-                number(rest, "--amount", default)?,
-                number(rest, "--warmup", workloads::WARMUP)?,
+                number(rest, "--amount", workloads::amount(&id))?,
+                number(rest, "--warmup", workloads::warmup(&id))?,
             )?;
             println!(
                 "ICOUNT_RESULT {}",

@@ -36,8 +36,18 @@ test `perf/icount/tests/workloads.rs` runs with `cargo test --workspace` and
 takes about a second on a fast machine.
 
 While the baseline is being calibrated on hosted runners, `Ir` regressions
-only warn (`continue-on-error` on the gate step). Path-guard failures, and a
-gate that stops before printing its report, fail the job.
+only warn (`continue-on-error` on the gate step). Path-guard failures, a
+workload more than 15% above its baseline, and a gate that stops before
+printing its report fail the job (`perf/check-gate-log.sh`). The 15% limit
+also applies when the firmware fingerprint or the host differs.
+
+The `game-speed` job measures the web sample `dma-cpu-gamepico` in the same
+way, against `perf/icount-game.toml`. The game holds both processors in reset
+and runs on the DMA alone. A failure stops the deployment of mimop.dev. To
+measure it locally, build the sample (`node scripts/build-samples.mjs
+dma-cpu-gamepico` in `web/`), copy it to `DIR/rp2040/dma_cpu_game.elf` and
+run the gate with `--fw-dir DIR --only rp2040/dma_cpu_game/run_until
+--baseline perf/icount-game.toml`.
 
 On Linux with Valgrind, ARM embedded GCC/binutils, and AVR-capable clang and
 binutils, and with the FreeRTOS-Kernel submodule initialised
