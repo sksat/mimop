@@ -149,6 +149,8 @@ fn pvd_break_lock() {
         w(&mut b, a, v);
     }
     assert_eq!(r(&mut b, pwr) & 0x1f0, 0x1f0);
+}
+
 // RM0433 §§3.3.3, 3.4.3–7. Detection occurs on access, including after restore.
 #[test]
 fn corrupt_codewords() {
