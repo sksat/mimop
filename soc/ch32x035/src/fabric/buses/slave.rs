@@ -77,6 +77,9 @@ impl Buses {
                 }
                 let [own, second] = self.slave.own;
                 self.pec_byte(a << 1 | u8::from(read));
+                if a == 0x61 && self.cr & 16 != 0 {
+                    return self.address_match(read, 0);
+                }
                 if a == 0 {
                     if !read && self.cr & 64 != 0 {
                         return self.address_match(false, 16);
@@ -178,4 +181,23 @@ impl Buses {
             }
         }
     }
+}
+
+// RM §§15.4–9. Bus clock follows the longest low and shortest high phase.
+#[test]
+fn arp_alert_and_peer_clock() {
+    let mut s = crate::System::default();
+    s.bus.access(0x4002101c, 4, Some(I2C)).unwrap();
+    s.bus.access(0x4000541c, 2, Some(10)).unwrap();
+    s.bus.access(0x40005400, 2, Some(0x411)).unwrap();
+    s.i2c_peer_clock(Some((15, 3))).unwrap();
+    assert_eq!(s.bus.buses.bit_period(), 18);
+    assert_eq!(
+        s.bus.buses.slave_reply(Event::Address(0x61, false), true),
+        Reply::Ack
+    );
+    s.smbus_alert(true).unwrap();
+    assert_ne!(s.bus.access(0x40005414, 2, None).unwrap() & 0x8000, 0);
+    s.bus.access(0x40005414, 2, Some(0x7fff)).unwrap();
+    assert_eq!(s.bus.access(0x40005414, 2, None).unwrap() & 0x8000, 0);
 }

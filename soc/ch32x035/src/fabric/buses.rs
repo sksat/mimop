@@ -50,6 +50,8 @@ pub(crate) struct Buses {
     slave: slave::Slave,
     address_low: bool,
     arbitration_lost: bool,
+    peer_clock: Option<(u32, u32)>,
+    alert: bool,
     cr: u32,
     cr2: u32,
     clock: u32,
@@ -259,14 +261,14 @@ impl Buses {
         }
     }
     fn bit_period(&self) -> u64 {
-        u64::from(
-            (self.clock & 4095)
-                * match self.clock >> 14 {
-                    0 => 2,
-                    2 => 3,
-                    _ => 25,
-                },
-        )
+        let c = self.clock & 4095;
+        let (low, high) = match self.clock >> 14 {
+            0 => (c, c),
+            2 => (2 * c, c),
+            _ => (16 * c, 9 * c),
+        };
+        let (other_low, other_high) = self.peer_clock.unwrap_or((low, high));
+        u64::from(low.max(other_low)) + u64::from(high.min(other_high))
     }
     fn queue(&mut self, now: u64, event: Event) -> Result<(), String> {
         if self.event.is_some() || self.clock & 4095 == 0 {
@@ -294,7 +296,7 @@ impl Buses {
                 self.cr = v;
                 Ok(v)
             }
-            0 if v & !0x1fe1 == 0 => {
+            0 if v & !0x1ff1 == 0 => {
                 if w.is_some() {
                     if v & 0x300 != 0 && (v & 1 == 0 || v & 0x300 == 0x300) {
                         return Err(format!("unsupported I2C1 CTLR1 {v:#x}"));
@@ -807,6 +809,24 @@ impl Fabric {
 }
 
 impl crate::System {
+    /// Set the other master's SCL low and high durations in HCLK cycles between bytes.
+    pub fn i2c_peer_clock(&mut self, phases: Option<(u32, u32)>) -> Result<(), String> {
+        if self.bus.buses.event.is_some() || matches!(phases, Some((0, _) | (_, 0))) {
+            return Err("I2C1 peer clock requires positive phases between bytes".into());
+        }
+        self.bus.buses.peer_clock = phases;
+        Ok(())
+    }
+    /// Drive the active-low SMBALERT wire. The host services the alert response address.
+    pub fn smbus_alert(&mut self, asserted: bool) -> Result<(), String> {
+        let b = &mut self.bus.buses;
+        if asserted && !b.alert && b.cr & 1 != 0 && self.bus.apb1 & I2C != 0 {
+            b.sr |= 0x8000;
+        }
+        b.alert = asserted;
+        self.bus.bus_lines(&mut self.hart.pfic);
+        Ok(())
+    }
     /// Supply the competing master's byte before the first bit of the current address or write.
     pub fn i2c_contend(&mut self, peer: u8) -> Result<(), String> {
         let b = &mut self.bus.buses;

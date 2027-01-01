@@ -1045,7 +1045,7 @@ CPU cycle when the divider changes.
 | TIM1, TIM2, TIM3 | 🟡 | RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | LSBFIRST CRC reflection convention has no example in RM §16.2.5. SCK follows host or master timing, MOSI follows master CPHA |
-| I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
+| I2C1 | 🟡 | RM §15.9 leaves ARP and alert state transitions open. ENARP accepts 0x61, firmware handles commands, SMBALERT uses STATR1 bit 15 |
 | ADC1 | 🟡 | RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3 |
 | DMA1 | ✅ | PINC follows PSIZE through ADC_WDTR3 and addresses byte lanes of USART, SPI and I2C registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
@@ -1102,7 +1102,7 @@ I2C1 uses the shared host master on bus 1. During a master address or write,
 different bit. After arbitration loss, call `i2c_peer_stop` to clear BUSY.
 RM §15.9.1 names ENARP without specifying the address or protocol state
 transitions. §15.9.2 mentions SMBALERT but the status bits are reserved.
-These modes remain unsupported. For a 10-bit address, use the 7-bit
+With ENARP enabled the slave acknowledges address 0x61. Firmware supplies the ARP responses. `smbus_alert(true)` latches STATR1 bit 15 on assertion and uses the error IRQ. `i2c_peer_clock` takes low and high durations in HCLK cycles between bytes. SCL combines the longer low phase with the shorter high phase. For a 10-bit address, use the 7-bit
 header `0x78 | (address >> 8)` and put the low address byte first in the write
 buffer. Set `restart` for a subsequent read. A wired component receives that same
 byte sequence and must recognize the low address byte. The slave supports a second
