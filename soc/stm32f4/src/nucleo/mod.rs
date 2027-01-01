@@ -756,18 +756,20 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LD2" | "LED" => return Some(B::LED_PIN),
-            "A0" => return Some(0),
-            "A1" => return Some(1),
-            "A2" => return Some(4),
-            "A3" => return Some(16),
-            "A4" => return Some(33),
-            "A5" => return Some(32),
-            "B1" | "USER" => return Some(B::BUTTON_PIN),
-            "TX" | "VCP_TX" => return Some(2),
-            "RX" | "VCP_RX" => return Some(3),
-            _ => {}
+        if B::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LD2" | "LED" => return Some(B::LED_PIN),
+                "A0" => return Some(0),
+                "A1" => return Some(1),
+                "A2" => return Some(4),
+                "A3" => return Some(16),
+                "A4" => return Some(33),
+                "A5" => return Some(32),
+                "B1" | "USER" => return Some(B::BUTTON_PIN),
+                "TX" | "VCP_TX" => return Some(2),
+                "RX" | "VCP_RX" => return Some(3),
+                _ => {}
+            }
         }
         let lower = name.trim().to_ascii_lowercase();
         let digits = lower

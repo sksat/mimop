@@ -6,6 +6,8 @@ name = "Blue Pill (STM32F103C8)"
 mcu = "stm32f103c8"
 
 [electrical]
+clocks = { external_hz = 8000000 }
+usb = {}
 signals = [
   { gpio = 0, label = "PA0", aliases = ["A0"] },
   { gpio = 1, label = "PA1", aliases = ["A1"] },
@@ -16,8 +18,8 @@ signals = [
   { gpio = 6, label = "PA6", aliases = ["A6"] },
   { gpio = 7, label = "PA7", aliases = ["A7"] },
   { gpio = 8, label = "PA8", aliases = ["A8"] },
-  { gpio = 9, label = "PA9", aliases = ["A9", "TX1"] },
-  { gpio = 10, label = "PA10", aliases = ["A10", "RX1"] },
+  { gpio = 9, label = "PA9", aliases = ["A9", "TX1", "TX"] },
+  { gpio = 10, label = "PA10", aliases = ["A10", "RX1", "RX"] },
   { gpio = 11, label = "PA11", aliases = ["A11"] },
   { gpio = 12, label = "PA12", aliases = ["A12"] },
   { gpio = 13, label = "PA13", aliases = ["IO"] },
@@ -38,7 +40,7 @@ signals = [
   { gpio = 29, label = "PB13", aliases = ["B13"] },
   { gpio = 30, label = "PB14", aliases = ["B14"] },
   { gpio = 31, label = "PB15", aliases = ["B15"] },
-  { gpio = 45, label = "PC13", aliases = ["C13"] },
+  { gpio = 45, label = "PC13", aliases = ["C13", "LED"] },
   { gpio = 46, label = "PC14", aliases = ["C14"] },
   { gpio = 47, label = "PC15", aliases = ["C15"] },
 ]

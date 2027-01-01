@@ -140,7 +140,7 @@ def rust(board, name):
             out += "    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;\n"
         if info["mcu"] == "ch32x035":
             out += f"""    const BUTTONS: [u8; 2] = {[gpio[b['signal']] for b in e['buttons']]};\n"""
-        if "usb" in e:
+        if "usb" in e and info["mcu"] == "ch32x035":
             out += "    const USB: bool = true;\n"
         out += "    const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;\n"
     return out + "}\n"

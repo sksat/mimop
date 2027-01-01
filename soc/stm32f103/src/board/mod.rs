@@ -764,11 +764,13 @@ impl<W: Wiring> BoardSignals for Board<W> {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LED" => return Some(W::LED_PIN),
-            "TX" => return Some(9),
-            "RX" => return Some(10),
-            _ => {}
+        if W::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LED" => return Some(W::LED_PIN),
+                "TX" => return Some(9),
+                "RX" => return Some(10),
+                _ => {}
+            }
         }
         let digits = n
             .strip_prefix("GPIO_")

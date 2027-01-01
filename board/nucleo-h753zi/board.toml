@@ -6,6 +6,7 @@ name = "ST Nucleo-H753ZI"
 mcu = "stm32h753zi"
 
 [electrical]
+usb = {}
 clocks = { external_hz = 8000000 }
 signals = [
   { gpio = 0, label = "PA0", aliases = ["D32"] },
@@ -24,7 +25,7 @@ signals = [
   { gpio = 13, label = "PA13" },
   { gpio = 14, label = "PA14" },
   { gpio = 15, label = "PA15", aliases = ["D20"] },
-  { gpio = 16, label = "PB0", aliases = ["D33", "LD1"] },
+  { gpio = 16, label = "PB0", aliases = ["D33", "LD1", "LED"] },
   { gpio = 17, label = "PB1", aliases = ["A3"] },
   { gpio = 18, label = "PB2", aliases = ["D72", "D27"] },
   { gpio = 19, label = "PB3", aliases = ["D23"] },
@@ -53,7 +54,7 @@ signals = [
   { gpio = 42, label = "PC10", aliases = ["D45"] },
   { gpio = 43, label = "PC11", aliases = ["D46"] },
   { gpio = 44, label = "PC12", aliases = ["D47"] },
-  { gpio = 45, label = "PC13", aliases = ["B1"] },
+  { gpio = 45, label = "PC13", aliases = ["B1", "USER"] },
   { gpio = 46, label = "PC14" },
   { gpio = 47, label = "PC15" },
   { gpio = 48, label = "PD0", aliases = ["D67"] },
@@ -64,8 +65,8 @@ signals = [
   { gpio = 53, label = "PD5", aliases = ["D53"] },
   { gpio = 54, label = "PD6", aliases = ["D52"] },
   { gpio = 55, label = "PD7", aliases = ["D51"] },
-  { gpio = 56, label = "PD8" },
-  { gpio = 57, label = "PD9" },
+  { gpio = 56, label = "PD8", aliases = ["TX", "VCP_TX"] },
+  { gpio = 57, label = "PD9", aliases = ["RX", "VCP_RX"] },
   { gpio = 58, label = "PD10" },
   { gpio = 59, label = "PD11", aliases = ["D30"] },
   { gpio = 60, label = "PD12", aliases = ["D29"] },

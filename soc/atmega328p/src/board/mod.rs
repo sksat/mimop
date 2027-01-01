@@ -814,15 +814,17 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_lowercase();
-        if let Some(index) = n.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()) {
-            return match index {
-                0..=7 => Some(15 + index),
-                8..=13 => Some(index - 8),
-                _ => None,
-            };
-        }
-        if let Some(index) = n.strip_prefix('a').and_then(|n| n.parse::<u8>().ok()) {
-            return (index < 6).then_some(8 + index);
+        if W::SIGNALS.is_empty() {
+            if let Some(index) = n.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()) {
+                return match index {
+                    0..=7 => Some(15 + index),
+                    8..=13 => Some(index - 8),
+                    _ => None,
+                };
+            }
+            if let Some(index) = n.strip_prefix('a').and_then(|n| n.parse::<u8>().ok()) {
+                return (index < 6).then_some(8 + index);
+            }
         }
         let (base, digits) = if let Some(n) = n.strip_prefix("pb") {
             (0, n)

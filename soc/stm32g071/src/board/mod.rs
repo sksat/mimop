@@ -768,12 +768,14 @@ impl<W: Wiring> BoardSignals for Board<W> {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LD4" | "LED" => return Some(W::LED_PIN),
-            "B1" | "USER" => return Some(W::BUTTON),
-            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
-            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
-            _ => {}
+        if W::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LD4" | "LED" => return Some(W::LED_PIN),
+                "B1" | "USER" => return Some(W::BUTTON),
+                "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+                "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
+                _ => {}
+            }
         }
         let lower = name.trim().to_ascii_lowercase();
         let digits = lower

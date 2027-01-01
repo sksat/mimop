@@ -807,13 +807,15 @@ impl<M: Model> BoardSignals for Mb1364<M> {
             return Some(*pin);
         }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LD1" | "LED" => return Some(M::LEDS[0]),
-            "LD3" => return Some(M::LEDS[2]),
-            "B1" | "USER" => return Some(M::BUTTON),
-            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
-            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
-            _ => {}
+        if M::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LD1" | "LED" => return Some(M::LEDS[0]),
+                "LD3" => return Some(M::LEDS[2]),
+                "B1" | "USER" => return Some(M::BUTTON),
+                "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+                "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
+                _ => {}
+            }
         }
         let lower = name.trim().to_ascii_lowercase();
         let digits = lower
