@@ -1,0 +1,148 @@
+//! Physical XIP RAM and tags. Addresses are relative to the cached alias.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+struct Tag {
+    address: Option<u32>,
+    pinned: bool,
+    dirty: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct XipCache {
+    data: Vec<u8>,
+    tags: Vec<Tag>,
+    rng: u32,
+    next: Vec<bool>,
+}
+
+impl Default for XipCache {
+    fn default() -> Self {
+        Self {
+            data: vec![0; 16384],
+            tags: vec![Tag::default(); 2048],
+            rng: 1,
+            next: vec![false; 1024],
+        }
+    }
+}
+
+pub type Writeback = (u32, [u8; 8]);
+
+impl XipCache {
+    pub fn valid(&self) -> bool {
+        self.data.len() == 16384
+            && self.tags.len() == 2048
+            && self.next.len() == 1024
+            && self.rng != 0
+    }
+
+    pub fn ram(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+
+    fn index(&self, a: u32, way: Option<bool>) -> Option<usize> {
+        let set = (a as usize >> 3) & 1023;
+        [set, set + 1024]
+            .into_iter()
+            .find(|&i| way.is_none_or(|w| w == (i >= 1024)) && self.tags[i].address == Some(a & !7))
+    }
+
+    fn bytes(&self, i: usize) -> [u8; 8] {
+        self.data[i * 8..i * 8 + 8].try_into().unwrap()
+    }
+
+    pub fn lookup(&self, a: u32, way: Option<bool>) -> Option<[u8; 8]> {
+        Some(self.bytes(self.index(a, way)?))
+    }
+
+    pub fn pinned(&self, a: u32, way: Option<bool>) -> bool {
+        self.index(a, way).is_some_and(|i| self.tags[i].pinned)
+    }
+
+    pub fn store(&mut self, a: u32, data: [u8; 8], way: Option<bool>) -> bool {
+        let Some(i) = self.index(a, way) else {
+            return false;
+        };
+        self.data[i * 8..i * 8 + 8].copy_from_slice(&data);
+        self.tags[i].dirty = !self.tags[i].pinned;
+        true
+    }
+
+    fn clean(&mut self, i: usize) -> Option<Writeback> {
+        if !std::mem::take(&mut self.tags[i].dirty) {
+            return None;
+        }
+        Some((self.tags[i].address?, self.bytes(i)))
+    }
+
+    /// A random victim gets one attempt, even when the other way is free.
+    pub fn fill(
+        &mut self,
+        a: u32,
+        data: [u8; 8],
+        way: Option<bool>,
+        random: bool,
+    ) -> Option<Writeback> {
+        let set = (a as usize >> 3) & 1023;
+        let i = self.index(a, way).unwrap_or_else(|| {
+            let high = way.unwrap_or_else(|| {
+                if random {
+                    self.rng ^= self.rng << 13;
+                    self.rng ^= self.rng >> 17;
+                    self.rng ^= self.rng << 5;
+                    self.rng & 1 != 0
+                } else {
+                    self.next[set] = !self.next[set];
+                    !self.next[set]
+                }
+            });
+            set + 1024 * usize::from(high)
+        });
+        if self.tags[i].pinned {
+            return None;
+        }
+        let old = self.clean(i);
+        self.tags[i] = Tag {
+            address: Some(a & !7),
+            ..Tag::default()
+        };
+        self.data[i * 8..i * 8 + 8].copy_from_slice(&data);
+        old
+    }
+
+    pub fn flush(&mut self) {
+        self.tags.fill(Tag::default())
+    }
+
+    pub fn maintain(&mut self, a: u32, way: Option<bool>) -> Option<Writeback> {
+        let physical = (a as usize >> 3) & 2047;
+        match a & 7 {
+            0 | 1 if way.is_none_or(|w| w == (physical >= 1024)) => {
+                if a & 1 != 0 {
+                    return self.clean(physical);
+                }
+                self.tags[physical] = Tag::default();
+            }
+            2 | 3 => {
+                let i = self.index(a, way)?;
+                if a & 1 != 0 {
+                    return self.clean(i);
+                }
+                self.tags[i] = Tag::default();
+            }
+            7 if way.is_none_or(|w| w == (physical >= 1024)) => {
+                if let Some(i) = self.index(a, way) {
+                    self.tags[i] = Tag::default()
+                }
+                self.tags[physical] = Tag {
+                    address: Some(a & !7),
+                    dirty: false,
+                    pinned: true,
+                };
+            }
+            _ => {}
+        }
+        None
+    }
+}

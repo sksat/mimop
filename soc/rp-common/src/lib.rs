@@ -66,3 +66,4 @@ impl Dormant {
         matches!(self, Self::Xosc | Self::Rosc)
     }
 }
+pub mod xip;
