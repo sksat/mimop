@@ -549,7 +549,7 @@ OTP can be read but not programmed. HSTX lacks TMDS encoding.
 ## STM32
 
 The H753 is an H743 with HASH and CRYP. The F446 also has USART3 and UART4/5.
-TIM6–8, TIM12–14 and ADC2/3 are still missing.
+It also has TIM6–8 and TIM12–14. ADC2/3 are still missing.
 
 Exceeding a clock or voltage limit prints a warning and continues. Pass
 `--op-limits strict` to halt on it.
@@ -570,47 +570,65 @@ for your MCU when writing firmware or changing a register in the debugger.
 | Complementary outputs, dead time, break and commutation | 🟡 | ✅ | 🟡 | 🟡 | 🟡 |
 | DMA bursts, DMA on trigger and commutation | ✅ | ✅ | ✅ | ✅ | ✅ |
 | LPTIM | 🟡 | · | · | 🟡 | 🟡 |
-| HRTIM | · | · | · | · | ❌ |
+| HRTIM | · | · | · | · | 🟡 |
 | IWDG and WWDG, WWDG early warning, debug freeze | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IWDG refresh window | ✅ | · | · | ✅ | ✅ |
 | IWDG in Stop and Standby | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 TIM counts up, down or on both slopes. A qualified TI or ETR edge can reset,
 gate, start or clock a counter. Encoder mode reads the levels on both pins.
-The ITR tables connect the timers present on each model. The F446 lacks the
-extra timers listed above. Cyclic routes, extended trigger selections, TRC
-capture, TI1S and OCxCE are unsupported. A master pulse and its synchronized
-slaves share one tick. There is no sub-clock delay for MSM or pin resynchronization.
+TI1S combines three pad levels by XOR. A TRC capture from an internal timer
+samples CNT before a slave reset. Input prescaling applies to these captures.
+Filtered TRC and TRC from a pad are incomplete. OCxCE can hold the reference
+low from a qualified ETR edge until update. UIFREMAP copies UIF to CNT bit 31
+on G071, L476 and H7.
 
-Advanced timers drive CH1N–3N where bonded, with dead time, off-state and idle
-levels, break, automatic re-enable, locking and preloaded commutation. Use the
-default pin routes. Internal break sources and alternate input remaps are
-incomplete. TIM DMA bursts transfer consecutive register slots through DMAR
-in one DMA service pass. The model does not arbitrate individual beats.
+Timer links propagate in instance order within a tick. In a cycle, each route
+delivers each edge polarity at most once per cascade. This ordering is a model
+choice. Enable TRGO follows CEN and the gate in gated mode. MSM and ordinary
+links share the same tick. The model omits sub-clock synchronization delays.
 
-G071 and L476 expose LPTIM1–2, H743 and H753 expose LPTIM1–5. The counters
-support one-shot and continuous operation, PWM and set-once outputs, external
+Advanced timers drive complementary outputs with dead time, off-state and
+idle levels, break, automatic re-enable, locking and preloaded commutation.
+TIM1 on G071 and TIM1/8 on L476 and H7 also have internal channels 5 and 6,
+GC5C grouping and a second ADC trigger output. The model decodes the split
+SMS and OCxM fields where available, including combined and asymmetric PWM
+and retriggerable one-pulse modes. TIM DMA bursts transfer consecutive
+register slots through DMAR in one service pass.
+
+G071 and L476 expose LPTIM1–2, H743 and H753 expose LPTIM1–5. These support
+one-shot and continuous operation, PWM and set-once outputs, external
 counting, encoder and timeout modes. LSE and LSI can keep a timer running in
-Stop. ARR and CMP writes are acknowledged on the next kernel clock. The
-model omits analog synchronization latency. Comparator and SAI triggers and
-input remaps are unsupported.
+Stop. ARR and CMP writes are acknowledged on the next kernel clock.
+The model omits analog synchronization latency. Input selection disconnects
+the GPIO source when an internal source is selected. RTC signals and H7
+LPTIM links can generate triggers. Comparator outputs and SAI frame clocks
+have no producer and remain inactive.
+
+H743 and H753 HRTIM has a master and five timing units. CKPSC values 5–7
+divide the timer or CPU clock by 1, 2 or 4. There is no DLL. Compare and
+rollover events feed repetition, interrupt and DMA requests, the local and
+master set/reset selectors and ADC1R–4R. Capture accepts software, timer
+compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity
+and complementary dead time. The model lacks full cross-timer routing,
+preload and update gating, chopper, burst mode, external events, fault
+handling, burst DMA and HRTIM-to-DAC triggering.
 
 #### Timer gaps by instance
 
-The following table tracks additional register and routing gaps. The common
-model already decodes split SMS and OCxM fields where the instance masks
-allow them. It lacks the second master output (MMS2), CCMR3, CCR5/6 and
-GC5C grouping on six-channel timers. BRK2 needs both a routed input and
-the second break flag. Internal break selection, bidirectional break and
-the full set of bonded outputs remain incomplete.
+Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
+BRK2 has a separate flag and shares the break interrupt. Internal break
+paths from comparators, PVD, CSS, lockup, SRAM parity and DFSDM are
+incomplete. Bidirectional break and the complete set of alternate pad
+routes have not been verified. Separate OCREF_CLR sources are incomplete.
 
-| Manual and connection tables | Outstanding connections and controls |
+| Manual and connection tables | Instance-specific limits |
 |---|---|
-| G071 RM0444 119, 123, 130, 138–139 | TIM1 lacks channels 5–6 and TRGO2 to ADC. TIM1/2/3/15 lack high TS decoding. OR1, AF1/2 and TISEL are storage or unsupported where present. TIM1/15 kernel selection halts. LPTIM1 trigger 5 is COMP3, LPTIM2 trigger 5 is TAMP3. Both lack COMP1/2 and input selection. |
-| F411 RM0383 49, 53, 56 | TIM2 ITR1 remap and TIM5 CH4 and TIM11 CH1 source selection are incomplete. TIM4/5 ITR3 are reserved. TIM9 can consume TIM10/11 OC1. |
-| F446 RM0390 108, 112, 115 | Missing TIM6/7, TIM8 and TIM12–14, including clock gates, debug freeze, IRQ, DMA, GPIO and converter routes. TIM2 ITR1 and TIM4/5 ITR3 need TIM8. TIM12 consumes TIM4/5 TRGO and TIM13/14 OC1. |
-| L476 RM0351 202, 207, 210, 217–218 | TIM1/8 lack channels 5–6 and TRGO2 to ADC. TIM2 ITR1 USB SOF selection and OR input/break remaps are incomplete. TIM15 takes OC1 from TIM16/17. TS is three bits. LPTIM1/2 lack COMP1/2 and input remaps. |
-| H743/H753 RM0433 336, 341, 344, 349, 358–362 | TIM1/8 lack channels 5–6 and TRGO2 to ADC. Extended ITRs include Ethernet PPS (TIM2/3), USB SOF (TIM2/5) and FDCAN1 SOC (TIM5). AF1/2 and TISEL are incomplete. LPTIM1/2 lack COMP1/2. LPTIM3–5 accept timer links but lack SAI1/2/4 frame sync. ADC lacks LPTIM and HRTIM triggers. The entire HRTIM master and A–E block is absent. |
+| G071 RM0444 119, 123, 130, 138–139 | High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
+| F411 RM0383 49, 53, 56 | TIM2 ITR1 remap and TIM5 CH4 and TIM11 CH1 source selection are incomplete. TIM4/5 ITR3 are reserved. |
+| F446 RM0390 108, 112, 115 | TIM8 feeds TIM2 ITR1 and TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. Alternate input remaps remain incomplete. ADC2/3 and DAC have no model. |
+| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 USB SOF and OR input remaps remain incomplete. TS is three bits. TIM15 takes OC1 from TIM16/17. |
+| H743/H753 RM0433 336, 341, 344, 349, 358–362 | Extended ITRs for Ethernet PPS (TIM2/3), USB SOF (TIM2/5) and FDCAN1 SOC (TIM5) can be selected but receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete. LPTIM3–5 lack SAI1/2/4 frame sync. |
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
@@ -739,7 +757,8 @@ they share the packet memory.
 
 **ADC on the H743 and H753.** Resolution is 8 to 16 bits, and offsets are applied.
 Conversions take as long as in the reference manual and have no noise or error. The
-injected queue, DFSDM, and triggers from HRTIM or LPTIM halt.
+injected queue and DFSDM halt. Regular and injected sequences accept
+LPTIM1–3 and HRTIM triggers.
 
 Without DMA, read the data register after each conversion: as on the chip, the
 end-of-sequence flag appears only when the last result reaches that register. If a
@@ -748,9 +767,10 @@ that side as 0 V. ST's HAL does this on ADC3, and Zephyr on every ADC. The
 [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the channel numbers
 for input files, scenarios and the web UI.
 
-**DAC on the H743 and H753.** Both channels output immediately or on a software trigger.
+**DAC on the H743 and H753.** Both channels output immediately, on a software trigger,
+or three APB1 clocks after a TIM or LPTIM trigger.
 The voltage is 3.3 V × DOR / 4096, without settling time, loading or buffer errors. A
-connected DAC takes priority over an external input on the same pad. Hardware triggers,
+connected DAC takes priority over an external input on the same pad. HRTIM, EXTI and overlapping triggers,
 DMA, wave generation, calibration and sample-and-hold halt.
 
 ### Flash on the STM32

@@ -99,7 +99,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | [SPI][connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ✅ |
 | [I2C][connecting-spi-and-i2c-components] | [✅][mcu-atmega328p] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-ch32x035] | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | [✅][mcu-timers] | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [✅][mcu-nrf52840] |
+| Timer / PWM | ✅ | ✅ | ✅ | [🟡][mcu-timers] | [✅][mcu-timers] | [🟡][mcu-timers] | [🟡][mcu-timers] | [🟡][mcu-timers] | [🟡][mcu-ch32x035] | [✅][mcu-nrf52840] |
 | ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | ✅ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
 | Comparator, op-amp | ✅ | · | · | ❌ | · | · | ❌ | ❌ | ❌ | ✅ |

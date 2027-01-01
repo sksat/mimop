@@ -89,6 +89,12 @@ All crates in the workspace share one version and are released together.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
+  G071 adds timer input selection, UIFREMAP and TIM1 grouped PWM with TRGO2.
+  F411 and F446 capture internal triggers and route cyclic timer links. F446 adds
+  TIM6–8 and TIM12–14 with interrupts, DMA where available, pins and debug freeze.
+  L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
+  H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
+  capture, complementary outputs, interrupts and DMA requests.
   G071 honors the IWDG Stop and Standby option bits.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
