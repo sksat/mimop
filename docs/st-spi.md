@@ -20,7 +20,8 @@ Ordinary SPI components keep the frame deadline.
 All listed audio implementations are partial. The manuals restrict CRC on
 G071 and L476 to 8 or 16 data bits (RM0444 §35.5.14 and RM0351 §42.4.14).
 With eight-bit data, CRC16 comparison and IRQ wait for the second byte.
-RM0433 §51.3 restricts the PDM interface to two instances.
+RM0433 §51.3 Table 430 limits PDM to SAI1 and SAI4, with D1–D3 and CK1–CK2.
+The generic four-pair field in §51.6.18 exceeds the available pins.
 
 ## Wire behavior and remaining limits
 
@@ -29,24 +30,29 @@ RM0433 §51.3 restricts the PDM interface to two instances.
   during a transfer, pad release delays, late observers, passive probes or
   automatic inter-board routing. Wired v1/v2 masters drive GPIO on half
   cycles when a controller or external input was connected at configuration.
-  A passive GPIO reader alone does not request clock events. Observed v1/v2
-  TI transfers include the leading sync pulse, FRE and the short v2 word
-  dummy bit (RM0383 Figs. 195–198 and 207, RM0444 §35.5.13). Unobserved
-  TI timing and exact MISO release remain incomplete.
+  A passive GPIO reader alone does not request clock events. Both paths
+  count the leading TI sync pulse and the short v2 word
+  dummy bit (RM0383 Figs. 195–198 and 207, RM0444 §35.5.13). Queued v2
+  transfers include the NSSP gap. Final release with an empty TX queue
+  and exact TI MISO release remain incomplete.
 - H7 adds observed master pad edges and slave TI synchronization. For the
   unpredictable start-of-frame underrun the frame API returns no response.
   The pad path uses the configured underrun pattern. UDRDET captures at
   frame start, frame end or NSS. The model exposes the flag on capture.
   RM0433 §50.5 Fig. 625 gives no exact cycle count for propagation or
-  clearing. Overrun inhibits reception until cleared. Some SUSP and CRC
-  interactions, NSS pulse and delay fields and TI MISO release
+  clearing. Overrun inhibits reception until cleared. Queued Motorola words
+  use SSOM and MIDI for the NSS pulse (Fig. 620). Some SUSP and CRC interactions, delays
+  after transmitter starvation and TI MISO release
   (half a baud period plus two to four kernel clocks) need further work.
 - I2S supports Philips, left and right justified, PCM short and long, 16/24/32
   bits, master and slave, prescaling, MCK, DMA and interrupts. Clock sources
   include F4 PLLI2S, G071 SYSCLK/PLLP/HSI16 and the H7 SPI123 kernel mux.
-  External I2S_CKIN, variable slave slots, malformed sync, slave suspension,
-  asynchronous starts and every pin, clock-gate and error transition are
-  incomplete. Sub-tick transitions can coincide at one CPU tick.
+  F411, F446, G071 and H7 can use I2S_CKIN. A rising input advances the
+  divider. With the source stopped, the phase holds without a timer.
+  H7 SPI in non-audio mode still reports external kernel use as unsupported.
+  Variable slave slots, malformed sync, slave suspension,
+  asynchronous starts and some pin, clock-gate and error transitions
+  remain incomplete. Sub-tick transitions can coincide at one CPU tick.
 - Audio samples use virtual timestamps, signed values and channel numbers.
   A queued input takes precedence when due. An unconnected input defaults
   to silence. MB1364 accepts
@@ -57,11 +63,17 @@ RM0433 §51.3 restricts the PDM interface to two instances.
   `audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1`. The extension and paired full
   duplex links, SAI and SPDIFRX still require Rust attachment.
 - SAI models A/B FIFOs, free and masked TDM slots, synchronization, AC'97
-  slots, SPDIF output, clock gates, IRQ and DMA. Rust supplies PDM bits.
+  slots, SPDIF output, clock gates, IRQ and DMA. F446 SAI1 and H7 use
+  I2S_CKIN. F446 SAI2 selects HSI/HSE instead (RM0390 RCC_DCKCFGR).
+  L476 uses SAI1_EXTCLK and SAI2_EXTCLK. The RM0351 restriction on
+  switching away from an absent external clock is not enforced.
+  H7 samples PDM through Rust or GPIO, drives CK1/2 and applies live delays
+  after two frames. Discard both startup frames as required in RM0433 §51.4.10.
   The block models companding, mute detection and inactive-slot release.
   Configured AF pins carry SCK, FS, SD and MCLK. External slave clocks can
   start reception on FS. Live AF changes, malformed sync, precise release
-  timing, codec handshakes and PDM startup and pad timing remain incomplete.
+  timing and codec handshakes remain incomplete. The first two invalid
+  PDM words and sub-tick microphone setup and hold times are unspecified here.
 - SPDIFRX accepts raw GPIO transitions or recovered unit intervals through
   `spdif_symbol`. It models clock acquisition, retries, timeouts, preambles,
   parity, data and status. Jitter tolerance and exact buffer timing still
@@ -73,11 +85,11 @@ RM0433 §51.3 restricts the PDM interface to two instances.
   GPIO API. The test delivers the last clock before releasing NSS at the
   same tick. Philips I2S replay drives WS and SD before CK and restores
   both boards mid-slot. These tests supply the wires in Rust.
-- All 68 common SPI generation contracts and nine SAI contracts passed.
+- All 71 common SPI generation contracts and ten SAI contracts passed.
   Tests cover SPDIF clock recovery, retries and acquisition restore,
   F446 and H743 idle timeouts, H743 SAI master and slave edges, and F4
   and G071 board audio attachment.
-- All 372 common STM32 tests passed. The chip serial contracts cover
+- All 376 common STM32 tests passed. The chip serial contracts cover
   mid-word deselection, all four Motorola phases and polarities, bit order,
   H7 reload, randomized step versus batch execution and in-flight restore.
   The H7 and L476 SVD tests pass. RM0433 §51.3 overrides inherited PDM
@@ -86,36 +98,38 @@ RM0433 §51.3 restricts the PDM interface to two instances.
 - All 26 targeted CLI, MB1364 and H743 firmware cases passed, including
   the four requested SPI examples, the I2S PAC fixture and H753 to nRF
   replay. Formatting, strict all-target Clippy and 80 Python tests passed.
-- Nextest ran 4,053 tests across the touched crates, boards and CLI.
-  4,051 passed and 434 additional tests were skipped. One failure was
-  the stale H743 decoder fingerprint. All 20 H743 library tests passed
-  after checking the new register boundaries against RM0433 Tables 441
-  and 447 and updating the two affected windows. The CLI scenario
-  `wire_slave_records_and_replays_host_write` failed before emulation
-  because PlatformIO could not fetch the AVR platform for Arduino Uno.
-- The broad build preceded the last H743 and nRF scheduling optimizations.
-  Targeted reruns passed all 184 nRF library tests, 35 H743 serial
-  contracts and eight Nucleo H743 board serial tests.
+- Nextest ran 4,068 tests across the touched crates, boards and CLI.
+  4,067 passed and 434 additional tests were skipped. The only failure,
+  `wire_slave_records_and_replays_host_write`, occurred before emulation.
+  PlatformIO could not download the Arduino Uno platform. The registry
+  returned HTTP 403 through the network proxy on retry.
+- External clock contracts cover all four I2S parts and all three SAI
+  families. H743 replay restores SPI1 and SAI1 mid-transfer with different
+  dividers on PC9 and compares step and batch state. Both PDM instances
+  passed the GPIO clock and sample test.
+- The broad build preceded the last F4 and nRF optimizations. Reruns
+  passed 59 F4 serial contracts, 18 F4 board tests, 185 nRF library tests
+  and the H753 to nRF CLI replay. Strict Clippy and formatting passed again.
 
 ## Performance
 
 Callgrind 3.24 instruction counts for the same local mimop-icount firmware
-on 2ae1bff5 and the code in 7b56010a. The CI baseline check rejected the host
+on 2ae1bff5 and the code in 963739e8. The CI baseline check rejected the host
 tool versions and lacks the nRF entries. These are direct measurements.
-The zero-regression target is unmet.
+None of the eight measured workloads increased its instruction count.
 
 | Part | Workload | Execution | Before | After | Change |
 | --- | --- | --- | ---: | ---: | ---: |
-| nrf52840 | busy_loop | run_until | 150,019,962 | 150,019,994 | +0.000% |
-| nrf52840 | radio | run_until | 155,074,276 | 155,077,470 | +0.002% |
-| nrf52840 | uarte_dma | run_until | 370,538,539 | 371,154,294 | +0.166% |
-| stm32f411 | spi_loop | run_until | 156,717,801 | 156,059,544 | -0.420% |
-| stm32g071 | spi_loop | run_until | 748,507,930 | 739,357,054 | -1.223% |
+| nrf52840 | busy_loop | run_until | 150,019,962 | 150,019,962 | +0.000% |
+| nrf52840 | radio | run_until | 155,074,276 | 155,074,276 | +0.000% |
+| nrf52840 | uarte_dma | run_until | 370,538,539 | 370,487,011 | -0.014% |
+| stm32f411 | spi_loop | run_until | 156,717,801 | 155,858,590 | -0.548% |
+| stm32g071 | spi_loop | run_until | 748,507,930 | 739,630,445 | -1.186% |
 | stm32h743 | busy_loop | run_until | 182,533,728 | 182,533,728 | +0.000% |
 | stm32h743 | busy_loop | step_one | 101,728,373 | 101,728,373 | +0.000% |
-| stm32h743 | spi_loop | run_until | 55,935,484 | 55,621,402 | -0.562% |
+| stm32h743 | spi_loop | run_until | 55,935,484 | 55,710,102 | -0.403% |
 
-An optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
+An earlier optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
 at approximately 251,000 pairs/s during concurrent builds. The loop writes
 packed 16-bit samples, advances 128 ticks per pair and checks both outputs.
 A separate Callgrind run used 136,965,894 instructions for 10,000 pairs.
