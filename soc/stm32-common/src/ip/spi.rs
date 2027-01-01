@@ -197,6 +197,11 @@ enum Shift {
     Attached(Box<mimop::components::audio::AudioPort>),
     NssRelease(Tick),
     NssHigh(Tick),
+    TiHold {
+        until: Option<Tick>,
+        pin: u8,
+        level: bool,
+    },
 }
 impl Shift {
     fn spi(&self) -> Option<&Frame> {
@@ -416,7 +421,10 @@ impl<I: Generation> Controller<I> {
         {
             return Some(t);
         }
-        let active = self.active.spi().map(|frame| frame.end);
+        let active = match self.active {
+            Shift::TiHold { until, .. } => until,
+            _ => self.active.spi().map(|frame| frame.end),
+        };
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
         } else {
@@ -628,6 +636,11 @@ impl<I: Generation> Controller<I> {
         }
         if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
             self.sync_edges(now, None);
+        }
+        if let Shift::TiHold { until, .. } = &mut self.active
+            && until.is_some_and(|t| t <= now)
+        {
+            *until = None;
         }
         if self.external.is_some() {
             let mut external = self.external.take().unwrap();

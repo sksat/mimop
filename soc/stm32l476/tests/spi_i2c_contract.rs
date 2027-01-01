@@ -343,3 +343,35 @@ fn external_sai_kernel() {
     }
     assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
 }
+
+// RM0351 §42.4.13. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        use mimop::bus::BusAccessor as _;
+        let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+        for (a, v) in [
+            (RCC_BASE + 0x4c, 1),
+            (RCC_BASE + 0x60, 4096),
+            (GPIOA_BASE, 0xaa00),
+            (GPIOA_BASE + 32, 0x55550000),
+            (SPI1_BASE + 4, 0x1710),
+            (SPI1_BASE, 64 | br << 3),
+            (SPI1_BASE + 12, 1),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 5;
+        b.set_now(Tick(due - 1));
+        assert_ne!(b.read32(&(), GPIOA_BASE + 16).unwrap() & 64, 0);
+        b.set_now(Tick(due));
+        assert_eq!(b.read32(&(), GPIOA_BASE + 16).unwrap() & 64, 0);
+    }
+}

@@ -503,3 +503,33 @@ fn external_audio_kernel() {
     let sample = b.audio_port(SpiId::Spi1).unwrap().take().unwrap();
     assert_eq!((sample.tick, sample.value), (Tick(6200), 0x1234));
 }
+
+// RM0444 §35.5.13. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        let mut b = Stm32g071Bus::new(None);
+        for (a, v) in [
+            (RCC + 52, 1),
+            (RCC + 64, 4096),
+            (PA, 0xaa00),
+            (SPI + 4, 0x1710),
+            (SPI, 64 | br << 3),
+            (SPI + 12, 1),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 5;
+        b.set_tick(Tick(due - 1));
+        assert_ne!(b.read32(&(), PA + 16).unwrap() & 64, 0);
+        b.set_tick(Tick(due));
+        assert_eq!(b.read32(&(), PA + 16).unwrap() & 64, 0);
+    }
+}

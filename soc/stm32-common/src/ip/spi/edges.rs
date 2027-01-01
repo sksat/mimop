@@ -74,6 +74,12 @@ impl<I: Generation> Controller<I> {
         let idle = !ti && self.cr1 & CR1_CPOL != 0;
         let phase = ti || self.cr1 & CR1_CPHA != 0;
         let lsb = self.cr1 & CR1_LSBFIRST != 0;
+        if let Shift::TiHold { until, level, .. } = self.active {
+            if ti && !(nss && clock) {
+                return until.map(|_| level);
+            }
+            self.active = Shift::Idle;
+        }
         if matches!(self.active, Shift::Idle) {
             if ti && !(nss && clock) {
                 return None;
@@ -255,6 +261,9 @@ impl<I: Generation> Controller<I> {
             Shift::NssRelease(_) | Shift::NssHigh(_) => {
                 self.master_enabled() && self.cr2 & CR2_FRF == 0 && I::pulse(self.cr1, self.cr2)
             }
+            Shift::TiHold { pin, .. } => {
+                *pin < 64 && self.cr2 & CR2_FRF != 0 && self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE
+            }
             Shift::Slave(s) => {
                 s.bits == self.bits()
                     && s.count <= s.bits
@@ -357,6 +366,19 @@ pub fn sample_external<I: Generation, P: crate::ip::gpio::GpioPortInstance>(
         let master = ctl.cr1 & CR1_MSTR != 0;
         let data = pads[if ctl.cr1 & CR1_BIDIMODE != 0 { 3 } else { 2 }].is_some_and(level);
         let bit = ctl.slave_pads(high, ck, data);
+        if ctl.cr2 & CR2_FRF != 0
+            && matches!(ctl.active, Shift::Idle)
+            && let (Some((p, n)), Some(level)) = (pads[3], bit)
+        {
+            // TI resynchronization takes strictly more than four and fewer than six PCLKs.
+            let br = (ctl.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT;
+            let delay = ((1u64 << br) + 5) * u64::from(ctl.apb);
+            ctl.active = Shift::TiHold {
+                until: Some(Tick(now.0.saturating_add(delay))),
+                pin: (p * 16 + n) as u8,
+                level,
+            };
+        }
         if master {
             None
         } else {
@@ -472,9 +494,19 @@ impl<I: Generation> Controller<I> {
         }
     }
     pub fn drive_spi<P: crate::ip::gpio::GpioPortInstance>(
-        &self,
+        &mut self,
         gpio: &mut [crate::ip::gpio::GpioPort<P>],
     ) {
+        if let Shift::TiHold { pin, until, .. } = self.active
+            && (until.is_none()
+                || self.cr2 & CR2_FRF == 0
+                || self.cr1 & (CR1_MSTR | CR1_SPE) != CR1_SPE)
+        {
+            if let Some(port) = gpio.get_mut(usize::from(pin / 16)) {
+                port.set_af_output(usize::from(pin % 16), None);
+            }
+            self.active = Shift::Idle;
+        }
         self.publish_master(|k, v| gpio[usize::from(k / 16)].set_af_output(usize::from(k % 16), v));
     }
     pub fn route_spi<P: crate::ip::gpio::GpioPortInstance>(

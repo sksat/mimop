@@ -914,3 +914,30 @@ fn external_sai_kernel() {
     }
     assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
 }
+
+// RM0383 Fig. 196 and RM0390 TI mode. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        let mut b = Bus::new(None);
+        w(&mut b, RCC + 48, 1);
+        w(&mut b, RCC + 68, 4096);
+        w(&mut b, PA, 0xaa00);
+        w(&mut b, PA + 32, 0x55550000);
+        w(&mut b, SPI + 4, 16);
+        w(&mut b, SPI, 64 | br << 3);
+        w(&mut b, SPI + 12, 1);
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 5;
+        b.set_now(Tick(due - 1));
+        assert_ne!(r(&mut b, PA + 16) & 64, 0);
+        b.set_now(Tick(due));
+        assert_eq!(r(&mut b, PA + 16) & 64, 0);
+    }
+}
