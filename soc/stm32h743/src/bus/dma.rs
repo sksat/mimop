@@ -379,6 +379,14 @@ impl DmaPort for Stm32h743Bus {
             .find(|(id, _)| id.base() + 0x4c == address)
             .map(|(id, t)| t.dma_window(id.base()))
     }
+    fn fixed_write_beats(&self, address: u32) -> u32 {
+        if address == 0x4001_77f0
+            && let Some(h) = &self.hrtim
+        {
+            return h.burst_remaining().max(1);
+        }
+        1
+    }
     fn clear_timer_requests(&mut self) {
         if let Some(h) = &mut self.hrtim {
             h.requests = 0;

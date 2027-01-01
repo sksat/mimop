@@ -173,6 +173,8 @@ impl Unit {
 pub(crate) struct Hrtim {
     units: [Unit; 6],
     adc: [u32; 4],
+    burst: [u32; 6],
+    cursor: u8,
     outputs: u32,
     pub(crate) requests: u8,
     pub(crate) pulses: u8,
@@ -306,7 +308,46 @@ impl Hrtim {
             }
         }
     }
+    pub(crate) fn burst_remaining(&self) -> u32 {
+        self.burst
+            .iter()
+            .map(|mask| mask.count_ones())
+            .sum::<u32>()
+            .saturating_sub(u32::from(self.cursor))
+    }
+
+    // RM0433 Fig. 334. Skip status, capture and reserved slots in each unit.
+    fn burst_write(&mut self, value: u32) -> Result<(), &'static str> {
+        const WORDS: [u32; 21] = [
+            0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26,
+        ];
+        let mut skip = u32::from(self.cursor);
+        for (i, mut mask) in self.burst.into_iter().enumerate() {
+            if skip >= mask.count_ones() {
+                skip -= mask.count_ones();
+                continue;
+            }
+            for _ in 0..skip {
+                mask &= mask - 1;
+            }
+            let word = *WORDS
+                .get(mask.trailing_zeros() as usize)
+                .ok_or("HRTIM invalid burst mask")?;
+            self.write(i as u32 * 128 + 4 * word, value)?;
+            self.cursor = if self.burst_remaining() == 1 {
+                0
+            } else {
+                self.cursor + 1
+            };
+            return Ok(());
+        }
+        Err("HRTIM burst without selected registers")
+    }
+
     pub(crate) fn read(&self, off: u32) -> u32 {
+        if (0x3d8..=0x3ec).contains(&off) {
+            return self.burst[((off - 0x3d8) / 4) as usize];
+        }
         if (0x3bc..=0x3c8).contains(&off) {
             return self.adc[((off - 0x3bc) / 4) as usize];
         }
@@ -335,6 +376,15 @@ impl Hrtim {
             }
             self.adc[((off - 0x3bc) / 4) as usize] = v;
             return Ok(());
+        }
+        if (0x3d8..=0x3ec).contains(&off) {
+            let unit = ((off - 0x3d8) / 4) as usize;
+            self.burst[unit] = v & if unit == 0 { 0x3ff } else { 0x1fffff };
+            self.cursor = 0;
+            return Ok(());
+        }
+        if off == 0x3f0 {
+            return self.burst_write(v);
         }
         if off == 0x394 || off == 0x398 {
             if off == 0x394 {

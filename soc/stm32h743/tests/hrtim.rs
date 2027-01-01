@@ -169,3 +169,62 @@ fn restart_with_faster_prescaler() {
     assert_eq!(b.next_event(), Some(Tick(6)));
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §37.3.21 Fig. 334 and §§37.5.60–62. With PREEN clear, each
+// write takes effect immediately, crossing the gap between CMP1 and CMP2.
+#[test]
+fn sparse_burst_resumes_and_restarts_on_mask_write() {
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(R + 0xf0, 1 << 29).unwrap();
+    s.cpu_write32(H + 0x3d8, 1 << 4).unwrap();
+    s.cpu_write32(H + 0x3dc, 0xc0).unwrap();
+    s.cpu_write32(H + 0x3ec, 1 << 19).unwrap();
+    let data = H + 0x3f0;
+    s.cpu_write32(data, 37).unwrap();
+    assert_eq!(s.cpu_read32(H + 20), Ok(37));
+    s.cpu_write32(data, 7).unwrap();
+    let mut copy = program(&[0xe7fe]);
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut copy] {
+        sys.cpu_write32(data, 11).unwrap();
+        sys.cpu_write32(data, 2).unwrap();
+        assert_eq!(sys.cpu_read32(A + 28), Ok(7));
+        assert_eq!(sys.cpu_read32(A + 36), Ok(11));
+        assert_eq!(sys.cpu_read32(H + 0x2e4), Ok(2));
+        sys.cpu_write32(data, 41).unwrap();
+        assert_eq!(sys.cpu_read32(H + 20), Ok(41));
+        sys.cpu_write32(H + 0x3e4, 0).unwrap();
+        sys.cpu_write32(data, 43).unwrap();
+        assert_eq!(sys.cpu_read32(H + 20), Ok(43));
+    }
+}
+
+// RM0433 §37.3.21. A fixed DMA destination advances the internal pointer.
+#[test]
+fn master_dma_writes_two_burst_destinations() {
+    let mut s = program(&[0xe7fe]);
+    let stream = 0x4002_0010;
+    let mem = 0x2400_0000;
+    for (a, v) in [
+        (R + 0xd8, 1),
+        (R + 0xf0, 1 << 29),
+        (0x4002_0800, 95),
+        (H + 20, 16),
+        (H + 28, 5),
+        (H + 12, 1 << 16),
+        (H + 0x3dc, 0xc0),
+        (mem, 7),
+        (mem + 4, 11),
+        (stream + 4, 2),
+        (stream + 8, H + 0x3f0),
+        (stream + 12, mem),
+        (stream, 0x5451),
+        (H, 0x1000d),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(6));
+    assert_eq!(s.cpu_read32(stream + 4), Ok(0));
+    assert_eq!(s.cpu_read32(A + 28), Ok(7));
+    assert_eq!(s.cpu_read32(A + 36), Ok(11));
+}

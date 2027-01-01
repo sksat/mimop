@@ -34,6 +34,10 @@ pub trait DmaPort {
     fn timer_request(&self, controller: usize, stream: usize) -> Option<bool>;
     /// First register and number of beats addressed through TIMx_DMAR.
     fn timer_burst(&self, address: u32) -> Option<(u32, u32)>;
+    /// Beats accepted by a peripheral that advances its own register pointer.
+    fn fixed_write_beats(&self, _address: u32) -> u32 {
+        1
+    }
     /// Expire timer pulses after both controllers sample them.
     fn clear_timer_requests(&mut self);
     /// Resolve the peripheral data register for a routed request, if supported.
@@ -180,14 +184,18 @@ pub fn service(port: &mut impl DmaPort) {
                 } else {
                     None
                 };
-                let (base, beats) = burst.unwrap_or((par, 1));
+                let (base, beats, stride) = match burst {
+                    Some((base, beats)) => (base, beats, 4),
+                    None if dir == 1 => (par, port.fixed_write_beats(par), 0),
+                    None => (par, 1, 0),
+                };
                 for beat in 0..beats {
                     let s = &port.dma(controller).streams[stream];
                     if !s.enabled() || s.ndtr == 0 {
                         break;
                     }
                     let size = s.peripheral_size().unwrap_or(1);
-                    let peripheral = base.wrapping_add(4 * beat);
+                    let peripheral = base.wrapping_add(stride * beat);
                     let memory = s.active_memory().wrapping_add(s.memory_offset);
                     let (source, destination) = if dir == 0 || dir == 2 {
                         (peripheral, memory)
