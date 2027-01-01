@@ -983,5 +983,5 @@ fn glitch_sensitivity_and_psm_restart_interval() {
     assert!(!b.is_dormant());
     assert_eq!(s.current_tick(), b.current_tick());
     assert_eq!(b.periph.sysctrl.rom.glitch.read(16), 4);
-    assert_eq!(s.periph.timer0.stopped, b.periph.timer0.stopped);
+    assert_eq!(s.periph.timer0, b.periph.timer0);
 }

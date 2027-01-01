@@ -98,9 +98,12 @@ All crates in the workspace share one version and are released together.
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
 - RP2040 and RP2350: every clock gate and PSM stage takes effect. Access to a block that is stopped or
   in reset is a bus error. On the RP2350, ADC and `HSTX_CTRL` need `clk_adc` and `clk_hstx`: without
-  them the access times out after 65,535 cycles. Saved states use schema 29 (RP2040) and 35 (RP2350).
+  them the access times out after 65,535 cycles.
 - RP2040 and RP2350: the chip stops when `clk_sys` loses its source, and RESUS moves `clk_sys` to
   `clk_ref` after the timeout.
+- RP2040 and RP2350 TIMER: a time write takes effect with `TIMEHW`, and an alarm behind the counter
+  waits until the low word wraps. `PAUSE`, `DBGPAUSE`, `LOCKED` and `SOURCE` work, and the RP2040
+  reads `INTR`. Saved states use schema 30 (RP2040) and 36 (RP2350).
 - RP2040: USB boot with a boot ROM image. BOOTSEL at reset or `reset_usb_boot` starts the UF2 drive
   and PICOBOOT, and `--boot rom-usb` copies a UF2 file to that drive.
 - RP2350: an access that `ACCESSCTRL` refuses is a BusFault. It was a MemManage fault.

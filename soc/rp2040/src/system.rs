@@ -124,7 +124,6 @@ macro_rules! restore_noop {
 restore_noop!(
     crate::syscfg::Syscfg,
     crate::tbman::Tbman,
-    Timer,
     Rtc,
     Clocks,
     Xosc,
@@ -412,7 +411,9 @@ impl Peripherals {
             self.rtc.defer(now, ticks);
         }
         if off & gate::TIMER != 0 {
-            self.timer.stopped += ticks;
+            // Only DORMANT stops clk_ref, and with it the tick generator.
+            let dormant = off | gate::RTC == u64::MAX;
+            self.timer.defer(now, ticks, true, dormant);
         }
         if off & gate::UART0 != 0 {
             self.uart0.defer(now, ticks);
@@ -2137,8 +2138,7 @@ fn timer_fast_forward(
             for &offset in &lap.timer_phases[..lap.timer_reads] {
                 let read_tick = t.saturating_add(offset);
                 let timer = &bus.periph.timer;
-                let first = timer.running(Tick(lap_start.saturating_add(offset)));
-                let boundary = Timer::next_value_change(first).saturating_add(timer.stopped);
+                let boundary = timer.next_change(Tick(lap_start.saturating_add(offset)));
                 if boundary <= read_tick {
                     n = 0;
                     break;
@@ -3457,6 +3457,10 @@ impl Rp2040System {
                 core.scs.systick.resume(self.current_tick.0);
             }
         }
+        let halted = u8::from(self.debug_halted[0]) | u8::from(self.debug_halted[1]) << 1;
+        self.periph
+            .timer
+            .set_debug_halted(halted, self.current_tick);
         self.refresh_system_deadline();
     }
 
@@ -5210,13 +5214,7 @@ impl Rp2040System {
         if off & gate::TIMER == 0
             && let Some(due) = self.periph.timer.next_due(self.current_tick)
         {
-            // next_due measures from the current microsecond's start tick
-            // rounded *down*, so it can overshoot the real alarm tick by up
-            // to one microsecond minus one tick: back off by that much.
-            end = end.min(
-                due.0
-                    .saturating_sub(crate::timer::SYS_CLK_HZ / 1_000_000 - 1),
-            );
+            end = end.min(due.0);
         }
         // Batching a single tick saves nothing; leave it to step_one.
         if end <= now.saturating_add(1) || self.any_irq_line_asserted() {
@@ -8067,14 +8065,9 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                 true
             }
             MmioRegion::Timer { offset, write_kind } => {
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(self.periph.timer.read(self.current_tick, offset), value)
-                };
                 self.periph
                     .timer
-                    .write(self.current_tick, offset, effective);
+                    .write_kind(self.current_tick, offset, value, write_kind);
                 true
             }
             MmioRegion::Adc { offset, write_kind } => {

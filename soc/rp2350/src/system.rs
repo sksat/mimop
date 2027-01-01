@@ -1365,13 +1365,6 @@ pub struct Peripherals {
     pub qmi: Option<crate::qmi::Qmi>,
 }
 
-impl mimop::state::RestoreState for crate::timer::Timer {
-    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        Ok(())
-    }
-    fn rebuild_caches(&mut self) {}
-}
-
 impl mimop::state::RestoreState for Sio {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         mimop::state::RestoreState::validate_restored(&self.ns_fifo)?;
@@ -1663,13 +1656,13 @@ impl Peripherals {
     // these reads see step_one's state. Settle ignores TIMELR's high latch.
     // A due clock refresh can move the wire deadline computed at entry.
     fn window_local_read(&self, region: &MmioRegion, tick: Tick) -> bool {
-        use crate::timer::{REG_TIMEHR, REG_TIMELR, REG_TIMERAWH, REG_TIMERAWL};
+        use mimop_rp_common::timer::{TIMEHR, TIMELR, TIMERAWH, TIMERAWL};
         match region {
             MmioRegion::Uart { offset, .. } => {
                 *offset & !3 != 0 && !self.sysctrl.uart_clock_refresh_due(tick.0)
             }
             MmioRegion::Timer {
-                offset: REG_TIMEHR | REG_TIMELR | REG_TIMERAWH | REG_TIMERAWL,
+                offset: TIMEHR | TIMELR | TIMERAWH | TIMERAWL,
                 ..
             }
             | MmioRegion::Sio { offset: 0x050 } => true,
@@ -3368,8 +3361,8 @@ impl Rp2350System {
         self.scs0.systick.defer(n);
         self.scs1.systick.defer(n);
         let p = &mut self.periph;
-        p.timer0.stopped += n;
-        p.timer1.stopped += n;
+        p.timer0.defer(now, n, true, true);
+        p.timer1.defer(now, n, true, true);
         p.sysctrl.usb.defer(n);
         p.adc.defer(n);
         p.uart0.defer(now, n);
@@ -7271,7 +7264,7 @@ impl Rp2350System {
                 return None;
             }
             if let Some(t) = timer.next_due(self.current_tick) {
-                due = due.min(t.0.saturating_sub(crate::timer::SYS_CLK_HZ / 1_000_000 - 1));
+                due = due.min(t.0);
             }
         }
         if self.dma.ints0() | self.dma.ints1() | self.dma.ints2() | self.dma.ints3() != 0 {
@@ -8483,13 +8476,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 } else {
                     &mut self.periph.timer1
                 };
-                if write_kind == WriteKind::Normal {
-                    timer.write(self.tick, offset, value);
-                } else if !timer.alias_write(self.tick, offset, write_kind, value) {
-                    // Plain RW registers: generic atomic RMW is correct.
-                    let effective = write_kind.apply(timer.read(self.tick, offset), value);
-                    timer.write(self.tick, offset, effective);
-                }
+                timer.write_kind(self.tick, offset, value, write_kind);
                 true
             }
             MmioRegion::Dma { offset, write_kind } => {

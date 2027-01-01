@@ -279,9 +279,9 @@ impl HartBus<'_> {
                 }
                 let index = ((addr >> 15) & 1) as usize;
                 let change = if index == 0 {
-                    p.timer0.next_increment(now)
+                    p.timer0.next_change(Tick(now))
                 } else {
-                    p.timer1.next_increment(now)
+                    p.timer1.next_change(Tick(now))
                 };
                 self.inner.tick = Tick(now);
                 let value = self.inner.periph.read_timer(index, addr & 0xfff, Tick(now));

@@ -183,9 +183,11 @@ mod timer_tests {
 
     #[test]
     fn timer_time_set_readback() {
-        // Write TIMELW to set counter, then read back via TIMELR
+        // The time changes with the write to TIMEHW (§4.6.5).
         let tc = PeripheralTestCaseBuilder::new("timer_time_set_readback")
-            .write32(TIMELW, 5000) // set counter low to 5000us
+            .write32(TIMELW, 5000)
+            .read32(TIMELR, 0)
+            .write32(TIMEHW, 0)
             .read32(TIMELR, 5000) // should read back 5000
             .build();
         run_timer_test(&tc);
@@ -193,10 +195,9 @@ mod timer_tests {
 
     #[test]
     fn timer_time_set_high_low() {
-        // Write TIMEHW then TIMELW to set full 64-bit counter
         let tc = PeripheralTestCaseBuilder::new("timer_time_set_high_low")
-            .write32(TIMEHW, 0x02) // high word
-            .write32(TIMELW, 1000) // low word (triggers latch)
+            .write32(TIMELW, 1000)
+            .write32(TIMEHW, 0x02)
             .read32(TIMELR, 1000) // low read (latches high)
             .read32(TIMEHR, 0x02) // high readback
             .build();

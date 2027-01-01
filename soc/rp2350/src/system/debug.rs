@@ -44,7 +44,7 @@ impl Target {
         let c = &mut self.cores[i];
         let entering = !c.halted;
         c.halted = true;
-        self.sys.periph.sysctrl.syscfg.halted(i, true);
+        self.sys.debug_halted(i, true);
         c.dfsr |= cause;
         if c.regs.debug_enabled() {
             c.regs.write_dhcsr(DHCSR_DBGKEY | 3);
@@ -157,10 +157,11 @@ impl Target {
             });
         }
         self.sys.chip_reset(19);
-        for c in &mut self.cores {
+        for (i, c) in self.cores.iter_mut().enumerate() {
             c.halted = false;
             c.skip = None;
             c.dfsr = 0;
+            self.sys.debug_halted(i, false);
         }
         if bootsel {
             // Park in the ROM until the second SYSRESETREQ. USB enumeration is outside debug.
@@ -200,7 +201,7 @@ impl DebugTarget for Target {
             && !c.cti.requesting()
         {
             c.halted = false;
-            self.sys.periph.sysctrl.syscfg.halted(i, false);
+            self.sys.debug_halted(i, false);
         }
     }
     fn is_halted(&self, c: u8) -> bool {
@@ -635,6 +636,15 @@ impl mimop::debug::DebugMachine for Rp2350System {
     }
 }
 impl Rp2350System {
+    /// Tells the peripherals that a core entered or left debug state.
+    fn debug_halted(&mut self, core: usize, halted: bool) {
+        self.periph.sysctrl.syscfg.halted(core, halted);
+        let cores = self.periph.sysctrl.syscfg.read(0) as u8 & 3;
+        for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
+            timer.set_debug_halted(cores, self.current_tick);
+        }
+    }
+
     fn debug_store(&mut self, core: u8, address: u32, bytes: &[u8]) -> usize {
         if address < 0x4000_0000 {
             return self.write_memory(address, bytes);
@@ -755,6 +765,26 @@ impl Rp2350System {
 mod tests {
     use super::*;
     // RP2350 §3.7.5 tables 128–131. Stimulus packet size follows the bus transfer.
+    // §12.8.4: DBGPAUSE selects the cores that stop a timer in debug state.
+    #[test]
+    fn halted_cores_pause_the_timers() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        DebugTarget::write_memory(&mut t, 0x2000_0000, &[0xfe, 0xe7]);
+        t.write_register(0, 15, 0x2000_0000);
+        t.halt(1);
+        assert!(DebugTarget::write_memory(&mut t, 0x400b_802c, &2u32.to_le_bytes()) == 4);
+        t.sys.run_until(Tick(1_500));
+        let raw = |t: &mut Target| {
+            let now = t.sys.current_tick;
+            let periph = &mut t.sys.periph;
+            [&mut periph.timer0, &mut periph.timer1].map(|timer| timer.read(now, 0x28))
+        };
+        assert_eq!(raw(&mut t), [0, 10]);
+        t.resume(1);
+        t.sys.run_until(Tick(3_000));
+        assert_eq!(raw(&mut t), [10, 20]);
+    }
+
     #[test]
     fn itm_stimulus() {
         use mimop::state::SaveState;

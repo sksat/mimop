@@ -390,3 +390,31 @@ fn watchdog_waits_while_its_clock_is_stopped() {
         }
     }
 }
+
+/// §12.8: with SOURCE = clk_sys the timer does not need the tick generator, and it returns to
+/// the phase that the generator has kept.
+#[test]
+fn a_timer_on_clk_sys_runs_without_the_reference_ticks() {
+    let mut s = running(&[0xe7fe]);
+    start_clocks(&mut s);
+    poke(&mut s, 0x400b_0038, 1);
+    let (_, bit) = (0..64)
+        .map(|bit| (gate::REF_TICKS >> bit, bit))
+        .find(|(mask, _)| *mask == 1)
+        .unwrap();
+    stop_clock(&mut s, WAKE, bit);
+    let now = s.current_tick();
+    let raw = |s: &System| {
+        let t = s.current_tick();
+        [&s.periph.timer0, &s.periph.timer1].map(|timer| timer.debug_read(t, 0x28))
+    };
+    let before = raw(&s);
+    let mut slow = s.fork().unwrap();
+    s.run_until(Tick(now.0 + 1_000));
+    while slow.current_tick() < s.current_tick() {
+        slow.step_one();
+    }
+    assert!(s.save_state().unwrap() == slow.save_state().unwrap());
+    let after = raw(&s);
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [1_000, 0]);
+}

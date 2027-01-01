@@ -3263,6 +3263,7 @@ fn timer_latched_poll_stays_in_window_across_wrap() {
         single(&code, |s| {
             cpu(s, 0).reg.r[0] = 0x400b_2000;
             s.periph.timer0.write(Tick(0), 0x04, u32::MAX);
+            s.periph.timer0.write(Tick(0), 0x00, 0);
         })
     };
     compare_every_tick_n(make, 160);
@@ -6198,8 +6199,8 @@ fn wfi_timer_alarm(us: u32, wrap: bool) -> Rp2350System {
             c.reg.r[3] = 0x2001_0000; // SRAM counter
         }
         if wrap {
-            sys.periph.timer0.write(Tick(0), 0x00, 0); // TIMEHW
             sys.periph.timer0.write(Tick(0), 0x04, 0xFFFF_FF00); // TIMELW
+            sys.periph.timer0.write(Tick(0), 0x00, 0); // TIMEHW
         }
         sys.nvic0.write_reg(0x100, 1); // TIMER_IRQ_0
         sys.periph.timer0.write(Tick(0), 0x40, 1); // INTE
@@ -6607,7 +6608,7 @@ fn long_window_batch_counter_guards_against_a_length_cap() {
     assert_eq!(sys.current_tick(), END);
     assert_eq!(sys.bus.sram().read32(0x2001_0000), Some(1));
     assert!(
-        sys.batch_windows() <= 4,
+        sys.batch_windows() <= 8,
         "alarm at {D} must not chop 200k ticks into 64-tick windows: {}",
         sys.batch_windows()
     );

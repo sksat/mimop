@@ -5581,13 +5581,13 @@ fn timer_busy_wait_with_short_dma_matches_step_one() {
 }
 
 #[test]
-fn timer_busy_wait_with_dma_writing_timelw_matches_step_one() {
+fn timer_busy_wait_with_dma_writing_the_time_matches_step_one() {
     let make = || {
         let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
         for i in 0..2048 {
             sys.bus.sram_mut().write32(0x2001_0000 + i * 4, i * 7 + 3);
         }
-        dma_channel(&mut sys, 0, 0x2001_0000, 0x4005_4004, 2048, 2, 0x3f, 1 << 4);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4005_4000, 2048, 2, 0x3f, 1 << 4);
         sys
     };
     check(make, 600);
@@ -7612,7 +7612,8 @@ fn rtc_sleep_irq_preserves_timer_phase() {
     s.step_one();
     assert!(!s.in_deep_sleep());
     assert_ne!(s.core0.scs.nvic.pending() & (1 << 25), 0);
-    s.run_until(Tick(1125));
+    // The tick generator ran on clk_ref all the time.
+    s.run_until(Tick(1124));
     assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 0);
     s.step_one();
     assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 1);

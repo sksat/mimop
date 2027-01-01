@@ -163,10 +163,12 @@ impl Peripherals {
             self.uart1.defer(now, ticks);
         }
         if off & (TIMER0 | REF_TICKS) != 0 {
-            self.timer0.stopped += ticks;
+            self.timer0
+                .defer(now - 1, ticks, off & TIMER0 != 0, off & REF_TICKS != 0);
         }
         if off & (TIMER1 | REF_TICKS) != 0 {
-            self.timer1.stopped += ticks;
+            self.timer1
+                .defer(now - 1, ticks, off & TIMER1 != 0, off & REF_TICKS != 0);
         }
         if off & REF_TICKS != 0 {
             self.sysctrl.ticks.defer(ticks);
