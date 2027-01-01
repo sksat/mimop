@@ -16,6 +16,7 @@ use mimop::board_io::{
 use mimop::bus_component::{BusComponentInfo, BusComponentSpec};
 use mimop::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop::time::Tick;
+pub(crate) use serial_link::SerialPads;
 mod state;
 use crate::gpio::{PortId, reg as gpio_reg};
 use crate::memory_map::{FLASH_BASE, FLASH_SIZE};

@@ -1,6 +1,14 @@
 //! Synchronous digital links between two MB1364 boards.
 use super::*;
 
+pub(crate) struct SerialPads {
+    pub select: u8,
+    pub clock: u8,
+    pub output: Option<u8>,
+    pub input: Option<u8>,
+    pub audio: bool,
+}
+
 impl<M: Model> Mb1364<M> {
     fn send_pin<N: Model>(&self, src: u8, peer: &mut Mb1364<N>, dst: u8) {
         let port = PORTS[usize::from(src / 16)];
@@ -38,25 +46,38 @@ impl<M: Model> Mb1364<M> {
         slave: SpiId,
         limit: Tick,
     ) -> Result<(), &'static str> {
-        let (tx, audio) = self.system.bus().board_spi_pads(master, true)?;
-        let (rx, other) = peer.system.bus().board_spi_pads(slave, false)?;
-        if audio != other
+        let tx = self.system.bus().board_spi_pads(master, true)?;
+        let rx = peer.system.bus().board_spi_pads(slave, false)?;
+        if tx.audio != rx.audio
+            || tx.output.is_some() != rx.input.is_some()
+            || rx.output.is_some() != tx.input.is_some()
             || self.current_tick() != peer.current_tick()
             || self.sys_clk_hz() != peer.sys_clk_hz()
         {
             return Err("incompatible board clocks or serial modes");
         }
-        if [tx, rx].iter().flatten().any(|&p| p == BUTTON_PIN) {
+        if [&tx, &rx]
+            .iter()
+            .any(|p| [Some(p.select), Some(p.clock), p.output, p.input].contains(&Some(BUTTON_PIN)))
+        {
             return Err("board button conflicts with serial link");
         }
         loop {
             let due = self.system.bus_mut().observe_spi_transfer(master);
             // WS and SD precede CK. Motorola releases NSS after the last clock.
-            let order = if audio { [0, 2, 1] } else { [2, 1, 0] };
-            for k in order {
-                self.send_pin(tx[k], peer, rx[k]);
+            if tx.audio {
+                self.send_pin(tx.select, peer, rx.select);
             }
-            peer.send_pin(rx[3], self, tx[3]);
+            if let (Some(out), Some(input)) = (tx.output, rx.input) {
+                self.send_pin(out, peer, input);
+            }
+            self.send_pin(tx.clock, peer, rx.clock);
+            if !tx.audio {
+                self.send_pin(tx.select, peer, rx.select);
+            }
+            if let (Some(out), Some(input)) = (rx.output, tx.input) {
+                peer.send_pin(out, self, input);
+            }
             let now = self.current_tick();
             if now >= limit {
                 return Ok(());

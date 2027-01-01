@@ -522,7 +522,7 @@ impl Stm32h743Bus {
         &self,
         id: SpiId,
         master: bool,
-    ) -> Result<([u8; 4], bool), &'static str> {
+    ) -> Result<crate::mb1364::SerialPads, &'static str> {
         use crate::spi::{bit::*, reg};
         let i = id.index();
         let spi = &self.links.spi[i];
@@ -559,16 +559,28 @@ impl Stm32h743Bus {
         let [select] = self.routes.nss[i].as_slice() else {
             return Err("expected a single NSS or WS pin");
         };
-        let mut pads = [
-            key(Some(*select))?,
-            key(r.clock)?,
-            key(r.mosi)?,
-            key(r.miso)?,
-        ];
-        if audio && !master {
-            pads.swap(2, 3);
-        }
-        Ok((pads, audio))
+        let (output, input) = if audio {
+            let mode = spi.peek(reg::I2SCFGR).unwrap() >> 1 & 7;
+            (
+                matches!(mode, 0 | 2 | 4 | 5)
+                    .then(|| key(r.mosi))
+                    .transpose()?,
+                matches!(mode, 1 | 3 | 4 | 5)
+                    .then(|| key(r.miso))
+                    .transpose()?,
+            )
+        } else if master {
+            (Some(key(r.mosi)?), Some(key(r.miso)?))
+        } else {
+            (Some(key(r.miso)?), Some(key(r.mosi)?))
+        };
+        Ok(crate::mb1364::SerialPads {
+            select: key(Some(*select))?,
+            clock: key(r.clock)?,
+            output,
+            input,
+            audio,
+        })
     }
 
     /// Observe the current transfer without applying an external voltage to MISO.

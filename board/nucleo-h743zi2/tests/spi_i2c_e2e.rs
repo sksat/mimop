@@ -336,8 +336,8 @@ fn idle() -> Board {
 fn digital_audio_between_boards() {
     use mimop::bus::BusAccessor;
     use mimop_stm32h743::spi::bit::*;
-    let (mut tx, mut rx) = (idle(), idle());
-    for (board, mode) in [(&mut tx, 5), (&mut rx, 3)] {
+    let (mut tx, mut rx, mut wrong) = (idle(), idle(), idle());
+    for (board, mode) in [(&mut tx, 5), (&mut rx, 3), (&mut wrong, 1)] {
         let b = board.soc_mut().bus_mut();
         for (addr, value) in [
             (0x58024450, 4 << 12),
@@ -354,6 +354,18 @@ fn digital_audio_between_boards() {
             b.write32(&(), 0x40013020, 0x7fff8000).unwrap();
         }
         b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
+    }
+    assert!(
+        tx.run_linked_spi_until(Spi1, &mut wrong, Spi1, Tick(2))
+            .is_err()
+    );
+    assert_eq!(tx.current_tick(), Tick(0));
+    for (board, moder) in [(&mut tx, 0x8a00), (&mut rx, 0x2a00)] {
+        board
+            .soc_mut()
+            .bus_mut()
+            .write32(&(), 0x58020000, moder)
+            .unwrap();
     }
     tx.run_linked_spi_until(Spi1, &mut rx, Spi1, Tick(38))
         .unwrap();
