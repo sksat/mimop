@@ -1,39 +1,6 @@
 import type { BoardConfig } from "./Renderer";
 
-// AVR GPIO snapshots use PB=0..7, PC=8..14, PD=15..22, so UNO labels must use these linear MCU pins.
-export const D_PINS_LOW = [15, 16, 17, 18, 19, 20, 21, 22];
-export const D_PINS_HIGH = [0, 1, 2, 3, 4, 5];
-export const A_PINS = [8, 9, 10, 11, 12, 13];
-
-/** Power, analog and digital headers of the UNO, from the USB end down. SDA and SCL are the pins of A4 and A5. */
-export const UNO_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
-  leftPins: [
-    { pin: 0, label: "NC", color: "nc" },
-    { pin: 0, label: "IOREF", color: "pwr" },
-    { pin: 0, label: "RESET", color: "sys" },
-    { pin: 0, label: "3V3", color: "pwr" },
-    { pin: 0, label: "5V", color: "pwr" },
-    { pin: 0, label: "GND", color: "gnd" },
-    { pin: 0, label: "GND", color: "gnd" },
-    { pin: 0, label: "VIN", color: "pwr" },
-    ...A_PINS.map((gpio, i) => ({ pin: 0, label: ["A0", "A1", "A2", "A3", "A4/SDA", "A5/SCL"][i], color: "adc" as const, gpio })),
-  ],
-  rightPins: [
-    { pin: 0, label: "SCL", color: "i2c", gpio: A_PINS[5] },
-    { pin: 0, label: "SDA", color: "i2c", gpio: A_PINS[4] },
-    { pin: 0, label: "AREF", color: "adc" },
-    { pin: 0, label: "GND", color: "gnd" },
-    { pin: 0, label: "D13/SCK", color: "spi", gpio: D_PINS_HIGH[5] },
-    { pin: 0, label: "D12/MISO", color: "spi", gpio: D_PINS_HIGH[4] },
-    { pin: 0, label: "D11/MOSI", color: "spi", gpio: D_PINS_HIGH[3] },
-    { pin: 0, label: "D10/SS", color: "spi", gpio: D_PINS_HIGH[2] },
-    { pin: 0, label: "D9", color: "gpio", gpio: D_PINS_HIGH[1] },
-    { pin: 0, label: "D8", color: "gpio", gpio: D_PINS_HIGH[0] },
-    ...D_PINS_LOW.map((gpio, i) => ({
-      pin: 0, label: ["D0/RX", "D1/TX"][i] ?? `D${i}`, color: i < 2 ? "uart" as const : "gpio" as const, gpio,
-    })).reverse(),
-  ],
-};
+export { D_PINS_LOW, D_PINS_HIGH, A_PINS, ARDUINO_UNO_PINS as UNO_PINS } from "./generatedPins.ts";
 
 export const XIAO_2040_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
   leftPins: [

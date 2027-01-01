@@ -27,6 +27,7 @@ const LED_PIN: u8 = 5;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const SCHEMA_VERSION: u32 = 8;
     fn connect(_board: &mut Board<Self>) {}
 }
@@ -763,6 +764,12 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         if let Some(pin) = mimop::board_io::default_pin_by_name(name) {
             return (pin < 23).then_some(pin);
         }
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_lowercase();
         if let Some(index) = n.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()) {
             return match index {
@@ -786,6 +793,9 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         (bit < if base == 8 { 7 } else { 8 }).then_some(base + bit)
     }
     fn pin_label(&self, pin: u8) -> String {
+        if let Some((label, _)) = W::SIGNALS.iter().find(|(_, p)| *p == pin) {
+            return label.to_string();
+        }
         match pin {
             0..=5 => format!("D{}", pin + 8),
             8..=13 => format!("A{}", pin - 8),

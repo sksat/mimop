@@ -1,0 +1,94 @@
+version = 1
+
+[identity]
+id = "arduino-uno"
+name = "Arduino UNO"
+mcu = "atmega328p"
+package = "DIP28"
+
+[electrical]
+signals = [
+  { gpio = 0, label = "D8", aliases = ["PB0"] },
+  { gpio = 1, label = "D9", aliases = ["PB1"] },
+  { gpio = 2, label = "D10", aliases = ["PB2", "SS"] },
+  { gpio = 3, label = "D11", aliases = ["PB3", "MOSI"] },
+  { gpio = 4, label = "D12", aliases = ["PB4", "MISO"] },
+  { gpio = 5, label = "D13", aliases = ["PB5", "SCK"] },
+  { gpio = 8, label = "A0", aliases = ["PC0"] },
+  { gpio = 9, label = "A1", aliases = ["PC1"] },
+  { gpio = 10, label = "A2", aliases = ["PC2"] },
+  { gpio = 11, label = "A3", aliases = ["PC3"] },
+  { gpio = 12, label = "A4", aliases = ["PC4", "SDA"] },
+  { gpio = 13, label = "A5", aliases = ["PC5", "SCL"] },
+  { gpio = 15, label = "D0", aliases = ["PD0", "RX"] },
+  { gpio = 16, label = "D1", aliases = ["PD1", "TX"] },
+  { gpio = 17, label = "D2", aliases = ["PD2"] },
+  { gpio = 18, label = "D3", aliases = ["PD3"] },
+  { gpio = 19, label = "D4", aliases = ["PD4"] },
+  { gpio = 20, label = "D5", aliases = ["PD5"] },
+  { gpio = 21, label = "D6", aliases = ["PD6"] },
+  { gpio = 22, label = "D7", aliases = ["PD7"] },
+]
+leds = [{ signal = "D13", active_low = false }]
+flash = { bytes = 32768 }
+clocks = { external_hz = 16000000 }
+serial_bridge = { peripheral = "USART0", tx = "D1", rx = "D0" }
+
+[[connectors]]
+id = "POWER"
+side = "left"
+pads = [
+  { position = 1, number = 0, rail = "NC", color = "nc", at = { x = 2.54, y = 27.94 } },
+  { position = 2, number = 0, rail = "IOREF", color = "pwr", at = { x = 2.54, y = 30.48 } },
+  { position = 3, number = 0, rail = "RESET", color = "sys", at = { x = 2.54, y = 33.02 } },
+  { position = 4, number = 0, rail = "3V3", color = "pwr", at = { x = 2.54, y = 35.56 } },
+  { position = 5, number = 0, rail = "5V", color = "pwr", at = { x = 2.54, y = 38.1 } },
+  { position = 6, number = 0, rail = "GND", color = "gnd", at = { x = 2.54, y = 40.64 } },
+  { position = 7, number = 0, rail = "GND", color = "gnd", at = { x = 2.54, y = 43.18 } },
+  { position = 8, number = 0, rail = "VIN", color = "pwr", at = { x = 2.54, y = 45.72 } },
+]
+
+[[connectors]]
+id = "ADCL"
+side = "left"
+pads = [
+  { position = 1, number = 0, signal = "A0", color = "adc", at = { x = 2.54, y = 50.8 } },
+  { position = 2, number = 0, signal = "A1", color = "adc", at = { x = 2.54, y = 53.339999999999996 } },
+  { position = 3, number = 0, signal = "A2", color = "adc", at = { x = 2.54, y = 55.879999999999995 } },
+  { position = 4, number = 0, signal = "A3", color = "adc", at = { x = 2.54, y = 58.419999999999995 } },
+  { position = 5, number = 0, signal = "A4", label = "A4/SDA", color = "adc", at = { x = 2.54, y = 60.959999999999994 } },
+  { position = 6, number = 0, signal = "A5", label = "A5/SCL", color = "adc", at = { x = 2.54, y = 63.5 } },
+]
+
+[[connectors]]
+id = "IOH"
+side = "right"
+pads = [
+  { position = 1, number = 0, signal = "A5", label = "SCL", color = "i2c", at = { x = 50.8, y = 18.796 } },
+  { position = 2, number = 0, signal = "A4", label = "SDA", color = "i2c", at = { x = 50.8, y = 21.336 } },
+  { position = 3, number = 0, rail = "AREF", color = "adc", at = { x = 50.8, y = 23.875999999999998 } },
+  { position = 4, number = 0, rail = "GND", color = "gnd", at = { x = 50.8, y = 26.416 } },
+  { position = 5, number = 0, signal = "D13", label = "D13/SCK", color = "spi", at = { x = 50.8, y = 28.956 } },
+  { position = 6, number = 0, signal = "D12", label = "D12/MISO", color = "spi", at = { x = 50.8, y = 31.496 } },
+  { position = 7, number = 0, signal = "D11", label = "D11/MOSI", color = "spi", at = { x = 50.8, y = 34.036 } },
+  { position = 8, number = 0, signal = "D10", label = "D10/SS", color = "spi", at = { x = 50.8, y = 36.576 } },
+  { position = 9, number = 0, signal = "D9", color = "gpio", at = { x = 50.8, y = 39.116 } },
+  { position = 10, number = 0, signal = "D8", color = "gpio", at = { x = 50.8, y = 41.656 } },
+]
+
+[[connectors]]
+id = "IOL"
+side = "right"
+pads = [
+  { position = 1, number = 0, signal = "D7", color = "gpio", at = { x = 50.8, y = 45.72 } },
+  { position = 2, number = 0, signal = "D6", color = "gpio", at = { x = 50.8, y = 48.26 } },
+  { position = 3, number = 0, signal = "D5", color = "gpio", at = { x = 50.8, y = 50.8 } },
+  { position = 4, number = 0, signal = "D4", color = "gpio", at = { x = 50.8, y = 53.339999999999996 } },
+  { position = 5, number = 0, signal = "D3", color = "gpio", at = { x = 50.8, y = 55.879999999999995 } },
+  { position = 6, number = 0, signal = "D2", color = "gpio", at = { x = 50.8, y = 58.42 } },
+  { position = 7, number = 0, signal = "D1", label = "D1/TX", color = "uart", at = { x = 50.8, y = 60.96 } },
+  { position = 8, number = 0, signal = "D0", label = "D0/RX", color = "uart", at = { x = 50.8, y = 63.5 } },
+]
+
+[look]
+art = "board.svg"

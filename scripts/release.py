@@ -177,6 +177,7 @@ def check_package_files(name: str, files: list[str]) -> list[str]:
         f"{name}: unexpected file in package: {f}"
         for f in files
         if not ALLOWED_PACKAGE_FILE.match(f)
+        and f not in ("board.toml", "board.svg")
         and not (name == "mimop-cli" and re.fullmatch(
             r"about\.toml|build\.rs|web-ui/(?:index\.html|THIRD-PARTY-LICENSES\.txt|firmware/manifest\.json|favicon\.(?:svg|ico)|apple-touch-icon\.png"
             r"|assets/[\w.-]+\.(?:js|css|svg|png|ttf|woff2))", f))

@@ -29,3 +29,57 @@ fn shared_signal_has_unambiguous_names_and_contacts() {
         assert!(err.contains("uno.toml") && err.contains(key), "{err}");
     }
 }
+
+#[test]
+fn published_definitions() {
+    for entry in std::fs::read_dir("../board").unwrap() {
+        let path = entry.unwrap().path().join("board.toml");
+        if path.exists() {
+            let b = BoardConfig::parse(
+                path.to_str().unwrap(),
+                &std::fs::read_to_string(&path).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                b.identity.id.as_deref(),
+                path.parent().unwrap().file_name().unwrap().to_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn starter_boards() {
+    // Pico datasheet §2.1, §3.1 and UNO A000066 §3.1, §5.4.
+    use mimop::{
+        board::Board,
+        board_io::BoardSignals,
+        state::{SaveState, peek_state_header},
+    };
+    let mut pico = mimop_pico::Pico::new();
+    assert_eq!(pico.board_name(), "pico");
+    assert_eq!(
+        peek_state_header(&pico.save_state().unwrap()).unwrap().id,
+        "rp-pico"
+    );
+    assert_eq!(pico.pin_by_name("GP25"), Some(25));
+    for attached in [true, false] {
+        pico.set_usb_attached(attached);
+        assert_eq!(pico.usb_attached(), attached);
+        pico.set_bootsel(attached);
+        assert_eq!(pico.bootsel_pressed(), attached);
+    }
+    let mut uno = mimop_arduino_uno::ArduinoUno::new();
+    assert_eq!(
+        peek_state_header(&uno.save_state().unwrap()).unwrap().id,
+        "arduino-uno"
+    );
+    for alias in ["D13", "PB5", "SCK"] {
+        assert_eq!(uno.pin_by_name(alias), Some(5));
+    }
+    assert_eq!(uno.pin_label(5), "D13");
+    assert!(!uno.led_on());
+    uno.soc_mut().gpio.portb.ddr = 32;
+    uno.soc_mut().gpio.portb.set_port(32);
+    assert!(uno.led_on());
+}

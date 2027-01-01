@@ -1,0 +1,110 @@
+version = 1
+
+[identity]
+id = "pico"
+name = "Raspberry Pi Pico"
+mcu = "rp2040"
+state_id = "rp-pico"
+
+[electrical]
+signals = [
+  { gpio = 0, label = "GP0" },
+  { gpio = 1, label = "GP1" },
+  { gpio = 2, label = "GP2" },
+  { gpio = 3, label = "GP3" },
+  { gpio = 4, label = "GP4" },
+  { gpio = 5, label = "GP5" },
+  { gpio = 6, label = "GP6" },
+  { gpio = 7, label = "GP7" },
+  { gpio = 8, label = "GP8" },
+  { gpio = 9, label = "GP9" },
+  { gpio = 10, label = "GP10" },
+  { gpio = 11, label = "GP11" },
+  { gpio = 12, label = "GP12" },
+  { gpio = 13, label = "GP13" },
+  { gpio = 14, label = "GP14" },
+  { gpio = 15, label = "GP15" },
+  { gpio = 16, label = "GP16" },
+  { gpio = 17, label = "GP17" },
+  { gpio = 18, label = "GP18" },
+  { gpio = 19, label = "GP19" },
+  { gpio = 20, label = "GP20" },
+  { gpio = 21, label = "GP21" },
+  { gpio = 22, label = "GP22" },
+  { gpio = 24, label = "GP24" },
+  { gpio = 25, label = "GP25" },
+  { gpio = 26, label = "GP26" },
+  { gpio = 27, label = "GP27" },
+  { gpio = 28, label = "GP28" },
+  { gpio = 29, label = "GP29" },
+]
+leds = [{ signal = "GP25", active_low = false }]
+flash = { bytes = 2097152 }
+clocks = { external_hz = 12000000 }
+usb = { vbus = "GP24" }
+
+[[connectors]]
+id = "left"
+side = "left"
+pads = [
+  { position = 1, signal = "GP0", color = "gpio" },
+  { position = 2, signal = "GP1", color = "gpio" },
+  { position = 3, rail = "GND", color = "gnd" },
+  { position = 4, signal = "GP2", color = "gpio" },
+  { position = 5, signal = "GP3", color = "gpio" },
+  { position = 6, signal = "GP4", color = "gpio" },
+  { position = 7, signal = "GP5", color = "gpio" },
+  { position = 8, rail = "GND", color = "gnd" },
+  { position = 9, signal = "GP6", color = "gpio" },
+  { position = 10, signal = "GP7", color = "gpio" },
+  { position = 11, signal = "GP8", color = "gpio" },
+  { position = 12, signal = "GP9", color = "gpio" },
+  { position = 13, rail = "GND", color = "gnd" },
+  { position = 14, signal = "GP10", color = "gpio" },
+  { position = 15, signal = "GP11", color = "gpio" },
+  { position = 16, signal = "GP12", color = "gpio" },
+  { position = 17, signal = "GP13", color = "gpio" },
+  { position = 18, rail = "GND", color = "gnd" },
+  { position = 19, signal = "GP14", color = "gpio" },
+  { position = 20, signal = "GP15", color = "gpio" },
+]
+
+[[connectors]]
+id = "right"
+side = "right"
+pads = [
+  { position = 40, rail = "VBUS", color = "pwr" },
+  { position = 39, rail = "VSYS", color = "pwr", sense = { signal = "GP29", divider = 3 } },
+  { position = 38, rail = "GND", color = "gnd" },
+  { position = 37, rail = "3V3_EN", color = "sys" },
+  { position = 36, rail = "3V3", color = "pwr" },
+  { position = 35, rail = "ADC_VREF", color = "adc" },
+  { position = 34, signal = "GP28", color = "gpio" },
+  { position = 33, rail = "GND", color = "gnd" },
+  { position = 32, signal = "GP27", color = "gpio" },
+  { position = 31, signal = "GP26", color = "gpio" },
+  { position = 30, rail = "RUN", color = "sys" },
+  { position = 29, signal = "GP22", color = "gpio" },
+  { position = 28, rail = "GND", color = "gnd" },
+  { position = 27, signal = "GP21", color = "gpio" },
+  { position = 26, signal = "GP20", color = "gpio" },
+  { position = 25, signal = "GP19", color = "gpio" },
+  { position = 24, signal = "GP18", color = "gpio" },
+  { position = 23, rail = "GND", color = "gnd" },
+  { position = 22, signal = "GP17", color = "gpio" },
+  { position = 21, signal = "GP16", color = "gpio" },
+]
+
+[[connectors]]
+id = "bottom"
+side = "bottom"
+pads = [
+  { position = 1, number = 0, rail = "SWCLK", color = "debug" },
+  { position = 2, number = 0, rail = "GND", color = "gnd" },
+  { position = 3, number = 0, rail = "SWDIO", color = "debug" },
+]
+
+[look]
+art = "board.svg"
+pitch = 46.59
+first = 61.76

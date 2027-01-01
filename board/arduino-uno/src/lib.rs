@@ -1,10 +1,7 @@
 //! arduino-uno board profile.
 pub use mimop_atmega328p::board::*;
 pub struct ArduinoUnoWiring;
-impl Wiring for ArduinoUnoWiring {
-    const ID: &'static str = "arduino-uno";
-    const LED_PIN: u8 = 5;
-}
+include!("generated.rs");
 pub type ArduinoUno = Board<ArduinoUnoWiring>;
 #[cfg(test)]
 mod tests {
