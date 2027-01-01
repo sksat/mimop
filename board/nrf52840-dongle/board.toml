@@ -1,0 +1,66 @@
+version = 1
+
+[identity]
+id = "nrf52840-dongle"
+name = "nRF52840 Dongle"
+mcu = "nrf52840"
+
+[electrical]
+unused = [
+  "P0.00", "P0.01", "P0.03", "P0.04", "P0.05", "P0.07", "P0.11", "P0.14", "P0.16",
+  "P0.19", "P0.21", "P0.23", "P0.25", "P0.26", "P0.27", "P0.28", "P0.30", "P1.01",
+  "P1.02", "P1.03", "P1.04", "P1.05", "P1.07", "P1.08", "P1.11", "P1.12", "P1.14",
+]
+leds = [
+  { signal = "LD1", active_low = true },
+  { signal = "LD2_RED", active_low = true },
+  { signal = "LD2_GREEN", active_low = true },
+  { signal = "LD2_BLUE", active_low = true },
+]
+buttons = [{ name = "SW1", signal = "SW1", pressed_low = true, pull = "up" }]
+usb = {}
+flash = { bytes = 1_048_576 }
+
+[electrical.boot]
+vector_fallback = 0x1000
+
+[electrical.supply]
+vddh_mv = 5000
+
+[electrical.aliases]
+"P0.06" = ["LD1"]
+"P0.08" = ["LD2_RED"]
+"P1.09" = ["LD2_GREEN"]
+"P0.12" = ["LD2_BLUE"]
+"P1.06" = ["SW1"]
+"P0.18" = ["RESET"]
+
+[[connectors]]
+id = "LEFT"
+side = "left"
+at = { x = 1.27, y = 17.43 }
+pitch = 2.54
+pins = ["P0.13", "P0.15", "P0.17", "P0.20", "P0.22", "P0.24", "P1.00", "P0.09", "P0.10", "GND"]
+
+[[connectors]]
+id = "RIGHT"
+side = "right"
+first = 11
+at = { x = 13.97, y = 17.43 }
+pitch = 2.54
+pins = ["VBUS", { pin = "VDD", label = "VDD OUT" }, "GND", "P0.31", "P0.29", "P0.02", "P1.15", "P1.13", "P1.10", "GND"]
+
+[look]
+art = "board.svg"
+size = { width = 15.24, height = 46.04 }
+leds = [
+  { index = 0, name = "LD1 green", color = "#59ed83", shape = "round", at = { x = 11.63, y = 17.96 } },
+  { index = 1, name = "LD2 red", color = "#ff4048", shape = "round", at = { x = 3.54, y = 17.84 } },
+  { index = 2, name = "LD2 green", color = "#53ee80", shape = "round", at = { x = 3.54, y = 17.84 } },
+  { index = 3, name = "LD2 blue", color = "#5799ff", shape = "round", at = { x = 3.54, y = 17.84 } },
+]
+rgb_leds = [1, 2, 3]
+buttons = [
+  { name = "SW1", at = { x = 2.65, y = 33.81 }, size = { width = 4.18, height = 3.17 } },
+  { name = "RESET", at = { x = 3.0, y = 37.37 }, size = { width = 3.48, height = 2.93 } },
+]

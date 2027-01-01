@@ -21,7 +21,9 @@ pub trait Wiring: Sized {
     fn connect(_board: &mut Board<Self>) {}
     const ID: &'static str;
     const BUTTONS: &'static [u8] = &[];
+    const BUTTON_NAMES: &'static [(&'static str, u8)] = &[];
     const ALIASES: &'static [(&'static str, u8)] = &[];
+    const VECTOR_FALLBACK: Option<u32> = None;
     const DIGITAL: &'static [u8] = &[];
 
     fn leds(low: u64) -> LedStates;
@@ -107,7 +109,8 @@ impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
 impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let mut system = System::default();
-        let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
+        let l = elf::load_elf_with_vector_fallback(&mut system.bus, data, W::VECTOR_FALLBACK)
+            .map_err(|e| e.to_string())?;
         system.bus.analog = self.system.bus.analog;
         system.bus.identity = self.system.bus.identity;
         system.bus.supply = self.system.bus.supply;
@@ -121,6 +124,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         system.bus.level = self.system.bus.level;
         system.bus.pressed = self.system.bus.pressed;
         system.bus.inputs();
+        system.boot_vector_base = l.vector_base;
         system.boot();
         self.system = system;
         W::connect(self);
@@ -227,6 +231,12 @@ impl<W: Wiring> Board<W> {
         }
     }
     fn button(name: &str) -> Option<u8> {
+        if let Some((_, pin)) = W::BUTTON_NAMES
+            .iter()
+            .find(|(button, _)| button.eq_ignore_ascii_case(name))
+        {
+            return Some(*pin);
+        }
         let n = name
             .strip_prefix("BUTTON")
             .or_else(|| name.strip_prefix('B'))?
@@ -277,7 +287,14 @@ impl<W: Wiring> BoardInput for Board<W> {
             adc_channels: 255,
             gpio_drive_mask: (1 << 48) - 1,
             gpio_drive_upper: 0,
-            buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
+            buttons: if W::BUTTON_NAMES.is_empty() {
+                (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect()
+            } else {
+                W::BUTTON_NAMES
+                    .iter()
+                    .map(|(name, _)| (*name).to_owned())
+                    .collect()
+            },
             reset: true,
             ..Default::default()
         }
@@ -433,7 +450,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
 }
 
 use mimop::state::{SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with};
-const SCHEMA: u32 = 7;
+const SCHEMA: u32 = 8;
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
@@ -453,6 +470,7 @@ impl<W: Wiring> SaveState for Board<W> {
             || system.bus.nor_id() != self.system.bus.nor_id()
             || !header.variant.is_empty()
             || system.bus.pullups != self.system.bus.pullups
+            || (system.boot_vector_base != 0 && W::VECTOR_FALLBACK != Some(system.boot_vector_base))
         {
             return Err(StateError::InvalidState("nRF board wiring".into()));
         }

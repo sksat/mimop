@@ -176,6 +176,10 @@ def validate_wiring(path, board):
     require("usb", ("usb" in e) == (rp or nrf or ch32 or f1 or h7))
     require("usb.vbus", mcu == "rp2040" or "vbus" not in e.get("usb", {}))
     require("pixel", rp or "pixel" not in e)
+    boot = e.get("boot", {})
+    require("boot", not boot or (nrf and boot == {"vector_fallback": 0x1000}))
+    supply = e.get("supply")
+    require("supply", supply is None or (nrf and supply == {"vddh_mv": 5000}))
 
     bridge = e.get("serial_bridge")
     route = None
@@ -207,7 +211,7 @@ def validate_wiring(path, board):
     elif ch32:
         expected = [(True, "up"), (False, "none")]
     elif nrf and len(leds) == 4:
-        expected = [(True, "up")] * 4
+        expected = [(True, "up")] * len(switches)
     elif mcu.startswith("stm32") and not f1:
         expected = [(True, "up")]
     require("buttons", switches == expected)
@@ -314,8 +318,25 @@ def rust(board, name):
 """
     elif nrf:
         out += '    const USB: bool = true;\n'
-        out += f'    const QSPI: Option<[u8; 3]> = Some({e["flash"]["jedec"]});\n'
+        jedec = e["flash"].get("jedec")
+        out += f'    const QSPI: Option<[u8; 3]> = {f"Some({jedec})" if jedec else "None"};\n'
         out += "    const ALIASES: &'static [(&'static str, u8)] = CONFIG.names;\n"
+        if e.get("buttons") and any(
+            re.fullmatch(r"(?:B|BUTTON)\d+", b["name"], re.IGNORECASE) is None
+            for b in e["buttons"]
+        ):
+            names = ", ".join(
+                f"({json.dumps(b['name'])}, {gpio[b['signal']]})" for b in e["buttons"]
+            )
+            out += f"    const BUTTON_NAMES: &'static [(&'static str, u8)] = &[{names}];\n"
+        if e.get("boot"):
+            out += f'    const VECTOR_FALLBACK: Option<u32> = Some({e["boot"]["vector_fallback"]});\n'
+        if e.get("supply"):
+            out += f'''    fn connect(board: &mut Board<Self>) {{
+        board.soc_mut().bus.set_vddh_mv({e["supply"]["vddh_mv"]})
+            .expect("dongle VDDH supply supports the configured REGOUT0 voltage");
+    }}
+'''
         if len(leds) == 3:
             out += "    const DIGITAL: &'static [u8] = &DIGITAL;\n"
             body = "let [red, green, blue] = on; LedStates::Rgb { red, green, blue }"
@@ -371,10 +392,13 @@ def edge_board(key, board):
     """Places on a board whose drawing and look are only data, in millimetres."""
     look = board["look"]
     rows = {h["side"]: [round(p["at"]["y"], 3) for p in h["pins"]] for h in board["connectors"]}
-    return dict(name=board["identity"]["name"], **look["size"], rows=rows,
-                led=board["electrical"]["leds"][0]["signal"],
-                leds=look["leds"], buttons=look.get("buttons", []),
-                overhang=look.get("overhang", 0))
+    result = dict(name=board["identity"]["name"], **look["size"], rows=rows,
+                  led=board["electrical"]["leds"][0]["signal"],
+                  leds=look["leds"], buttons=look.get("buttons", []),
+                  overhang=look.get("overhang", 0))
+    if look.get("rgb_leds"):
+        result["rgb_leds"] = look["rgb_leds"]
+    return result
 
 
 def typescript(boards):

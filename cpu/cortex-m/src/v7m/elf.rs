@@ -58,9 +58,20 @@ pub struct ElfLoadResult {
     pub segments_loaded: usize,
     /// Number of loaded file bytes.
     pub bytes_loaded: usize,
+    /// Flash address used for the initial stack and reset vectors.
+    pub vector_base: u32,
 }
 /// Load ARM ELF segments and inspect boot vectors.
 pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+    load_elf_with_vector_fallback(bus, data, None)
+}
+
+/// Load ARM ELF segments, selecting a fallback vector table only when its image starts there.
+pub fn load_elf_with_vector_fallback<B: ElfTarget>(
+    bus: &mut B,
+    data: &[u8],
+    fallback: Option<u32>,
+) -> Result<ElfLoadResult, ElfError> {
     if data.get(4..6) != Some(&[1, 1][..]) {
         return Err(ElfError::Parse("expected ELFCLASS32 little-endian".into()));
     }
@@ -74,6 +85,7 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
         .program_headers(endian, data)
         .map_err(|e| ElfError::Parse(e.to_string()))?;
     let (mut count, mut bytes) = (0, 0);
+    let (mut lowest_flash, mut loaded_at_zero) = (None, false);
     for ph in segments {
         if ph.p_type.get(endian) != object::elf::PT_LOAD {
             continue;
@@ -105,6 +117,10 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
                 "filesz exceeds memsz in {addr:#010x}..{end:#010x}"
             )));
         }
+        if B::flash_offset(addr, end).is_some() {
+            lowest_flash = Some(lowest_flash.map_or(addr, |lowest: u32| lowest.min(addr)));
+            loaded_at_zero |= addr == 0;
+        }
         bus.load_segment(addr, end, content)?;
         count += 1;
         bytes += filesz as usize;
@@ -112,11 +128,15 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
     if count == 0 {
         return Err(ElfError::NoSegments);
     }
+    let vector_base = match fallback {
+        Some(base) if !loaded_at_zero && lowest_flash == Some(base) => base,
+        _ => B::BOOT_VECTOR_BASE,
+    };
     let sp = bus
-        .peek(B::BOOT_VECTOR_BASE, 4)
+        .peek(vector_base, 4)
         .ok_or_else(|| ElfError::Reset("initial SP vector unavailable".into()))?;
     let reset = bus
-        .peek(B::BOOT_VECTOR_BASE + 4, 4)
+        .peek(vector_base + 4, 4)
         .ok_or_else(|| ElfError::Reset("reset vector unavailable".into()))?;
     if reset & 1 == 0 {
         return Err(ElfError::Reset(format!(
@@ -128,6 +148,7 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
         initial_sp: sp,
         segments_loaded: count,
         bytes_loaded: bytes,
+        vector_base,
     })
 }
 

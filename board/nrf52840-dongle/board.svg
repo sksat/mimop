@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 15.24 46.04" font-family="sans-serif">
+  <defs>
+    <linearGradient id="plug" x2="1" y2="0">
+      <stop stop-color="#777e84"/><stop offset=".12" stop-color="#e2e5e7"/>
+      <stop offset=".5" stop-color="#b4bac0"/><stop offset=".88" stop-color="#e1e4e6"/><stop offset="1" stop-color="#747b81"/>
+    </linearGradient>
+    <linearGradient id="button" x2="0" y2="1">
+      <stop stop-color="#f4f4ee"/><stop offset=".55" stop-color="#c1c4c5"/><stop offset="1" stop-color="#777b7d"/>
+    </linearGradient>
+    <g id="pad">
+      <circle r=".68" fill="#d5ae62"/><circle r=".44" fill="#17232e"/>
+      <circle r=".18" fill="#9eaeb7"/>
+    </g>
+  </defs>
+  <path d="M1.6 14.4H13.62L15.24 16.01V45.54Q15.24 46.04 14.74 46.04H.5Q0 46.04 0 45.54V16.01Z" fill="#07548d" stroke="#07395e" stroke-width=".18"/>
+  <rect x="1.6" y="0" width="12.02" height="14.4" rx=".3" fill="url(#plug)" stroke="#646b70" stroke-width=".16"/>
+  <path d="M2.2 1.1H13.02M2.2 12.9H13.02" stroke="#e9ecee" stroke-width=".24"/>
+  <rect x="2.45" y="3.1" width="10.34" height="8.7" rx=".22" fill="#19232b" stroke="#565e64" stroke-width=".18"/>
+  <path d="M3.1 4.0h9.0v6.9H3.1z" fill="#252e35"/>
+  <path d="M0 16.01L1.6 14.4M15.24 16.01L13.62 14.4" fill="none" stroke="#39a8cf" stroke-width=".14"/>
+  <path d="M1 21.6h13.2M1 28h13.2M1 34.4h13.2M1 40.8h13.2" stroke="#126a9d" stroke-width=".13" opacity=".9"/>
+  <path d="M2 23.1h3.1v.24H2zM10.2 22.1h2.8v.24h-2.8zM8 20.3h3.9v.24H8z" fill="#c2b681"/>
+  <rect x="4" y="25.28" width="7.18" height="7.21" rx=".32" fill="#20272e" stroke="#b3b9bd" stroke-width=".18"/>
+  <rect x="4.38" y="25.66" width="6.42" height="6.45" rx=".2" fill="#303940" stroke="#606b72" stroke-width=".1"/>
+  <path d="M4.8 26.4h5.5M4.8 27.0h5.5M4.8 31.8h5.5" stroke="#77838b" stroke-width=".09"/>
+  <text x="7.59" y="29.1" text-anchor="middle" fill="#d6d9db" font-size=".7" font-weight="700">nRF</text>
+  <text x="7.59" y="30.1" text-anchor="middle" fill="#d6d9db" font-size=".55">52840</text>
+  <rect x="11.1" y="33" width="1.7" height="2.2" rx=".18" fill="#c9cdd0" stroke="#535b61" stroke-width=".12"/>
+  <path d="M11.35 33.2v1.8M11.7 33.2v1.8M12.05 33.2v1.8M12.4 33.2v1.8" stroke="#858d91" stroke-width=".08"/>
+  <rect x="2.65" y="33.81" width="4.18" height="3.17" rx=".28" fill="#272b2f" stroke="#a9b0b4" stroke-width=".14"/>
+  <rect x="3.02" y="34.12" width="3.44" height="2.55" rx=".2" fill="url(#button)" stroke="#6d7377" stroke-width=".12"/>
+  <circle cx="4.74" cy="35.39" r=".7" fill="#34383b" stroke="#858b8e" stroke-width=".12"/>
+  <text x="4.74" y="36.72" text-anchor="middle" fill="#f0f4f5" font-size=".45">SW1</text>
+  <rect x="3" y="37.37" width="3.48" height="2.93" rx=".26" fill="#272b2f" stroke="#adb4b7" stroke-width=".14"/>
+  <rect x="3.28" y="37.61" width="2.92" height="2.47" rx=".18" fill="url(#button)" stroke="#6d7377" stroke-width=".12"/>
+  <circle cx="4.74" cy="38.84" r=".68" fill="#35393c" stroke="#858b8e" stroke-width=".12"/>
+  <path d="M4.74 40.3v.62" stroke="#b8c0c4" stroke-width=".28"/>
+  <text x="4.74" y="41.25" text-anchor="middle" fill="#f0f4f5" font-size=".5">RESET</text>
+  <rect x="3.13" y="17.06" width=".81" height="1.57" rx=".18" fill="#252b31" stroke="#b9c1c5" stroke-width=".12"/>
+  <rect x="3.25" y="17.2" width=".57" height="1.28" rx=".2" fill="#702d3a"/>
+  <rect x="11.1" y="16.64" width="1.06" height="2.65" rx=".2" fill="#252b31" stroke="#b9c1c5" stroke-width=".12"/>
+  <rect x="11.27" y="16.82" width=".72" height="2.29" rx=".22" fill="#25834c"/>
+  <path d="M7.7 42.2v2.7h1.8v-2.7h1.6v2.7h1.4" fill="none" stroke="#d3b47a" stroke-width=".16"/>
+  <path d="M7.7 42.2v2.7h-1.8v-2.7H4.3v2.7H3" fill="none" stroke="#d3b47a" stroke-width=".16"/>
+  <path d="M7.2 45.15h.8M8.8 45.15h.8" stroke="#d4b67f" stroke-width=".16"/>
+  <text x="7.62" y="24.24" text-anchor="middle" fill="#dbe8ed" font-size=".65" font-weight="700">nRF52840 Dongle</text>
+  <g fill="#e2cb8c" font-size=".42" font-weight="700">
+    <text x="3.2" y="19.65">LD2</text><text x="11.5" y="20.1">LD1</text>
+  </g>
+  <g stroke="#d4b36d" stroke-width=".14">
+    <use href="#pad" x="1.27" y="17.43"/><use href="#pad" x="1.27" y="19.97"/>
+    <use href="#pad" x="1.27" y="22.51"/><use href="#pad" x="1.27" y="25.05"/>
+    <use href="#pad" x="1.27" y="27.59"/><use href="#pad" x="1.27" y="30.13"/>
+    <use href="#pad" x="1.27" y="32.67"/><use href="#pad" x="1.27" y="35.21"/>
+    <use href="#pad" x="1.27" y="37.75"/><use href="#pad" x="1.27" y="40.29"/>
+    <use href="#pad" x="13.97" y="17.43"/><use href="#pad" x="13.97" y="19.97"/>
+    <use href="#pad" x="13.97" y="22.51"/><use href="#pad" x="13.97" y="25.05"/>
+    <use href="#pad" x="13.97" y="27.59"/><use href="#pad" x="13.97" y="30.13"/>
+    <use href="#pad" x="13.97" y="32.67"/><use href="#pad" x="13.97" y="35.21"/>
+    <use href="#pad" x="13.97" y="37.75"/><use href="#pad" x="13.97" y="40.29"/>
+  </g>
+</svg>

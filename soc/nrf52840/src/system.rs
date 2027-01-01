@@ -61,6 +61,7 @@ pub struct System {
     pub tick: Tick,
     pub executed: u64,
     pub halt: Option<String>,
+    pub boot_vector_base: u32,
 }
 impl Default for System {
     fn default() -> Self {
@@ -75,14 +76,17 @@ impl Default for System {
             tick: Tick(0),
             executed: 0,
             halt: None,
+            boot_vector_base: 0,
         }
     }
 }
 impl System {
     pub fn boot(&mut self) {
         self.cpu = fresh_cpu();
-        self.cpu.set_sp_main(self.bus.peek(0, 4).unwrap() & !3);
-        self.cpu.set_pc(self.bus.peek(4, 4).unwrap() & !1);
+        self.cpu
+            .set_sp_main(self.bus.peek(self.boot_vector_base, 4).unwrap() & !3);
+        self.cpu
+            .set_pc(self.bus.peek(self.boot_vector_base + 4, 4).unwrap() & !1);
         self.scs.reset_at(self.tick.0);
         self.sleep = Default::default();
         self.cache = DecodeCache::new();

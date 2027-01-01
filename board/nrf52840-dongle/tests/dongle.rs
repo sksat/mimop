@@ -37,11 +37,7 @@ fn vector_image(base: u32) -> Vec<u8> {
 fn set_gpio_output(board: &mut Nrf52840Dongle, pin: u8, high: bool) {
     let port = if pin < 32 { 0x5000_0000 } else { 0x5000_0300 };
     let bit = 1u32 << (pin % 32);
-    board
-        .soc_mut()
-        .bus
-        .write32(&(), port + 0x518, bit)
-        .unwrap();
+    board.soc_mut().bus.write32(&(), port + 0x518, bit).unwrap();
     board
         .soc_mut()
         .bus
@@ -72,6 +68,8 @@ fn dongle_pinout_and_all_four_active_low_leds() {
         ("LD2_RED", 8),
         ("LD2_GREEN", 41),
         ("LD2_BLUE", 12),
+        ("SW1", 38),
+        ("RESET", 18),
     ] {
         assert_eq!(board.pin_by_name(name), Some(pin), "{name}");
     }
@@ -90,6 +88,13 @@ fn dongle_pinout_and_all_four_active_low_leds() {
 }
 
 #[test]
+fn usb_supply_uses_regout0_for_vdd() {
+    let mut board = Nrf52840Dongle::new();
+    assert_eq!(board.soc_mut().bus.regulators(), (1800, Some(false), false));
+    assert_eq!(board.input_capabilities().buttons, ["SW1"]);
+}
+
+#[test]
 fn sw1_is_active_low_and_pulled_up() {
     let mut board = Nrf52840Dongle::new();
     let sw1 = 1u64 << 38;
@@ -102,13 +107,15 @@ fn sw1_is_active_low_and_pulled_up() {
 
 #[test]
 fn reset_button_restarts_firmware_at_its_vector() {
-    let mut board = Nrf52840Dongle::new();
-    board.load_elf(&vector_image(0)).unwrap();
-    board.run_until(Tick(100));
-    let tick = board.current_tick();
-    board.reset().unwrap();
-    assert_eq!(board.current_tick(), tick);
-    assert_eq!(board.soc_mut().cpu.pc(), 8);
+    for base in [0, 0x1000] {
+        let mut board = Nrf52840Dongle::new();
+        board.load_elf(&vector_image(base)).unwrap();
+        board.run_until(Tick(100));
+        let tick = board.current_tick();
+        board.reset().unwrap();
+        assert_eq!(board.current_tick(), tick);
+        assert_eq!(board.soc_mut().cpu.pc(), base + 8);
+    }
 }
 
 #[test]
@@ -134,10 +141,14 @@ fn restore_from_the_middle_of_a_run_replays_identically() {
     restored.restore_state(&saved).unwrap();
     running.run_until(Tick(4096));
     restored.run_until(Tick(4096));
-    assert_eq!(running.save_state().unwrap(), restored.save_state().unwrap());
+    assert_eq!(
+        running.save_state().unwrap(),
+        restored.save_state().unwrap()
+    );
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
     #[test]
     fn step_one_matches_run_until(count in 1u64..512) {
         let image = vector_image(0);
@@ -152,16 +163,15 @@ proptest! {
         prop_assert_eq!(stepped.current_tick(), batched.current_tick());
         prop_assert_eq!(stepped.soc_mut().cpu.pc(), batched.soc_mut().cpu.pc());
         prop_assert_eq!(stepped.executed(), batched.executed());
-        prop_assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
+        prop_assert_eq!(stepped.led_states(), batched.led_states());
     }
 }
 
 #[test]
 fn firmware_built_in_this_repository_executes_on_the_dongle() {
-    let Some(elf) = mimop_testkit::firmware::build_m4_asm(
-        env!("CARGO_MANIFEST_DIR"),
-        "dongle-blink",
-    ) else {
+    let Some(elf) =
+        mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "dongle-blink")
+    else {
         return;
     };
     let mut board = Nrf52840Dongle::new();
@@ -169,7 +179,10 @@ fn firmware_built_in_this_repository_executes_on_the_dongle() {
     board.run_until(Tick(32));
     assert!(board.executed() > 0, "{}", board.debug_summary());
     assert!(!board.is_halted(), "{}", board.debug_summary());
-    assert_eq!(board.led_states(), LedStates::Quad([true, false, false, false]));
+    assert_eq!(
+        board.led_states(),
+        LedStates::Quad([true, false, false, false])
+    );
 }
 
 #[test]

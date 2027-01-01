@@ -4,6 +4,7 @@ export const builtinBoards = [
   {"id": "arduino-uno", "displayName": "Arduino UNO", "stateId": "arduino-uno", "family": "AVR", "mcu": "atmega328p"},
   {"id": "blue-pill", "displayName": "Blue Pill (STM32F103C8)", "stateId": "blue-pill", "family": "STM32", "mcu": "stm32f103c8"},
   {"id": "nrf52840-dk", "displayName": "Nordic nRF52840 DK", "stateId": "nrf52840-dk", "family": "Nordic", "mcu": "nrf52840"},
+  {"id": "nrf52840-dongle", "displayName": "nRF52840 Dongle", "stateId": "nrf52840-dongle", "family": "Nordic", "mcu": "nrf52840"},
   {"id": "nucleo-f411re", "displayName": "ST Nucleo-F411RE", "stateId": "nucleo-f411re", "family": "STM32", "mcu": "stm32f411re"},
   {"id": "nucleo-f446re", "displayName": "ST Nucleo-F446RE", "stateId": "nucleo-f446re", "family": "STM32", "mcu": "stm32f446re"},
   {"id": "nucleo-g071rb", "displayName": "ST Nucleo-G071RB", "stateId": "nucleo-g071rb", "family": "STM32", "mcu": "stm32g071rb"},
@@ -17,8 +18,8 @@ export const builtinBoards = [
   {"id": "xiao-rp2040", "displayName": "Seeed Studio XIAO RP2040", "stateId": "xiao-rp2040", "family": "RP2040 and RP2350", "mcu": "rp2040"},
   {"id": "xiao-rp2350", "displayName": "Seeed Studio XIAO RP2350", "stateId": "xiao-rp2350", "family": "RP2040 and RP2350", "mcu": "rp2350"},
 ] as const;
-export const uartPorts = {"arduino-nano": [0], "arduino-uno": [0], "blue-pill": [0, 1, 2], "nrf52840-dk": [0, 1], "nucleo-f411re": [0], "nucleo-f446re": [0], "nucleo-g071rb": [0], "nucleo-h743zi2": [0], "nucleo-h753zi": [0], "nucleo-l476rg": [0], "pico": [0, 1], "pico2": [0, 1], "xiao-ch32x035": [0], "xiao-nrf52840": [0, 1], "xiao-rp2040": [0, 1], "xiao-rp2350": [0, 1]} as const;
-export const artButtons = {"nrf52840-dk": {"B1": 11, "B2": 12, "B3": 24, "B4": 25}, "nucleo-f411re": {"B1": 45}, "nucleo-f446re": {"B1": 45}, "nucleo-g071rb": {"B1": 45}, "nucleo-h743zi2": {"B1": 45}, "nucleo-h753zi": {"B1": 45}, "nucleo-l476rg": {"B1": 45}, "xiao-ch32x035": {"R": 28, "B": 49}};
+export const uartPorts = {"arduino-nano": [0], "arduino-uno": [0], "blue-pill": [0, 1, 2], "nrf52840-dk": [0, 1], "nrf52840-dongle": [0, 1], "nucleo-f411re": [0], "nucleo-f446re": [0], "nucleo-g071rb": [0], "nucleo-h743zi2": [0], "nucleo-h753zi": [0], "nucleo-l476rg": [0], "pico": [0, 1], "pico2": [0, 1], "xiao-ch32x035": [0], "xiao-nrf52840": [0, 1], "xiao-rp2040": [0, 1], "xiao-rp2350": [0, 1]} as const;
+export const artButtons = {"nrf52840-dk": {"B1": 11, "B2": 12, "B3": 24, "B4": 25}, "nrf52840-dongle": {"SW1": 38}, "nucleo-f411re": {"B1": 45}, "nucleo-f446re": {"B1": 45}, "nucleo-g071rb": {"B1": 45}, "nucleo-h743zi2": {"B1": 45}, "nucleo-h753zi": {"B1": 45}, "nucleo-l476rg": {"B1": 45}, "xiao-ch32x035": {"R": 28, "B": 49}};
 export const adcPads: Record<string, readonly (number | undefined)[]> = {
   "atmega328p": [8, 9, 10, 11, 12, 13, 23, 24],
   "ch32x035": [],

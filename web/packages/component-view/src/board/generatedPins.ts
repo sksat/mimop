@@ -138,6 +138,32 @@ export const headers: { name: string; x: number; y: number; pins: (PinDef & { ar
   {"name": "P6", "x": 264, "y": 323, "pins": [{"pin": 1, "label": "P0.10", "color": "gpio", "gpio": 10}, {"pin": 2, "label": "P0.09", "color": "gpio", "gpio": 9}, {"pin": 3, "label": "P0.08", "color": "gpio", "gpio": 8}, {"pin": 4, "label": "P0.07", "color": "gpio", "gpio": 7}, {"pin": 5, "label": "P0.06", "color": "gpio", "gpio": 6}, {"pin": 6, "label": "P0.05", "color": "gpio", "gpio": 5}, {"pin": 7, "label": "P0.01", "color": "gpio", "gpio": 1}, {"pin": 8, "label": "P0.00", "color": "gpio", "gpio": 0}]},
   {"name": "P24", "x": 252, "y": 443, "pins": [{"pin": 1, "label": "P0.11", "color": "gpio", "gpio": 11}, {"pin": 2, "label": "P0.12", "color": "gpio", "gpio": 12}, {"pin": 3, "label": "P0.13", "color": "gpio", "gpio": 13}, {"pin": 4, "label": "P0.14", "color": "gpio", "gpio": 14}, {"pin": 5, "label": "P0.15", "color": "gpio", "gpio": 15}, {"pin": 6, "label": "P0.16", "color": "gpio", "gpio": 16}, {"pin": 7, "label": "P0.17", "color": "gpio", "gpio": 17}, {"pin": 8, "label": "P0.18", "color": "gpio", "gpio": 18}, {"pin": 9, "label": "P0.19", "color": "gpio", "gpio": 19}, {"pin": 10, "label": "P0.20", "color": "gpio", "gpio": 20}, {"pin": 11, "label": "P0.21", "color": "gpio", "gpio": 21}, {"pin": 12, "label": "P0.22", "color": "gpio", "gpio": 22}, {"pin": 13, "label": "P0.23", "color": "gpio", "gpio": 23}, {"pin": 14, "label": "P0.24", "color": "gpio", "gpio": 24}, {"pin": 15, "label": "P0.25", "color": "gpio", "gpio": 25}, {"pin": 16, "label": "P1.00", "color": "gpio", "gpio": 32}, {"pin": 17, "label": "P1.09", "color": "gpio", "gpio": 41}, {"pin": 18, "label": "GND", "color": "gnd"}]},
 ];
+export const NRF52840_DONGLE_PINS: Omit<Pins, "bottomPins"> = {
+  leftPins: [
+    {"pin": 1, "label": "P0.13", "color": "gpio", "gpio": 13},
+    {"pin": 2, "label": "P0.15", "color": "gpio", "gpio": 15},
+    {"pin": 3, "label": "P0.17", "color": "gpio", "gpio": 17},
+    {"pin": 4, "label": "P0.20", "color": "gpio", "gpio": 20},
+    {"pin": 5, "label": "P0.22", "color": "gpio", "gpio": 22},
+    {"pin": 6, "label": "P0.24", "color": "gpio", "gpio": 24},
+    {"pin": 7, "label": "P1.00", "color": "gpio", "gpio": 32},
+    {"pin": 8, "label": "P0.09", "color": "gpio", "gpio": 9},
+    {"pin": 9, "label": "P0.10", "color": "gpio", "gpio": 10},
+    {"pin": 10, "label": "GND", "color": "gnd"},
+  ],
+  rightPins: [
+    {"pin": 11, "label": "VBUS", "color": "pwr"},
+    {"pin": 12, "label": "VDD OUT", "color": "pwr"},
+    {"pin": 13, "label": "GND", "color": "gnd"},
+    {"pin": 14, "label": "P0.31", "color": "gpio", "gpio": 31},
+    {"pin": 15, "label": "P0.29", "color": "gpio", "gpio": 29},
+    {"pin": 16, "label": "P0.02", "color": "gpio", "gpio": 2},
+    {"pin": 17, "label": "P1.15", "color": "gpio", "gpio": 47},
+    {"pin": 18, "label": "P1.13", "color": "gpio", "gpio": 45},
+    {"pin": 19, "label": "P1.10", "color": "gpio", "gpio": 42},
+    {"pin": 20, "label": "GND", "color": "gnd"},
+  ],
+};
 export const NUCLEO_F411RE_HEADERS = {
   CN7: [{"pin": 1, "label": "PC10", "gpio": 42, "pad": "PC10"}, {"pin": 2, "label": "PC11", "gpio": 43, "pad": "PC11"}, {"pin": 3, "label": "PC12", "gpio": 44, "pad": "PC12"}, {"pin": 4, "label": "PD2", "gpio": 50, "pad": "PD2"}, {"pin": 5, "label": "VDD"}, {"pin": 6, "label": "E5V"}, {"pin": 7, "label": "BOOT0"}, {"pin": 8, "label": "GND"}, {"pin": 9, "label": "NC"}, {"pin": 10, "label": "NC"}, {"pin": 11, "label": "NC"}, {"pin": 12, "label": "IOREF"}, {"pin": 13, "label": "PA13", "gpio": 13, "pad": "PA13"}, {"pin": 14, "label": "NRST"}, {"pin": 15, "label": "PA14", "gpio": 14, "pad": "PA14"}, {"pin": 16, "label": "3V3"}, {"pin": 17, "label": "PA15", "gpio": 15, "pad": "PA15"}, {"pin": 18, "label": "5V"}, {"pin": 19, "label": "GND"}, {"pin": 20, "label": "GND"}, {"pin": 21, "label": "PB7", "gpio": 23, "pad": "PB7"}, {"pin": 22, "label": "GND"}, {"pin": 23, "label": "PC13", "gpio": 45, "pad": "PC13"}, {"pin": 24, "label": "VIN"}, {"pin": 25, "label": "PC14", "gpio": 46, "pad": "PC14"}, {"pin": 26, "label": "NC"}, {"pin": 27, "label": "PC15", "gpio": 47, "pad": "PC15"}, {"pin": 28, "label": "PA0", "gpio": 0, "pad": "PA0"}, {"pin": 29, "label": "PH0", "gpio": 112, "pad": "PH0"}, {"pin": 30, "label": "PA1", "gpio": 1, "pad": "PA1"}, {"pin": 31, "label": "PH1", "gpio": 113, "pad": "PH1"}, {"pin": 32, "label": "PA4", "gpio": 4, "pad": "PA4"}, {"pin": 33, "label": "VBAT"}, {"pin": 34, "label": "PB0", "gpio": 16, "pad": "PB0"}, {"pin": 35, "label": "PC2", "gpio": 34, "pad": "PC2"}, {"pin": 36, "label": "PC1", "gpio": 33, "pad": "PC1"}, {"pin": 37, "label": "PC3", "gpio": 35, "pad": "PC3"}, {"pin": 38, "label": "PC0", "gpio": 32, "pad": "PC0"}],
   CN10: [{"pin": 1, "label": "PC9", "gpio": 41, "pad": "PC9"}, {"pin": 2, "label": "PC8", "gpio": 40, "pad": "PC8"}, {"pin": 3, "label": "PB8", "gpio": 24, "pad": "PB8"}, {"pin": 4, "label": "PC6", "gpio": 38, "pad": "PC6"}, {"pin": 5, "label": "PB9", "gpio": 25, "pad": "PB9"}, {"pin": 6, "label": "PC5", "gpio": 37, "pad": "PC5"}, {"pin": 7, "label": "AVDD"}, {"pin": 8, "label": "U5V"}, {"pin": 9, "label": "GND"}, {"pin": 10, "label": "NC"}, {"pin": 11, "label": "PA5", "gpio": 5, "pad": "PA5"}, {"pin": 12, "label": "PA12", "gpio": 12, "pad": "PA12"}, {"pin": 13, "label": "PA6", "gpio": 6, "pad": "PA6"}, {"pin": 14, "label": "PA11", "gpio": 11, "pad": "PA11"}, {"pin": 15, "label": "PA7", "gpio": 7, "pad": "PA7"}, {"pin": 16, "label": "PB12", "gpio": 28, "pad": "PB12"}, {"pin": 17, "label": "PB6", "gpio": 22, "pad": "PB6"}, {"pin": 18, "label": "NC"}, {"pin": 19, "label": "PC7", "gpio": 39, "pad": "PC7"}, {"pin": 20, "label": "GND"}, {"pin": 21, "label": "PA9", "gpio": 9, "pad": "PA9"}, {"pin": 22, "label": "PB2", "gpio": 18, "pad": "PB2"}, {"pin": 23, "label": "PA8", "gpio": 8, "pad": "PA8"}, {"pin": 24, "label": "PB1", "gpio": 17, "pad": "PB1"}, {"pin": 25, "label": "PB10", "gpio": 26, "pad": "PB10"}, {"pin": 26, "label": "PB15", "gpio": 31, "pad": "PB15"}, {"pin": 27, "label": "PB4", "gpio": 20, "pad": "PB4"}, {"pin": 28, "label": "PB14", "gpio": 30, "pad": "PB14"}, {"pin": 29, "label": "PB5", "gpio": 21, "pad": "PB5"}, {"pin": 30, "label": "PB13", "gpio": 29, "pad": "PB13"}, {"pin": 31, "label": "PB3", "gpio": 19, "pad": "PB3"}, {"pin": 32, "label": "AGND"}, {"pin": 33, "label": "PA10", "gpio": 10, "pad": "PA10"}, {"pin": 34, "label": "PC4", "gpio": 36, "pad": "PC4"}, {"pin": 35, "label": "PA2", "gpio": 2, "pad": "PA2"}, {"pin": 36, "label": "NC"}, {"pin": 37, "label": "PA3", "gpio": 3, "pad": "PA3"}, {"pin": 38, "label": "NC"}],
@@ -382,9 +408,11 @@ export const XIAO_RP2350_PINS: Omit<Pins, "bottomPins"> = {
 };
 export const edgeBoards = {
   "arduino-nano": {"name": "Arduino Nano", "width": 18, "height": 43.2, "rows": {"left": [3.82, 6.36, 8.9, 11.44, 13.98, 16.52, 19.06, 21.6, 24.14, 26.68, 29.22, 31.76, 34.3, 36.84, 39.38], "right": [3.82, 6.36, 8.9, 11.44, 13.98, 16.52, 19.06, 21.6, 24.14, 26.68, 29.22, 31.76, 34.3, 36.84, 39.38]}, "led": "D13", "leds": [{"index": 0, "color": "#ffb52e", "shape": "square", "at": {"x": 7.4, "y": 31.2}}], "buttons": [{"name": "RESET", "at": {"x": 6.6, "y": 24.4}, "size": {"width": 4.8, "height": 3.2}}], "overhang": 1.5},
+  "nrf52840-dongle": {"name": "nRF52840 Dongle", "width": 15.24, "height": 46.04, "rows": {"left": [17.43, 19.97, 22.51, 25.05, 27.59, 30.13, 32.67, 35.21, 37.75, 40.29], "right": [17.43, 19.97, 22.51, 25.05, 27.59, 30.13, 32.67, 35.21, 37.75, 40.29]}, "led": "LD1", "leds": [{"index": 0, "name": "LD1 green", "color": "#59ed83", "shape": "round", "at": {"x": 11.63, "y": 17.96}}, {"index": 1, "name": "LD2 red", "color": "#ff4048", "shape": "round", "at": {"x": 3.54, "y": 17.84}}, {"index": 2, "name": "LD2 green", "color": "#53ee80", "shape": "round", "at": {"x": 3.54, "y": 17.84}}, {"index": 3, "name": "LD2 blue", "color": "#5799ff", "shape": "round", "at": {"x": 3.54, "y": 17.84}}], "buttons": [{"name": "SW1", "at": {"x": 2.65, "y": 33.81}, "size": {"width": 4.18, "height": 3.17}}, {"name": "RESET", "at": {"x": 3.0, "y": 37.37}, "size": {"width": 3.48, "height": 2.93}}], "overhang": 0, "rgb_leds": [1, 2, 3]},
 };
 export const edgePins: Record<keyof typeof edgeBoards, Omit<Pins, "bottomPins">> = {
   "arduino-nano": ARDUINO_NANO_PINS,
+  "nrf52840-dongle": NRF52840_DONGLE_PINS,
 };
 export const LEFT_ROWS = [27.94, 30.48, 33.02, 35.56, 38.1, 40.64, 43.18, 45.72, 50.8, 53.339999999999996, 55.879999999999995, 58.419999999999995, 60.959999999999994, 63.5];
 export const RIGHT_ROWS = [18.796, 21.336, 23.875999999999998, 26.416, 28.956, 31.496, 34.036, 36.576, 39.116, 41.656, 45.72, 48.26, 50.8, 53.339999999999996, 55.879999999999995, 58.42, 60.96, 63.5];
