@@ -127,6 +127,9 @@ impl Bus {
         self.schedule();
     }
     pub(super) fn nonvolatile(&mut self, a: u32, w: Option<u32>) -> Option<u32> {
+        if a == 0x4001e514 && self.protected() && w == Some(1) {
+            return Some(0);
+        }
         if self.low_supply.contains(&true)
             && w.is_some()
             && matches!(a,0..=0xfffff|0x10001000..=0x10001fff)
@@ -134,6 +137,7 @@ impl Bus {
             return Some(0);
         }
         let n = &mut self.nvmc;
+
         let idle = n.due.is_none();
         let mut us = 41;
         if n.erase.is_some() && w.is_some() && matches!(a,0..=0xfffff | 0x10001000..=0x10001fff) {
@@ -209,7 +213,6 @@ impl Bus {
                 us = ms * if partial { 1050 } else { 1000 };
                 n.erase = Some(Erase::Page(addr / PAGE, ms));
             }
-            0x4001e514 if self.protected && w == Some(1) => return Some(0),
             0x4001e50c | 0x4001e514 if idle && n.config == 2 && w == Some(1) => {
                 if a == 0x4001e50c {
                     us = 169000;

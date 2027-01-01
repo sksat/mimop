@@ -13,7 +13,6 @@ const LFCLKSRC: u32 = 0x518;
 const STATE: u32 = 1 << 16;
 const DCDCEN: u32 = 0x578;
 const DCDCEN0: u32 = 0x580;
-const APPROTECT_DISABLE: u32 = 0x558;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Clock {
     pub events: Events,
@@ -26,7 +25,6 @@ pub struct Clock {
     source: u32,
     copy: u32,
     pub dcdc: [u32; 2],
-    disable: u32,
 }
 impl Clock {
     pub fn retained_source(&self) -> u32 {
@@ -114,7 +112,6 @@ impl Clock {
             DCDCEN | DCDCEN0 if w.is_some_and(|v| v > 1) => return None,
             DCDCEN => &mut self.dcdc[0],
             DCDCEN0 => &mut self.dcdc[1],
-            APPROTECT_DISABLE => &mut self.disable,
             _ => {
                 return self
                     .events

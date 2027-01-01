@@ -549,7 +549,7 @@ impl bmp::Machine for System {
         self.cpu_write_sized(a, b).is_ok()
     }
     fn memory_accessible(&self, ap: u8) -> bool {
-        ap == 0 && !self.bus.protected
+        ap == 0 && !self.bus.protected()
     }
     fn ap(i: u8) -> Option<Ap> {
         match i {
@@ -589,7 +589,7 @@ impl bmp::Machine for System {
                 Ok(0)
             }
             (4, Some(0) | None) | (8, None) => Ok(0),
-            (12, None) => Ok(u32::from(!self.bus.protected)),
+            (12, None) => Ok(u32::from(!self.bus.protected())),
             _ => Err(()),
         })
     }

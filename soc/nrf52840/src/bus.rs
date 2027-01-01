@@ -92,7 +92,9 @@ pub struct Bus {
     pub ram: Vec<u8>,
     pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,
-    pub(crate) protected: bool,
+    pall: u8,
+    forced: bool,
+    sw_disabled: bool,
     pub(crate) ctrl_reset: bool,
     reset_pin: bool,
     nvmc: nvmc::Nvmc,
@@ -162,7 +164,9 @@ impl Default for Bus {
             flash: vec![255; Self::FLASH_SIZE as usize],
             ram: vec![0; SIZE as usize],
             analog: Default::default(),
-            protected: false,
+            pall: 255,
+            forced: false,
+            sw_disabled: false,
             ctrl_reset: false,
             reset_pin: false,
             uicr: vec![!0; 194],
@@ -277,6 +281,9 @@ impl Bus {
         self.device_due = self.earliest_device();
         self.schedule_serial()
     }
+    pub(crate) fn protected(&self) -> bool {
+        self.forced || !(self.pall == 255 || self.pall == 0x5a && self.sw_disabled)
+    }
     pub fn reset_held(&self) -> bool {
         self.ctrl_reset || self.reset_pin && self.drive & !self.level & (1 << 18) != 0
     }
@@ -303,7 +310,7 @@ impl Bus {
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
-        fresh.protected = fresh.uicr[0x208 / 4] as u8 == 0;
+        fresh.pall = fresh.uicr[0x208 / 4] as u8;
         fresh.ctrl_reset = self.ctrl_reset;
         let pin = fresh.uicr[0x200 / 4];
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
@@ -424,6 +431,24 @@ impl Bus {
                     return None;
                 }
                 return self.ppi.access(o, w);
+            }
+            CLOCK_POWER if o == 0x550 => {
+                if let Some(v) = w {
+                    if v as u8 != 0 {
+                        return None;
+                    }
+                    self.forced = true;
+                }
+                return Some(if self.forced { 0 } else { u32::MAX });
+            }
+            CLOCK_POWER if o == 0x558 => {
+                if let Some(v) = w {
+                    if !matches!(v as u8, 0 | 0x5a) {
+                        return None;
+                    }
+                    self.sw_disabled = v as u8 == 0x5a;
+                }
+                return Some(if self.sw_disabled { 0x5a } else { 0 });
             }
             CLOCK_POWER if o == 0x510 => return self.pof_config(w),
             CLOCK_POWER if o == 0x640 && w.is_none() => {

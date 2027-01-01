@@ -2417,3 +2417,21 @@ fn cc310_cbc_in_place() {
         0x5086cb9b507219ee95db113a917678b2u128.to_be_bytes()
     );
 }
+
+// PS §4.5.1.5 and nrf-pac 0.4 nrf52840.svd APPROTECT, UICR.APPROTECT.PALL.
+#[test]
+fn software_approtect_until_reset() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x4001e504, 1).unwrap();
+    b.write32(&(), 0x10001208, 0xffffff5a).unwrap();
+    b.reset();
+    assert!(b.protected());
+    b.write32(&(), 0x40000558, 0x5a).unwrap();
+    assert!(!b.protected());
+    b.write32(&(), 0x40000550, 0).unwrap();
+    b.write32(&(), 0x40000558, 0x5a).unwrap();
+    assert!(b.protected());
+    b.reset();
+    assert_eq!(b.read32(&(), 0x40000550).unwrap(), u32::MAX);
+    assert_eq!(b.read32(&(), 0x40000558).unwrap(), 0);
+}
