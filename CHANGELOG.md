@@ -116,7 +116,8 @@ All crates in the workspace share one version and are released together.
   L476 adds TIM1/8 grouped PWM, TRGO2, break input selection, LPTIM remapping,
   TIM2 USB FS SOF and system breaks on core lockup and flash double errors.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
-  capture, complementary outputs, interrupts, burst DMA, filtered fault pins,
+  capture, complementary outputs, interrupts, burst DMA, burst mode with software,
+  HRTIM and external triggers, filtered fault pins,
   external event capture, blanking, windowing, edge-driven set/reset and the
   initial chopper pulse at zero carrier duty. TIM and HRTIM accept system breaks from
   core lockup and RAM and flash double errors. TIM2 and TIM5 accept OTG2 FS SOF.

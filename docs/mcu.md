@@ -638,10 +638,18 @@ For edge-driven set/reset the model applies fast events in the current
 tick. For regular events it uses the next sampling edge plus five clocks
 within the range in table 313. It does not model jitter.
 
+Burst mode supports single shots, continuous operation, preloaded compare
+and period pairs, period interrupts and holding selected counters in reset.
+The controller counts HRTIM rollovers or prescaled kernel clocks. Software,
+master and timing-unit events and filtered EEV7/8 can trigger it. The latter
+can wait for the following A or D period. TIM16/17 and TIM7 clock inputs,
+the TIM7 trigger, live changes without preload and delayed idle entry with
+dead time are unsupported (RM0433 §37.3.13, table 324 and §§37.5.47–50).
+
 The chopper times the initial pulse at zero carrier duty. The phase of the
 carrier after synchronization is unclear in figure 324. Nonzero duty and
 chopping with dead time are unsupported. Remaining HRTIM gaps include
-burst mode and its triggers, preload and update gating, level-sensitive
+timing-unit preload and update gating, level-sensitive
 external set/reset, internal event sources, external counter resets and
 delayed protection (RM0433 §§37.3.7–8, 37.3.13–15, 37.5.27–38 and
 37.5.51–53). The register audit is incomplete.
