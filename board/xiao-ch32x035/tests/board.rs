@@ -278,3 +278,14 @@ fn usb_devices() {
         }
     }
 }
+
+// CH32X035 RM §14 single-wire half-duplex mode. Firmware echoes its own
+// received byte through the HAL.
+#[test]
+fn half_duplex_readback() {
+    let Some(mut b) = firmware("uart_wire") else {
+        return;
+    };
+    b.run_until(Tick(200000));
+    assert_eq!(b.drain_uart_tx(0), [0x55, 0x56]);
+}
