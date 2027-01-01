@@ -605,7 +605,7 @@ reports a broken operating condition.
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART flow control (RTS and CTS) | 🟡 | 🟡 | 🟡 | 🟡 | ✅ |
+| UART flow control (RTS and CTS) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART synchronous mode, half-duplex | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | UART LIN, IrDA, smartcard | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | UART RS-485 driver enable, auto baud rate | 🟡 | · | · | 🟡 | 🟡 |
@@ -655,6 +655,27 @@ G071 USART3 and USART4 use the basic feature set and share IRQ 29 with LPUART1.
 
 Ordinary asynchronous transfers use frame deadlines. Wire observation adds
 edges within a frame. See [UART flow control](connecting.md#uart-flow-control).
+
+The following gaps apply to each listed instance. Half-duplex needs sampling of
+the shared pad for readback and collisions at unequal rates. Synchronous reception
+needs RX from the pad at CK edges, plus external CK and NSS for slaves. LIN needs
+break detection on RX, IrDA needs pulse decoding and smartcard needs a physical
+NACK in both directions. DE timing needs pad observation and auto baud needs
+edge measurement. RTS and CTS already use GPIO where the package exposes them.
+
+| Instances | Missing pad behavior | Reference |
+|---|---|---|
+| F103 USART1–3 | Half-duplex, synchronous master, LIN, IrDA, smartcard | RM0008 §27 |
+| F411 / F446 USART1, 2, 6 | Same as F103 | RM0383 §19, RM0390 table 148 |
+| G071 USART1, 2 | Same as F103 plus synchronous slave, DE and auto baud | RM0444 tables 183–184 |
+| G071 USART3, 4 | Half-duplex, synchronous master and slave, DE | RM0444 tables 183–184 |
+| L476 USART1–3 | Same as F103 plus DE and auto baud | RM0351 table 251 |
+| H743 / H753 USART1–3, 6 | Same as G071 USART1, 2 | RM0433 table 402 |
+| H743 / H753 UART4, 5, 7, 8 | Half-duplex, LIN, IrDA, DE and auto baud | RM0433 table 402 |
+| G071, L476, H743 / H753 LPUART1 | Half-duplex and DE | Same tables as the corresponding USARTs |
+
+F446 USART3 and F446 / L476 UART4 and UART5 are absent from the SoC models.
+UART4 and UART5 lack synchronous and smartcard modes on these chips.
 
 | Mode | Support |
 |---|---|
@@ -980,7 +1001,7 @@ CPU cycle when the divider changes.
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
-| USART1–4 | 🟡 | Full LIN frames, low-power IrDA and optical pulses |
+| USART1–4 | 🟡 | Shared-line sampling, synchronous RX on CK, LIN break detection, IrDA pulses including low power and smartcard NACK on TX (RM §14) |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
