@@ -50,6 +50,7 @@ impl Stm32h743Bus {
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();
+        self.hrtim = None;
         // RM0433 RCC: no dedicated RAMECC gate or peripheral reset.
         *self.ramecc = Default::default();
         self.refresh_ramecc();
@@ -155,6 +156,7 @@ impl Stm32h743Bus {
             .next()
             .into_iter()
             .chain(self.timer_events.next())
+            .chain(self.hrtim.as_ref().and_then(|h| h.deadline()))
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.iwdg.deadline().map(Tick))

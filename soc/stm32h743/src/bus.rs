@@ -76,6 +76,7 @@ enum Target {
     Fmc,
     Rng,
     Dac,
+    Hrtim,
     Rtc,
     Ramecc(usize),
     QuadSpi,
@@ -112,7 +113,7 @@ impl Target {
             Spi(_) if matches!(off, 0x20 | 0x30) => Native,
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Syscfg | Lptim(_) => Apb,
+            I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Hrtim | Syscfg | Lptim(_) => Apb,
             _ => Native,
         }
     }
@@ -156,6 +157,7 @@ pub struct Stm32h743Bus {
     pub(crate) mux: Dmamux<16, 8>,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
+    pub(crate) hrtim: Option<Box<crate::hrtim::Hrtim>>,
     ramecc: Box<[ramecc::Ramecc; 3]>,
     pub(crate) ramecc_irq: bool,
     rcc: Rcc,
@@ -335,6 +337,7 @@ impl Stm32h743Bus {
             qspi: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
+            hrtim: None,
             ramecc: Default::default(),
             ramecc_irq: false,
             debug_hold: false,
@@ -559,6 +562,10 @@ impl Stm32h743Bus {
                 due = t;
                 self.sync_rtc(due);
             }
+            if let Some(h) = self.hrtim.as_mut() {
+                self.lines_dirty |= h.deadline().is_some_and(|t| t <= due);
+                h.sync(due);
+            }
             self.sync_watchdogs(due);
             self.advance_adc(due);
             if flash_due == Some(due) {
@@ -643,8 +650,18 @@ impl Stm32h743Bus {
         self.deadline.set(None);
     }
 
+    fn hrtim_clock(&self) -> u64 {
+        if !self.rcc.link_enabled(crate::hrtim::GATE) {
+            0
+        } else if self.rcc.read(crate::rcc::registers::CFGR).unwrap() & (1 << 14) != 0 {
+            1
+        } else {
+            self.rcc.timer_divider(true)
+        }
+    }
     pub fn irq_line(&self, irq: usize) -> bool {
         self.adc_irq(irq)
+            || ((103..=108).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
             || (irq == 145 && self.ramecc_irq)
             || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
@@ -1021,6 +1038,11 @@ impl Stm32h743Bus {
                 })
             }
             Target::Ramecc(i) => self.ramecc[i].read(offset),
+            Target::Hrtim if self.rcc.link_enabled(crate::hrtim::GATE) => {
+                let h = self.hrtim.get_or_insert_with(Default::default);
+                h.sync(self.now);
+                h.read(offset)
+            }
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
             Target::Rtc if self.rtc_apb() => self.read_rtc(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
@@ -1208,6 +1230,14 @@ impl Stm32h743Bus {
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
             Target::Security(bit) if self.security_div(bit) != 0 => {
                 self.write_security(bit, offset, shifted)
+            }
+            Target::Hrtim if self.rcc.link_enabled(crate::hrtim::GATE) => {
+                self.lines_dirty = true;
+                self.deadline.set(None);
+                let clock = self.hrtim_clock();
+                let h = self.hrtim.get_or_insert_with(Default::default);
+                h.configure(self.now, clock);
+                h.write(offset, shifted)
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
@@ -1409,6 +1439,13 @@ impl Stm32h743Bus {
         }
         if self.rcc.fmc_reset() {
             self.fmc = Default::default();
+        }
+        if self.rcc.link_reset(crate::hrtim::GATE) {
+            self.hrtim = None;
+            self.lines_dirty = true;
+        } else if self.hrtim.is_some() {
+            let clock = self.hrtim_clock();
+            self.hrtim.as_mut().unwrap().configure(self.now, clock);
         }
         if self.rcc.rng_reset() {
             self.rng = Default::default();

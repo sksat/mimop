@@ -1,0 +1,72 @@
+mod common;
+use common::*;
+use mimop::{state::SaveState, time::Tick};
+
+const H: u32 = 0x4001_7400;
+const A: u32 = H + 128;
+
+// RM0433 §§37.3 and 37.5.1–36. CKPSC=5 counts every kernel clock.
+// Master compare drives A1. A CMP1 captures A's count and resets A1.
+#[test]
+fn compare_crossbar_capture_and_irq() {
+    let mut b = bus();
+    w(&mut b, R + 0xf0, 1 << 29);
+    assert_eq!(r(&mut b, H + 20), 0xffdf);
+    for (a, v) in [
+        (H + 20, 16),
+        (H + 28, 4),
+        (H + 12, 1),
+        (A, 13),
+        (A + 20, 12),
+        (A + 28, 7),
+        (A + 0x3c, 256),
+        (A + 0x40, 8),
+        (A + 0x5c, 1 << 14),
+        (A + 12, 128),
+        (H, 0x3000d),
+    ] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(b.next_event(), Some(Tick(4)));
+    b.sync(Tick(4));
+    assert!(b.irq_line(103));
+    assert_ne!(r(&mut b, A + 4) & 512, 0);
+    w(&mut b, H + 8, 1);
+    assert!(!b.irq_line(103));
+    b.sync(Tick(7));
+    assert_eq!(r(&mut b, A + 48), 7);
+    assert!(b.irq_line(104));
+    assert_ne!(r(&mut b, A + 4) & 1024, 0);
+    w(&mut b, R + 0x98, 1 << 29);
+    assert!(!b.irq_line(104));
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 §37.5.12. CKPSC=6 and 7 retain their fractional clock across snapshots.
+#[test]
+fn resume_six_running_counters() {
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(R + 0xf0, 1 << 29).unwrap();
+    for i in 0..6 {
+        let base = H + 128 * i;
+        s.cpu_write32(base + 20, 11 + i).unwrap();
+        s.cpu_write32(base + 28, 3 + i).unwrap();
+        s.cpu_write32(base, 13 + i % 3).unwrap();
+    }
+    s.cpu_write32(H, 0x3f000d).unwrap();
+    s.run_until(Tick(3));
+    let mut copy = program(&[0xe7fe]);
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 197u32;
+    let mut end = 3;
+    for _ in 0..12 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        end += 1 + u64::from(seed % 37);
+        s.run_until(Tick(end));
+        while copy.current_tick() < Tick(end) {
+            assert!(copy.step_one());
+        }
+        assert_eq!(s.snapshot(), copy.snapshot());
+    }
+    assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+}

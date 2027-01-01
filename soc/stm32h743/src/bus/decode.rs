@@ -27,6 +27,7 @@ pub(super) enum Block {
     QuadSpi,
     Rng,
     Dac,
+    Hrtim,
     Rtc,
     Ramecc(usize),
     Hash,
@@ -96,6 +97,7 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4400 => Tim(TimId::Tim16),
             0x4001_4800 => Tim(TimId::Tim17),
             0x4000_7400 => Dac,
+            0x4001_7400 => Hrtim,
             0x5802_4c00 => Crc,
             0x4000_2400 => Lptim(0),
             0x5800_2400 => Lptim(1),
@@ -223,6 +225,9 @@ impl Stm32h743Bus {
             }
             // RM0433 §46.3.8. The RTC APB interface accepts words.
             Block::Rtc if mimop_stm32_common::ip::rtc_v2::H7.implemented(offset) => Target::Rtc,
+            Block::Hrtim if offset < 0x300 && offset % 128 <= 0x68 || offset >= 0x380 => {
+                Target::Hrtim
+            }
             Block::Dac if offset <= 0x4c => Target::Dac,
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
@@ -270,7 +275,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, CRC, DAC, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, CRC, DAC, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     // RM0433 §§2.1.3, 16.4.6, 46.3.8: narrow requests to the DAC
@@ -309,7 +314,7 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            7154827614819996592,
+            4641008065016826179,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,

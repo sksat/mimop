@@ -6,7 +6,7 @@ use mimop::{
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
-const SCHEMA_VERSION: u32 = 27;
+const SCHEMA_VERSION: u32 = 28;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {

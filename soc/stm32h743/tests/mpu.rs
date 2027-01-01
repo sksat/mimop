@@ -371,7 +371,7 @@ include!("../../stm32-common/tests/support/mpu_limits.rs");
 use mimop_stm32h743::memory_map::FLASH_SIZE;
 const CODE: u32 = 0x08000100;
 include!("../../stm32-common/tests/support/mpu_windows.rs");
-const UNMODELLED: u32 = 0x40017400;
+const UNMODELLED: u32 = 0x58026400;
 
 #[test]
 fn memmanage_on_overflowing_process_stack() {

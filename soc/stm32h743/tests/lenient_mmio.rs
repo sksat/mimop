@@ -11,7 +11,7 @@ fn strict_and_lenient() {
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
     assert_eq!(p.read(&mut m, 0x5100800c, 4, 0, 0), Some(0));
     for a in [
-        0x40017400, 0x58000418, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc,
+        0x58000418, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc,
     ] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
@@ -20,6 +20,7 @@ fn strict_and_lenient() {
     }
     for a in [
         0x40002400,
+        0x40017400,
         0x42000000,
         0x40028001,
         0x40028b00,
@@ -73,13 +74,9 @@ fn strict_and_lenient() {
 }
 
 #[test]
-fn named_strict_diagnostics_and_reset_lanes() {
+fn named_strict_diagnostics() {
     let p = Stm32Policy::new();
-    let mut m = LenientMmio::with_reset_values(RESET_VALUES);
-    let hrtim = 0x40017414;
-    assert_eq!(p.read(&mut m, hrtim, 4, 0, 0), Some(0xffff));
-    assert!(p.write(&mut m, hrtim + 1, 1, 0xab, 1, 0));
-    assert_eq!(p.read(&mut m, hrtim, 4, 2, 0), Some(0xabff));
+    assert!(!p.claims(0x40017414));
     assert!(!p.claims(0x40003808));
     assert!(!p.claims(0x40005418));
     for (a, name) in [

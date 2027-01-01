@@ -751,6 +751,11 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
+            for i in 0..6 {
+                self.scs
+                    .nvic
+                    .set_line(103 + i, self.bus.hrtim.as_ref().is_some_and(|h| h.irq(i)));
+            }
             if self.bus.take_adc_change() {
                 for irq in [18, 127] {
                     self.scs.nvic.set_line(irq, self.bus.adc_irq(irq));

@@ -5,6 +5,7 @@ pub mod af;
 mod axi;
 pub mod bus;
 mod dac;
+mod hrtim;
 pub use mimop::components::bus_wiring::PinWiring;
 pub mod chip;
 pub mod cpu;
