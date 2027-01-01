@@ -16,8 +16,8 @@ pub(crate) fn inventory(
         .filter(|i| caps.paced_uart_ports & (1 << i) != 0)
         .collect();
     let mut pins = vec![];
-    for gpio in 0..64 {
-        if caps.gpio_drive_mask & (1 << gpio) == 0 {
+    for gpio in 0..128 {
+        if !caps.can_drive(gpio) {
             continue;
         }
         let name = board.pin_label(gpio);

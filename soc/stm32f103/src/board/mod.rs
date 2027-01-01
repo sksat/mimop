@@ -599,6 +599,7 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: BONDED,
+            gpio_drive_upper: 0,
             buttons: vec![],
             adc_channels: 0x3ff,
             paced_uart_ports: 0b111,

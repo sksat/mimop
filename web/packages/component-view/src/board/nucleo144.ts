@@ -64,7 +64,7 @@ export const NUCLEO144 = {
   arduinoAdcChannels: [15, 10, 13, 5, 12, 26],
   adcSignal: (channel: number) => channel < 20 ? `ADC1_INP${channel}`
     : channel < 30 ? `ADC3_INP${channel - 20}` : `ADC2_INP${channel === 30 ? 2 : 6}`,
-  bonded: (pin: number) => Number.isInteger(pin) && pin >= 0 && pin < 64,
+  bonded: (pin: number) => Number.isInteger(pin) && pin >= 0 && pin < 114,
   // Prefer the lower Zio number on shared pads (D11/D22 and D27/D72).
   padLabels: Object.fromEntries(
     [connectors.CN7, connectors.CN8, connectors.CN9, connectors.CN10].flat()

@@ -5,7 +5,7 @@ struct Panel;
 impl Wiring for Panel {
     type Chip = Stm32f411;
     const ID: &'static str = "panel";
-    const SCHEMA_VERSION: u32 = 1;
+    const SCHEMA_VERSION: u32 = 2;
     const LED_PIN: u8 = 1;
 }
 fn cli() -> Cli {

@@ -3,7 +3,7 @@ use crate::fault::{Fault, FaultCapabilities};
 use std::fmt;
 
 /// One board-held host stimulus layer, independent of circuit and fixed wiring.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpioDrive {
     /// Pins for which the host specifies a level.
     pub drive: u64,
@@ -16,6 +16,8 @@ pub struct GpioDrive {
 pub struct InputCapabilities {
     /// SoC pins that accept host GPIO drive.
     pub gpio_drive_mask: u64,
+    /// Host drive for linear GPIOs 64 through 127.
+    pub gpio_drive_upper: u64,
     /// Button names accepted by `set_button`, in component order.
     pub buttons: Vec<String>,
     /// Bitmask of voltage-injectable ADC channels.
@@ -26,6 +28,15 @@ pub struct InputCapabilities {
     pub reset: bool,
     pub ethernet: bool,
     pub usb: bool,
+}
+impl InputCapabilities {
+    pub fn can_drive(&self, pin: u8) -> bool {
+        match pin {
+            0..64 => self.gpio_drive_mask & (1 << pin) != 0,
+            64..128 => self.gpio_drive_upper & (1 << (pin - 64)) != 0,
+            _ => false,
+        }
+    }
 }
 
 /// A stimulus the board cannot represent or a malformed argument.
@@ -296,7 +307,16 @@ pub trait BoardSignals {
         &[]
     }
 
-    /// GPIO output state snapshot (MCU pin number basis).
+    /// Additional 64-bit bank, starting at GPIO 64.
+    fn gpio_upper_levels(&self) -> u64 {
+        0
+    }
+    fn gpio_upper_state(&self) -> Option<GpioSnapshot> {
+        None
+    }
+    fn external_gpio_upper(&self) -> GpioDrive {
+        GpioDrive::default()
+    }
     fn gpio_output_state(&self) -> GpioSnapshot {
         GpioSnapshot {
             output: 0,

@@ -629,6 +629,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 30) - 1,
+            gpio_drive_upper: 0,
             buttons: std::iter::once("bootsel".to_string())
                 .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
                 .collect(),

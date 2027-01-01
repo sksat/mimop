@@ -43,7 +43,7 @@ impl InputSchedule {
                 Action::Gpio {
                     pin: PinRef::Number(pin),
                     ..
-                } => *pin >= 64 || caps.gpio_drive_mask & (1u64 << pin) == 0,
+                } => !caps.can_drive(*pin),
                 Action::Gpio { .. } => true,
                 Action::Button { name, .. } => !caps.buttons.contains(name),
                 Action::Temperature(c) => !c.is_finite(),
@@ -674,6 +674,7 @@ mod tests {
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: u64::MAX,
+                gpio_drive_upper: 0,
                 paced_uart_ports: 1,
                 ..Default::default()
             }
@@ -752,6 +753,7 @@ mod recording_tests {
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: 1,
+                gpio_drive_upper: 0,
                 ..Default::default()
             }
         }

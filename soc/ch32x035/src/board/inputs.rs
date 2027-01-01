@@ -134,6 +134,7 @@ impl<W: Wiring> BoardInput for Board<W> {
         InputCapabilities {
             buttons: vec!["R".into(), "B".into()],
             gpio_drive_mask: MASK,
+            gpio_drive_upper: 0,
             adc_channels: 0x37ef,
             paced_uart_ports: 1,
             usb: W::USB,

@@ -396,6 +396,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
+            gpio_drive_upper: 0,
             buttons: Vec::new(),
             adc_channels: (1 << self.host_adc.as_ref().len()) - 1,
             paced_uart_ports: 0b11,

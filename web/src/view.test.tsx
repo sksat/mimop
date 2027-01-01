@@ -15,3 +15,9 @@ it("renders isolated images and interactive headers",()=>{
   for(const patch of [{version:2},{background:{kind:"image",data:"https://example.org"}},{pins:[panel.pins[0],panel.pins[0]]}])
     expect(()=>parseBoardView({...panel,...patch})).toThrow();
 });
+
+it("distinguishes pin 64 from pins zero and 32",async()=>{
+  const {readPinState}=await import("@sksat/mimop-component-view/data");
+  const gpio={pinCount:114,outputLo:0,outputEnableLo:0,upper:[1,2],upperEnable:[1,2]};
+  for(const pin of [0,32,63,64,97]) expect(readPinState(gpio,pin).out).toBe(pin===64||pin===97);
+});

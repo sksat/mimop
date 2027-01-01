@@ -24,7 +24,9 @@ impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
     fn pad(&self, name: &str) -> Option<(Pad, String)> {
         // LQFP64 omits PB11 and all of D except PD2. PH0/1 lie outside the snapshot.
         let pad = match self.pin_by_name(name) {
-            Some(n @ (0..=26 | 28..=47 | 50)) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
+            Some(n @ (0..=26 | 28..=47 | 50)) => {
+                (port_at(usize::from(n / 16))?, usize::from(n % 16))
+            }
             _ if name == "PH0" => (PortId::H, 0),
             _ if name == "PH1" => (PortId::H, 1),
             _ => return None,

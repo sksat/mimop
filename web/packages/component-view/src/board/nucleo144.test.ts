@@ -11,7 +11,7 @@ it("covers every numbered position and every Zio signal once", () => {
       if (pad) {
         expect(pad).toMatch(/^P[A-H](?:[0-9]|1[0-5])$/);
         const n = (pad.charCodeAt(1) - 65) * 16 + Number(pad.slice(2));
-        expect(gpio).toBe(n < 64 ? n : undefined);
+        expect(gpio).toBe(n);
       } else {
         expect(label).toMatch(/^(?:NC|IOREF|NRST|3V3(_VDD)?|5V(_EXT|_USB_STLK)?|A?GND|VIN|VREFP|AVDD|BOOT0|VBAT)$/);
       }
@@ -39,5 +39,5 @@ it("uses the default MB1364 bridges and keeps the VCP separate from D0/D1", () =
     ["LD1", "PB0", "green", true], ["LD2", "PE1", "yellow", true], ["LD3", "PB14", "red", true],
   ]);
   expect([23, 22, 21, 45, 56, 57, 64].map(p => pinLabel("nucleo-h743zi2", p)))
-    .toEqual(["D0", "D1", "D11", "B1", "PD8", "PD9", undefined]);
+    .toEqual(["D0", "D1", "D11", "B1", "PD8", "PD9", "D34"]);
 });

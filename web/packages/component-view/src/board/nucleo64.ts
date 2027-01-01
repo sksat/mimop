@@ -42,7 +42,7 @@ const mb1136 = {
   arduinoAdcChannels: [0, 1, 4, 8, 11, 10],
   bonded(pin: number) {
     // F411RE and F446RE LQFP64 lack PB11 and bond only PD2 on port D.
-    return Number.isInteger(pin) && pin >= 0 && ((pin < 48 && pin !== 27) || pin === 50);
+    return Number.isInteger(pin) && pin >= 0 && ((pin < 48 && pin !== 27) || pin === 50 || pin === 112 || pin === 113);
   },
 } as const;
 
@@ -69,7 +69,7 @@ export const NUCLEO64_PROFILES = {
     adcChannelGpio: [undefined, 32, 33, 34, 35, 0, 1, 2, 3, 4, 5, 6, 7, 36, 37, 16, 17],
     arduinoAdcChannels: [5, 6, 9, 15, 2, 1],
     bonded(pin) {
-      return Number.isInteger(pin) && pin >= 0 && (pin < 48 || pin === 50);
+      return Number.isInteger(pin) && pin >= 0 && (pin < 48 || pin === 50 || pin === 112 || pin === 113);
     },
   },
   "nucleo-g071rb": {
@@ -101,7 +101,7 @@ export const NUCLEO64_PROFILES = {
     adcChannelGpio: [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 26, undefined, undefined, undefined, 27, 28, 36, 37],
     arduinoAdcChannels: [0, 1, 4, 9, 15, 16],
     bonded(pin) {
-      return Number.isInteger(pin) && pin >= 0 && (pin < 55 || pin === 56 || pin === 57);
+      return Number.isInteger(pin) && pin >= 0 && (pin < 55 || pin === 56 || pin === 57 || (pin>=80 && pin<=82));
     },
   },
 } satisfies Record<string, Nucleo64Profile>;

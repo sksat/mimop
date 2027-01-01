@@ -1357,6 +1357,7 @@ mod tests {
             InputCapabilities {
                 ethernet: true,
                 gpio_drive_mask: 1,
+                gpio_drive_upper: 0,
                 paced_uart_ports: 3,
                 reset: true,
                 ..Default::default()

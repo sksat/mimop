@@ -16,7 +16,7 @@ export interface Selection { pin: number; label: string; anchor: SVGGElement }
 function pinOptions(board: Board, input: BoardInputProps, channels: number[]) {
   const options = new Map<number, string>();
   const reserved = Object.values(BOARD_ART_BUTTONS[board] ?? {});
-  for (let pin = 0; pin < 64; pin++) {
+  for (let pin = 0; pin < 128; pin++) {
     const label = pinLabel(board, pin);
     if (label && pinEnabled(input, pin) && !reserved.includes(pin)) options.set(pin, label);
   }

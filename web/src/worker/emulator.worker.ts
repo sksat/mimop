@@ -1024,7 +1024,7 @@ export function createHandler(
         }
         const action = cmd.action;
         if (!action || typeof action !== "object" ||
-          (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 63 || !["high", "low", "release"].includes(action.level))) ||
+          (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 127 || !["high", "low", "release"].includes(action.level))) ||
           (action.kind === "adc" && (!Number.isInteger(action.channel) || action.channel < 0 || action.channel > 31 || !Number.isInteger(action.millivolts) || action.millivolts < 0 || action.millivolts > 4294967 || (inputCapabilities !== null && ((inputCapabilities.adcChannels >>> action.channel) & 1) === 0))) ||
           (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
           (action.kind === "ethernet" && (!inputCapabilities?.ethernet || !emu.set_ethernet_cable || typeof action.plugged !== "boolean")) ||

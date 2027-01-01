@@ -53,7 +53,7 @@ pub struct Failure {
     pub recent_frames: Vec<RecentFrame>,
     pub recent_gpio: Vec<RecentGpioEdge>,
     pub uart_tail: Vec<Vec<String>>,
-    pub pads: Option<u64>,
+    pub pads: Option<u128>,
 }
 impl Failure {
     pub fn new(kind: FailureKind, tick: u64, message: impl Into<String>) -> Self {

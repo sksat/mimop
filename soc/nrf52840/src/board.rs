@@ -276,6 +276,7 @@ impl<W: Wiring> BoardInput for Board<W> {
             usb: W::USB,
             adc_channels: 255,
             gpio_drive_mask: (1 << 48) - 1,
+            gpio_drive_upper: 0,
             buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
             reset: true,
             ..Default::default()

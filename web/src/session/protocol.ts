@@ -119,6 +119,9 @@ export interface GpioSnapshot {
   functions?: number[];
   padLo?: number;
   padHi?: number;
+  padUpper?: number[];
+  upper?: number[];
+  upperEnable?: number[];
   pinCount: number;
   outputLo: number;
   outputHi?: number;

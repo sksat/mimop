@@ -51,7 +51,7 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, wi
         const pinY = top + row * pitch;
         const y = rows?.[row] ?? pinY;
         const disabled = index === buttonGpio ? "PC13 · Use B1 (user button)"
-          : pad && index === undefined ? `${pad} · Only PA–PD can be driven` : undefined;
+          : pad && index === undefined ? `${pad} · No GPIO input` : undefined;
         const measured = disabled && pad && input?.analogPins?.has(padIndex(pad));
         const text = pad && pad !== label ? `${label}/${pad}` : label;
         return <Fragment key={pin}>

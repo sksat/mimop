@@ -31,7 +31,7 @@ export function drawingInput(input: BoardInputProps, onPin: BoardInput["onPin"])
   const { enabled, disabledReason, driven, analogPins, analogByPin, caps, usbCable, onUsbCable, onReset, onButton } = input;
   return {
     enabled, disabledReason, driven, analogPins, analogByPin, onPin, onButton, usbCable,
-    pins: caps && new Set(Array.from({ length: 64 }, (_, i) => i).filter(pin => canDriveGpio(caps, pin))),
+    pins: caps && new Set(Array.from({ length: 128 }, (_, i) => i).filter(pin => canDriveGpio(caps, pin))),
     pendingReset: !caps,
     buttons: caps?.buttons,
     onUsbCable: caps?.usb ? onUsbCable : undefined,

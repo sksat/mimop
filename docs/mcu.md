@@ -1,6 +1,7 @@
 # MCU support
 
 The native browser client uses each MCU board’s reported GPIO and UART inputs. See [custom boards](boards.md#run-firmware-on-your-own-board).
+GPIO indices count 16 per STM32 port. The second bank covers PE through PH where present in the model. The board’s input mask determines which pins accept a drive.
 
 This page lists the supported features of each MCU. The
 [feature table](../README.md#mcu-features) compares the MCUs at a glance.

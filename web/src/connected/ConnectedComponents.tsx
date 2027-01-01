@@ -108,7 +108,7 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
       if (kind === "led") {
         const pin = config.controlPins?.[values.pin];
         const { out, oe } = readPinState(gpio, pin);
-        const pads = pin !== undefined && pin >= 32 ? gpio?.padHi : gpio?.padLo;
+        const pads = pin !== undefined && pin >=64 ? gpio?.padUpper?.[(pin>>5)-2] : pin !== undefined && pin >= 32 ? gpio?.padHi : gpio?.padLo;
         // Without a pad level, only an output has a known level.
         const known = gpio !== undefined && pin !== undefined && pin < gpio.pinCount && (pads !== undefined || oe);
         const high = pads === undefined || pin === undefined ? out : !!(pads & (1 << (pin % 32)));

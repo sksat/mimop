@@ -78,9 +78,9 @@ pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView
         )?;
         check(
             match p.kind.as_str() {
-                "gpio" => p.gpio.is_some_and(|g| {
-                    g < 64 && caps.gpio_drive_mask & (1 << g) != 0 && board.pin_label(g) == p.name
-                }),
+                "gpio" => p
+                    .gpio
+                    .is_some_and(|g| caps.can_drive(g) && board.pin_label(g) == p.name),
                 "ground" | "power" => p.gpio.is_none(),
                 _ => {
                     return Err(format!(

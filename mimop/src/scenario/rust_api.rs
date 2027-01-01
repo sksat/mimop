@@ -131,7 +131,7 @@ impl Scenario {
     }
     #[track_caller]
     pub fn gpio(&self, pin: u8) -> Result<GpioInput, Failure> {
-        let supported = pin < 64 && self.shared.borrow().caps.gpio_drive_mask & (1u64 << pin) != 0;
+        let supported = self.shared.borrow().caps.can_drive(pin);
         if !supported {
             return Err(self.error(format!("unsupported GPIO pin {pin}")));
         }

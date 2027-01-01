@@ -701,6 +701,14 @@ impl Emulator {
     pub fn input_capabilities_json(&self) -> String {
         let caps = self.board.input_capabilities();
         let mut json = format!("{{\"adcChannels\":{},\"buttons\":[", caps.adc_channels);
+        if caps.gpio_drive_upper != 0 {
+            json = format!(
+                r#"{{"adcChannels":{},"gpioDriveUpper":[{},{}],"buttons":["#,
+                caps.adc_channels,
+                caps.gpio_drive_upper as u32,
+                caps.gpio_drive_upper >> 32
+            );
+        }
         for (index, button) in caps
             .buttons
             .iter()
@@ -781,8 +789,7 @@ impl Emulator {
     }
 
     pub fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), String> {
-        let mask = self.board.input_capabilities().gpio_drive_mask;
-        if pin >= 64 || mask & (1u64 << pin) == 0 {
+        if !self.board.input_capabilities().can_drive(pin) {
             return Err(format!("GPIO pin {pin} cannot be driven"));
         }
         self.board.drive_gpio(pin, level).map_err(|e| e.to_string())
@@ -833,8 +840,10 @@ impl Emulator {
     pub fn host_gpio_drives_json(&self) -> String {
         let drives = self.board.external_gpio_drive();
         let mut result = String::from("{");
-        for pin in 0..64 {
-            let bit = 1u64 << pin;
+        let upper = self.board.external_gpio_upper();
+        for pin in 0..128 {
+            let drives = if pin < 64 { drives } else { upper };
+            let bit = 1u64 << (pin % 64);
             if drives.drive & bit == 0 {
                 continue;
             }
@@ -1053,7 +1062,8 @@ impl Emulator {
     /// build cost stays negligible even in unlimited speed mode.
     pub fn gpio_snapshot_json(&self) -> String {
         let snap = self.board.gpio_output_state();
-        let pin_count = snap.pin_count;
+        let high = self.board.gpio_upper_state();
+        let pin_count = high.as_ref().map_or(snap.pin_count, |h| 64 + h.pin_count);
         let output_lo = (snap.output & 0xFFFF_FFFF) as u32;
         let oe_lo = (snap.output_enable & 0xFFFF_FFFF) as u32;
         let mut s = String::with_capacity(96);
@@ -1083,6 +1093,15 @@ impl Emulator {
         }
         s.push_str(",\"pinCount\":");
         s.push_str(&pin_count.to_string());
+        if let Some(ref h) = high {
+            s.push_str(&format!(
+                r#","upper":[{},{}],"upperEnable":[{},{}]"#,
+                h.output as u32,
+                h.output >> 32,
+                h.output_enable as u32,
+                h.output_enable >> 32
+            ));
+        }
         if self
             .config
             .components
@@ -1095,6 +1114,14 @@ impl Emulator {
                 pads as u32,
                 pads >> 32
             ));
+            if high.is_some() {
+                let upper = self.board.gpio_upper_levels();
+                s.push_str(&format!(
+                    r#","padUpper":[{},{}]"#,
+                    upper as u32,
+                    upper >> 32
+                ));
+            }
         }
         s.push('}');
         s
@@ -2738,10 +2765,11 @@ mod tests {
             let json = sys.gpio_snapshot_json();
             let (functions, levels) = json.split_once("],").unwrap();
             assert!(functions.starts_with(r#"{"functions":["#), "{name}: {json}");
-            assert_eq!(
-                levels,
-                r#""outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
+            assert!(
+                levels
+                    .contains(r#""outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0"#)
             );
+            assert!(levels.contains(r#""upper":[0,0]"#));
         }
     }
 
@@ -3426,5 +3454,32 @@ mod snapshot_tests {
             "Pico CPU register schema must not be empty"
         );
         assert!(v["profile"]["total_steps"].is_number());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn upper_gpio_round_trip() {
+    // RM0433 §11.4 GPIO registers, UM2407 Table 14 (MB1364 headers).
+    for (id, pins) in [
+        ("nucleo-h743zi2", &[63, 64, 97, 113][..]),
+        ("nucleo-f411re", &[64, 112]),
+        ("nucleo-l476rg", &[113]),
+        ("nucleo-g071rb", &[82]),
+    ] {
+        let mut b = Emulator::new(id).unwrap();
+        for &pin in pins {
+            b.drive_gpio(pin, Some(true)).unwrap();
+        }
+        let state = b.save_state(false).unwrap();
+        for &pin in pins {
+            b.drive_gpio(pin, None).unwrap();
+        }
+        b.restore_state(&state).unwrap();
+        let drives: serde_json::Value = serde_json::from_str(&b.host_gpio_drives_json()).unwrap();
+        for &pin in pins {
+            assert_eq!(drives[pin.to_string()], "high");
+        }
+        assert!(b.drive_gpio(128, Some(true)).is_err());
     }
 }

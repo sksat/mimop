@@ -415,7 +415,7 @@ impl Host {
             }
             "gpio" => {
                 let p = pin(self, field(v, "pin")?)?;
-                if p >= 64 || caps.gpio_drive_mask & (1u64 << p) == 0 {
+                if !caps.can_drive(p) {
                     return Err(format!("unsupported GPIO pin {p}"));
                 }
                 Action::Gpio {

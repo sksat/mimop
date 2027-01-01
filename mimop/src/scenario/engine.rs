@@ -88,9 +88,9 @@ impl State {
             Self::Not(a) => format!("not ({})", a.describe()),
         }
     }
-    pub fn test(&self, pads: u64) -> bool {
+    pub fn test(&self, pads: u128) -> bool {
         match self {
-            Self::Level(pin, high) => *pin < 64 && (pads & (1u64 << pin) != 0) == *high,
+            Self::Level(pin, high) => *pin < 128 && (pads & (1u128 << pin) != 0) == *high,
             Self::And(a, b) => a.test(pads) && b.test(pads),
             Self::Or(a, b) => a.test(pads) || b.test(pads),
             Self::Not(a) => !a.test(pads),
@@ -148,7 +148,7 @@ pub struct Engine {
     clock: Timeline,
     history: Vec<(u64, Timeline)>,
     pub now: u64,
-    pub pads: u64,
+    pub pads: u128,
     pub outcome: ScenarioOutcome,
     waiters: Vec<Waiter>,
     ready: VecDeque<Ready>,
@@ -290,7 +290,7 @@ impl Engine {
                 result: ReadyResult::Timeout(Box::new(failure)),
             });
         } else if let Condition::Level(pin, level) = condition {
-            if pin < 64 && (self.pads & (1u64 << pin) != 0) == level {
+            if pin < 128 && (self.pads & (1u128 << pin) != 0) == level {
                 self.enqueue(Ready {
                     id,
                     result: ReadyResult::Event(Event {
@@ -519,7 +519,7 @@ impl Engine {
             self.outcome.failure = Some(failure);
         }
     }
-    pub fn observe(&mut self, tick: u64, pads: u64, events: &[Event]) {
+    pub fn observe(&mut self, tick: u64, pads: u128, events: &[Event]) {
         let pads_changed = pads != self.pads;
         self.now = tick;
         self.pads = pads;
@@ -633,8 +633,8 @@ impl Engine {
             } else {
                 let match_event = waiter.condition.as_ref().and_then(|condition| {
                     if let Condition::Level(pin, level) = condition
-                        && *pin < 64
-                        && (pads & (1u64 << pin) != 0) == *level
+                        && *pin < 128
+                        && (pads & (1u128 << pin) != 0) == *level
                         && tick <= waiter.deadline
                     {
                         return Some(Event {

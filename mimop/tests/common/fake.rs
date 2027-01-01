@@ -85,6 +85,7 @@ impl BoardInput for Fake {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: 1 << 2,
+            gpio_drive_upper: 0,
             ethernet: true,
             paced_uart_ports: if self.uart_mode == 3 && self.uart_attempts > 0 {
                 0

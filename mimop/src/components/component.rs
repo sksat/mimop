@@ -164,15 +164,15 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
                 // Observers can share a pad with a driver or other LEDs.
                 board
                     .pin_by_name(pin)
-                    .filter(|&n| n < 64 && n < board.gpio_output_state().pin_count)
+                    .filter(|&n| n < board.gpio_output_state().pin_count || caps.can_drive(n))
                     .ok_or_else(|| format!("cannot observe {pin}"))?;
                 continue;
             }
             let n = board
                 .pin_by_name(pin)
-                .filter(|&n| n < 64 && caps.gpio_drive_mask & (1 << n) != 0)
+                .filter(|&n| caps.can_drive(n))
                 .ok_or_else(|| format!("cannot drive {pin}"))?;
-            if board.button_gpio_mask() & (1 << n) != 0 {
+            if n < 64 && board.button_gpio_mask() & (1 << n) != 0 {
                 return Err(format!("{pin} used by board button"));
             }
             if !used.insert(n) {
@@ -192,17 +192,25 @@ impl ComponentSpec {
             return None;
         };
         let pin = board.pin_by_name(&c.pins.first()?.1)?;
-        let mask = 1u64.checked_shl(pin.into())?;
+        let mask = 1u64 << (pin % 64);
         let state = if matches!(self, Self::Led(_)) {
-            let levels = board.gpio_pad_levels().unwrap_or_else(|| {
-                let g = board.gpio_output_state();
-                g.output & g.output_enable
-            });
+            let levels = if pin >= 64 {
+                board.gpio_upper_levels()
+            } else {
+                board.gpio_pad_levels().unwrap_or_else(|| {
+                    let g = board.gpio_output_state();
+                    g.output & g.output_enable
+                })
+            };
             ComponentState::Led {
                 on: (levels & mask != 0) == c.high,
             }
         } else {
-            let d = board.external_gpio_drive();
+            let d = if pin >= 64 {
+                board.external_gpio_upper()
+            } else {
+                board.external_gpio_drive()
+            };
             ComponentState::PushButton {
                 pressed: d.drive & mask != 0 && (d.level & mask != 0) == c.high,
             }

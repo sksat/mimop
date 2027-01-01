@@ -10,7 +10,6 @@ export interface PinMark {
 export function headerSignal(pins: ReadonlyMap<string, PinMark>, label: string, gpio?: number) {
   if (!pins.size) return undefined;
   const [alias, padName] = label.split(/[ /]/);
-  // MB1364 also displays pads outside the PA–PD GPIO snapshot.
   const pad = gpio === undefined ? padName ?? alias : gpioPad(gpio);
   return pins.get(pad) ?? pins.get(alias) ?? pins.get(`GP${gpio}`);
 }
