@@ -199,8 +199,19 @@ impl HartBus<'_> {
     pub(super) fn poll_word(&mut self, addr: u32, now: u64) -> Option<(u32, Option<u64>)> {
         let p = &self.inner.periph;
         let change = match addr {
-            0x400b_0028 | 0x400b_000c => p.timer0.next_increment(now),
-            0x400b_8028 | 0x400b_800c => p.timer1.next_increment(now),
+            0x400b_0028 | 0x400b_000c | 0x400b_8028 | 0x400b_800c => {
+                // These window-local reads already have a decoded timer and offset.
+                self.check(addr, self.data, false).ok()?;
+                let index = ((addr >> 15) & 1) as usize;
+                let change = if index == 0 {
+                    p.timer0.next_increment(now)
+                } else {
+                    p.timer1.next_increment(now)
+                };
+                self.inner.tick = Tick(now);
+                let value = self.inner.periph.read_timer(index, addr & 0xfff, Tick(now));
+                return Some((value, Some(change)));
+            }
             0xd000_01b0 => {
                 let change = p.sio.interrupts.next_increment(now);
                 self.inner.tick = Tick(now);

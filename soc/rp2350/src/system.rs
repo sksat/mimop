@@ -1598,6 +1598,18 @@ impl Peripherals {
         }
     }
 
+    fn read_timer(&mut self, index: usize, offset: u32, tick: Tick) -> u32 {
+        if !self.sysctrl.ticks.running(2 + index) {
+            self.sysctrl.leniency.record(Leniency::TimerWithoutTick);
+        }
+        let timer = if index == 0 {
+            &mut self.timer0
+        } else {
+            &mut self.timer1
+        };
+        timer.read(tick, offset)
+    }
+
     // The bus has the instruction's tick. Wire events bound the window, and
     // FIFO changes (including ROM replies) require an escaping access, so
     // these reads see step_one's state. Settle ignores TIMELR's high latch.
@@ -7826,18 +7838,7 @@ impl<'a, L> SystemBus<'a, L> {
                 }
             }
             MmioRegion::Timer { index, offset, .. } => {
-                if !self.periph.sysctrl.ticks.running(2 + index) {
-                    self.periph
-                        .sysctrl
-                        .leniency
-                        .record(Leniency::TimerWithoutTick);
-                }
-                let timer = if index == 0 {
-                    &mut self.periph.timer0
-                } else {
-                    &mut self.periph.timer1
-                };
-                Some(timer.read(self.tick, offset))
+                Some(self.periph.read_timer(index, offset, self.tick))
             }
             MmioRegion::Dma { offset, .. } => {
                 let level = self
