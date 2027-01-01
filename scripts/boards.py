@@ -99,6 +99,8 @@ def expand(path, board):
         label, other = by_pad.get(pad, (pad, []))
         signals.append(dict(gpio=gpio, label=label, aliases=other))
         for name in [label, *other]:
+            if not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", name):
+                raise ValueError(f"{path}: invalid signal name {name!r}")
             if name.lower() in seen:
                 raise ValueError(f"{path}: duplicate signal {name}")
             seen.add(name.lower())

@@ -37,6 +37,7 @@ fn shared_signal_has_unambiguous_names_and_contacts() {
             "line",
         ),
         (UNO.replace("PC4", "PC7"), "PC7"),
+        (UNO.replace("SDA", "bad name"), "bad name"),
     ] {
         let err = parse(&bad).unwrap_err();
         assert!(err.contains("uno.toml") && err.contains(key), "{err}");

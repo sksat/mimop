@@ -19,6 +19,15 @@ class BoardWiring(unittest.TestCase):
         for word in [str(path), "typo", "rp2040", "stm32f411re"]:
             self.assertIn(word, str(error.exception))
 
+    def test_signal_names(self):
+        path = ROOT / "board/arduino-uno/board.toml"
+        for name in ["bad name", "D13/SCK", ""]:
+            board = tomllib.loads(path.read_text())
+            label = next(iter(board["electrical"]["aliases"]))
+            board["electrical"]["aliases"][label].append(name)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "invalid signal name"):
+                boards.expand(path, board)
+
     def test_fixed_wiring(self):
         # UM1724, sections 6.4, 6.5 and 6.8 (clock, LEDs and USART).
         path = ROOT / "board/nucleo-f411re/board.toml"

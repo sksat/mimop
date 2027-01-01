@@ -25,6 +25,8 @@ mod tests {
             ))
             .unwrap()
         );
+        let unnumbered = source.replacen("pitch =", "unnumbered = true\npitch =", 1);
+        assert_eq!(parse(&unnumbered).unwrap().pins[0].number, "");
         let bad = source.replace("stm32f411re", "unknown-chip");
         let err = parse(&bad).unwrap_err();
         assert!(

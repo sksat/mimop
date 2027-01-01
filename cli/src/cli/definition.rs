@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn combined_pad_label_uses_one_gpio() {
         let src = include_str!("../../../examples/custom-board/board.toml");
-        let combined = src.replace(r#"pads = ["Status""#, r#"pads = ["Status/lamp""#);
+        let combined = src.replace(r#"pins = ["Status""#, r#"pins = ["Status/lamp""#);
         let (_, factory) = load("combined.toml", &combined).unwrap();
         let view = factory.view.unwrap();
         assert_eq!(view.pins[0].name, "Status/lamp");

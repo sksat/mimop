@@ -145,7 +145,7 @@ pub fn validate(
             i,
             "name",
         )?;
-        check(label(&p.number), "pins", i, "number")?;
+        check(p.number.is_empty() || label(&p.number), "pins", i, "number")?;
         check(
             point(&p.at)
                 && !v.pins[..i]

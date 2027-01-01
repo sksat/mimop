@@ -81,6 +81,14 @@ pub struct Pad {
     pub gpio: Option<u8>,
 }
 
+/// Names appear in `--input` and as `D13/SCK` in headers. scripts/boards.py has the same rule.
+fn signal_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+}
+
 fn read_pins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Pad>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -409,7 +417,7 @@ impl Definition {
                 }
                 labels.insert(&s.label);
                 for n in std::iter::once(&s.label).chain(&s.aliases) {
-                    if !valid(n) || !names.insert(n.to_ascii_lowercase()) {
+                    if !signal_name(n) || !names.insert(n.to_ascii_lowercase()) {
                         return Err(format!("signals.{n}: invalid or duplicate name"));
                     }
                 }
@@ -512,7 +520,10 @@ impl Definition {
                     at: p
                         .at
                         .ok_or_else(|| format!("{}:{}: missing at", h.id, p.position))?,
-                    number: p.number.unwrap_or(p.position).to_string(),
+                    number: match p.number.unwrap_or(p.position) {
+                        0 => String::new(),
+                        n => n.to_string(),
+                    },
                     side: h
                         .side
                         .clone()

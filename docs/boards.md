@@ -300,7 +300,8 @@ List any disconnected pins in `unused = ["GP23"]` under `[electrical]`.
 Each key in `[electrical.aliases]` is the primary label. If the board prints
 a different name, put the MCU pin first in the list. For example,
 `D13 = ["PB5", "SCK"]` on an UNO gives all three names to one signal.
-Use exact spelling in the file. Input names are case insensitive.
+Names consist of letters, digits, `.`, `_`, `+` and `-`. Use exact spelling in the file.
+Input names are case insensitive.
 
 List `pins` in physical order. Positions start at 1 and count up. To count
 down from 40, set `first = 40` and `reverse = true` on the connector.
