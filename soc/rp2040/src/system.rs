@@ -7439,13 +7439,8 @@ impl DebugTarget for Rp2040System {
 }
 
 // ---------------------------------------------------------------------------
-// RP2040 §2.1.4. IO slaves sample all 32 data lines.
 fn io_data(value: u32, width: u32) -> u32 {
-    match width {
-        1 => u32::from_le_bytes([value as u8; 4]),
-        2 => u32::from(value as u16) * 0x0001_0001,
-        _ => value,
-    }
+    mimop_rp_common::write_kind::io_data(0, value, width)
 }
 
 // Only validated memory and PIO FIFO slots enter this path.

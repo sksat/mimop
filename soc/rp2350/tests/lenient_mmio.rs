@@ -14,7 +14,7 @@ const TBMAN: u32 = 0x4016_0000;
 /// A reserved word in a modelled slave, to check warning order across blocks.
 const TRNG: u32 = 0x400f_0000;
 /// Gap between ADC (0x400a0000) and PWM (0x400a8000): not a slave.
-const HOLE: u32 = 0x400a_4000;
+const HOLE: u32 = 0x4011_0000;
 const USB_DPRAM: u32 = 0x5010_0000;
 const OTP_DATA: u32 = 0x4013_0000;
 
@@ -157,7 +157,7 @@ fn strict_is_the_default_and_unmodelled_slave_access_halts_as_before() {
 }
 
 #[test]
-fn lenient_registers_merge_lanes_and_apply_atomic_aliases_to_selected_lanes() {
+fn lenient_registers_replicate_before_atomic_aliases() {
     let mut sys = system(MmioPolicy::Lenient);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
 
@@ -165,20 +165,25 @@ fn lenient_registers_merge_lanes_and_apply_atomic_aliases_to_selected_lanes() {
     assert_eq!(read32(&mut sys, TBMAN), 0x1122_3344);
 
     write8(&mut sys, TBMAN + 1, 0xaa);
-    assert_eq!(read32(&mut sys, TBMAN), 0x1122_aa44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xaaaa_aaaa);
     write16(&mut sys, TBMAN + 2, 0xbbcc);
-    assert_eq!(read32(&mut sys, TBMAN), 0xbbcc_aa44);
-    assert_eq!(read8(&mut sys, TBMAN + 1), 0xaa);
-    assert_eq!(read16(&mut sys, TBMAN), 0xaa44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xbbcc_bbcc);
+    assert_eq!(read8(&mut sys, TBMAN + 1), 0xbb);
+    assert_eq!(read16(&mut sys, TBMAN), 0xbbcc);
 
     write32(&mut sys, TBMAN, 0x1122_3344);
     write8(&mut sys, TBMAN + 0x1001, 0xff);
-    assert_eq!(read32(&mut sys, TBMAN), 0x1122_cc44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xeedd_ccbb);
     write8(&mut sys, TBMAN + 0x2002, 0xf0);
-    assert_eq!(read32(&mut sys, TBMAN), 0x11f2_cc44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xfefd_fcfb);
     write8(&mut sys, TBMAN + 0x3003, 0x0f);
-    assert_eq!(read32(&mut sys, TBMAN), 0x10f2_cc44);
-    assert_eq!(read32(&mut sys, TBMAN + 0x1000), 0x10f2_cc44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xf0f0_f0f0);
+    assert_eq!(read32(&mut sys, TBMAN + 0x1000), 0xf0f0_f0f0);
+
+    write8(&mut sys, TBMAN + 0x4001, 0x12);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1200);
+    write16(&mut sys, TBMAN + 0x6002, 0x3456);
+    assert_eq!(read32(&mut sys, TBMAN + 0x4000), 0x3456_1200);
 
     assert!(!sys.is_halted());
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
@@ -189,7 +194,7 @@ fn first_narrow_alias_write_warning_keeps_original_address_and_width() {
     let mut sys = system(MmioPolicy::Lenient);
     write8(&mut sys, TBMAN + 0x1001, 0xa5);
 
-    assert_eq!(read32(&mut sys, TBMAN), 0x0000_a501);
+    assert_eq!(read32(&mut sys, TBMAN), 0xa5a5_a5a4);
     assert_eq!(
         sys.lenient_mmio_warnings(),
         vec![

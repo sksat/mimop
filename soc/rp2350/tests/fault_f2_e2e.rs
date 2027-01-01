@@ -299,7 +299,7 @@ fn unmodelled_peripheral_bus_errors_still_halt() {
     // emulator gap must not be reported to the firmware as a BusFault.
     let mut sys = boot(&[0x6801]);
     sys.scs0.write(0xD24, FAULTS_ENA);
-    arm_mut(&mut sys).reg.r[0] = 0x400a_4000;
+    arm_mut(&mut sys).reg.r[0] = 0x4011_0000;
     assert!(!sys.step_one());
     let reason = sys.halt_reason().unwrap();
     assert!(reason.contains("Unmapped"), "{reason}");

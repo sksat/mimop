@@ -23,6 +23,7 @@ use mimop_rp_common::dma::{DmaControllerN, DmaTransfer};
 use mimop_rp_common::dw_apb_i2c::{I2c, IC_DATA_CMD};
 use mimop_rp_common::elf::{ElfError, ElfLoadResult};
 
+use crate::silicon_map::io_address;
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::io_bank::{
     FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM, FUNCSEL_SIO, IoBank0,
@@ -34,7 +35,7 @@ use mimop_rp_common::pio::block::PioBlockV1 as PioBlock;
 use mimop_rp_common::pl022::Spi;
 use mimop_rp_common::pwm::{Pwm, PwmLayout};
 use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
-use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::{WriteKind, io_data};
 
 use crate::bootrom;
 use crate::cpu::coproc::CoprocPorts;
@@ -7392,32 +7393,6 @@ fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
 
 /// RP2350 EPPB base (datasheet §3.7.5, `EPPB_BASE` in the SDK).
 const EPPB_BASE: u32 = 0xE008_0000;
-
-// RP2350 §§2.1.5, 2.2. OTP data and CoreSight use bit 14 for addressing.
-fn io_address(address: u32) -> u32 {
-    match address {
-        0x4000_0000..=0x4012_7fff
-        | 0x4015_8000..=0x4016_7fff
-        | 0x5000_0000..=0x5000_7fff
-        | 0x5011_0000..=0x5011_7fff
-        | 0x5020_0000..=0x5060_7fff => address & !0x4000,
-        _ => address,
-    }
-}
-
-fn io_data(address: u32, value: u32, width: u32) -> u32 {
-    if width == 4 {
-        return value;
-    }
-    if address & 0x4000 != 0 && matches!(address >> 28, 4 | 5) {
-        return (value & (u32::MAX >> (32 - width * 8))) << ((address & 3) * 8);
-    }
-    if width == 1 {
-        u32::from_le_bytes([value as u8; 4])
-    } else {
-        u32::from(value as u16) * 0x0001_0001
-    }
-}
 
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {

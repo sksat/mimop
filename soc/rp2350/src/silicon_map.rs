@@ -1,7 +1,7 @@
 //! RP2350 peripheral slaves from pico-sdk `addressmap.h` and datasheet §2.2.
 //!
-//! Register blocks with atomic aliases occupy 0x4000-byte slots. Data windows,
-//! BOOTRAM, CoreSight and DFT do not have aliases; USBCTRL_DPRAM is only 4 KiB.
+//! Register blocks with atomic aliases occupy two 0x4000-byte slots. Data windows,
+//! CoreSight and DFT do not have aliases; USBCTRL_DPRAM is only 4 KiB.
 //! SIO has no aliases; PPB, ROM, SRAM, XIP memory and XIP_SRAM are not
 //! peripheral slaves here. BOOTRAM is kept because its lock registers are
 //! reached through its APB slot. The densely packed CoreSight blocks are
@@ -185,7 +185,7 @@ pub const PERIPHERAL_SLAVES: &[PeripheralSlave] = &[
         name: "BOOTRAM",
         base: 0x400e_0000,
         size: SLAVE_SLOT_SIZE,
-        aliases: false,
+        aliases: true,
     },
     PeripheralSlave {
         name: "ROSC",
@@ -341,8 +341,21 @@ pub const PERIPHERAL_SLAVES: &[PeripheralSlave] = &[
     },
 ];
 
+// RP2350 §§2.1.5, 2.2. OTP data and CoreSight use bit 14 for addressing.
+pub(crate) fn io_address(address: u32) -> u32 {
+    match address {
+        0x4000_0000..=0x4012_7fff
+        | 0x4015_8000..=0x4016_7fff
+        | 0x5000_0000..=0x5000_7fff
+        | 0x5011_0000..=0x5011_7fff
+        | 0x5020_0000..=0x5060_7fff => address & !0x4000,
+        _ => address,
+    }
+}
+
 /// Identify a slave using the original address, before removing alias bits.
 pub fn slave_for_address(address: u32) -> Option<PeripheralSlave> {
+    let address = io_address(address);
     PERIPHERAL_SLAVES
         .iter()
         .copied()
@@ -351,7 +364,7 @@ pub fn slave_for_address(address: u32) -> Option<PeripheralSlave> {
 
 /// Remove atomic-alias selection and sub-word lane bits after slave gating.
 pub fn canonical_word_address(address: u32) -> u32 {
-    address & !0x3003
+    io_address(address) & !0x3003
 }
 
 #[cfg(test)]
@@ -436,7 +449,6 @@ mod tests {
                         | "CORESIGHT_TPIU"
                         | "CORESIGHT_TRACE"
                         | "DFT"
-                        | "BOOTRAM"
                 );
                 let size = if name == "USBCTRL_DPRAM" {
                     0x1000
@@ -455,7 +467,7 @@ mod tests {
             assert_eq!(slave_for_address(slave.base), Some(*slave));
             assert_eq!(slave_for_address(slave.base + slave.size - 1), Some(*slave));
             if slave.aliases {
-                for alias in [0, 0x1000, 0x2000, 0x3000] {
+                for alias in (0..0x8000).step_by(0x1000) {
                     let address = slave.base + alias;
                     assert_eq!(slave_for_address(address), Some(*slave));
                     assert_eq!(canonical_word_address(address), slave.base);
@@ -471,16 +483,9 @@ mod tests {
             0x1000_0000, // XIP memory
             0x13ff_c000, // XIP_SRAM
             0x2000_0000, // SRAM
-            0x400a_4000, // APB gap between ADC and PWM
-            0x400c_4000, // gap between HSTX_CTRL and XIP_CTRL
-            0x400e_4000, // gap between BOOTRAM and ROSC
             0x4011_0000, // gap between TICKS and OTP
-            0x4016_4000, // gap after TBMAN
-            0x5000_4000, // gap after DMA
             0x5010_1000, // gap after USBCTRL_DPRAM
             0x5010_3fff, // gap after USBCTRL_DPRAM
-            0x5011_4000, // gap after USBCTRL_REGS
-            0x5020_4000, // gap after PIO0
             0x5070_4000, // gap after CORESIGHT_TRACE
             0xd000_0000, // SIO
             0xe000_0000, // PPB

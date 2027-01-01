@@ -283,7 +283,7 @@ fn strict_is_the_default_and_unmodelled_slave_access_halts_as_before() {
 }
 
 #[test]
-fn lenient_registers_merge_lanes_and_apply_atomic_aliases_to_selected_lanes() {
+fn lenient_registers_replicate_before_atomic_aliases() {
     let mut sys = system(MmioPolicy::Lenient);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
 
@@ -291,20 +291,20 @@ fn lenient_registers_merge_lanes_and_apply_atomic_aliases_to_selected_lanes() {
     assert_eq!(read32(&mut sys, TBMAN), 0x1122_3344);
 
     write8(&mut sys, TBMAN + 1, 0xaa);
-    assert_eq!(read32(&mut sys, TBMAN), 0x1122_aa44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xaaaa_aaaa);
     write16(&mut sys, TBMAN + 2, 0xbbcc);
-    assert_eq!(read32(&mut sys, TBMAN), 0xbbcc_aa44);
-    assert_eq!(read8(&mut sys, TBMAN + 1), 0xaa);
-    assert_eq!(read16(&mut sys, TBMAN), 0xaa44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xbbcc_bbcc);
+    assert_eq!(read8(&mut sys, TBMAN + 1), 0xbb);
+    assert_eq!(read16(&mut sys, TBMAN), 0xbbcc);
 
     write32(&mut sys, TBMAN, 0x1122_3344);
     write8(&mut sys, TBMAN + 0x1001, 0xff);
-    assert_eq!(read32(&mut sys, TBMAN), 0x1122_cc44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xeedd_ccbb);
     write8(&mut sys, TBMAN + 0x2002, 0xf0);
-    assert_eq!(read32(&mut sys, TBMAN), 0x11f2_cc44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xfefd_fcfb);
     write8(&mut sys, TBMAN + 0x3003, 0x0f);
-    assert_eq!(read32(&mut sys, TBMAN), 0x10f2_cc44);
-    assert_eq!(read32(&mut sys, TBMAN + 0x1000), 0x10f2_cc44);
+    assert_eq!(read32(&mut sys, TBMAN), 0xf0f0_f0f0);
+    assert_eq!(read32(&mut sys, TBMAN + 0x1000), 0xf0f0_f0f0);
 
     assert!(!sys.is_halted());
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
@@ -315,7 +315,7 @@ fn first_narrow_alias_write_warning_keeps_original_address_and_width() {
     let mut sys = system(MmioPolicy::Lenient);
     write8(&mut sys, TBMAN + 0x1001, 0xa5);
 
-    assert_eq!(read32(&mut sys, TBMAN), 0x0000_a505);
+    assert_eq!(read32(&mut sys, TBMAN), 0xa5a5_a5a0);
     assert_eq!(
         sys.lenient_mmio_warnings(),
         vec![
@@ -391,7 +391,7 @@ fn non_aliased_register_window_keeps_alias_shaped_offsets_distinct() {
     write8(&mut sys, XIP_RESERVED + 0x2001, 0xa5);
 
     assert_eq!(read32(&mut sys, XIP_RESERVED), 0x1122_3344);
-    assert_eq!(read32(&mut sys, XIP_RESERVED + 0x2000), 0x0000_a500);
+    assert_eq!(read32(&mut sys, XIP_RESERVED + 0x2000), 0xa5a5_a5a5);
     let warnings = sys.lenient_mmio_warnings();
     assert_eq!(warnings.len(), 2);
     assert!(warnings[0].contains("register 0x14000040"));

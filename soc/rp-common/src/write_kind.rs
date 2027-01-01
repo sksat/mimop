@@ -1,3 +1,19 @@
+/// RP2040 §2.1.4 and RP2350 §2.1.5. Pass the zero-fill offset only on RP2350.
+#[inline]
+pub fn io_data(zero_fill_offset: u32, value: u32, width: u32) -> u32 {
+    if width == 4 {
+        return value;
+    }
+    if zero_fill_offset & 0x4000 != 0 {
+        return (value & (u32::MAX >> (32 - width * 8))) << ((zero_fill_offset & 3) * 8);
+    }
+    if width == 1 {
+        u32::from_le_bytes([value as u8; 4])
+    } else {
+        u32::from(value as u16) * 0x0001_0001
+    }
+}
+
 /// Write operation kind for peripheral register access.
 /// RP2040 peripherals support atomic XOR/SET/CLR aliases at address offsets
 /// +0x1000/+0x2000/+0x3000 (datasheet §2.1.2; pico-sdk REG_ALIAS_{XOR,SET,CLR}_BITS).

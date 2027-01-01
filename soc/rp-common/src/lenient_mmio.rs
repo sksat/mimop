@@ -14,6 +14,16 @@ pub struct PeripheralSlave {
     pub aliases: bool,
 }
 
+impl PeripheralSlave {
+    fn register(self, address: u32) -> u32 {
+        if self.aliases {
+            self.base + ((address - self.base) & 0x3fff)
+        } else {
+            address
+        }
+    }
+}
+
 /// Lenient policy using the selected SoC's slave address map.
 pub struct RpPolicy {
     pub lookup: fn(u32) -> Option<PeripheralSlave>,
@@ -36,7 +46,7 @@ impl LenientPolicy for RpPolicy {
         pc: u32,
     ) -> Option<u32> {
         let slave = (self.lookup)(address)?;
-        let word = word_address(address, slave.aliases);
+        let word = word_address(slave.register(address), slave.aliases);
         store.record_access(
             slave.name,
             slave.base,
@@ -47,7 +57,7 @@ impl LenientPolicy for RpPolicy {
             tick,
             pc,
         );
-        read(store, address, width, slave.aliases)
+        read(store, slave.register(address), width, slave.aliases)
     }
     fn write(
         &self,
@@ -61,7 +71,7 @@ impl LenientPolicy for RpPolicy {
         let Some(slave) = (self.lookup)(address) else {
             return false;
         };
-        let word = word_address(address, slave.aliases);
+        let word = word_address(slave.register(address), slave.aliases);
         store.record_access(
             slave.name,
             slave.base,
@@ -72,7 +82,14 @@ impl LenientPolicy for RpPolicy {
             tick,
             pc,
         );
-        write(store, address, width, value, slave.aliases)
+        write(
+            store,
+            slave.register(address),
+            width,
+            value,
+            slave.aliases,
+            address - slave.base,
+        )
     }
 }
 
@@ -83,7 +100,13 @@ pub fn from_state(
     lookup: fn(u32) -> Option<PeripheralSlave>,
 ) -> Result<LenientMmio, StateError> {
     LenientMmio::from_state(state, reset_values, |address| {
-        lookup(address).map(|slave| (slave.name, slave.base, word_address(address, slave.aliases)))
+        lookup(address).map(|slave| {
+            (
+                slave.name,
+                slave.base,
+                word_address(slave.register(address), slave.aliases),
+            )
+        })
     })
 }
 
@@ -104,19 +127,18 @@ pub fn read(store: &LenientMmio, address: u32, width: u8, aliases: bool) -> Opti
     Some((word >> shift) & mask)
 }
 
-/// Write the addressed lanes, using Normal semantics outside atomic-alias windows.
-pub fn write(store: &mut LenientMmio, address: u32, width: u8, value: u32, aliases: bool) -> bool {
-    let shift = match width {
-        1 => (address & 3) * 8,
-        2 => ((address >> 1) & 1) * 16,
-        _ => 0,
-    };
-    let lane_mask = match width {
-        1 => 0xff << shift,
-        2 => 0xffff << shift,
-        4 => u32::MAX,
-        _ => return false,
-    };
+fn write(
+    store: &mut LenientMmio,
+    address: u32,
+    width: u8,
+    value: u32,
+    aliases: bool,
+    offset: u32,
+) -> bool {
+    if !matches!(width, 1 | 2 | 4) {
+        return false;
+    }
+    let data = crate::write_kind::io_data(offset, value, width.into());
     let kind = if aliases {
         match (address >> 12) & 3 {
             1 => MmioWriteKind::Xor,
@@ -127,12 +149,7 @@ pub fn write(store: &mut LenientMmio, address: u32, width: u8, value: u32, alias
     } else {
         MmioWriteKind::Normal
     };
-    store.write(
-        word_address(address, aliases),
-        value << shift,
-        lane_mask,
-        kind,
-    );
+    store.write(word_address(address, aliases), data, u32::MAX, kind);
     true
 }
 
@@ -186,23 +203,23 @@ mod tests {
     const BASE: u32 = 0x4013_0000;
 
     #[test]
-    fn aliased_writes_keep_atomic_lane_semantics() {
+    fn aliased_writes_apply_replicated_data() {
         let mut store = LenientMmio::default();
-        assert!(write(&mut store, BASE, 4, 0x1122_3344, true));
-        assert!(write(&mut store, BASE + 0x2002, 1, 0xf0, true));
+        assert!(write(&mut store, BASE, 4, 0x1122_3344, true, 0));
+        assert!(write(&mut store, BASE + 0x2002, 1, 0xf0, true, 0));
 
-        assert_eq!(read(&store, BASE, 4, true), Some(0x11f2_3344));
-        assert_eq!(read(&store, BASE + 0x2000, 4, true), Some(0x11f2_3344));
+        assert_eq!(read(&store, BASE, 4, true), Some(0xf1f2_f3f4));
+        assert_eq!(read(&store, BASE + 0x2000, 4, true), Some(0xf1f2_f3f4));
     }
 
     #[test]
     fn non_aliased_writes_keep_alias_shaped_offsets_distinct() {
         let mut store = LenientMmio::default();
-        assert!(write(&mut store, BASE, 4, 0x1122_3344, false));
-        assert!(write(&mut store, BASE + 0x2001, 1, 0xa5, false));
+        assert!(write(&mut store, BASE, 4, 0x1122_3344, false, 0));
+        assert!(write(&mut store, BASE + 0x2001, 1, 0xa5, false, 0));
 
         assert_eq!(read(&store, BASE, 4, false), Some(0x1122_3344));
-        assert_eq!(read(&store, BASE + 0x2000, 4, false), Some(0x0000_a500));
+        assert_eq!(read(&store, BASE + 0x2000, 4, false), Some(0xa5a5_a5a5));
         assert_eq!(read(&store, BASE + 0x2001, 1, false), Some(0xa5));
     }
 
@@ -210,7 +227,7 @@ mod tests {
     fn invalid_widths_do_not_access_storage() {
         let mut store = LenientMmio::default();
         assert_eq!(read(&store, BASE, 3, true), None);
-        assert!(!write(&mut store, BASE, 3, 0xffff_ffff, true));
+        assert!(!write(&mut store, BASE, 3, 0xffff_ffff, true, 0));
         assert_eq!(read(&store, BASE, 4, true), Some(0));
     }
 }
