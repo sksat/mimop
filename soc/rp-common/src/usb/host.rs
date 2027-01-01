@@ -144,12 +144,24 @@ impl Port {
         !(self.paired && self.peer.is_some())
             && self.peer.as_ref().is_none_or(UsbDevicePort::valid_port)
             && (!d.is_rp2350() || !(self.e3 || self.e4))
+            && !(r.frame.is_some() && r.idle.is_some())
+            && (r.reset.is_none()
+                || (r.frame.is_none()
+                    && r.idle.is_none()
+                    && r.start.is_none()
+                    && r.flight.is_none()))
             && r.polls & !0xfffe == 0
             && r.wait.iter().all(|&v| v < 1024)
             && (d.registers[SIE_STATUS] & SPEED != SPEED)
             && (d.hosting() && (self.peer.is_some() || self.paired) || *r == Run::default())
             && r.flight.as_ref().is_none_or(|f| {
+                let speed = if f.low { Speed::Low } else { Speed::Full };
                 f.slot < 16
+                    && speed
+                        .limit(endpoint_type(f.control))
+                        .is_some_and(|max| usize::from(f.half & LENGTH) <= max)
+                    && (!is_iso(f.control) || f.answer == Answer::Silent)
+                    && !(f.input && f.answer == Answer::Ack)
                     && f.address < 128
                     && f.ep < 16
                     && (!f.setup || f.slot == 0 && !f.input && f.half == 8)
@@ -469,6 +481,14 @@ impl Port {
         }
     }
 }
+fn endpoint_type(control: u32) -> Endpoint {
+    match (control >> 26) & 3 {
+        0 => Endpoint::Control,
+        1 => Endpoint::Isochronous,
+        2 => Endpoint::Bulk,
+        _ => Endpoint::Interrupt,
+    }
+}
 impl Run {
     fn buffer(&self, d: &Controller, i: usize) -> (u32, u16, bool, bool) {
         let ctrl = d.read_ram(if i == 0 { 256 } else { 8 * i });
@@ -524,13 +544,11 @@ impl Run {
         let root_low = p.speed() == Speed::Low;
         let low = root_low || pre;
         let speed = if low { Speed::Low } else { Speed::Full };
-        let ty = match (control >> 26) & 3 {
-            0 => Endpoint::Control,
-            1 => Endpoint::Isochronous,
-            2 => Endpoint::Bulk,
-            _ => Endpoint::Interrupt,
-        };
-        if offset + len > 4096 || speed.limit(ty).is_none_or(|max| len > max) {
+        if offset + len > 4096
+            || speed
+                .limit(endpoint_type(control))
+                .is_none_or(|max| len > max)
+        {
             d.registers[SIE_STATUS] |= SIE_STATUS_RX_OVERFLOW;
             if i == 0 {
                 self.active = false;
@@ -588,5 +606,27 @@ impl Run {
         if self.idle.is_some() {
             self.idle = Some(end + 36000);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // RP2040 §4.1.2.9, RP2350 §12.7.3.9. The SIE cannot own two bus phases.
+    #[test]
+    fn reject_impossible_bus_phases() {
+        let mut l = Link::<150>::default();
+        l.peer_input("keyboard", &[]).unwrap();
+        l.device.write(0x40, 3, WriteKind::Normal).unwrap();
+        l.port.run.frame = Some(12000);
+        assert!(l.port.valid(&l.device));
+        l.port.run.idle = Some(36000);
+        assert!(!l.port.valid(&l.device));
+        l.port.run.idle = None;
+        l.port.run.reset = Some(120000);
+        assert!(!l.port.valid(&l.device));
+        l.port.run.frame = None;
+        assert!(l.port.valid(&l.device));
     }
 }
