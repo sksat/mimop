@@ -151,8 +151,7 @@ impl SerialBuses {
             s.set_apb_divider(div, now);
             s.set_clock_enabled(Spi(id).enabled(rcc), now);
             if s.i2s_selected() {
-                let (num, den) = rcc.i2s_ratio().unwrap_or_default();
-                s.set_i2s_clock(num, den, now);
+                s.i2s_kernel(rcc.i2s_ratio(), now);
             }
         }
         for id in I2cId::ALL {
@@ -354,6 +353,22 @@ impl Stm32g071Bus {
     }
     pub(super) fn spi_external(&mut self, key: usize) {
         let t = self.tick;
+        if matches!(key, 12 | 41)
+            && mimop_stm32_common::pin_functions::clock_input(
+                crate::pin_functions::SIGNALS,
+                &self.gpio,
+                key,
+                "I2S_CKIN",
+            )
+        {
+            if self.serial.spi[0].i2s_ckin(t, None) {
+                self.serial.spi[0].drive_i2s(&mut self.gpio);
+                self.serial.dirty |= 1;
+                self.invalidate_event_cache();
+                super::dma_channel::service(self, 0);
+            }
+            return;
+        }
         if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
             &mut self.serial.spi,
             &mut self.gpio,
@@ -586,14 +601,10 @@ impl Stm32g071Bus {
                 if self.serial.wire.as_ref().is_some_and(|w| w.observes(i)) {
                     s.observe_frame();
                 }
-                let mut reason = s.unsupported();
                 if o == spi::reg::I2SCFGR && s.i2s_selected() {
-                    match self.rcc.i2s_ratio() {
-                        Ok((num, den)) => s.set_i2s_clock(num, den, now),
-                        Err(e) => reason = Some(e),
-                    }
+                    s.i2s_kernel(self.rcc.i2s_ratio(), now);
                 }
-                reason
+                s.unsupported()
             }
             I2c(id) => {
                 let i = id.index();

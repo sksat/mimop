@@ -25,6 +25,7 @@ pub(super) struct Audio {
     num: u64,
     den: u64,
     phase: u128,
+    external: Option<u16>,
     pub(super) due: Option<Tick>,
     sub: u8,
     bit: u8,
@@ -72,6 +73,9 @@ impl Audio {
     pub(super) fn valid(&self, cfg: u32) -> bool {
         self.bit < Self::slot(cfg)
             && (Self::width(cfg) <= Self::slot(cfg) || (!self.running && self.due.is_none()))
+            && self
+                .external
+                .is_none_or(|n| n < 511 && self.due.is_none() && self.den == 0)
             && self.sub < 128 / Self::slot(cfg)
             && self.port.as_ref().is_none_or(AudioPort::valid)
             && self.phase < 2 * u128::from(self.den.max(1))
@@ -191,6 +195,25 @@ impl Audio {
             self.running = false;
         }
     }
+    fn edge(&mut self, cfg: u32, pr: u32, t: Tick, errors: &mut u32, extension: Option<&mut Spi>) {
+        if pr & MCK != 0 {
+            self.pins.mck = !self.pins.mck;
+        }
+        if self.running || self.pins.ck != (cfg & 8 != 0) {
+            self.sub += 1;
+            if pr & MCK == 0 || self.sub == 128 / Self::slot(cfg) {
+                self.sub = 0;
+                self.pins.ck = !self.pins.ck;
+                if self.pins.ck != (cfg & 8 != 0) {
+                    self.load(cfg, t);
+                    self.sample(cfg, t, errors);
+                }
+                if let Some(ext) = extension {
+                    ext.i2s_input(self.pins.ck, self.pins.ws, false, t);
+                }
+            }
+        }
+    }
     pub(super) fn sync(
         &mut self,
         cfg: u32,
@@ -201,23 +224,7 @@ impl Audio {
     ) {
         while let Some(t) = self.due.filter(|t| *t <= now) {
             self.due = None;
-            if pr & MCK != 0 {
-                self.pins.mck = !self.pins.mck;
-            }
-            if self.running || self.pins.ck != (cfg & 8 != 0) {
-                self.sub += 1;
-                if pr & MCK == 0 || self.sub == 128 / Self::slot(cfg) {
-                    self.sub = 0;
-                    self.pins.ck = !self.pins.ck;
-                    if self.pins.ck != (cfg & 8 != 0) {
-                        self.load(cfg, t);
-                        self.sample(cfg, t, errors);
-                    }
-                    if let Some(ext) = extension.as_mut() {
-                        ext.i2s_input(self.pins.ck, self.pins.ws, false, t);
-                    }
-                }
-            }
+            self.edge(cfg, pr, t, errors, extension.as_deref_mut());
             self.schedule(cfg, pr, true, t);
         }
     }
@@ -340,9 +347,58 @@ impl<I: Generation> Controller<I> {
             None
         }
     }
+    pub fn i2s_kernel(&mut self, ratio: Option<(u64, u64)>, now: Tick) {
+        let (num, den) = ratio.unwrap_or_default();
+        self.set_i2s_clock(num, den, now);
+        if ratio.is_some()
+            && let Shift::Audio(a) = &mut self.active
+        {
+            a.external = None;
+        }
+        if ratio.is_none()
+            && let Shift::Audio(a) = &mut self.active
+        {
+            a.external.get_or_insert(0);
+        }
+    }
+
+    /// Count two half-periods per kernel cycle, retaining odd-divider phase.
+    pub fn i2s_ckin(&mut self, now: Tick, extension: Option<&mut Spi>) -> bool {
+        let cfg = self.i2scfgr;
+        let pr = self.i2spr;
+        if !self.clock_enabled
+            || cfg & MASTER == 0
+            || !Audio::enabled(cfg)
+            || self.audio_error().is_some()
+        {
+            return false;
+        }
+        let Shift::Audio(a) = &mut self.active else {
+            return false;
+        };
+        let Some(phase) = &mut a.external else {
+            return false;
+        };
+        if !a.running && (cfg & RX != 0 || a.buffer.is_some()) {
+            a.running = true;
+        }
+        if !a.running && pr & MCK == 0 && a.pins.ck == (cfg & 8 != 0) {
+            return false;
+        }
+        let divisor = (2 * (pr & 255) + ((pr >> 8) & 1)) as u16;
+        *phase += 2;
+        if *phase < divisor {
+            return false;
+        }
+        *phase -= divisor;
+        a.edge(cfg, pr, now, &mut self.errors, extension);
+        true
+    }
     pub fn set_i2s_clock(&mut self, num: u64, den: u64, now: Tick) {
         if let Shift::Audio(a) = &mut self.active {
             if (a.num, a.den) != (num, den) {
+                a.due = None;
+                a.external = None;
                 a.num = num;
                 a.den = den;
                 a.phase = 0;

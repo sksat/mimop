@@ -475,3 +475,31 @@ fn master_spi_gpio() {
     }
     assert_eq!(b.read32(&(), SPI + 12).unwrap() & 255, 255);
 }
+
+// RM0444 §§5,35.7. The I2S_CKIN prescaler advances only on external clock cycles.
+#[test]
+fn external_audio_kernel() {
+    let mut b = Stm32g071Bus::new(None);
+    for (addr, v) in [
+        (RCC + 52, 1),
+        (RCC + 64, 1 << 12),
+        (RCC + 0x54, 3 << 14),
+        (PA + 36, 5 << 16),
+        (PA, 2 << 24),
+        (SPI + 32, 2),
+        (SPI + 28, 0xe00),
+        (SPI + 12, 0x1234),
+    ] {
+        b.write32(&(), addr, v).unwrap();
+    }
+    assert!(b.halt_reason().is_none());
+    b.audio_port(SpiId::Spi1).unwrap();
+    for i in 1..=62 {
+        b.set_tick(Tick(i * 100));
+        assert!(b.audio_port(SpiId::Spi1).unwrap().take().is_none());
+        b.gpio_mut(PortId::A).set_external(12, Some(true));
+        b.gpio_mut(PortId::A).set_external(12, Some(false));
+    }
+    let sample = b.audio_port(SpiId::Spi1).unwrap().take().unwrap();
+    assert_eq!((sample.tick, sample.value), (Tick(6200), 0x1234));
+}

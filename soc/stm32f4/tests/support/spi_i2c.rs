@@ -851,3 +851,38 @@ fn spdif_timeout() {
     b.set_now(Tick(1311));
     assert_eq!(r(&mut b, a + 8) & 256, 256);
 }
+
+// RM0383 §20.4.5 and RM0390 §26.6. PC9 AF5 supplies the kernel, not the bit clock.
+#[test]
+fn external_audio_kernel() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 4);
+    w(&mut b, RCC + 68, 1 << 12);
+    if SPI_COUNT == 5 {
+        w(&mut b, RCC + 8, 1 << 23);
+    } else {
+        w(&mut b, RCC + 0x8c, 1 << 27);
+    }
+    w(&mut b, SPI + 32, 2);
+    w(&mut b, SPI + 28, 0xe00);
+    w(&mut b, SPI + 12, 0x2468);
+    assert_eq!(b.take_unsupported(), None);
+    b.audio_port(SpiId::One).unwrap();
+    let cycle = |b: &mut Bus| {
+        b.gpio_mut(PortId::C).set_external(9, Some(true));
+        b.gpio_mut(PortId::C).set_external(9, Some(false));
+    };
+    for _ in 0..64 {
+        cycle(&mut b);
+    }
+    w(&mut b, PA + 2048 + 36, 5 << 4);
+    w(&mut b, PA + 2048, 2 << 18);
+    for _ in 0..61 {
+        cycle(&mut b);
+    }
+    b.set_now(Tick(10000));
+    assert!(b.audio_port(SpiId::One).unwrap().take().is_none());
+    cycle(&mut b);
+    let sample = b.audio_port(SpiId::One).unwrap().take().unwrap();
+    assert_eq!((sample.tick, sample.value), (Tick(10000), 0x2468));
+}

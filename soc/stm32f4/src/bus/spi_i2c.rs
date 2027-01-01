@@ -476,6 +476,51 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     pub(super) fn spi_external(&mut self, key: usize) {
         let t = self.now;
+        if matches!(key, 2 | 41)
+            && mimop_stm32_common::pin_functions::clock_input(
+                C::PIN_SIGNALS,
+                &self.gpio,
+                key,
+                "I2S_CKIN",
+            )
+        {
+            let mut changed = false;
+            for &id in C::SPI {
+                let i = id.index();
+                let pair = self
+                    .ports
+                    .audio
+                    .as_ref()
+                    .and_then(|a| a.pair)
+                    .filter(|(master, _)| *master == id);
+                let advanced = if let Some((_, slave)) = pair {
+                    let [main, secondary] =
+                        self.ports.spi.get_disjoint_mut([i, slave.index()]).unwrap();
+                    let advanced = main.i2s_ckin(t, Some(secondary));
+                    if advanced {
+                        self.ports.update(slave.index(), true);
+                    }
+                    advanced
+                } else {
+                    let ext = self
+                        .ports
+                        .extensions
+                        .get_mut(i.wrapping_sub(1))
+                        .and_then(Option::as_deref_mut);
+                    self.ports.spi[i].i2s_ckin(t, ext)
+                };
+                if advanced {
+                    self.ports.spi[i].drive_i2s(&mut self.gpio);
+                    self.ports.update(i, true);
+                    changed = true;
+                }
+            }
+            if changed {
+                self.invalidate_ports();
+                self.service_dma();
+            }
+            return;
+        }
         if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
             &mut self.ports.spi,
             &mut self.gpio,
@@ -811,8 +856,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 ext.set_clock_enabled(enabled, self.now);
             }
             if spi.i2s_selected() {
-                let (num, den) = self.rcc.i2s_ratio(id.apb2()).unwrap_or_default();
-                spi.set_i2s_clock(num, den, self.now);
+                spi.i2s_kernel(self.rcc.i2s_ratio(id.apb2()), self.now);
             }
         }
         for id in I2cId::ALL {
@@ -941,13 +985,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 } else {
                     spi.read_lanes(offset, lanes, now)
                 };
-                let mut reason = spi.unsupported();
                 if write.is_some() && offset == crate::spi::reg::I2SCFGR && spi.i2s_selected() {
-                    match self.rcc.i2s_ratio(SpiId::ALL[i].apb2()) {
-                        Ok((num, den)) => spi.set_i2s_clock(num, den, now),
-                        Err(e) => reason = Some(e),
-                    }
+                    spi.i2s_kernel(self.rcc.i2s_ratio(SpiId::ALL[i].apb2()), now);
                 }
+                let reason = spi.unsupported();
                 (i, value, reason)
             }
             Target::I2c(i, o) => {

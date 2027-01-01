@@ -136,3 +136,23 @@ mod tests {
         assert_eq!(selected(TABLE, &port, 24), 0);
     }
 }
+
+/// Qualify an externally driven clock edge using the package's AF table.
+pub fn clock_input<P: GpioPortInstance>(
+    table: &Signals,
+    ports: &[GpioPort<P>],
+    key: usize,
+    signal: &str,
+) -> bool {
+    let Some(port) = ports.get(key / 16) else {
+        return false;
+    };
+    let n = key % 16;
+    if port.external_inputs()[n] != Some(true) || port.config(reg::MODER) >> (2 * n) & 3 != 2 {
+        return false;
+    }
+    let af = port.config(if n < 8 { reg::AFRL } else { reg::AFRH }) >> (4 * (n % 8)) & 15;
+    rows(table, key as u8)
+        .iter()
+        .any(|r| u32::from(r.1) == af && r.2.contains(&signal))
+}

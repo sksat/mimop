@@ -612,7 +612,8 @@ impl<C: F4Chip> F4Rcc<C> {
             source * u64::from(cfg >> 6 & 511),
         ))
     }
-    pub(crate) fn i2s_ratio(&self, apb2: bool) -> Result<(u64, u64), &'static str> {
+    // None selects I2S_CKIN. A disabled internal source has zero frequency.
+    pub(crate) fn i2s_ratio(&self, apb2: bool) -> Option<(u64, u64)> {
         let mux = if C::rcc_writable_mask(reg::CFGR) & (1 << 23) != 0 {
             self.read(reg::CFGR) >> 23 & 1
         } else {
@@ -622,10 +623,10 @@ impl<C: F4Chip> F4Rcc<C> {
         let source = u64::from(self.source_hz());
         let (reg, ready) = match mux {
             0 => (reg::PLLI2SCFGR, bit::CR_PLLI2SRDY),
-            1 => return Err("I2S_CKIN"),
+            1 => return None,
             2 => (reg::PLLCFGR, bit::CR_PLLRDY),
             _ => {
-                return Ok((
+                return Some((
                     cpu,
                     if self.read(reg::CR)
                         & (if self.read(reg::PLLCFGR) & bit::PLLCFGR_PLLSRC == 0 {
@@ -647,9 +648,9 @@ impl<C: F4Chip> F4Rcc<C> {
         let n = u64::from(cfg >> 6 & 511);
         let r = u64::from(cfg >> 28 & 7);
         if self.read(reg::CR) & ready == 0 || r < 2 {
-            return Ok((0, 0));
+            return Some((0, 0));
         }
-        Ok((cpu * m * r, source * n))
+        Some((cpu * m * r, source * n))
     }
 
     fn source_hz(&self) -> u32 {
