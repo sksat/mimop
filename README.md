@@ -155,7 +155,7 @@ Use `mimop errata --board pico2` to list the revisions and packages available on
 | RP2350 | SIO, PADS, DMA, Hazard3, OTP, reboot |
 
 `mimop errata` lists all errata of the chip and says what is missing. `--errata` turns
-single ones on or off:
+individual modelled defects on or off. Entries marked `needs --boot rom-flash` depend on the selected ROM and reject overrides.
 
 ```sh
 mimop errata --board pico2

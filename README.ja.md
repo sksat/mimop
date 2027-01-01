@@ -141,7 +141,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | RP2040 | watchdog、USB デバイス |
 | RP2350 | SIO、PADS、DMA、Hazard3、OTP、再起動 |
 
-`mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で個別に有効または無効にできます。
+`mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で再現済みの項目を個別に有効または無効にできます。`needs --boot rom-flash` の項目は ROM に依存するため変更できません。
 
 ```sh
 mimop errata --board pico2

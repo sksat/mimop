@@ -67,6 +67,7 @@ uses one of the missing features.
 | RP2350-E6: The R, W and X bits of the Hazard3 PMP are in reverse order | A2, A3, A4 | ✅ |
 | RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |
 | RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
+| RP2350-E9: Released GPIO can remain high despite a pull-down | A2 | 🟡 |
 | RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
 | RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
 | RP2350-E28: Page 62 and 63 keys control lock-word reads | A2, A3, A4 | 🟡 |
@@ -75,6 +76,8 @@ uses one of the missing features.
 ## RP2040 and RP2350
 
 Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
+
+RP2040 E6, E9 and E14 and RP2350 E10, E13–E15, E18, E22, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
 
 RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on A2. Denied registers read zero and ignore writes. DMA filtering remains unsupported.
 

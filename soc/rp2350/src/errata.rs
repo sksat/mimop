@@ -212,9 +212,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.1",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM runs, USB writer not emulated",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E11",
@@ -226,7 +224,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.10.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("XIP cache not modelled"),
+        model: ModelStatus::NotModelled("no dirty XIP cache line writeback"),
     },
     ErratumInfo {
         id: "RP2350-E12",
@@ -238,7 +236,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.11.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB clock phase and metastability are not simulated"),
     },
     ErratumInfo {
         id: "RP2350-E13",
@@ -250,9 +248,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.2",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM parser runs",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E14",
@@ -264,9 +260,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.3",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM function runs",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E15",
@@ -278,9 +272,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.4",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM runs with blank OTP",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E16",
@@ -316,9 +308,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.5",
         fixed_by: "RP2350 A4 bootrom, Documentation",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM runs, OTP ECC faults not emulated",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E19",
@@ -358,7 +348,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.8",
         fixed_by: "RP2350 A3 bootrom, Documentation",
-        model: ModelStatus::NotModelled("physical fault injection and OTP not emulated"),
+        model: ModelStatus::NotModelled("physical fault injection not emulated"),
     },
     ErratumInfo {
         id: "RP2350-E22",
@@ -370,9 +360,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.9",
         fixed_by: "RP2350 A3 bootrom, Documentation",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM parser runs",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E23",
@@ -384,7 +372,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.10",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM PICOBOOT USB protocol not emulated"),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E24",
@@ -408,9 +396,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.12",
         fixed_by: "RP2350 A4 bootrom, Documentation",
-        model: ModelStatus::NotModelled(
-            "DirectElf: boot ROM is HLE; RomFlash: real ROM validation runs",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E26",
@@ -470,7 +456,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.13",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM reboot API is HLE"),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2350-E31",

@@ -91,6 +91,8 @@ pub enum ErrataError {
     DuplicateOverride(String),
     #[error("{id} is not modelled ({reason}), it can only be forced off")]
     NotModelled { id: String, reason: &'static str },
+    #[error("{0} depends on the mask ROM image and cannot be overridden")]
+    MaskRom(String),
     #[error("invalid errata syntax: {0}")]
     InvalidSyntax(String),
 }
@@ -104,6 +106,7 @@ pub enum DefectKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ModelStatus {
     Modelled,
+    NeedsRom,
     Partial(&'static str),
     NotModelled(&'static str),
 }
@@ -243,6 +246,9 @@ impl ErrataSet {
                 return Err(ErrataError::DuplicateOverride(override_.id.clone()));
             }
             seen |= mask;
+            if table[i].model == ModelStatus::NeedsRom {
+                return Err(ErrataError::MaskRom(override_.id.clone()));
+            }
             match override_.action {
                 Override::ForceOn => {
                     if let ModelStatus::NotModelled(reason) = table[i].model {

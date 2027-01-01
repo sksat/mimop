@@ -123,6 +123,7 @@ pub fn print_active(board: Board, config: &ErrataConfig, set: ErrataSet) {
 
 fn model_label(model: ModelStatus) -> &'static str {
     match model {
+        ModelStatus::NeedsRom => "needs --boot rom-flash",
         ModelStatus::Modelled => "modelled",
         ModelStatus::Partial(_) => "partial",
         ModelStatus::NotModelled(_) => "not modelled",
@@ -165,7 +166,11 @@ pub fn cmd_errata(args: &ErrataArgs) -> i32 {
             },
             model_label(entry.model),
             entry.summary,
-            entry.source
+            match entry.model {
+                ModelStatus::Partial(why) | ModelStatus::NotModelled(why) =>
+                    format!("{} ({why})", entry.source),
+                _ => entry.source.to_owned(),
+            }
         );
     }
     0

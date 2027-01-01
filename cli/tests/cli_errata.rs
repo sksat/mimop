@@ -213,3 +213,28 @@ fn uno_revisions() {
     assert_eq!(status, 2);
     assert!(text.contains("never released"));
 }
+
+// RP2040 B.1.2 and RP2350 D.2 (reboot) are properties of the loaded image.
+#[test]
+fn mask_rom_errata_require_matching_rom() {
+    for (board, id) in [("pico", "RP2040-E14"), ("pico2", "RP2350-E30")] {
+        let (code, out) = cli(&["errata", "--board", board]);
+        assert_eq!(code, 0);
+        assert!(
+            out.lines()
+                .any(|line| line.starts_with(id) && line.contains("needs --boot rom-flash"))
+        );
+        for action in ["on", "off"] {
+            let (code, out) = cli(&[
+                "run",
+                "unused.bin",
+                "--board",
+                board,
+                "--errata",
+                &format!("{id}={action}"),
+            ]);
+            assert_eq!(code, 2);
+            assert!(out.contains("mask ROM"), "{out}");
+        }
+    }
+}

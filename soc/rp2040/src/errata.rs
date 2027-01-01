@@ -138,7 +138,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.4.1",
         fixed_by: "RP2040B2 bootrom. Fixed on RP2040B0 and RP2040B1 in Pico SDK. Custom user code should disable these inputs early on.",
-        model: ModelStatus::NotModelled("boot ROM is HLE (bootrom image not executed)"),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2040-E7",
@@ -162,7 +162,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.7.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("XIP stream FIFO not emulated"),
+        model: ModelStatus::NotModelled(
+            "stream FIFO fills synchronously, no pending QSPI read at abort",
+        ),
     },
     ErratumInfo {
         id: "RP2040-E9",
@@ -174,9 +176,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.1.1",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled(
-            "boot ROM is HLE and XIP cache-as-SRAM boot is not emulated",
-        ),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2040-E10",
@@ -238,7 +238,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.1.2",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM UF2 writer is HLE"),
+        model: ModelStatus::NeedsRom,
     },
     ErratumInfo {
         id: "RP2040-E15",
@@ -250,7 +250,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.5",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("USB erratum is not emulated"),
+        model: ModelStatus::NotModelled(
+            "USB host cannot inject bit-stuff errors during IN acknowledgement",
+        ),
     },
     ErratumInfo {
         id: "RP2040-E16",
@@ -262,7 +264,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.6",
         fixed_by: "Documentation, Software. Not fixed in the RP2040 bootrom.",
-        model: ModelStatus::NotModelled("USB erratum is not emulated"),
+        model: ModelStatus::NotModelled("USB clock phase and metastability are not simulated"),
     },
 ];
 
