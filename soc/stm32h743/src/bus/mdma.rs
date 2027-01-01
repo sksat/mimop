@@ -323,6 +323,21 @@ impl Stm32h743Bus {
                 .mapped_qspi(a, size as usize)
                 .ok_or_else(|| fault(a, false));
         }
+        if !ahb && matches!(a >> 28, 6..=8 | 12 | 13) {
+            let width = match size {
+                1 => AccessWidth::Byte,
+                2 => AccessWidth::HalfWord,
+                _ => AccessWidth::Word,
+            };
+            let mut out = 0;
+            for pos in (0..size).step_by(4) {
+                let v = self
+                    .external_access(a + pos, width, data.map(|d| (d >> (pos * 8)) as u32))
+                    .map_err(|_| fault(a + pos, write))?;
+                out |= u64::from(v) << (pos * 8);
+            }
+            return Ok(out);
+        }
         if ahb || !(0x40000000..0x60000000).contains(&a) {
             return Err(fault(a, write));
         }

@@ -29,6 +29,7 @@ impl Stm32h743Bus {
         self.sync(now);
         self.sync_rtc(now);
         self.rcc.system_reset(cause);
+        self.sd = Default::default();
         if self.caches.take().is_some() {
             self.enable_exact_cache();
         }
@@ -186,6 +187,12 @@ impl Stm32h743Bus {
             .chain(self.dma2d_due())
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
+            .chain(
+                self.sd
+                    .deadline(&self.fmc)
+                    .filter(|_| self.rcc.fmc_enabled())
+                    .map(Tick),
+            )
             .min()
     }
 
@@ -212,6 +219,14 @@ impl Stm32h743Bus {
             || !self.can.valid()
             || !self.eth.valid(tick)
             || self.caches.as_ref().is_some_and(|c| !c.valid())
+            || !self.sd.valid()
+            || self
+                .sdram
+                .iter()
+                .flatten()
+                .any(|d| !d.len().is_power_of_two() || !(1 << 20..=1 << 28).contains(&d.len()))
+            || self.nand.as_ref().is_some_and(|d| !d.valid())
+            || self.external.iter().flatten().any(|d| !d.valid())
             || !self.valid_checks()
             || self.ramecc_irq != self.ramecc.iter().any(ramecc::Ramecc::irq)
             || self

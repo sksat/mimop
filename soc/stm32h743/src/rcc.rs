@@ -685,7 +685,10 @@ impl Rcc {
         if !self.link_enabled(crate::bus::quadspi::GATE) || sleep && self.qspi_changes_in_sleep() {
             return Ok(None);
         }
-        let rate = match self.reg(D1CCIPR) >> 4 & 3 {
+        self.memory_ratio(4)
+    }
+    pub(crate) fn memory_ratio(&self, shift: u32) -> Result<Option<(u64, u64)>, &'static str> {
+        let rate = match self.reg(D1CCIPR) >> shift & 3 {
             0 => return Ok(Some((ahb(self.reg(D1CFGR)).into(), 1))),
             1 => self.pll_output(1, Output::Q),
             2 => self.pll_output(2, Output::R),
