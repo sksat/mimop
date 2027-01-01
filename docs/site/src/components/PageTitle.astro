@@ -1,0 +1,24 @@
+---
+// Tools that turn a page into text drop its head, so the Markdown needs a link in the body too.
+import Default from "@astrojs/starlight/components/PageTitle.astro";
+import { markdownPath } from "../repository.mjs";
+
+const { entry, lang } = Astro.locals.starlightRoute;
+---
+
+<Default />
+{entry.id !== "404" && (
+  <p class="page-source">
+    <a href={markdownPath(entry.id)}>{lang === "ja" ? "このページの Markdown" : "This page as Markdown"}</a>
+  </p>
+)}
+
+<style>
+  .page-source {
+    margin-top: 0.5rem;
+    font-size: var(--sl-text-sm);
+  }
+  .page-source a {
+    color: var(--sl-color-gray-2);
+  }
+</style>

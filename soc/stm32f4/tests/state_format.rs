@@ -4,7 +4,7 @@ use mimop_stm32f4::system::Stm32f411System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 19);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 20);
     let bytes = Stm32f411System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -12,14 +12,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "5634ae9e9e925d4c95eba1404e627b0200fcad02eb5fa81144364107b635b221",
+        hash, "e93c12572628e91ce67f4fd75e6bec1c4acc384092a54a8b4c357fbbad21d177",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 19);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 20);
     let mut system = Stm32f411System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -34,14 +34,14 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "bfd914b6d665fd61123d206b42885d3a1397a0e2f926d58b0ea44aaee2764608",
+        hash, "a64d1dca438d2e140aec6becf2d0fb15c100e4f928a2f2bcd67ec74ff7f3b1b9",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn lenient_payload_hash() {
-    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 19);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 20);
     let mut system = Stm32f411System::new(None);
     let mut flash = [0xff; 0x80];
     flash[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -75,7 +75,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "490388b091c2b5d06ef0950cf58cf81e999d70cca06c5b763f1a662705a1bfa7",
+        hash, "dc4bc794760600b9e07880ac49ac7d02972b088a1f3974ca199d83040fda24a5",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -87,7 +87,7 @@ type System = Stm32f411System;
 
 #[test]
 fn glue_payload_hash() {
-    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 19);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 20);
     let mut system = Stm32f411System::new(None);
     stm32_glue::enter_hardfault(&mut system);
     for (address, value) in [
@@ -116,7 +116,7 @@ fn glue_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "6077cc423a2620a251a267b489bb2b0c95e4c40d4906ba38e918fa488cfdd928",
+        hash, "2e6a4ba6cf0d92c52fdb1036de1625e2963f911148a352755ee5366260686041",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

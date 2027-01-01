@@ -1,0 +1,153 @@
+{
+  "connectors": [],
+  "version": 1,
+  "name": "Panel",
+  "size": {
+    "width": 32.0,
+    "height": 45.0
+  },
+  "background": {
+    "kind": "outline",
+    "color": "#176b50"
+  },
+  "pins": [
+    {
+      "name": "PA0",
+      "gpio": 0,
+      "at": {
+        "x": 2.5,
+        "y": 5.0
+      },
+      "side": "left",
+      "number": "1",
+      "kind": "gpio"
+    },
+    {
+      "name": "PA1",
+      "gpio": 1,
+      "at": {
+        "x": 2.5,
+        "y": 13.0
+      },
+      "side": "left",
+      "number": "2",
+      "kind": "gpio"
+    },
+    {
+      "name": "PA2",
+      "gpio": 2,
+      "at": {
+        "x": 2.5,
+        "y": 21.0
+      },
+      "side": "left",
+      "number": "3",
+      "kind": "gpio"
+    },
+    {
+      "name": "PA3",
+      "gpio": 3,
+      "at": {
+        "x": 2.5,
+        "y": 29.0
+      },
+      "side": "left",
+      "number": "4",
+      "kind": "gpio"
+    },
+    {
+      "name": "GND",
+      "at": {
+        "x": 2.5,
+        "y": 37.0
+      },
+      "side": "left",
+      "number": "5",
+      "kind": "ground"
+    },
+    {
+      "name": "3V3",
+      "at": {
+        "x": 29.5,
+        "y": 5.0
+      },
+      "side": "right",
+      "number": "6",
+      "kind": "power"
+    },
+    {
+      "name": "PB0",
+      "gpio": 16,
+      "at": {
+        "x": 29.5,
+        "y": 13.0
+      },
+      "side": "right",
+      "number": "7",
+      "kind": "gpio"
+    },
+    {
+      "name": "PB1",
+      "gpio": 17,
+      "at": {
+        "x": 29.5,
+        "y": 21.0
+      },
+      "side": "right",
+      "number": "8",
+      "kind": "gpio"
+    },
+    {
+      "name": "PB2",
+      "gpio": 18,
+      "at": {
+        "x": 29.5,
+        "y": 29.0
+      },
+      "side": "right",
+      "number": "9",
+      "kind": "gpio"
+    },
+    {
+      "name": "PB3",
+      "gpio": 19,
+      "at": {
+        "x": 29.5,
+        "y": 37.0
+      },
+      "side": "right",
+      "number": "10",
+      "kind": "gpio"
+    }
+  ],
+  "leds": [
+    {
+      "index": 0,
+      "color": "#ff3030",
+      "shape": "circle",
+      "at": {
+        "x": 16.0,
+        "y": 12.0
+      }
+    }
+  ],
+  "buttons": [
+    {
+      "name": "B1",
+      "at": {
+        "x": 13.0,
+        "y": 28.0
+      },
+      "size": {
+        "width": 6.0,
+        "height": 5.0
+      }
+    }
+  ],
+  "uarts": [
+    {
+      "port": 0,
+      "label": "Console"
+    }
+  ]
+}

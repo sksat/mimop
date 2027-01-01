@@ -21,6 +21,7 @@ members = [
     "soc/stm32h743",
     "soc/ch32x035",
     "soc/nrf52840",
+    "board/arduino-nano",
     "board/arduino-uno",
     "board/pico",
     "board/pico2",

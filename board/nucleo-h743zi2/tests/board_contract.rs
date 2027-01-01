@@ -46,7 +46,7 @@ fn fixed_wiring() {
     ] {
         assert_eq!(b.pin_by_name(name), Some(pin));
     }
-    assert_eq!(b.pin_by_name("gpio64"), None);
+    assert_eq!(b.pin_by_name("gpio64"), Some(64));
     let bus = b.soc_mut().bus_mut();
     bus.write32(&(), 0x580244e0, 0x1e).unwrap();
     bus.write32(&(), 0x58020800, 0).unwrap();

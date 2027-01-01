@@ -1,9 +1,10 @@
 import { BLUE_PILL } from "./bluePill.ts";
-import { connectors } from "./nucleo144.ts";
+import { headersFor } from "./nucleo144.ts";
 import { padName } from "./nucleoHeaders.ts";
 import { nucleo64Headers, nucleo64Profile } from "./nucleo64.ts";
 import { headers, nrfPad, xiaoPins } from "./nrfPins.ts";
 import { PICO_LEFT_PINS, PICO_RIGHT_PINS } from "./picoFamily.ts";
+import { edgePins } from "./generatedPins.ts";
 import { UNO_PINS, XIAO_2040_PINS, XIAO_2350_PINS, XIAO_CH32_PINS } from "./pinTables.ts";
 import type { BoardId as Board } from "./catalog.js";
 
@@ -28,6 +29,7 @@ function sources(board: Board): { pins: { label: string; gpio?: number }[]; name
     case "xiao-nrf52840": return { pins: sides(xiaoPins), name: nrfPad };
     case "nrf52840-dk": return { pins: headers.flatMap(({ pins }) => pins), name: nrfPad };
     case "blue-pill": return { pins: sides(BLUE_PILL.pins), name: padName };
+    case "arduino-nano": return { pins: sides(edgePins[board]), name: alias };
     default: {
       const profile = nucleo64Profile(board);
       return { pins: profile ? Object.values(nucleo64Headers(profile)).flat() : [], name: padName };
@@ -46,7 +48,7 @@ export function headerPins(board: Board): HeaderPin[] {
     pins.set(name, pin);
   };
   if (board === "nucleo-h743zi2" || board === "nucleo-h753zi") {
-    for (const { label, pad, gpio } of Object.values(connectors).flat()) {
+    for (const { label, pad, gpio } of Object.values(headersFor(board)).flat()) {
       if (pad && /^P[A-K]\d+$/.test(pad)) add(pad, label, gpio);
     }
   } else {

@@ -65,6 +65,7 @@ To run it without installing anything, open <https://mimop.dev>. See [Browser cl
 | Board | `--board` | MCU |
 |---|---|---|
 | Arduino UNO | `arduino-uno` | ATmega328P |
+| Arduino Nano | `arduino-nano` | ATmega328P |
 | Raspberry Pi Pico | `pico` | RP2040 |
 | Raspberry Pi Pico 2 | `pico2` | RP2350 |
 | Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
@@ -82,53 +83,59 @@ To run it without installing anything, open <https://mimop.dev>. See [Browser cl
 
 For pinouts, LEDs, buttons and serial ports, see
 [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md).
+You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/main/docs/boards.md#run-firmware-on-your-own-board) or let the browser draw its pins by port.
 
 ## MCU features
 
+<!-- support:begin matrix -->
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡][mcu-rp2350-risc-v] | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡][support-rp2350-risc-v] | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
-| Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
+| Cycle counter (DWT) | · | · | ✅ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
-| TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
+| TrustZone | · | · | [🟡][support-security-on-the-rp2350] | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [SPI][connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ✅ |
-| [I2C][connecting-spi-and-i2c-components] | [✅][mcu-atmega328p] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | [🟡][mcu-timers] | [✅][mcu-timers] | [🟡][mcu-timers] | [🟡][mcu-timers] | [🟡][mcu-timers] | ✅ | [✅][mcu-nrf52840] |
-| ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | ✅ | ✅ |
-| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
-| Comparator, op-amp | ✅ | · | · | ❌ | · | · | ❌ | ❌ | ✅ | ✅ |
-| RAMECC | · | · | · | · | · | · | · | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
-| RTC | · | ✅ | · | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
+| [SPI][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
+| I2S | · | · | · | [❌][support-serial-interfaces] | · | [❌][support-serial-interfaces] | · | [❌][support-serial-interfaces] | · | ✅ |
+| [I2C][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Timer / PWM | ✅ | ✅ | ✅ | [🟡][support-timers-and-watchdogs] | ✅ | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | ✅ | ✅ |
+| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
+| Comparator, op-amp | ✅ | · | · | ✅ | · | · | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | ✅ |
+| RAMECC | · | · | · | · | · | · | · | [🟡][support-dma-memory-and-other-peripherals] | · | · |
+| RTC | · | ✅ | · | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | · |
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
-| DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | ✅ | [🟡][mcu-nrf52840] |
-| PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | [✅][mcu-ch32x035] | · |
-| Ethernet | · | · | · | · | · | · | · | [🟡][mcu-serial-interfaces] | · | · |
-| CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
-| External memory (QUADSPI, FMC) | · | · | · | · | · | · / ❌ | ❌ | [🟡][mcu-dma-memory-and-other-peripherals] | · | [🟡][mcu-nrf52840] |
-| SDIO / SDMMC | · | · | · | · | · | ❌ | ❌ | ❌ | · | · |
-| Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | · / ❌ | ❌ | ❌ | · | · |
-| Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][mcu-nrf52840] |
-| Flash controller | [✅][mcu-atmega328p] | ✅ | ✅ | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | ✅ | [✅][mcu-nrf52840] |
+| DMA | · | ✅ | ✅ | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
+| PIO | · | ✅ | ✅ | · | · | · | · | · | ✅ | · |
+| Ethernet | · | · | · | · | · | · | · | [🟡][support-serial-interfaces] | · | · |
+| CAN | · | · | · | · | ✅ | · / ✅ | ✅ | ✅ | · | · |
+| External memory (QUADSPI, FMC) | · | · | · | · | · | [· / 🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
+| SDIO / SDMMC | · | · | · | · | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
+| Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | [· / ❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
+| Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][support-nrf52840] |
+| Flash controller | ✅ | ✅ | ✅ | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | ✅ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | ✅ | [✅][mcu-nrf52840] |
-| USB device | · | [🟡][mcu-usb-device] | [🟡][mcu-usb-device] | · | 🟡 | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | [✅][mcu-ch32x035] | · |
-| USB PD | · | · | · | ❌ | · | · | · | · | ✅ | · |
-| GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| probe-rs | · | ✅ | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| Trace (ITM, ETM) | · | · | [🟡][mcu-rp2040-and-rp2350] | · | ❌ | ❌ | ❌ | ❌ | · | [🟡][mcu-nrf52840] |
+| Deep sleep | ✅ | ✅ | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | ✅ | ✅ |
+| USB device | · | [🟡][support-usb-device] | [🟡][support-usb-device] | · | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
+| USB host | · | ✅ | ✅ | · | · | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | ✅ | · |
+| USB PD | · | · | · | [❌][support-dma-memory-and-other-peripherals] | · | · | · | · | ✅ | · |
+| GDB | ✅ | ✅ | [🟡][support-other-peripherals] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| probe-rs | · | ✅ | [🟡][support-rp2350-risc-v] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][support-nrf52840] |
+| Trace (ITM, ETM) | · | · | [🟡][support-other-peripherals] | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| Other functions | ✅ | [🟡][mcu-rp2040-and-rp2350] | [🟡][mcu-rp2040-and-rp2350] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | ✅ | [🟡][mcu-nrf52840] |
+| Other functions | ✅ | [🟡][support-other-peripherals] | [🟡][support-cores-and-boot] | [🟡][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
+<!-- support:end -->
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].
+
+On STM32, [timer coverage by instance][mcu-timer-gaps] lists
+the connected break and USB frame sources and the remaining routing gaps.
 
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
 
@@ -137,7 +144,7 @@ On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timi
 The last row sums up the functions without a row of their own, such as the boot ROM, security and
 power supervision.
 
-probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
+probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO and Nano. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
 Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
 the STM32, and SLEEP and DORMANT on the RP2040 and RP2350.
@@ -450,7 +457,6 @@ firmware = "fw.elf"
 id = "switch"
 type = "button"
 name = "Press"
-active = "high"
 pins = { pin = "GP2" }
 
 [scenario]
@@ -466,12 +472,15 @@ The browser client saves and opens projects too. See
 
 ## Documentation
 
+These documents are also at [mimop.dev/docs](https://mimop.dev/docs/), with search.
+
 | | |
 |---|---|
 | [Browser client](https://github.com/sksat/mimop/blob/main/docs/browser.md) | The screen, `mimop serve`, sharing |
 | [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, GDB, probe-rs, coverage, profiles, saved states, boot ROMs |
 | [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, Rust programs, timed input, faults, TypeScript scenarios |
 | [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, components, I2C targets, USB serial, Ethernet |
+| [AI coding agents](https://github.com/sksat/mimop/blob/main/docs/agents.md) | Text for `AGENTS.md`, commands by task, the documentation as Markdown |
 | [Projects](https://github.com/sksat/mimop/blob/main/docs/projects.md) | The keys of `mimop.toml` |
 | [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, C2A, Hubris with its debugger |
 | [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) | Pinouts, LEDs, buttons, serial ports |
@@ -490,20 +499,21 @@ Report security issues as described in
 lists the third-party licenses. A prebuilt binary prints those of the software in it with
 `mimop --license-notice`.
 
-[connecting-spi-and-i2c-components]: https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components
-[debugging-probe-rs-and-humility]: https://github.com/sksat/mimop/blob/main/docs/debugging.md#probe-rs-and-humility
-[mcu-adc-and-dac]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#adc-and-dac
-[mcu-atmega328p]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#atmega328p
-[mcu-avr-sleep]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#avr-sleep
 [mcu-ch32x035]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#ch32x035
-[mcu-dma-and-pio]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-and-pio
-[mcu-dma-memory-and-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-memory-and-other-peripherals
 [mcu-xip]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-controller-and-xip
-[mcu-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
-[mcu-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
-[mcu-usb-device]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#usb-device
-[mcu-rp2040-and-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2040-and-rp2350
-[mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
-[mcu-timers]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs
-[mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
-[mcu-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes
+[mcu-timer-gaps]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timer-gaps-by-instance
+<!-- support:begin links -->
+[support-cores-and-boot]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#cores-and-boot
+[support-deep-sleep-on-the-rp2040-and-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350
+[support-dma-memory-and-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-memory-and-other-peripherals
+[support-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
+[support-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
+[support-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#other-peripherals
+[support-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
+[support-security-on-the-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#security-on-the-rp2350
+[support-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
+[support-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes
+[support-spi-and-i2c-components]: https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components
+[support-timers-and-watchdogs]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs
+[support-usb-device]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#usb-device
+<!-- support:end -->

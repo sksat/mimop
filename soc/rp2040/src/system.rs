@@ -73,6 +73,7 @@ mod rom_flash_wiring_tests;
 pub struct Peripherals {
     pub spi_bus: mimop_rp_common::spi::SpiBus,
     pub qspi: crate::qspi::Qspi,
+    pub busctrl: mimop_rp_common::busctrl::BusCtrl<false>,
     pub syscfg: crate::syscfg::Syscfg,
     pub tbman: crate::tbman::Tbman,
     pub(crate) bootsel: bool,
@@ -149,6 +150,7 @@ impl mimop::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         let Self {
             qspi,
+            busctrl: _,
             syscfg,
             tbman,
             bootsel: _,   // board input is serialized and checked by the board
@@ -200,8 +202,11 @@ impl mimop::state::RestoreState for Peripherals {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.refresh_bus();
+        self.sample_rosc();
         let Self {
             qspi,
+            busctrl: _,
             syscfg,
             tbman,
             bootsel,
@@ -282,6 +287,66 @@ impl mimop::state::RestoreState for Peripherals {
 }
 
 impl Peripherals {
+    // Keep ordinary transfers independent of dormant bus monitors and power controls.
+    pub(crate) fn refresh_bus(&mut self) {
+        self.clocks.blocked = gate::INFRA & (self.clocks.off | self.psm.held());
+        self.clocks.bus_until = if self.busctrl.active() || self.clocks.blocked != 0 {
+            u64::MAX
+        } else {
+            self.syscfg.memory.until
+        };
+    }
+
+    /// The block exists, but it has no system clock or the PSM holds it in reset.
+    #[cold]
+    pub(crate) fn unreachable(&self, address: u32) -> bool {
+        self.clocks.off & gate::endpoint(address) != 0
+            || self.clocks.blocked & gate::infra(address) != 0
+    }
+
+    /// The selected clock gates changed.
+    pub(crate) fn refresh_gates(&mut self, now: u64) {
+        self.refresh_bus();
+        self.watchdog
+            .set_stopped(self.clocks.off & gate::WATCHDOG != 0, now);
+    }
+
+    fn sample_rosc(&mut self) {
+        const ROSC: u32 = 0x4006_0000;
+        let rosc = self.stubs.iter().find(|s| s.contains(ROSC));
+        self.clocks.rosc_off = rosc.is_some_and(|s| s.read(ROSC) >> 12 & 0xfff == 0xd1e);
+    }
+
+    /// A source of `clk_sys` or `clk_ref` changed. Without a source the chip stops
+    /// until RESUS, the source or a reset brings the clock back (§2.15.5).
+    #[cold]
+    pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
+        use mimop_rp_common::Dormant;
+        self.sample_rosc();
+        let hz = |id| {
+            self.clocks
+                .source_hz(id, &self.pll_sys, &self.pll_usb, &self.xosc, now)
+        };
+        let (reference, sys) = (hz(8), hz(9));
+        self.clocks.resus.watch(
+            self.clocks.read(0x78),
+            now,
+            crate::timer::SYS_CLK_HZ,
+            sys,
+            reference,
+        );
+        self.clocks.irq = self.clocks.read(0xc4) != 0;
+        if matches!(self.xosc.power, Dormant::Running | Dormant::ClockLost(_)) {
+            self.xosc.power = if sys.is_some() {
+                Dormant::Running
+            } else {
+                let resus = self.clocks.resus.due.unwrap_or(u64::MAX);
+                let crystal = self.xosc.stable_at().filter(|&t| t > now);
+                Dormant::ClockLost(resus.min(crystal.unwrap_or(u64::MAX)))
+            };
+        }
+    }
+
     fn external_rtc(&self) -> bool {
         let ctrl = self.clocks.read(0x6c);
         self.clocks.off & gate::RTC == 0
@@ -401,7 +466,16 @@ impl Peripherals {
         }
         let (out, oe) = mimop_rp_common::spi::outputs(&self.io_bank0, &self.spi0, &self.spi1);
         let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
-        (out | rts, oe | enable)
+        let vbus = self.io_bank0.func_mask(9) & 0x9249_2492_4924;
+        (
+            out | rts
+                | if vbus != 0 && self.usb.vbus_enabled() {
+                    vbus
+                } else {
+                    0
+                },
+            oe | enable | vbus,
+        )
     }
     fn running_serial_due(&self, off: u64) -> u64 {
         gate::SERIAL.running_due(
@@ -461,6 +535,13 @@ impl Peripherals {
     }
 
     fn update_uart_clock(&mut self, now: u64) {
+        let src = self.clocks.read(0x94);
+        if src != 0 {
+            let hz = self
+                .clocks
+                .source_hz(src, &self.pll_sys, &self.pll_usb, &self.xosc, now);
+            self.clocks.update_count(now, hz);
+        }
         let ctrl = self.clocks.read(0x48);
         self.uart_clock_refresh_at =
             if ctrl & (1 << 11) != 0 && matches!((ctrl >> 5) & 7, 1 | 2 | 4) {
@@ -495,9 +576,9 @@ const CPU_EFFECT_SYSTEM_DEADLINE_DIRTY: u32 = 1 << 4;
 const CPU_EFFECT_PSM_PROC1_RELEASE: u32 = 1 << 5;
 const CPU_EFFECT_SIO_RESET: u32 = 1 << 6;
 const CPU_EFFECT_SIO_SETTLE: u32 = 1 << 7;
-const CPU_EFFECT_ROM_USB_BOOT: u32 = 1 << 8;
 const CPU_EFFECT_PSM_PROC0_RESET: u32 = 1 << 9;
 const CPU_EFFECT_PSM_PROC0_RELEASE: u32 = 1 << 10;
+const CPU_EFFECT_PSM_STAGES: u32 = 1 << 13;
 
 /// A FIFO write the core 1 boot ROM has not completed yet.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -516,6 +597,11 @@ fn write_psm(
     let was_done = periph.psm.done(16);
     let was_proc0_done = periph.psm.done(15);
     let off = periph.psm.write(addr & 0xfff, value, write_kind);
+    periph.refresh_bus();
+    effects.psm_stages |= off & crate::psm::STAGES;
+    if effects.psm_stages != 0 {
+        effects.cpu_flags |= CPU_EFFECT_PSM_STAGES;
+    }
     if off & (1 << 14) != 0 {
         periph.sio = Sio::new();
         periph.sync_qspi();
@@ -525,10 +611,10 @@ fn write_psm(
     if off & (1 << 16) != 0 {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
     }
-    if periph.rom_flash && off & (1 << 15) != 0 {
+    if off & (1 << 15) != 0 {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC0_RESET;
     }
-    if periph.rom_flash && !was_proc0_done && periph.psm.done(15) {
+    if !was_proc0_done && periph.psm.done(15) {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC0_RELEASE;
     }
     if !was_done && periph.psm.done(16) {
@@ -548,6 +634,9 @@ pub(crate) struct StepEffects {
     /// Bus side effects (`CPU_EFFECT_*`), consumed after each CPU or DMA
     /// step so a DMA PSM write resets core 1 in its transfer tick.
     cpu_flags: u32,
+    /// PSM stages before SIO that entered reset, consumed with `cpu_flags`.
+    #[serde(skip)]
+    psm_stages: u32,
     /// Set by a core 0 read of a pollable PIO status register
     /// (`PioBlock::is_poll_register`), SIO FIFO_ST, or a TIMER time register
     /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL); consumed by the fused loop,
@@ -609,6 +698,7 @@ fn dma_access_stays_local(periph: &Peripherals, address: u32, is_write: bool) ->
                 &periph.pio1
             };
             (0x010..=0x02c).contains(&offset)
+                && periph.clocks.off & (gate::PIO0 << index) == 0
                 && offset.is_multiple_of(4)
                 && pio.cpu_access_stays_local(offset, is_write)
         }
@@ -1798,7 +1888,7 @@ fn step_quiet_pio(
     quiet_gpio.settle(periph, resolved_gpio, profile);
 }
 
-fn count_quiet_cpu_ticks(bus: &mut SystemBus<'_>, skipped: u64) {
+fn count_quiet_cpu_ticks(bus: &mut QuietBus<'_>, skipped: u64) {
     bus.profile.add_total_steps(skipped);
     bus.profile.add_cpu_steps(skipped);
     bus.profile.add_irq_checks(skipped);
@@ -1812,7 +1902,7 @@ fn count_quiet_cpu_ticks(bus: &mut SystemBus<'_>, skipped: u64) {
 /// asleep or stopped, nothing can disturb the cached self-branch before end.
 #[inline(never)]
 fn idle_spin_fast_forward(
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     gpio: &mut GpioState,
     mut quiet: QuietGpioResolve,
     mut next_pio: u64,
@@ -1882,7 +1972,7 @@ const POLL_FF_MIN_TICKS: u64 = 16;
 fn poll_fast_forward_plain(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     mut quiet_gpio: QuietGpioResolve,
     next_pio: u64,
@@ -1991,7 +2081,7 @@ const TIMER_LAP_MAX_UNFIXED: u32 = 4;
 fn timer_fast_forward(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     mut quiet_gpio: QuietGpioResolve,
     mut next_pio: u64,
@@ -2151,7 +2241,7 @@ struct FfEventOutcome {
 #[cold]
 #[inline(never)]
 fn ff_event_tick(
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     quiet_gpio: &mut QuietGpioResolve,
     mut batch_dma_next: u64,
@@ -2238,7 +2328,7 @@ struct PollFfStop {
 fn poll_fast_forward_dma(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     mut quiet_gpio: QuietGpioResolve,
     mut next_pio: u64,
@@ -2378,7 +2468,7 @@ fn poll_fast_forward_dma(
 fn poll_fast_forward<const INLINE_DMA: bool>(
     cpu: &mut CpuState,
     cache: &DecodeCache,
-    bus: &mut SystemBus<'_>,
+    bus: &mut QuietBus<'_>,
     resolved_gpio: &mut GpioState,
     quiet_gpio: QuietGpioResolve,
     next_pio: u64,
@@ -2594,7 +2684,11 @@ impl mimop::state::SaveState for Rp2040System {
 impl Rp2040System {
     pub fn set_gpin_hz(&mut self, index: usize, hz: u32) {
         self.periph.clocks.gpin[index] = hz;
+        self.periph.update_uart_clock(self.current_tick.0);
+        self.periph.schedule_usb(self.current_tick.0);
         self.periph.refresh_rtc(self.current_tick.0);
+        self.periph.refresh_sys_clock(self.current_tick.0);
+        self.refresh_system_deadline();
     }
     pub fn in_deep_sleep(&self) -> bool {
         self.core0.is_sleeping()
@@ -2617,6 +2711,7 @@ impl Rp2040System {
         if asleep != self.periph.clocks.asleep {
             let before = self.periph.clocks.off;
             self.periph.clocks.select(asleep);
+            self.periph.refresh_gates(self.current_tick.0);
             if (before ^ self.periph.clocks.off) & gate::USB != 0 {
                 self.periph.schedule_usb(self.current_tick.0);
             }
@@ -2948,6 +3043,8 @@ impl Rp2040System {
             || system.periph.usb.errata()
                 != (
                     system.errata.has(crate::errata::RP2040_E2),
+                    system.errata.has(crate::errata::RP2040_E3),
+                    system.errata.has(crate::errata::RP2040_E4),
                     system.errata.has(crate::errata::RP2040_E5),
                 )
             || system.periph.sysinfo_variant != system.variant.into()
@@ -3028,6 +3125,7 @@ impl Rp2040System {
             bus: ArbitratedBus::new(),
             periph: Peripherals {
                 qspi: crate::qspi::Qspi::default(),
+                busctrl: Default::default(),
                 syscfg: crate::syscfg::Syscfg::default(),
                 tbman: crate::tbman::Tbman,
                 bootsel: false,
@@ -3057,6 +3155,8 @@ impl Rp2040System {
                 pll_sys: Pll::new(0x4002_8000),
                 usb: usb::Link::rp2040(
                     errata.has(crate::errata::RP2040_E2),
+                    errata.has(crate::errata::RP2040_E3),
+                    errata.has(crate::errata::RP2040_E4),
                     errata.has(crate::errata::RP2040_E5),
                 ),
                 pll_usb: Pll::new(0x4002_c000),
@@ -3275,12 +3375,17 @@ impl Rp2040System {
     fn system_deadline(&self) -> u64 {
         // Reuse the existing deadline check. Active GPIO needs one
         // post-peripheral sample on each tick, including WFI and WFE.
-        if self.periph.io_bank0.irq_enabled() || self.periph.qspi.io.bank.irq_enabled() {
+        if self.periph.clocks.irq
+            || self.periph.syscfg.fifo_nmi()
+            || self.periph.io_bank0.irq_enabled()
+            || self.periph.qspi.io.bank.irq_enabled()
+        {
             return 0;
         }
         self.periph
             .watchdog
             .deadline()
+            .min(self.periph.clocks.resus.due.unwrap_or(u64::MAX))
             .min(self.core0.scs.systick.next_fire())
             .min(if self.core1.is_running() && !self.debug_halted[1] {
                 self.core1.scs.systick.next_fire()
@@ -3302,23 +3407,26 @@ impl Rp2040System {
             // RP2040 §2.19.3. A level still asserted on exception
             // return is sampled again, independently on each processor.
             for (id, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
-                if core.is_running()
-                    && !core.scs.nvic.is_active(13)
-                    && self.periph.io_bank0.pending_pins(id) != 0
-                {
-                    core.scs.nvic.set_pending(13);
+                if core.is_running() && self.periph.io_bank0.pending_pins(id) != 0 {
+                    Self::assert_irq(core, self.periph.syscfg.read(id as u32 * 4), 13);
                 }
             }
         }
         if self.periph.qspi.io.bank.irq_enabled() {
             for (id, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
-                if core.is_running()
-                    && !core.scs.nvic.is_active(14)
-                    && self.periph.qspi.io.bank.pending_pins(id) != 0
-                {
-                    core.scs.nvic.set_pending(14);
+                if core.is_running() && self.periph.qspi.io.bank.pending_pins(id) != 0 {
+                    Self::assert_irq(core, self.periph.syscfg.read(id as u32 * 4), 14);
                 }
             }
+        }
+        if self.periph.syscfg.fifo_nmi() {
+            self.settle_fifo_lines();
+        }
+        if self.periph.clocks.resus.expire(now) {
+            self.periph.refresh_sys_clock(now);
+        }
+        if self.periph.clocks.irq {
+            self.set_irq_pending_both(17);
         }
         let watchdog_due = now >= self.periph.watchdog.deadline();
         if now >= self.core0.scs.systick.next_fire() {
@@ -3335,6 +3443,7 @@ impl Rp2040System {
     }
 
     fn refresh_watchdog_debug_pause(&mut self) {
+        self.periph.syscfg.halted(self.debug_halted);
         self.periph
             .watchdog
             .set_debug_halted(self.debug_halted, self.current_tick.0);
@@ -3493,8 +3602,15 @@ impl Rp2040System {
 
     /// BOOTSEL pulls QSPI SS low while the pad is not driven.
     pub fn set_bootsel(&mut self, pressed: bool) {
+        let lo = u64::from(self.gpio_pin_level());
+        let old = lo | u64::from(self.periph.sio.gpio_hi_in) << 32;
         self.periph.bootsel = pressed;
         self.periph.sync_qspi();
+        let new = lo | u64::from(self.periph.sio.gpio_hi_in) << 32;
+        self.periph
+            .syscfg
+            .inputs
+            .edge(self.current_tick.0, old, new);
     }
 
     /// Current external BOOTSEL input.
@@ -3646,6 +3762,7 @@ impl Rp2040System {
         // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
         // mid-exception-entry from a previous tick).
         if RUN_CORE0
+            && self.core0.is_running()
             && !self.core0.is_sleeping()
             && !self.debug_halted[0]
             && !self.pending_exception_entry[0]
@@ -4209,7 +4326,7 @@ impl Rp2040System {
         end: Tick,
     ) -> bool
     where
-        for<'a> SystemBus<'a>: protection::CpuView<'a, CHECKED>,
+        for<'a> QuietBus<'a>: protection::CpuView<'a, CHECKED>,
     {
         use protection::CpuView;
 
@@ -4233,7 +4350,7 @@ impl Rp2040System {
                 &mut self.fused_dual_ticks
             };
             let (cpu, nvic, decode_cache) = core.as_parts_mut();
-            let sys_bus = SystemBus {
+            let sys_bus = QuietBus {
                 bus: &mut self.bus,
                 nvic,
                 ipsr: [cpu.ipsr; 2],
@@ -4244,9 +4361,9 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
-            let mut bus = <SystemBus as CpuView<CHECKED>>::open(sys_bus, cpu);
-            let system = <SystemBus as CpuView<CHECKED>>::system;
-            let decode = <SystemBus as CpuView<CHECKED>>::decode;
+            let mut bus = <QuietBus as CpuView<CHECKED>>::open(sys_bus, cpu);
+            let system = <QuietBus as CpuView<CHECKED>>::system;
+            let decode = <QuietBus as CpuView<CHECKED>>::decode;
             let sys_bus = system(&mut bus);
             sys_bus.effects.poll_hint = false;
             sys_bus.effects.poll_timer = false;
@@ -4287,6 +4404,11 @@ impl Rp2040System {
             };
             // A batch break always exits before the next instruction.
             sys_bus.effects.batch_break = false;
+            // A second master can only start through MMIO, which exits the window.
+            let track = sys_bus.bus.contention_enabled();
+            if !INLINE_DMA {
+                sys_bus.bus.set_contention_enabled(false);
+            }
             while tick < loop_end {
                 let sys_bus = system(&mut bus);
                 #[cfg(debug_assertions)]
@@ -4419,8 +4541,7 @@ impl Rp2040System {
                     sys_bus.profile.inc_timer_settles();
                 }
                 sys_bus.profile.inc_irq_checks();
-                // Only memory instructions and DMA can acquire SRAM banks.
-                if INLINE_DMA || full {
+                if INLINE_DMA {
                     sys_bus.bus.reset_banks();
                 }
                 tick.advance_one();
@@ -4487,6 +4608,9 @@ impl Rp2040System {
                         }
                     }
                 }
+            }
+            if !INLINE_DMA {
+                system(&mut bus).bus.set_contention_enabled(track);
             }
             if idle_spin && tick == loop_end && tick < end {
                 idle_spin_fast_forward(
@@ -4568,16 +4692,14 @@ impl Rp2040System {
         {
             return done;
         }
-        let awake0 = !self.core0.is_sleeping();
-        let awake1 = !self.core1.is_sleeping();
-        debug_assert!(awake0 && awake1);
+        debug_assert!(!self.core0.is_sleeping() && !self.core1.is_sleeping());
         let (tick, slow, dma_escaped) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
             let (cpu1, nvic1, cache1) = self.core1.as_parts_mut();
             // Swap references at each core boundary, including sleeping cores.
             // Every complete tick leaves the bus bound to CPU1 again.
             let mut next_nvic = nvic0;
-            let mut sys_bus = SystemBus {
+            let mut sys_bus = QuietBus {
                 bus: &mut self.bus,
                 nvic: nvic1,
                 ipsr: [cpu0.ipsr, cpu1.ipsr],
@@ -4630,7 +4752,6 @@ impl Rp2040System {
                     debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph).min(batch_dma_next));
                 }
                 sys_bus.profile.inc_total_steps();
-                self.fused_dual_ticks += 1;
                 sys_bus.current_tick = tick;
                 // Expand two monomorphic execute sites without per-core indexing
                 // or tuples of references. Only CPU1 expands the snapshot code.
@@ -4717,13 +4838,9 @@ impl Rp2040System {
                     };
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                if awake0 {
-                    step_core!(0, MasterId::Cpu0, cpu0, cache0);
-                }
+                step_core!(0, MasterId::Cpu0, cpu0, cache0);
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                if awake1 {
-                    step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
-                }
+                step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
                 if inline_dma && batch_dma_next == u64::MAX {
                     debug_assert!(
                         sys_bus
@@ -4797,6 +4914,9 @@ impl Rp2040System {
             debug_assert_eq!(cpu1.ipsr, sys_bus.ipsr[1]);
             (tick, slow, dma_escaped)
         };
+        // A slow exit or DMA escape leaves the last tick to the shared tail.
+        self.fused_dual_ticks +=
+            tick.0 - self.current_tick.0 + u64::from(slow.is_some() || dma_escaped);
         self.current_tick = tick;
         if INLINE_DMA && dma_escaped {
             self.batch_dma_escaped = true;
@@ -4925,7 +5045,7 @@ impl Rp2040System {
                 && self.current_tick < end,
         )
     }
-    /// Maximum ticks per CPU-only batch. Correctness does not depend on it
+    /// Initial tick limit before poll detection is armed. Correctness does not depend on it
     /// (the window already stops before every deadline); it only bounds
     /// how long the window's preconditions go unrechecked.
     const BATCH_CAP: u64 = 256;
@@ -4946,9 +5066,7 @@ impl Rp2040System {
     /// - no peripheral IRQ line is asserted (the settle functions would
     ///   re-pend it) and no NVIC that `check_pending_irqs` looks at has an
     ///   IRQ both pending and enabled (so it does nothing: no exception
-    ///   entry or interrupt wake). Disabled pending IRQs are inert even
-    ///   with SCR.SEVONPEND because pending transitions are not modelled;
-    ///   modelling them requires refusing the window on any new pending bit.
+    ///   entry or interrupt wake). A pending edge must reach WFE first.
     ///   Shared lines can stay latched on a core that never enables them;
     /// - `t` is before the next timer alarm, UART RX arrival, ADC conversion
     ///   and IRQ-enabled RTC alarm boundary; with PIO IRQ routing, also before either
@@ -4972,6 +5090,12 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        if !self.core0.is_running()
+            || self.periph.clocks.bus_until > self.current_tick.0
+                && (!GATED || self.dma.has_active_channels() || !self.in_deep_sleep())
+        {
+            return None;
+        }
         let off = if GATED { self.periph.clocks.off } else { 0 };
         let spi_wired = self.periph.spi_bus.has_components();
         let inline_dma = self.dma.has_active_channels() && off & gate::DMA == 0;
@@ -5011,13 +5135,16 @@ impl Rp2040System {
         #[cfg(debug_assertions)]
         debug_assert!(self.fifo_settle_requested() || !self.sio_fifo_needs_settle());
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
-        if self.debug_halted[0]
+        if self.periph.syscfg.fifo_nmi()
+            || self.debug_halted[0]
             || self.pending_exception_entry[0]
+            || self.core0.scs.pending_event()
             || nvic_busy(&self.core0.scs.nvic)
             || self.core0.scs.scb.pending() != 0
             || (self.core1.is_running()
                 && (self.debug_halted[1]
                     || self.pending_exception_entry[1]
+                    || self.core1.scs.pending_event()
                     || nvic_busy(&self.core1.scs.nvic)
                     || self.core1.scs.scb.pending() != 0))
             || self.effects.gpio_dirty
@@ -5026,7 +5153,14 @@ impl Rp2040System {
             return None;
         }
         let now = self.current_tick.0;
-        let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
+        // Bound the wait for the first poll hint. Once armed, the loop
+        // checks hints itself and can amortize admission over longer runs.
+        let cap = if self.poll_ff_armed {
+            2 * Self::BATCH_CAP
+        } else {
+            Self::BATCH_CAP
+        };
+        let mut end = limit.0.min(now.saturating_add(cap));
         if off & gate::PWM == 0
             && self.periph.pwm.has_any_enabled()
             && let Some(steps) = self
@@ -5147,19 +5281,56 @@ impl Rp2040System {
 
     fn step_cpu(&mut self, core_id: usize) {
         debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
-        if self.bus.attention() != 0 && self.step_attention(core_id) {
-            return;
+        if self.bus.attention() != 0 || self.periph.clocks.bus_until > self.current_tick.0 {
+            self.step_attention(core_id);
+        } else {
+            self.step_inner::<false, false>(core_id);
         }
-        self.step_inner::<false>(core_id)
     }
 
-    // Keeping the flags out of line lets the ordinary step compare the byte in memory.
+    #[cold]
+    fn fetch_blocked(&mut self, core_id: usize) -> bool {
+        if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
+            return true;
+        }
+        let core = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        let pc = core.cpu.pc;
+        if self.periph.busctrl.active() {
+            // Route fetches through the same bus as data while arbitration is visible.
+            core.as_parts_mut()
+                .2
+                .invalidate_range(pc, pc.saturating_add(2));
+        }
+        if self.periph.clocks.blocked & gate::infra(pc) != 0
+            || self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(pc, self.current_tick.0)
+        {
+            self.halted = true;
+            self.halt_reason = Some(format!(
+                "instruction fetch from memory without a clock, in reset or powered down at {pc:#x}"
+            ));
+            return true;
+        }
+        false
+    }
+
     #[cold]
     #[inline(never)]
-    fn step_attention(&mut self, core_id: usize) -> bool {
+    fn step_attention(&mut self, core_id: usize) {
+        let watch = self.periph.clocks.bus_until > self.current_tick.0;
+        if watch && self.fetch_blocked(core_id) {
+            return;
+        }
         if self.bus.attention() & 32 != 0 {
             if self.periph.qspi.resume[core_id] > self.current_tick.0 {
-                return true;
+                return;
             }
             self.bus.set_xip_wait(
                 self.periph
@@ -5172,15 +5343,16 @@ impl Rp2040System {
         if self.bus.is_code_dirty() {
             self.flush_dirty();
         }
-        if !self.bus.protected(core_id) {
-            return false;
+        match (self.bus.protected(core_id), watch) {
+            (true, true) => self.step_inner::<true, true>(core_id),
+            (true, false) => self.step_inner::<true, false>(core_id),
+            (false, true) => self.step_inner::<false, true>(core_id),
+            (false, false) => self.step_inner::<false, false>(core_id),
         }
-        self.step_inner::<true>(core_id);
-        true
     }
 
     #[inline(always)]
-    fn step_inner<const CHECKED: bool>(&mut self, core_id: usize) {
+    fn step_inner<const CHECKED: bool, const WATCH: bool>(&mut self, core_id: usize) {
         self.profile.inc_cpu_steps();
         let master_id = if core_id == 0 {
             MasterId::Cpu0
@@ -5209,7 +5381,7 @@ impl Rp2040System {
         // NOTE: effects.cpu_flags is NOT reset here — the tail (or the
         // rollback path) consumes and clears it, so it is 0 on entry.
         let result = {
-            let mut sys_bus = SystemBus {
+            let mut sys_bus = CpuBus::<WATCH> {
                 bus: &mut self.bus,
                 nvic,
                 ipsr: [cpu.ipsr; 2],
@@ -5407,6 +5579,14 @@ impl Rp2040System {
             self.effects.batch_break = true;
             return;
         }
+        let e = match e {
+            execute::CpuError::BusError(BusError::Unmapped { address })
+                if self.periph.unreachable(address) =>
+            {
+                execute::CpuError::BusError(BusError::AccessViolation { address })
+            }
+            e => e,
+        };
         let retried = self.retry_unmapped_cpu_step(core_id, e);
         if let Some(message) = self.effects.mpu_error.take() {
             self.invalid_mpu(core_id, message);
@@ -5443,7 +5623,13 @@ impl Rp2040System {
             return;
         }
         if self.fault_policy == FaultPolicy::Deliver
-            && execute::classify(&e) == execute::FaultClass::HardFault
+            && (execute::classify(&e) == execute::FaultClass::HardFault
+                || matches!(
+                    e,
+                    execute::CpuError::BusError(
+                        BusError::Unmapped { .. } | BusError::ReadOnly { .. }
+                    )
+                ))
         {
             let scs = if core_id == 0 {
                 &self.core0.scs
@@ -5458,6 +5644,11 @@ impl Rp2040System {
                 &self.core1.cpu
             };
             let detail = match e {
+                execute::CpuError::BusError(BusError::AccessViolation { address })
+                    if self.periph.unreachable(address) =>
+                {
+                    format!("access to {address:#010x} without a clock or in reset")
+                }
                 execute::CpuError::BusError(
                     BusError::AccessViolation { address }
                     | BusError::PrivilegeViolation { address },
@@ -5669,6 +5860,10 @@ impl Rp2040System {
             self.effects.batch_break = true;
             let exc_return = cpu.pc;
             use crate::cpu::exception::{self, ExceptionError, ReturnOutcome};
+            let bus = &mut usb::FrameBus {
+                memory: &mut self.bus,
+                usb: &mut self.periph.usb,
+            };
             let outcome = if CHECKED {
                 let checked = match self.fault_policy {
                     FaultPolicy::Deliver => exception::return_exception_checked,
@@ -5676,17 +5871,15 @@ impl Rp2040System {
                         exception::return_exception_halting_on_unstacking_fault
                     }
                 };
-                checked(cpu, &mut self.bus, &master_id, scs, exc_return)
+                checked(cpu, bus, &master_id, scs, exc_return)
             } else {
-                exception::return_exception(cpu, &mut self.bus, &master_id, scs, exc_return).map(
-                    |r| {
-                        if r {
-                            ReturnOutcome::Returned
-                        } else {
-                            ReturnOutcome::NotExceptionReturn
-                        }
-                    },
-                )
+                exception::return_exception(cpu, bus, &master_id, scs, exc_return).map(|r| {
+                    if r {
+                        ReturnOutcome::Returned
+                    } else {
+                        ReturnOutcome::NotExceptionReturn
+                    }
+                })
             };
             match outcome {
                 Ok(ReturnOutcome::TailChained(exception)) => {
@@ -5769,6 +5962,11 @@ impl Rp2040System {
                 &mut self.core1
             };
             core.signal_event();
+            if core.cpu.ipsr == 0 && core.scs.scb.scr() & 2 != 0 && pending_fault.is_none() {
+                core.sleep_on_exit();
+                self.select_sleep();
+                self.effects.batch_break = true;
+            }
         }
 
         if let Some((outcome, cause, active)) = pending_fault {
@@ -5784,6 +5982,10 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn handle_step_effects(&mut self, flags: u32) {
+        if flags & CPU_EFFECT_PSM_STAGES != 0 {
+            let stages = std::mem::take(&mut self.effects.psm_stages);
+            self.enter_psm_stages(stages);
+        }
         if flags & CPU_EFFECT_PAD_WRITE != 0 {
             // A pad write precedes this tick's PIO snapshot.
             self.settle_gpio();
@@ -5791,15 +5993,21 @@ impl Rp2040System {
                 self.periph.sync_i2c(self.current_tick.0);
             }
         }
-        if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
-            && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
-        {
+        if flags & CPU_EFFECT_PSM_PROC0_RESET != 0 {
             if let Some(observe) = self.observe.as_deref_mut() {
                 observe.reset_commits[0] = observe.reset_commits[0].wrapping_add(1);
             }
             self.core0 = Core::new(false);
-            self.core0.cpu.pc = rom.reset_pc();
-            self.core0.cpu.sp_main = rom.initial_sp();
+            if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+                self.core0.cpu.pc = rom.reset_pc();
+                self.core0.cpu.sp_main = rom.initial_sp();
+            } else if let Some(params) = &self.boot_params {
+                self.core0.cpu.pc = params.entry_point;
+                self.core0.cpu.sp_main = params.initial_sp;
+                self.core0
+                    .scs
+                    .write(0xe000ed08, params.vtor, self.current_tick.0);
+            }
             self.pending_exception_entry[0] = false;
             self.flush_code_caches();
             self.refresh_protection();
@@ -5809,16 +6017,7 @@ impl Rp2040System {
         }
         if flags & usb::HOST_MODE != 0 {
             self.halted = true;
-            self.halt_reason = Some("unsupported: USBCTRL host mode".into());
-        }
-        if flags & CPU_EFFECT_ROM_USB_BOOT != 0
-            && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
-            && self.core0.cpu.pc < 0x4000
-        {
-            // _usb_boot first asserts RESETS.RESET_USBCTRL, before touching
-            // USBCTRL. This event identifies both BOOTSEL and CRC failure.
-            self.halted = true;
-            self.halt_reason = Some("RP2040 boot ROM entered USB boot (BOOTSEL held / no valid boot2): USB mass-storage boot is not modelled".into());
+            self.halt_reason = Some("unsupported: USBCTRL host transfer direction".into());
         }
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             if let Some(observe) = self.observe.as_deref_mut() {
@@ -5932,32 +6131,37 @@ impl Rp2040System {
 
     fn check_pending_irqs_for_core(&mut self, core_id: usize) {
         let scs = if core_id == 0 {
-            &mut self.core0.scs
+            &self.core0.scs
         } else {
-            &mut self.core1.scs
+            &self.core1.scs
         };
-        // A pending-but-disabled IRQ can neither be taken nor wake the core
-        // even with SEVONPEND. Shared lines stay latched on a core that
-        // never enables them, and the boot ROM's power-on 0 keeps SIO line
-        // 15 latched on firmware that never drains it, so the exit tests
-        // only actionable state first. A deferred entry whose IRQ is still
-        // pending (even disabled) takes the slow path, which clears its
-        // stall flag.
         let pending = scs.nvic.pending();
         let system_pending = scs.scb.pending();
-        if (pending & scs.nvic.enabled()) | system_pending == 0
+        if !scs.pending_event()
+            && (pending & scs.nvic.enabled()) | system_pending == 0
             && (pending | system_pending == 0 || !self.pending_exception_entry[core_id])
         {
             return;
         }
-        // Pending IRQs exist — delegate to cold path for exception entry.
-        // Reborrow `self` so the compiler doesn't complain about the split borrow above.
         self.service_pending_irqs(core_id);
     }
 
     #[cold]
     #[inline(never)]
     fn service_pending_irqs(&mut self, core_id: usize) {
+        let core = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        if core.scs.take_pending_event() {
+            if core.is_wfe_sleeping() {
+                core.wake();
+                core.cpu.pc = core.cpu.pc.wrapping_add(2);
+            } else {
+                core.set_event();
+            }
+        }
         self.enter_pending_exception(core_id);
         if self.periph.clocks.asleep {
             self.select_sleep();
@@ -5980,16 +6184,15 @@ impl Rp2040System {
         let sleep = core.sleep_kind();
         let (cpu, scs) = (&mut core.cpu, &mut core.scs);
         let pending_irq = scs.highest_pending(cpu.primask);
-        // DDI 0419E B1.5.18–19. Without SEVONPEND transition tracking,
-        // Zephyr's atomic idle needs enabled pending IRQs to wake masked WFE.
         let wakes = match sleep {
-            Some(SleepKind::Wfe) if scs.scb.scr() & (1 << 4) == 0 => pending_irq.is_some(),
+            Some(SleepKind::Wfe) => pending_irq.is_some(),
             Some(_) => scs.highest_pending_for_wake().is_some(),
             None => false,
         };
 
         // ReturnAddress() points past the completed WFE or WFI on interrupt wake.
-        if wakes {
+        let advance_pc = wakes && sleep != Some(SleepKind::ExceptionReturn);
+        if advance_pc {
             cpu.pc = cpu.pc.wrapping_add(2);
         }
 
@@ -6003,7 +6206,7 @@ impl Rp2040System {
             let frame_new_sp = crate::cpu::exception::exception_frame_sp(cpu.sp());
             if !self.bus.exception_stack_available(frame_new_sp, &master_id) {
                 // A deferred entry must retry with the PC still at the sleep instruction.
-                if wakes {
+                if advance_pc {
                     cpu.pc = cpu.pc.wrapping_sub(2);
                 }
                 // P2: model the Cortex-M0+ behavior where a core
@@ -6029,31 +6232,22 @@ impl Rp2040System {
         let entered_exception = if let Some(exception) = pending_irq {
             let return_address = cpu.pc;
             use crate::cpu::exception::{self, ExceptionError};
-            let result = if self.bus.protected(core_id) {
+            let protected = self.bus.protected(core_id);
+            let bus = &mut usb::FrameBus {
+                memory: &mut self.bus,
+                usb: &mut self.periph.usb,
+            };
+            let result = if protected {
                 let checked = match self.fault_policy {
                     FaultPolicy::Deliver => exception::take_exception_checked,
                     FaultPolicy::HaltBeforeDelivery => {
                         exception::take_exception_halting_on_stacking_fault
                     }
                 };
-                checked(
-                    cpu,
-                    &mut self.bus,
-                    &master_id,
-                    scs,
-                    exception,
-                    return_address,
-                )
+                checked(cpu, bus, &master_id, scs, exception, return_address)
             } else {
-                exception::take_exception(
-                    cpu,
-                    &mut self.bus,
-                    &master_id,
-                    scs,
-                    exception,
-                    return_address,
-                )
-                .map(|()| exception)
+                exception::take_exception(cpu, bus, &master_id, scs, exception, return_address)
+                    .map(|()| exception)
             };
             match result {
                 Ok(exception) => {
@@ -6289,6 +6483,10 @@ impl Rp2040System {
         }
         #[cfg(debug_assertions)]
         self.periph.sio.fifo.assert_irq_lines_consistent();
+        self.settle_fifo_lines();
+    }
+
+    fn settle_fifo_lines(&mut self) {
         let lines = self.periph.sio.fifo.irq_lines();
         if lines & 1 != 0 {
             self.set_irq_pending_both(15);
@@ -6313,13 +6511,7 @@ impl Rp2040System {
         let ints = self.periph.timer.read(self.current_tick, 0x40);
         for i in 0..4u8 {
             if ints & (1 << i) != 0 {
-                // Set pending on both NVICs (shared IRQ line)
-                if !self.core0.scs.nvic.is_active(i) {
-                    self.core0.scs.nvic.set_pending(i);
-                }
-                if self.core1.is_running() && !self.core1.scs.nvic.is_active(i) {
-                    self.core1.scs.nvic.set_pending(i);
-                }
+                self.set_irq_pending_both(i);
             }
         }
     }
@@ -6333,20 +6525,10 @@ impl Rp2040System {
             return;
         }
         if self.dma.ints0() != 0 {
-            if !self.core0.scs.nvic.is_active(11) {
-                self.core0.scs.nvic.set_pending(11);
-            }
-            if self.core1.is_running() && !self.core1.scs.nvic.is_active(11) {
-                self.core1.scs.nvic.set_pending(11);
-            }
+            self.set_irq_pending_both(11);
         }
         if self.dma.ints1() != 0 {
-            if !self.core0.scs.nvic.is_active(12) {
-                self.core0.scs.nvic.set_pending(12);
-            }
-            if self.core1.is_running() && !self.core1.scs.nvic.is_active(12) {
-                self.core1.scs.nvic.set_pending(12);
-            }
+            self.set_irq_pending_both(12);
         }
     }
 
@@ -6464,11 +6646,18 @@ impl Rp2040System {
 
     /// Set an IRQ pending on both NVICs (shared IRQ line).
     fn set_irq_pending_both(&mut self, irq: u8) {
-        if !self.core0.scs.nvic.is_active(irq) {
-            self.core0.scs.nvic.set_pending(irq);
+        Self::assert_irq(&mut self.core0, self.periph.syscfg.read(0), irq);
+        if self.core1.is_running() {
+            Self::assert_irq(&mut self.core1, self.periph.syscfg.read(4), irq);
         }
-        if self.core1.is_running() && !self.core1.scs.nvic.is_active(irq) {
-            self.core1.scs.nvic.set_pending(irq);
+    }
+
+    fn assert_irq(core: &mut Core, mask: u32, irq: u8) {
+        if !core.scs.nvic.is_active(irq) {
+            core.scs.nvic.set_pending(irq);
+        }
+        if mask & (1 << irq) != 0 && !core.scs.is_active(Exception::Nmi) {
+            core.scs.scb.set_pending(Exception::Nmi);
         }
     }
 
@@ -6524,6 +6713,12 @@ impl Rp2040System {
             self.sample_gpio_irq();
         }
         let pin_levels = self.gpio_pin_level();
+        let hi = u64::from(self.periph.sio.gpio_hi_in) << 32;
+        self.periph.syscfg.inputs.edge(
+            self.current_tick.0,
+            hi | u64::from(previous),
+            hi | u64::from(pin_levels),
+        );
         self.periph.sio.gpio.set_input(pin_levels);
         let p = &mut self.periph;
         p.io_bank0
@@ -6803,7 +6998,18 @@ impl Rp2040System {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
         let mut end = limit.0;
-        let external = self.periph.external_rtc();
+        let mut external = self.periph.external_rtc();
+        if let Dormant::ClockLost(next) = self.periph.xosc.power {
+            if next <= now {
+                self.periph.clocks.resus.expire(now);
+                self.periph.refresh_sys_clock(now);
+                self.refresh_system_deadline();
+                return false;
+            }
+            end = end.min(next);
+            // The RTC counts clk_rtc, not clk_sys.
+            external = true;
+        }
         if self.periph.xosc.power.waiting() {
             self.sample_gpio_irq();
             if external && self.periph.rtc.debug_read(0x2c) != 0
@@ -6844,20 +7050,29 @@ impl Rp2040System {
         self.current_tick = Tick(end);
         if self.periph.xosc.power == Dormant::Starting(end) {
             self.periph.xosc.power = Dormant::Running;
+            self.periph.refresh_sys_clock(end);
         }
         self.refresh_system_deadline();
         n != 0
     }
     fn waiting_external(&self) -> bool {
-        self.periph.xosc.power.waiting()
-            && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())
-            && self.periph.io_bank0.pending_pins(2) == 0
-            && self.periph.qspi.io.bank.pending_pins(2) == 0
+        self.clock_lost()
+            || self.periph.xosc.power.waiting()
+                && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())
+                && self.periph.io_bank0.pending_pins(2) == 0
+                && self.periph.qspi.io.bank.pending_pins(2) == 0
+    }
+    fn clock_lost(&self) -> bool {
+        self.periph.xosc.power == mimop_rp_common::Dormant::ClockLost(u64::MAX)
     }
     pub fn halt_reason(&self) -> Option<&str> {
         self.halt_reason.as_deref().or_else(|| {
-            self.waiting_external()
-                .then_some(mimop_rp_common::Dormant::EXTERNAL_WAIT)
+            use mimop_rp_common::Dormant;
+            self.waiting_external().then_some(if self.clock_lost() {
+                Dormant::CLOCK_LOST
+            } else {
+                Dormant::EXTERNAL_WAIT
+            })
         })
     }
 
@@ -7522,10 +7737,10 @@ impl LocalDmaBus<'_> {
 /// resulting `code_dirty` flushes the entry inserted here before the next
 /// fetch.
 #[inline(always)]
-fn cached_decode<'c>(
+fn cached_decode<'c, const WATCH: bool>(
     cache: &'c mut DecodeCache,
     cpu: &CpuState,
-    bus: &mut SystemBus<'_>,
+    bus: &mut CpuBus<'_, WATCH>,
     master: &MasterId,
 ) -> Result<(&'c DecodedInsn, u32, bool), execute::CpuError> {
     let mut slot = cache.slot(cpu.pc);
@@ -7543,10 +7758,10 @@ fn cached_decode<'c>(
 /// Fetch errors leave the old slot untouched.
 #[cold]
 #[inline(never)]
-fn fill_decode_entry(
+fn fill_decode_entry<const WATCH: bool>(
     slot: &mut crate::cpu::decode_cache::Slot<'_>,
     cpu: &CpuState,
-    bus: &mut SystemBus<'_>,
+    bus: &mut CpuBus<'_, WATCH>,
     master: &MasterId,
 ) -> Result<(), execute::CpuError> {
     let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
@@ -7558,7 +7773,12 @@ fn fill_decode_entry(
 /// System bus wrapper that routes accesses to the correct peripheral.
 /// This implements `BusAccessor<MasterId>` to give the CPU access to
 /// all memory and peripherals.
-struct SystemBus<'a> {
+type SystemBus<'a> = CpuBus<'a, true>;
+// Window admission excludes bus observers. MMIO writes can arm them
+// during a multi-store, so its subsequent MMIO beats still check the deadline.
+type QuietBus<'a> = CpuBus<'a, false>;
+
+struct CpuBus<'a, const WATCH: bool> {
     bus: &'a mut ArbitratedBus,
     nvic: &'a mut RpScs,
     /// Per-core IPSR for ICSR.VECTACTIVE, captured when the bus is built. It
@@ -7575,7 +7795,7 @@ struct SystemBus<'a> {
     effects: &'a mut StepEffects,
 }
 
-impl<'a> SystemBus<'a> {
+impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     #[inline(always)]
     fn direct_pio_index(address: u32) -> Option<usize> {
         if (address & 0xFFEF_C000) == 0x5020_0000 {
@@ -7631,6 +7851,9 @@ impl<'a> SystemBus<'a> {
     /// tick and stay window-local, with a core 0 read setting the timer
     /// dispatch hint.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        if self.periph.clocks.off != 0 && self.periph.clocks.off & gate::endpoint(address) != 0 {
+            return None;
+        }
         if let Some(index) = Self::direct_pio_index(address) {
             let offset = address & 0xFFF;
             let pio = if index == 0 {
@@ -7661,8 +7884,21 @@ impl<'a> SystemBus<'a> {
             self.effects.poll_timer = true;
         }
         match region {
-            MmioRegion::Sio { offset: 4 } => {
-                Some(self.periph.peripheral_input(self.periph.sio.gpio.input()))
+            MmioRegion::Sio { offset: 4 | 8 } => {
+                let shift = if address & 8 != 0 { 32 } else { 0 };
+                let cfg = &self.periph.syscfg;
+                let live = if shift == 0 {
+                    self.periph.peripheral_input(self.periph.sio.gpio.input())
+                } else {
+                    self.periph.sio.read(self.core_id, 8)
+                };
+                Some(
+                    (cfg.inputs.sample(
+                        self.current_tick.0,
+                        (live as u64) << shift,
+                        (cfg.read(8 + (address & 0xfff)) as u64) << shift,
+                    ) >> shift) as u32,
+                )
             }
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => {
@@ -7712,11 +7948,6 @@ impl<'a> SystemBus<'a> {
                 } else {
                     Some(uart.read(offset))
                 }
-            }
-            _ if self.periph.clocks.off != 0
-                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
-            {
-                None
             }
             MmioRegion::Spi { index, offset, .. } => {
                 let spi = if index == 0 {
@@ -7782,6 +8013,9 @@ impl<'a> SystemBus<'a> {
     /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
     /// effects (GPIO dirty, FIFO events) propagate to the step loop.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        if self.periph.clocks.off != 0 && self.periph.clocks.off & gate::endpoint(address) != 0 {
+            return false;
+        }
         if let Some(index) = Self::direct_pio_index(address) {
             let offset = address & 0xFFF;
             let write_kind = match (address >> 12) & 3 {
@@ -7919,11 +8153,6 @@ impl<'a> SystemBus<'a> {
                 }
                 true
             }
-            _ if self.periph.clocks.off != 0
-                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
-            {
-                false
-            }
             MmioRegion::Spi {
                 index,
                 offset,
@@ -8016,7 +8245,7 @@ impl<'a> SystemBus<'a> {
     }
 }
 
-impl SystemBus<'_> {
+impl<const WATCH: bool> CpuBus<'_, WATCH> {
     #[inline(never)]
     fn read32_mmio(&mut self, address: u32) -> Result<u32, mimop::bus::BusError> {
         self.route_read32(address)
@@ -8024,8 +8253,39 @@ impl SystemBus<'_> {
     }
 }
 
-impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
+impl<const WATCH: bool> CpuBus<'_, WATCH> {
+    #[cold]
+    fn check_bus(&mut self, ctx: &MasterId, address: u32, dma: u8) -> Result<(), BusError> {
+        if self.periph.clocks.blocked != 0 && self.periph.clocks.blocked & gate::infra(address) != 0
+            || self.periph.syscfg.memory.until > self.current_tick.0
+                && self
+                    .periph
+                    .syscfg
+                    .memory
+                    .blocked::<false>(address, self.current_tick.0)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
+        if self.periph.busctrl.active() {
+            self.periph.busctrl.access(
+                self.current_tick.0,
+                match *ctx {
+                    MasterId::Cpu0 => 0,
+                    MasterId::Cpu1 => 1,
+                    MasterId::Dma => dma,
+                },
+                address,
+            );
+        }
+        Ok(())
+    }
+}
+
+impl<'a, const WATCH: bool> BusAccessor<MasterId> for CpuBus<'a, WATCH> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
+        if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
+            self.check_bus(ctx, address, 2)?;
+        }
         self.profile.inc_bus_reads();
         // Memory is the common case; peripherals bypass its region scan.
         if Self::is_memory_candidate(address)
@@ -8042,6 +8302,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop::bus::BusError> {
+        if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
+            self.check_bus(ctx, address, 2)?;
+        }
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Ok(v) = self.bus.read16(ctx, address)
@@ -8058,7 +8321,10 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     // Memory reads belong in the execution loop. Whether that happens must not
     // depend on how large the peripheral route is.
     #[inline(always)]
-    fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
+    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
+        if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
+            self.check_bus(ctx, address, 2)?;
+        }
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Some(v) = self.bus.peek_read32(address)
@@ -8075,6 +8341,11 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u8,
     ) -> Result<(), mimop::bus::BusError> {
+        if (WATCH || !Self::is_memory_candidate(address))
+            && self.periph.clocks.bus_until > self.current_tick.0
+        {
+            self.check_bus(ctx, address, 3)?;
+        }
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
@@ -8089,6 +8360,11 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u16,
     ) -> Result<(), mimop::bus::BusError> {
+        if (WATCH || !Self::is_memory_candidate(address))
+            && self.periph.clocks.bus_until > self.current_tick.0
+        {
+            self.check_bus(ctx, address, 3)?;
+        }
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
@@ -8102,6 +8378,11 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u32,
     ) -> Result<(), mimop::bus::BusError> {
+        if (WATCH || !Self::is_memory_candidate(address))
+            && self.periph.clocks.bus_until > self.current_tick.0
+        {
+            self.check_bus(ctx, address, 3)?;
+        }
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());
@@ -9056,6 +9337,176 @@ mod tests {
         assert_eq!(sys.periph.watchdog.read(8, 125), 1);
     }
 
+    // RP2040 §2.1.1, SRAM arbitration.
+    #[test]
+    fn sram_windows_across_sleep_and_restore() {
+        let make = || {
+            // Store and reload between wakeups. Keep each stretch long enough for a block.
+            let mut code = [0x3001, 0x6008, 0x680a].repeat(32);
+            code.extend([0xbf20, 0xe79d]);
+            let mut sys = hardfault_system(&code, &[0xe7fe]);
+            sys.core0.cpu.r[1] = 0x2000_0400;
+            sys
+        };
+        let mut a = make();
+        let mut b = make();
+        let mut seed = 37u32;
+        let mut wakes = 0;
+        for _ in 0..64 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end = Tick(a.current_tick.0 + 1 + u64::from(seed % 93));
+            while a.current_tick < end {
+                assert!(a.step_one().is_some());
+            }
+            b.run_until(end);
+            assert_eq!(b.current_tick, end);
+            assert_eq!(a.bus.sram().as_slice(), b.bus.sram().as_slice());
+            assert_eq!(a.core0.cpu.r, b.core0.cpu.r);
+            assert_eq!(a.core0.cpu.pc, b.core0.cpu.pc);
+            if a.core0.is_wfe_sleeping() {
+                wakes += 1;
+                for sys in [&mut a, &mut b] {
+                    sys.handle_fifo_event(0);
+                }
+                if wakes == 1 {
+                    b = b.fork().unwrap();
+                }
+            }
+        }
+        assert!(wakes > 4);
+    }
+
+    // RP2040 §2.1.1.2, PERFSEL0. Stores change counting for the following transfers.
+    #[test]
+    fn busctrl_switches_inside_windows_across_restore() {
+        use mimop::state::SaveState;
+        let make = || {
+            // Enable, read SRAM, disable, read SRAM, repeat.
+            let code = [0x3401, 0x6008, 0x681d, 0x3401, 0x600a, 0x681e, 0xe7f8];
+            let mut sys = hardfault_system(&code, &[0xe7fe]);
+            let r = &mut sys.core0.cpu.r;
+            r[0] = 15;
+            r[1] = 0x4003_000c;
+            r[2] = 31;
+            r[3] = 0x2000_0000;
+            sys
+        };
+        let mut reference = make();
+        let mut batch = make();
+        let mut seed = 91u32;
+        for i in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end =
+                Tick(reference.current_tick.0 + if i == 0 { 3 } else { 1 + u64::from(seed % 41) });
+            while reference.current_tick < end {
+                assert!(reference.step_one().is_some());
+            }
+            batch.run_until(end);
+            assert_eq!(batch.current_tick, end);
+            assert_eq!(batch.periph.busctrl, reference.periph.busctrl);
+            assert_eq!(batch.periph.busctrl.active(), (2..5).contains(&(end.0 % 7)));
+            assert_eq!(batch.core0.cpu.r, reference.core0.cpu.r);
+            if i == 0 || i == 16 {
+                let saved = batch.save_state().unwrap();
+                batch = make();
+                batch.restore_state(&saved).unwrap();
+            }
+        }
+    }
+
+    // RP2040 §2.1.1.2. A decoded loop still accesses its SRAM port.
+    #[test]
+    fn busctrl_counts_repeated_fetches_across_restore() {
+        let mut sys = hardfault_system(&[0xe7fe], &[0xe7fe]);
+        sys.step_one();
+        sys.periph
+            .busctrl
+            .write(12, 15, crate::bus::WriteKind::Normal);
+        sys.periph.refresh_bus();
+        sys.step_one();
+        let mut batch = sys.fork().unwrap();
+        let mut seed = 42u32;
+        for _ in 0..12 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..=seed % 17 {
+                sys.step_one();
+            }
+            batch.run_until(sys.current_tick);
+            assert_eq!(sys.periph.busctrl.read(8) as u64, sys.current_tick.0 - 1);
+            assert_eq!(batch.periph.busctrl, sys.periph.busctrl);
+        }
+    }
+
+    // RP2040 §2.3.2. The mask selects a live peripheral line independently of ISER.
+    #[test]
+    fn nmi_source_is_not_nvic_pending() {
+        let mut sys = hardfault_system(&[0xe7fe], &[0xe7fe]);
+        sys.bus
+            .sram_mut()
+            .load(0x20000008, &0x20000201u32.to_le_bytes());
+        sys.core0.cpu.primask = true;
+        sys.periph.syscfg.write(0, 1, crate::bus::WriteKind::Normal);
+        sys.core0.scs.nvic.set_pending(0);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 0);
+        sys.periph.timer.write(sys.current_tick, 0x38, 1);
+        sys.periph.timer.write(sys.current_tick, 0x3c, 1);
+        sys.run_until(Tick(5));
+        assert_eq!(sys.core0.cpu.ipsr, 2);
+    }
+
+    // RP2040 §§2.4.2.8.2, 2.4.4 (SCR). Disabled IRQs send one event per transition.
+    #[test]
+    fn scr_contract_disabled_pending() {
+        let mut sys = hardfault_system(&[0xbf20, 0x3401, 0xe7fc], &[0xe7fe]);
+        sys.settle_sio_fifo_irqs();
+        sys.write_ppb(0, 0xe000_ed10, 16);
+        sys.core0.clear_event();
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        let mut batch = sys.fork().unwrap();
+        let mut seed = 73u32;
+        for i in 1..40 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for m in [&mut sys, &mut batch] {
+                m.write_ppb(0, 0xe000_e280, 1 << 30);
+                m.write_ppb(0, 0xe000_e200, 1 << 30);
+            }
+            let end = Tick(sys.current_tick.0 + 7 + u64::from(seed % 31));
+            while sys.current_tick < end && !sys.is_halted() {
+                sys.step_one();
+            }
+            batch.run_until(end);
+            assert_eq!(sys.core0.cpu.r[4], i);
+            assert_eq!(batch.core0.cpu.r[4], i);
+            assert!(batch.core0.is_sleeping() && sys.core0.is_sleeping());
+            batch = batch.fork().unwrap();
+        }
+    }
+
+    // RP2040 §§2.4.2.6, 2.4.4. Sleep on exception return preserves the stacked PC.
+    #[test]
+    fn scr_contract_bus_fault_return() {
+        let mut sys = hardfault_system(&[0x6808, 0x3401, 0xe7fe], &[0x4770]);
+        sys.core0.cpu.r[1] = 0x6000_0000;
+        sys.write_ppb(0, 0xe000_ed10, 2);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+        sys.bus
+            .sram_mut()
+            .load(sys.core0.cpu.sp_main + 24, &0x2000_0102u32.to_le_bytes());
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        sys.core0.cpu.primask = true;
+        sys.write_ppb(0, 0xe000_e100, 1 << 30);
+        sys.write_ppb(0, 0xe000_e200, 1 << 30);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0102);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.r[4], 1);
+    }
+
+    // RP2040 §2.4.2.9
     #[test]
     fn sysresetreq_restarts_only_requesting_processor() {
         let mut sys = hardfault_system(&[0x6008], &[0xe7fe]);
@@ -9999,7 +10450,7 @@ mod tests {
         sys.core0.cpu.r[0] = 1 << 14;
         sys.step_one();
         assert_eq!(sys.periph.psm.read(0x0c) & (1 << 14), 0);
-        sys.core0.cpu.r[0] = 0;
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
         sys.step_one();
         assert_ne!(sys.periph.psm.read(0x0c) & (1 << 14), 0);
         // RP2040 SIO reset clears all hardware spinlocks.
@@ -10344,10 +10795,15 @@ mod tests {
     }
 
     #[test]
-    fn psm_proc0_leniency_follows_done_chain() {
+    fn psm_proc0_hold_follows_done_chain() {
+        // RP2040 §2.13, PSM FRCE_OFF and DONE.
         let mut sys = Rp2040System::new();
         assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 14));
-        assert!(sys.leniencies().contains(&Leniency::PsmProc0ResetIgnored));
+        sys.consume_step_effects();
+        assert!(!sys.core0.is_running());
+        assert!(sys.make_dma_bus().write32(0x4001_3004, 1 << 14));
+        sys.consume_step_effects();
+        assert!(sys.core0.is_running());
     }
 
     #[test]
@@ -11003,6 +11459,7 @@ mod tests {
         sys.settle_gpio();
         assert_eq!(sys.pin_levels() & 1, 1);
         assert_eq!(sys.periph.peripheral_input(sys.pin_levels()) & 1, 0);
+        assert_eq!(sys.debug_read_peripheral(0xD000_0004).unwrap() & 1, 0);
         assert_eq!(
             sys.periph.read_io(0x4001_4000),
             1 << 9 | 1 << 13 | 1 << 17 | 1 << 24

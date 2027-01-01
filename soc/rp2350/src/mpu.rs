@@ -892,6 +892,9 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         }
         Some(response)
     }
+    fn coprocessor_tick(&self) -> Option<u64> {
+        self.inner.coprocessor_tick()
+    }
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         self.inner.core_id(ctx)
     }

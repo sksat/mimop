@@ -236,4 +236,6 @@ pub static SIGNALS: &mimop_stm32_common::pin_functions::Signals = &[
     (50, 2, &["TIM3_ETR"]),
     (50, 12, &["SDIO_CMD"]),
     (50, 16, &[]),
+    (112, 16, &[]),
+    (113, 16, &[]),
 ];

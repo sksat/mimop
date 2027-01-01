@@ -72,10 +72,7 @@ fn check_admission<P: V7mProfile>(
             CpuError::UndefinedInstruction { halfword },
         ),
         "nocp" => (
-            DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
-            },
+            DecodedInsn::CoprocStub { transfer: None },
             CpuError::NoCoprocessor,
         ),
         other => panic!("{name}: invalid expectation {other}"),
@@ -459,14 +456,7 @@ fn m7_coprocessor_space() {
             let m33 = decode_for::<CortexM33>(hw1, Some(hw2)).unwrap();
             match (m4, m7) {
                 (Undefined { .. }, Fp64(_)) => dp += 1,
-                (
-                    Undefined { .. }
-                    | CoprocStub {
-                        rt: None,
-                        rt2: None,
-                    },
-                    _,
-                ) if m7 == m33 => shared += 1,
+                (Undefined { .. } | CoprocStub { transfer: None }, _) if m7 == m33 => shared += 1,
                 _ => panic!(
                     "{hw1:04x} {hw2:04x}: M4F {m4:?}, M7 {m7:?}, M33 {m33:?}, shared={shared}, dp={dp}"
                 ),

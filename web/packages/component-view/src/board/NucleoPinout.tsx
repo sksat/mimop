@@ -29,6 +29,8 @@ interface PinNamesProps {
   pins: readonly { pin: number; label: string; pad?: string; gpio?: number; color?: PinColor }[];
   buttonGpio: number;
   columns: readonly NameColumn[];
+  /** The half of the board that the header is on. */
+  half: "left" | "right";
   /** Height of the first pin's centre, in the units of the drawing. */
   top: number;
   pitch: number;
@@ -42,7 +44,18 @@ interface PinNamesProps {
 }
 
 /** The names of one header, each on the row of its pin. */
-export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, width, height, fontSize, caption, gpio, input }: PinNamesProps) {
+export function NucleoPinNames({ name, pins, buttonGpio, columns, half, top, pitch, width, height, fontSize, caption, gpio, input }: PinNamesProps) {
+  /** The wires of the inner names lead to the edge of the board, between the outer names. */
+  const wireOf = ({ x, width: own = width }: NameColumn, y: number, row: number) => {
+    const outer = columns.length === 2 ? columns[half === "left" ? 0 : 1] : undefined;
+    const end = half === "left" ? x : x + own;
+    if (!outer || outer.x === x) return { side: half, x: end, y };
+    const other = outer.rows?.[row] ?? top + row * pitch;
+    const gap = other + (y < other ? -1 : 1) * pitch / 2;
+    const edges = [outer.x, outer.x + (outer.width ?? width)];
+    if (half === "left") edges.reverse();
+    return { side: half, lead: [[end, y], [edges[0], gap]] as const, x: edges[1], y: gap };
+  };
   return (
     <g data-connector={name}>
       {pins.map(({ pin, label, gpio: index, pad = index === undefined ? undefined : padName(index), color }, i) => {
@@ -51,7 +64,7 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, wi
         const pinY = top + row * pitch;
         const y = rows?.[row] ?? pinY;
         const disabled = index === buttonGpio ? "PC13 · Use B1 (user button)"
-          : pad && index === undefined ? `${pad} · Only PA–PD can be driven` : undefined;
+          : pad && index === undefined ? `${pad} · No GPIO input` : undefined;
         const measured = disabled && pad && input?.analogPins?.has(padIndex(pad));
         const text = pad && pad !== label ? `${label}/${pad}` : label;
         return <Fragment key={pin}>
@@ -60,6 +73,7 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, wi
             analogPin={pad ? padIndex(pad) : index}
             pin={{ pin, gpio: disabled ? undefined : index, label: text, color: measured ? "adc" : disabled ? "nc" : color ?? (pad ? "gpio" : defaultColor(label)) }}
             x={x} y={y} width={columnWidth} height={height} fontSize={fontSize}
+            wire={wireOf(columns[i % columns.length], y, row)}
             tooltip={`${name} pin ${pin} · ${!measured && disabled || text}`} />
         </Fragment>;
       })}

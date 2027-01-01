@@ -5,9 +5,9 @@ use wasm_bindgen::prelude::*;
 fn project_json_preserves_order_and_positions() {
     let text = include_str!("../../../examples/press/mimop.toml");
     let p = project_json(text).unwrap();
-    assert_eq!(p["components"][0], "button,pin=GP2,name=Press,active=high");
+    assert_eq!(p["components"][0], "button,pin=GP2,name=Press");
     assert_eq!(p["scenario"], "press.ts");
-    assert!(project_json(&text.replace("s1.elf", "../fw")).is_err());
+    assert!(project_json(&text.replace("press.elf", "../fw")).is_err());
 }
 
 fn project_json(text: &str) -> Result<serde_json::Value, String> {
@@ -17,6 +17,8 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
     let board = &p.board;
     if board.load_addr.is_some()
         || board.revision.is_some()
+        || board.gpin0_hz.is_some()
+        || board.gpin1_hz.is_some()
         || board.timer2_clock.is_some()
         || !board.errata.is_empty()
         || board.boot.as_deref().is_some_and(|s| s != "direct")
@@ -33,6 +35,8 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
     Ok(json!({
         "title":p.name, "description":p.description.unwrap_or_default(),
         "boards":[board.kind], "file":p.firmware,
+        "view":board.view,
+         "usbPeer":board.usb_peer,
         "components":specs,"at":at,
         "scenario":p.scenario.as_ref().map(|(file,_)|file),
         "seed":p.scenario.and_then(|(_,seed)|seed).map(|n|n.to_string())

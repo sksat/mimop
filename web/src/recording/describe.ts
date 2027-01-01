@@ -1,6 +1,6 @@
 import type { Board } from "../wasm";
 import type { RecordedAction } from "./types";
-import { pinLabel } from "@sksat/mimop-component-view/data";
+import { pinLabel } from "../nativeBoard";
 import { adcChannelLabel, formatMillivolts } from "../components/board/adcInput";
 
 export function describeAction(action: RecordedAction, board: Board): string {
@@ -13,6 +13,7 @@ export function describeAction(action: RecordedAction, board: Board): string {
       return `I2C${action.transfer.bus} at 0x${action.transfer.address.toString(16)}`;
     case "adc":
       return `${adcChannelLabel(board, action.channel)} ${formatMillivolts(action.millivolts)}`;
+    case "usb_peer": return `USB peer ${action.spec}`;
     case "usb_cable":
       return `USB cable ${action.plugged ? "plugged in" : "unplugged"}`;
     case "usb_serial":

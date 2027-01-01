@@ -44,6 +44,7 @@ impl Target {
         let c = &mut self.cores[i];
         let entering = !c.halted;
         c.halted = true;
+        self.sys.periph.sysctrl.syscfg.halted(i, true);
         c.dfsr |= cause;
         if c.regs.debug_enabled() {
             c.regs.write_dhcsr(DHCSR_DBGKEY | 3);
@@ -68,13 +69,14 @@ impl Target {
             return Some(StopReason::Breakpoint(pc));
         }
         c.skip = None;
-        let enabled = (if i == 0 {
+        let scs = if i == 0 {
             &self.sys.scs0
         } else {
             &self.sys.scs1
-        })
-        .itm
-        .trace;
+        };
+        let enabled = scs.itm.trace;
+        let cycles = scs.cycles(self.sys.current_tick.0);
+        c.dwt.control = scs.dwt_control();
         let sleep = self.sys.is_asleep(i);
         let armed = enabled && !sleep && c.dwt.armed();
         let mut raw = [0; 4];
@@ -115,7 +117,7 @@ impl Target {
                     .then(|| u32::from_le_bytes(bytes))
             });
             let c = &mut self.cores[i];
-            let hit = armed && !exception && c.dwt.check(pc, access, value);
+            let hit = armed && !exception && c.dwt.check(pc, access, value, cycles);
             c.dwt.tick(sleep, exception);
             let events = c.dwt.events;
             let stop = hit && c.regs.debug_enabled();
@@ -154,7 +156,7 @@ impl Target {
                 msplim: None,
             });
         }
-        self.sys.apply_reset_domains(0x1ffffff, 0);
+        self.sys.chip_reset(19);
         for c in &mut self.cores {
             c.halted = false;
             c.skip = None;
@@ -193,10 +195,12 @@ impl DebugTarget for Target {
         }
     }
     fn resume(&mut self, c: u8) {
-        if let Some(c) = self.cores.get_mut(c as usize)
+        let i = c as usize;
+        if let Some(c) = self.cores.get_mut(i)
             && !c.cti.requesting()
         {
             c.halted = false;
+            self.sys.periph.sysctrl.syscfg.halted(i, false);
         }
     }
     fn is_halted(&self, c: u8) -> bool {
@@ -220,6 +224,11 @@ impl DebugTarget for Target {
             return StopReason::HaltRequest;
         }
         self.halt(c);
+        if c == 0 {
+            self.sys.scs1.defer_cycles(1);
+        } else {
+            self.sys.scs0.defer_cycles(1);
+        }
         if let Some(reason) = self.execute(c as usize, true) {
             return reason;
         }
@@ -285,7 +294,16 @@ impl DebugTarget for Target {
                     return reason;
                 }
             }
-            if !active || !self.sys.finish_tick() {
+            if !active {
+                break;
+            }
+            if self.cores[0].halted {
+                self.sys.scs0.defer_cycles(1);
+            }
+            if self.cores[1].halted || !self.sys.core1_running {
+                self.sys.scs1.defer_cycles(1);
+            }
+            if !self.sys.finish_tick() {
                 break;
             }
         }
@@ -368,7 +386,7 @@ impl DapTarget for Target {
         self.halt(0)
     }
     fn read(&mut self, i: u8, a: u32, b: &mut [u8]) -> bool {
-        if i >= 2 || self.rescue >> 31 != 0 {
+        if i >= 2 || self.rescue >> 31 != 0 || self.sys.periph.sysctrl.syscfg.read(12) & 8 != 0 {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
@@ -379,7 +397,7 @@ impl DapTarget for Target {
         }
     }
     fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
-        if i >= 2 || self.rescue >> 31 != 0 {
+        if i >= 2 || self.rescue >> 31 != 0 || self.sys.periph.sysctrl.syscfg.read(12) & 8 != 0 {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
@@ -434,7 +452,9 @@ impl Target {
             FP_CTRL_ADDR => 0x10000080 | c.fp as u32,
             FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize],
             0xe000ee08 => c.dscsr | 1 << 16,
-            0xe0001000..=0xe0001058 => c.dwt.read(a & 4095),
+            0xe0001000 => scs.dwt_control(),
+            0xe0001004 => scs.cycles(self.sys.current_tick.0),
+            0xe0001008..=0xe0001058 => c.dwt.read(a & 4095),
             0xe000e000..=0xe000efb8 => scs.read(a & 4095),
             0xe00ff000 => 0xfff0f003,
             0xe00ff004 => 0xfff01003,
@@ -471,13 +491,19 @@ impl Target {
             0xe000_ed08 if c.dscsr == 1 => eprintln!("warning: Non-secure VTOR unavailable"),
             0xe0042000..=0xe0042fff => self.cti_write(i, a, v),
             0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
-            0xe0001000..=0xe0001058 => c.dwt.write(a & 4095, v),
+            0xe0001000 | 0xe0001004 => {
+                scs.write_trace(a, v, self.sys.current_tick.0);
+                if a == 0xe0001000 {
+                    c.dwt.write(0, v);
+                }
+            }
+            0xe0001008..=0xe0001058 => c.dwt.write(a & 4095, v),
             DFSR_ADDR => c.dfsr &= !v,
             DEMCR_ADDR => {
                 if v & !(DEMCR_VC_CORERESET | DEMCR_TRCENA) != 0 {
                     eprintln!("warning: only reset vector catch and TRCENA are supported in DEMCR")
                 }
-                scs.write(0xdfc, v);
+                scs.write_trace(a, v, self.sys.current_tick.0);
                 c.regs.write_demcr(v & !DEMCR_TRCENA)
             }
             DCRDR_ADDR => c.regs.write_dcrdr(v),
@@ -626,6 +652,7 @@ impl Rp2350System {
             (&mut self.nvic1, &mut self.scs1)
         };
         let mut effects = BusEffects::default();
+        let apb = self.periph.sysctrl.clocks.apb;
         let mut bus = SystemBus {
             bus: &mut self.bus,
             periph: &mut self.periph,
@@ -651,6 +678,8 @@ impl Rp2350System {
             }
             _ => return false,
         };
+        // Host transfers take no virtual time.
+        self.periph.sysctrl.restore_apb(apb);
         self.handle_deferred_side_effects(core.into(), effects.deferred, false);
         self.gpio_dirty |= effects.gpio_dirty;
         result.is_ok()
@@ -666,6 +695,7 @@ impl Rp2350System {
         if a < 0x40000000 {
             return self.read_memory(a, b);
         }
+        let apb = self.periph.sysctrl.clocks.apb;
         let mut effects = BusEffects::default();
         let (nvic, scs) = if core == 0 {
             (&mut self.nvic0, &mut self.scs0)
@@ -693,6 +723,7 @@ impl Rp2350System {
             4 => bus.read32(&(), a),
             _ => return 0,
         };
+        self.periph.sysctrl.restore_apb(apb);
         let Ok(v) = v else { return 0 };
         self.handle_deferred_side_effects(core.into(), effects.deferred, false);
         self.gpio_dirty |= effects.gpio_dirty;
@@ -717,7 +748,7 @@ impl Rp2350System {
     }
 
     pub fn probe_reset(&mut self) {
-        self.apply_reset_domains(0x1ffffff, 0)
+        self.chip_reset(27)
     }
 }
 #[cfg(test)]
@@ -959,4 +990,14 @@ mod tests {
         assert!(t.is_halted(1));
         assert_eq!(t.word(1, DFSR_ADDR), DFSR_VCATCH);
     }
+}
+
+#[test]
+fn dbgforce_disconnects_external_debug() {
+    // RP2350 §3.5.5.
+    let mut t = Target::new(Rp2350System::new(), u64::MAX);
+    let mut word = [0; 4];
+    assert!(DapTarget::read(&mut t, 0, 0xd0000000, &mut word));
+    t.sys.periph.sysctrl.syscfg.write(12, 8, WriteKind::Set);
+    assert!(!DapTarget::read(&mut t, 0, 0xd0000000, &mut word));
 }

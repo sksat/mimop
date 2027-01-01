@@ -22,6 +22,13 @@ impl Rp2040System {
         self.periph.watchdog.fire_timer(self.current_tick.0);
         self.reset_with_cause(ResetCause::WatchdogTimer);
     }
+    pub fn inject_brownout(&mut self) {
+        if self.periph.vreg.read(4) & 1 != 0 {
+            self.run_pin_reset();
+            self.periph.vreg = Vreg::new();
+        }
+    }
+
     /// Apply rst_n_run at the host's current step boundary.
     pub fn run_pin_reset(&mut self) {
         self.reset_with_cause(ResetCause::RunPin);
@@ -57,6 +64,12 @@ impl Rp2040System {
         });
     }
 
+    /// FRCE_OFF or an earlier stage put these in reset.
+    pub(super) fn enter_psm_stages(&mut self, stages: u32) {
+        let peripherals = if stages & 1 << 3 != 0 { ALL_RESETS } else { 0 };
+        self.apply_reset_domains(stages, peripherals, true);
+    }
+
     #[cold]
     #[inline(never)]
     fn apply_reset_domains(&mut self, domains: u32, peripherals: u32, watchdog: bool) {
@@ -73,7 +86,9 @@ impl Rp2040System {
             p.xosc = Xosc::new();
         }
         if domains & (1 << 2) != 0 {
+            let external = p.clocks.gpin;
             p.clocks = Clocks::new();
+            p.clocks.gpin = external;
             p.uart_clock_refresh_at = None;
         }
         if domains & (1 << 3) != 0 {
@@ -99,6 +114,9 @@ impl Rp2040System {
         }
         if peripherals & (1 << 0) != 0 {
             p.adc.reset_keep_host_inputs();
+        }
+        if peripherals & (1 << 1) != 0 {
+            p.busctrl = Default::default();
         }
         if peripherals & (1 << 2) != 0 {
             self.dma = DmaController::new();
@@ -160,6 +178,7 @@ impl Rp2040System {
         if peripherals & (1 << 18) != 0 {
             p.syscfg.reset();
         }
+        p.refresh_gates(now.0);
         if peripherals & (1 << 21) != 0 {
             p.timer.reset_at(now);
         }
@@ -321,6 +340,11 @@ mod tests {
     #[test]
     fn run_pin_clears_reset_domain_execution_and_irq_state() {
         let mut sys = Rp2040System::new();
+        // RP2040 §2.14.3 includes BUSCTRL in the peripheral reset domain.
+        sys.periph
+            .busctrl
+            .write(0, 1, mimop_rp_common::write_kind::WriteKind::Normal);
+        assert_eq!(sys.periph.busctrl.read(0), 1);
         sys.set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
         sys.bus
             .write32(&MasterId::Cpu0, 0x2000_0100, 0x1234_5678)
@@ -332,6 +356,7 @@ mod tests {
         sys.periph.timer.write(sys.current_tick, 0x10, 10);
         sys.current_tick = Tick(375);
         sys.run_pin_reset();
+        assert_eq!(sys.periph.busctrl.read(0), 0);
         assert_eq!(sys.current_tick, Tick(375));
         assert_eq!(sys.bus.peek_read32(0x2000_0100), Some(0x1234_5678));
         assert_eq!(sys.core0.scs.nvic.pending(), 0);
@@ -434,4 +459,17 @@ mod tests {
         assert_eq!(sys.periph.sio.fifo.irq_lines() & 1, 1);
         assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
     }
+}
+
+// RP2040 §2.12. The power-on reset latch includes a brown-out.
+#[test]
+fn brownout_reset_latch() {
+    let mut sys = Rp2040System::new();
+    sys.run_pin_reset();
+    sys.periph.vreg.write(4, 0, WriteKind::Normal);
+    sys.inject_brownout();
+    assert_eq!(sys.periph.vreg.read(8), 1 << 16);
+    sys.periph.vreg.write(4, 1, WriteKind::Normal);
+    sys.inject_brownout();
+    assert_eq!(sys.periph.vreg.read(8), 1 << 8);
 }

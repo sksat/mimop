@@ -620,3 +620,79 @@ fn detached_host_state() {
     let bytes = postcard::to_allocvec(&Host::default()).unwrap();
     assert_eq!(bytes, vec![0; 22]);
 }
+
+// USB 2.0 §§8.5, 9.4, MSC BOT §5. Exercise both ends of the shared port.
+#[test]
+fn enumerate_virtual_peers() {
+    use crate::usb::link::Peer;
+    for (mut d, status, requests) in [
+        (
+            Peer::storage(4).unwrap(),
+            Status::NoCdc,
+            vec![
+                (
+                    Transfer::Sector {
+                        input: 130,
+                        output: 2,
+                        lba: 2,
+                        write: Some(vec![23; 512]),
+                    },
+                    vec![],
+                ),
+                (
+                    Transfer::Sector {
+                        input: 130,
+                        output: 2,
+                        lba: 2,
+                        write: None,
+                    },
+                    vec![23; 512],
+                ),
+            ],
+        ),
+        (
+            Peer::isochronous(),
+            Status::NoCdc,
+            vec![(
+                Transfer::Iso {
+                    endpoint: 2,
+                    data: b"stream".to_vec(),
+                },
+                vec![],
+            )],
+        ),
+        (Peer::cdc(), Status::Ready, vec![]),
+    ] {
+        let mut host = Host::default();
+        let mut now = 0;
+        for _ in 0..300 {
+            if host.status() == status {
+                break;
+            }
+            now = host.next_due(&d, now).unwrap();
+            host.step(&mut d, now);
+        }
+        assert_eq!(host.status(), status);
+        for (request, expected) in requests {
+            host.submit(request).unwrap();
+            for _ in 0..200 {
+                now = host.next_due(&d, now).unwrap();
+                host.step(&mut d, now);
+                if host.raw.result.is_some() {
+                    break;
+                }
+            }
+            assert_eq!(host.result(), Some(Ok(expected)));
+        }
+        if status == Status::Ready {
+            host.send(b"hello");
+            d.enqueue(b"world").unwrap();
+            for _ in 0..40 {
+                now = host.next_due(&d, now).unwrap();
+                host.step(&mut d, now);
+            }
+            assert_eq!(host.receive().collect::<Vec<_>>(), b"world");
+            assert_eq!(d.take_output(), b"hello");
+        }
+    }
+}

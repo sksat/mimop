@@ -22,19 +22,8 @@ impl<M: Model> PinWiring for Mb1364<M> {
     }
 
     fn pad(&self, name: &str) -> Option<(Pad, String)> {
-        let pad = if let Some(n) = self.pin_by_name(name) {
-            (PORTS[usize::from(n / 16)], usize::from(n % 16))
-        } else {
-            // The 64-bit GPIO snapshot stops at PD15. The LQFP144 also bonds PE–PG and PH0/1.
-            let rest = name.strip_prefix('P')?;
-            let index = rest.as_bytes().first()?.checked_sub(b'A')?;
-            let port = *PortId::ALL.get(usize::from(index))?;
-            let pin = rest.get(1..)?.parse::<usize>().ok()?;
-            if pin >= 16 || Package::Lqfp144.pads(port) & (1 << pin) == 0 {
-                return None;
-            }
-            (port, pin)
-        };
+        let n = self.pin_by_name(name)?;
+        let pad = (port_at(usize::from(n / 16))?, usize::from(n % 16));
         Some((pad, format!("P{:?}{}", pad.0, pad.1)))
     }
 

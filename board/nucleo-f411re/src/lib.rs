@@ -4,11 +4,7 @@ use mimop::{board::Board as BoardTrait, rtt_poller::RttScanRange};
 use mimop_stm32f4::{Board, Wiring};
 
 pub struct NucleoF411reWiring;
-impl Wiring for NucleoF411reWiring {
-    type Chip = mimop_stm32f4::f411::Stm32f411;
-    const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 19;
-}
+include!("generated.rs");
 
 pub type NucleoF411re = Board<NucleoF411reWiring>;
 

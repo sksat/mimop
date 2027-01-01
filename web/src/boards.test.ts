@@ -34,6 +34,26 @@ describe("BOARDS registry", () => {
     }
   });
 
+  it("restores pending keyboard reports and CDC packets behind a USBFS hub", () => {
+    const bridge = new EmulatorBridge("xiao-ch32x035");
+    try {
+      bridge.usb_peer("hub:keyboard,storage,cdc", new Uint8Array());
+      bridge.usb_peer("input:1", Uint8Array.of(0, 0, 4, 0, 0, 0, 0, 0));
+      bridge.usb_peer("sector:2:3", new Uint8Array(512).fill(42));
+      bridge.usb_peer("input:3", Uint8Array.of(65));
+      const state = bridge.save_state(false);
+      bridge.usb_peer("detach", new Uint8Array());
+      bridge.restore_state(state);
+      expect(JSON.parse(bridge.usb_state_json()!).peer.ports).toMatchObject([
+        { device: "keyboard", pending: 1 },
+        { device: "storage" },
+        { device: "cdc", pending: 1 },
+      ]);
+    } finally {
+      bridge.free();
+    }
+  });
+
   it("has unique ids and non-empty display names", () => {
     const ids = BOARDS.map((b) => b.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -75,6 +95,7 @@ describe("BOARDS registry", () => {
       "xiao-ch32x035": true,
       "nrf52840-dk": true, "xiao-nrf52840": true,
       "arduino-uno": true,
+      "arduino-nano": true,
       "nucleo-f411re": true,
       "nucleo-l476rg": true,
       "nucleo-f446re": true,
@@ -103,6 +124,7 @@ describe("BOARD_UART_PORTS", () => {
       "xiao-ch32x035": [0],
       "nrf52840-dk": [0, 1], "xiao-nrf52840": [0, 1],
       "arduino-uno": [0],
+      "arduino-nano": [0],
       "nucleo-f411re": [0],
       "nucleo-l476rg": [0],
       "nucleo-f446re": [0],

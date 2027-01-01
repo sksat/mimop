@@ -27,8 +27,13 @@ impl Peripherals {
             .usb
             .due
             .min(s.rom.powman.due())
-            .min(self.sio.interrupts.due());
-        if self.sio.fifo.errors() || s.rom.powman.read(0x38) & 3 != 0 {
+            .min(self.sio.interrupts.due())
+            .min(s.clocks.resus.due.unwrap_or(u64::MAX));
+        if s.clocks.read(0xd0, 0) != 0
+            || self.sio.ns_pending()
+            || self.sio.fifo.errors()
+            || s.rom.powman.read(0x38) & 3 != 0
+        {
             self.window_due = 0;
         }
         self.irq_poll = if self.apb_active
@@ -48,6 +53,7 @@ impl Rp2350System {
         if !self.periph.sysctrl.usb.as_gpio() {
             return Err("USB pins are owned by the PHY");
         }
+        let previous = self.bank1_input();
         self.periph
             .sysctrl
             .io_qspi
@@ -56,6 +62,7 @@ impl Rp2350System {
             .pads
             .external(3, u64::from(dp) | u64::from(dm) << 1);
         self.periph.settle_qspi();
+        self.sample_bank1(previous);
         self.periph.refresh_irq_poll();
         Ok(())
     }
@@ -66,6 +73,31 @@ impl Rp2350System {
             self.periph.sysctrl.usb.step(now);
             self.periph.schedule_usb(now);
         }
+    }
+}
+impl Rp2350System {
+    /// RP2350-E12. The caller supplies the clock phase failure.
+    pub fn lose_usb_host_status(&mut self) -> bool {
+        if !self.errata.has(crate::errata::RP2350_E12)
+            || self.periph.sysctrl.usb.due == u64::MAX
+            || self.usb_peer_state().is_none()
+        {
+            return false;
+        }
+        self.periph.sysctrl.usb.lose_host_status();
+        true
+    }
+    pub(crate) fn usb_pair_failed(&mut self, msg: &str) {
+        self.halted = true;
+        self.halt_reason = Some(format!("USB peer: {msg}"));
+    }
+    pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
+        self.periph.sysctrl.usb.peer_input(spec, data)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
+    pub fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.periph.sysctrl.usb.peer_state()
     }
 }
 impl UsbHost for Rp2350System {
@@ -115,5 +147,20 @@ impl UsbHost for Rp2350System {
     }
     fn extra_functions(&self) -> u8 {
         self.periph.sysctrl.usb.host.extra_functions()
+    }
+}
+
+impl mimop_rp_common::usb::Participant<150> for Rp2350System {
+    fn link(&mut self) -> &mut mimop_rp_common::usb::Link<150> {
+        &mut self.periph.sysctrl.usb
+    }
+    fn schedule_link(&mut self) {
+        self.periph.schedule_usb(self.current_tick.0);
+    }
+    fn ticks(&self) -> u64 {
+        self.current_tick.0
+    }
+    fn step_tick(&mut self) {
+        self.step_one();
     }
 }

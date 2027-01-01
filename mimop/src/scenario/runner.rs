@@ -2,6 +2,7 @@
 
 use crate::board::Board;
 use crate::board_io::BoardInput;
+use crate::can::CanFrame;
 use crate::record::input::{Action, EthernetInput};
 use crate::record::session::{
     CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
@@ -48,7 +49,7 @@ pub struct ScenarioRun<'a> {
     cursors: [usize; UART_PORTS],
     lines: [Vec<u8>; UART_PORTS],
     uart_lines: [Vec<String>; UART_PORTS],
-    pads: u64,
+    pads: u128,
     recorded_entries: usize,
     input_base: Option<usize>,
     observed_tx_total: usize,
@@ -56,6 +57,8 @@ pub struct ScenarioRun<'a> {
     completed: Vec<Event>,
     input_sites: Vec<Option<crate::scenario::report::SourceSite>>,
     frames: FrameHistory,
+    can: u8,
+    can_frames: Vec<(u8, CanFrame)>,
     cable: Option<CableLog>,
     recent_gpio: Vec<RecentGpioEdge>,
     shared: Rc<RefCell<rust_api::Shared>>,
@@ -67,11 +70,14 @@ pub struct ScenarioRun<'a> {
 }
 /// Pin names shared by runtime lookup and generated declarations.
 pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec<(String, u8)> {
-    let gpio_count = board.gpio_output_state().pin_count;
+    let gpio_count = board
+        .gpio_upper_state()
+        .map_or_else(|| board.gpio_output_state().pin_count, |s| 64 + s.pin_count);
     let mut pins = Vec::new();
-    // The UNO resolves RP-style `GPn`/`gpion` through its flat pin index;
-    // declaring them would let an RP scenario type-check against UNO pins.
-    let prefixes: &[&str] = if name == "arduino-uno" {
+    let avr = matches!(name, "arduino-nano" | "arduino-uno");
+    // AVR boards resolve RP-style `GPn`/`gpion` through its flat pin index;
+    // declaring them would let an RP scenario type-check against their pins.
+    let prefixes: &[&str] = if avr {
         &["D", "A", "PB", "PC", "PD"]
     } else {
         &["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"]
@@ -86,14 +92,18 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
             }
         }
     }
-    if matches!(name, "nrf52840-dk" | "xiao-nrf52840") {
-        for alias in (0..gpio_count)
-            .map(|n| format!("P{}.{:02}", n / 32, n % 32))
-            .chain(["LED1", "LED2", "LED3", "LED4", "RED", "GREEN", "BLUE"].map(String::from))
+    for (label, pin) in board.signal_names() {
+        if !pins.iter().any(|(alias, _)| alias == label) {
+            pins.push((label.to_owned(), pin));
+        }
+    }
+    for pin in 0..gpio_count {
+        let label = board.pin_label(pin);
+        if board.pin_by_name(&label) == Some(pin)
+            && !(avr && label.starts_with("gpio"))
+            && !pins.iter().any(|(alias, _)| *alias == label)
         {
-            if let Some(pin) = board.pin_by_name(&alias) {
-                pins.push((alias, pin));
-            }
+            pins.push((label, pin));
         }
     }
     pins
@@ -293,7 +303,10 @@ impl<'a> ScenarioRun<'a> {
         let hz = board.sys_clk_hz();
         let caps = board.input_capabilities();
         let ethernet = caps.ethernet;
-        let gpio_count = board.gpio_output_state().pin_count;
+        let can = caps.can;
+        let gpio_count = board
+            .gpio_upper_state()
+            .map_or_else(|| board.gpio_output_state().pin_count, |s| 64 + s.pin_count);
         let pins = pin_aliases(board.board_name(), board)
             .into_iter()
             .collect::<BTreeMap<_, _>>();
@@ -318,6 +331,8 @@ impl<'a> ScenarioRun<'a> {
             completed: vec![],
             input_sites: vec![],
             frames: FrameHistory::default(),
+            can,
+            can_frames: vec![],
             cable: None,
             recent_gpio: vec![],
             shared: shared.clone(),
@@ -389,36 +404,43 @@ impl<'a> ScenarioRun<'a> {
     pub fn into_session(self) -> Session<'a> {
         self.session
     }
-    fn sample<B: Board + BoardInput + ?Sized>(&self, board: &B) -> u64 {
-        board.gpio_pad_levels().unwrap_or_else(|| {
+    fn sample<B: Board + BoardInput + ?Sized>(&self, board: &B) -> u128 {
+        let low = board.gpio_pad_levels().unwrap_or_else(|| {
             let gpio = board.gpio_output_state();
             gpio.output & gpio.output_enable
-        })
+        });
+        u128::from(low) | (u128::from(board.gpio_upper_levels()) << 64)
     }
-    fn observe(&mut self, tick: u64, pads: u64, total: usize, edges: &[(u64, u64, u64)]) {
+    fn observe(&mut self, tick: u64, pads: u128, total: usize, edges: &[(u64, u64, u64)]) {
         self.events.clear();
         self.observed_tx_total = total;
-        for &(tick, pads, _) in edges.iter().chain(std::iter::once(&(tick, pads, 0))) {
-            let changed = pads ^ self.pads;
-            for pin in 0..64 {
-                if changed & (1u64 << pin) != 0 {
-                    if self.recent_gpio.len() == 16 {
-                        self.recent_gpio.remove(0);
-                    }
-                    self.recent_gpio.push(RecentGpioEdge {
-                        tick,
-                        pin,
-                        level: pads & (1u64 << pin) != 0,
-                    });
-                    self.events.push(Event {
-                        tick,
-                        kind: if pads & (1u64 << pin) != 0 {
-                            EventKind::Rise(pin)
-                        } else {
-                            EventKind::Fall(pin)
-                        },
-                    });
+        // Edges inside a step cover the first bank only.
+        let upper = self.pads >> 64 << 64;
+        for (tick, pads) in edges
+            .iter()
+            .map(|&(t, p, _)| (t, upper | u128::from(p)))
+            .chain(std::iter::once((tick, pads)))
+        {
+            let mut changed = pads ^ self.pads;
+            while changed != 0 {
+                let pin = changed.trailing_zeros() as u8;
+                changed &= changed - 1;
+                if self.recent_gpio.len() == 16 {
+                    self.recent_gpio.remove(0);
                 }
+                self.recent_gpio.push(RecentGpioEdge {
+                    tick,
+                    pin,
+                    level: pads & (1u128 << pin) != 0,
+                });
+                self.events.push(Event {
+                    tick,
+                    kind: if pads & (1u128 << pin) != 0 {
+                        EventKind::Rise(pin)
+                    } else {
+                        EventKind::Fall(pin)
+                    },
+                });
             }
             self.pads = pads;
         }
@@ -449,6 +471,11 @@ impl<'a> ScenarioRun<'a> {
         }
         self.frames
             .finish_boundary(tick, &mut self.events, &mut self.completed, frames);
+        self.events
+            .extend(self.can_frames.drain(..).map(|(n, f)| Event {
+                tick,
+                kind: EventKind::Can(n, f),
+            }));
     }
     fn collect_inputs(&mut self, outcome: &mut ScenarioOutcome) -> Option<(String, usize)> {
         let mut first_drop = None;
@@ -732,10 +759,20 @@ impl<'a> ScenarioRun<'a> {
             let pads = self.sample(board);
             let total = self.session.uart_tx_total();
             let due = self.session.next_stop().is_some_and(|due| due <= tick);
+            if self.can != 0
+                && let Some(host) = board.can()
+            {
+                for n in 0..self.can {
+                    while let Some(frame) = host.take_sent(n.into()) {
+                        self.can_frames.push((n, frame));
+                    }
+                }
+            }
             let observed = !board.gpio_step_edges().is_empty()
                 || pads != self.pads
                 || total != self.observed_tx_total
-                || self.session.has_observed_frames();
+                || self.session.has_observed_frames()
+                || !self.can_frames.is_empty();
             if !observed && tick <= self.earliest && !due {
                 continue;
             }

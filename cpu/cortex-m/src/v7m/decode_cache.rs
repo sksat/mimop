@@ -43,10 +43,7 @@ pub fn decode_for<P: V7mProfile>(hw1: u16, hw2: Option<u16>) -> Result<DecodedIn
         && hw1 & 0xec00 == 0xec00
         && hw2.is_some_and(|hw| hw & 0x0e00 == 0x0a00 && !(hw1 & 0xffe0 == 0xec20 && hw == 0x0a00))
     {
-        return Ok(DecodedInsn::CoprocStub {
-            rt: None,
-            rt2: None,
-        });
+        return Ok(DecodedInsn::CoprocStub { transfer: None });
     }
     if P::FPU.has_double()
         && let Some(insn) = hw2.and_then(|hw| super::fp64::decode(hw1, hw))

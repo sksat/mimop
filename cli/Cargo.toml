@@ -44,7 +44,6 @@ default = ["cli"]
 license-notice = ["cli", "dep:notalawyer", "dep:notalawyer-build", "dep:spdx"]
 cli = [
     "dep:toml",
-    "dep:serde",
     "scenario",
     "dep:mimop-coverage",
     "dep:mimop-gdb",
@@ -84,6 +83,7 @@ mimop-stm32l476 = { path = "../soc/stm32l476", version = "0.1.0" }
 mimop-stm32h743 = { path = "../soc/stm32h743", version = "0.1.0" }
 mimop-ch32x035 = { path = "../soc/ch32x035", version = "0.1.0" }
 mimop-nrf52840 = { path = "../soc/nrf52840", version = "0.1.0" }
+mimop-arduino-nano = { path = "../board/arduino-nano", version = "0.1.0" }
 mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
 mimop-pico = { path = "../board/pico", version = "0.1.0" }
 mimop-pico2 = { path = "../board/pico2", version = "0.1.0" }
@@ -106,7 +106,7 @@ clap = { version = "4", features = ["derive"], optional = true }
 gdbstub = { version = "0.7.10", optional = true }
 getrandom = { version = "0.4.2", optional = true }
 object = { version = "0.41", default-features = false, features = ["read", "elf"] }
-serde = { workspace = true, optional = true }
+serde.workspace = true
 serde_json = "1.0"
 signal-hook = { version = "0.4.6", default-features = false, optional = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "ws", "tokio"], optional = true }

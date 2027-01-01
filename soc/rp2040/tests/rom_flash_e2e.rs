@@ -129,21 +129,24 @@ fn b2_mask_rom_power_on_to_uart_when_supplied() {
 }
 
 #[test]
-fn b2_mask_rom_blank_flash_halts_in_usb_boot_when_supplied() {
+fn b2_mask_rom_blank_flash_releases_usb_reset_when_supplied() {
     let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut sys = Rp2040System::new();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
-    sys.run_until(Tick(50_000_000));
-    assert!(sys.is_halted(), "{}", sys.debug_summary());
-    assert!(
-        sys.halt_reason().unwrap().contains("USB boot"),
-        "{}",
-        sys.debug_summary()
-    );
-    eprintln!("blank-flash halt tick: {}", sys.current_tick.0);
+    // RP2040 §§2.8.4 and 2.14. Observe the reset pulse before waiting for a host.
+    let mut asserted = false;
+    while sys.current_tick.0 < 50_000_000 && !sys.is_halted() {
+        sys.step_one();
+        let reset = sys.periph.resets.read(0) & (1 << 24) != 0;
+        if asserted && !reset {
+            return;
+        }
+        asserted |= reset;
+    }
+    panic!("{}", sys.debug_summary());
 }
 
 #[test]

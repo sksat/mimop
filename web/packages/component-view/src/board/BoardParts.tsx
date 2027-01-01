@@ -1,7 +1,7 @@
 import { readPinState } from "./pinState";
 import { useContext } from "react";
 import { ComponentPins } from "./ComponentPins";
-import { headerSignal } from "./headerSignal";
+import { headerSignal, wireTarget } from "./headerSignal";
 import type { GpioState } from "./pinState";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
@@ -37,11 +37,21 @@ interface HeaderPinProps {
   fontSize: number;
   numberSide?: "left" | "right";
   tooltip?: string;
+  /** Where its wire ends, unless that is the outer end of the name. */
+  wire?: WirePlace;
+}
+
+interface WirePlace {
+  x: number;
+  y: number;
+  side: "left" | "right" | "bottom";
+  /** Where a wire that crosses the names next to the edge starts and turns. */
+  lead?: readonly (readonly [x: number, y: number])[];
 }
 
 /** Marks where the wire of a connected part ends, in the units of the drawing. */
-export function WireEnd({ pin, x, y, side }: { pin: string; x: number; y: number; side: "left" | "right" | "bottom" }) {
-  return <g data-wire={pin} data-x={x} data-y={y} data-side={side} />;
+export function WireEnd({ pin, x, y, side, lead }: WirePlace & { pin: string }) {
+  return <g data-wire={pin} data-x={x} data-y={y} data-side={side} data-lead={lead?.join(" ")} />;
 }
 
 /** Advance of the monospace fonts in use, in em. */
@@ -51,8 +61,10 @@ function fitFontSize(fontSize: number, chars: number, width: number) {
   return Math.min(fontSize, width / (chars * CHAR_WIDTH));
 }
 
-export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
-  const mark = headerSignal(useContext(ComponentPins), p.label, p.gpio);
+export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpio, input, x, y, width, height, fontSize, numberSide, tooltip, wire }: HeaderPinProps) {
+  const connected = useContext(ComponentPins);
+  const mark = headerSignal(connected, p.label, p.gpio);
+  const target = wireTarget(connected, p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
   const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)].filter(Boolean).join(" · ");
@@ -70,7 +82,8 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const box = { x, y: y - height / 2, width, height, rx: 4 };
   const measured = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
   const millivolts = p.adc && measured !== undefined ? Math.round(measured * p.adc.divider / 100) * 100 : measured;
-  const level = pinEnabled(input, p.gpio) ? input?.driven?.get(p.gpio!) : undefined;
+  // A wired control shows its own state, and its wire would cover the badge.
+  const level = pinEnabled(input, p.gpio) && !mark?.control ? input?.driven?.get(p.gpio!) : undefined;
   const start = x + pad;
   const end = x + width - pad;
   const name = p.label;
@@ -87,7 +100,7 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
         fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, name.length, end - start)} fontFamily="monospace" fontWeight="600">
         {name}
       </text>
-      {mark && <WireEnd pin={mark.pin} x={outer} y={y} side={side} />}
+      {target && <WireEnd pin={target} {...wire ?? { x: outer, y, side }} />}
       <PinBadge level={level} millivolts={millivolts} side={side} x={side === "left" ? x : x + width} y={y} height={height} />
       {numberBox && <>
         <rect {...numberBox} x={numberX} fill={PIN_NUMBER_COLORS.box} />

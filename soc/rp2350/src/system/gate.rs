@@ -1,6 +1,7 @@
 //! RP2350 §§6.5.1–2 and 8.1.3.5. The high word starts at SPI0.
 use super::*;
 pub const ADC: u64 = 3 << 2;
+pub const BUSFABRIC: u64 = 1 << 6;
 pub const DMA: u64 = 1 << 7;
 pub const HSTX: u64 = 3 << 9;
 pub const I2C0: u64 = 1 << 11;
@@ -15,63 +16,122 @@ pub const SPI0: u64 = 3 << 32;
 pub const SPI1: u64 = 3 << 34;
 pub const REF_TICKS: u64 = 1 << 49;
 pub const REF_POWMAN: u64 = 1 << 23;
-pub const TICKS: u64 = 3 << 49;
 pub const TIMER0: u64 = 1 << 51;
 pub const TIMER1: u64 = 1 << 52;
-pub const TRNG: u64 = 1 << 53;
 pub const UART0: u64 = 3 << 54;
 pub const UART1: u64 = 3 << 56;
 pub const USB: u64 = 3 << 58;
+/// The load counter takes its tick from clk_ref and runs from clk_sys (§12.9).
+pub const WATCHDOG: u64 = 1 << 60;
 pub const SERIAL: mimop_rp_common::clock_gates::SerialGates =
     mimop_rp_common::clock_gates::SerialGates {
         spi: [SPI0, SPI1],
         i2c: [I2C0, I2C1],
         usb: USB,
     };
-pub const MODELLED: u64 = ADC
-    | DMA
-    | HSTX
-    | I2C0
-    | I2C1
-    | PIO0
-    | PIO1
-    | PIO2
-    | POWMAN
-    | PWM
-    | SHA
-    | SPI0
-    | SPI1
-    | TICKS
-    | TIMER0
-    | TIMER1
-    | TRNG
-    | UART0
-    | UART1
-    | USB;
+/// Blocks whose absence can also stop an instruction fetch or a quiet bus access.
+pub const INFRA: u64 = BUSFABRIC
+    | 1 << 0
+    | 1 << 1
+    | 1 << 4
+    | 1 << 5
+    | 1 << 8
+    | 1 << 13
+    | 1 << 16
+    | 1 << 17
+    | 1 << 21
+    | 1 << 22
+    | 1 << 26
+    | 1 << 27
+    | 1 << 28
+    | 1 << 29
+    | 1 << 31
+    | 1 << 36
+    | 1 << 37
+    | 1 << 38
+    | 1 << 39
+    | 1 << 40
+    | 1 << 41
+    | 1 << 42
+    | 1 << 43
+    | 1 << 44
+    | 1 << 45
+    | 1 << 46
+    | 1 << 47
+    | 1 << 48
+    | 1 << 61
+    | 1 << 62;
+const NO_GATE: u8 = 64;
+/// The PSM stages from OTP to ACCESSCTRL, as clock gates. PSM_READY resets no block.
+pub const STAGES: [u8; 22] = [
+    16, 28, 62, 26, 0, NO_GATE, 6, 27, 4, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 61, 31, 1,
+];
+#[cold]
+pub fn infra(address: u32) -> u64 {
+    let bit = match address >> 28 {
+        0 => 27,
+        1 => 61,
+        2 => match mimop_rp_common::busctrl::sram_bank::<true>(address) {
+            Some(b) => 36 + b,
+            None => return BUSFABRIC,
+        },
+        // The processors reach SIO without the fabric (§2.1).
+        13 => return 1 << 31,
+        14 => return 0,
+        _ => match io_address(address) & !0x3fff {
+            0x40000000 => 47,
+            0x40008000 => 46,
+            0x40010000 => 0,
+            0x40018000 => 29,
+            0x40020000 => 26,
+            0x40028000 => 13,
+            0x40030000 => 13,
+            0x40038000 => 17,
+            0x40040000 => 17,
+            0x40048000 => 62,
+            0x40050000 => 21,
+            0x40058000 => 22,
+            0x40060000 => 1,
+            0x40068000 => 5,
+            0x400c8000 => 61,
+            0x400d0000 => 61,
+            0x400e0000 => 4,
+            0x400e8000 => 28,
+            0x40120000 | 0x40130000 | 0x40134000 | 0x40138000 | 0x4013c000 => 16,
+            0x40158000 => 8,
+            0x40160000 => 48,
+            _ => return BUSFABRIC,
+        },
+    };
+    1 << bit | BUSFABRIC
+}
+/// The system clock behind a peripheral's registers.
 pub fn endpoint(address: u32) -> u64 {
-    match io_address(address) & !0x3fff {
-        0x40070000 => UART0,
-        0x40078000 => UART1,
-        0x40080000 => SPI0,
-        0x40088000 => SPI1,
-        0x40090000 => I2C0,
-        0x40098000 => I2C1,
-        0x400a0000 => ADC,
-        0x400a8000 => PWM,
-        0x400b0000 => TIMER0,
-        0x400b8000 => TIMER1,
-        0x400c_0000 | 0x5060_0000 => HSTX,
-        0x400f_0000 => TRNG,
-        0x400f_8000 => SHA,
-        0x4010_0000 => POWMAN,
-        0x4010_8000 => TICKS,
-        0x5000_0000 => DMA,
-        0x5010_0000 | 0x5011_0000 => USB,
-        0x5020_0000 => PIO0,
-        0x5030_0000 => PIO1,
-        0x5040_0000 => PIO2,
-        _ => 0,
-    }
+    let bit = match io_address(address) & !0x3fff {
+        0x4007_0000 => 55,
+        0x4007_8000 => 57,
+        0x4008_0000 => 33,
+        0x4008_8000 => 35,
+        0x4009_0000 => 11,
+        0x4009_8000 => 12,
+        0x400a_0000 => 3,
+        0x400a_8000 => 25,
+        0x400b_0000 => 51,
+        0x400b_8000 => 52,
+        0x400c_0000 | 0x5060_0000 => 10,
+        0x400d_8000 => 60,
+        0x400f_0000 => 53,
+        0x400f_8000 => 30,
+        0x4010_0000 => 24,
+        0x4010_8000 => 50,
+        0x5000_0000 => 7,
+        0x5010_0000 | 0x5011_0000 => 58,
+        0x5020_0000 => 18,
+        0x5030_0000 => 19,
+        0x5040_0000 => 20,
+        _ => return 0,
+    };
+    1 << bit
 }
 impl Peripherals {
     fn defer_gates(&mut self, now: u64, ticks: u64) {
@@ -110,6 +170,8 @@ impl Peripherals {
         }
         if off & REF_TICKS != 0 {
             self.sysctrl.ticks.defer(ticks);
+        }
+        if off & (REF_TICKS | WATCHDOG) != 0 {
             self.sysctrl.watchdog.defer(ticks);
         }
         if off & SHA != 0 {
@@ -145,6 +207,7 @@ impl Rp2350System {
     pub(super) fn apply_gates(&mut self, sleep: bool) {
         let before = self.periph.sysctrl.clocks.off;
         self.periph.sysctrl.clocks.select(sleep);
+        self.periph.sysctrl.refresh_bus();
         if (before ^ self.periph.sysctrl.clocks.off) & USB != 0 {
             self.periph.schedule_usb(self.current_tick.0);
         }
@@ -267,50 +330,101 @@ mod tests {
     #[test]
     fn disabled_endpoints_reject_dma_access() {
         let mut s = Rp2350System::new();
-        for (addr, mask) in [
-            (0x4007_0000, UART0),
-            (0x4007_8000, UART1),
-            (0x4008_0000, SPI0),
-            (0x4008_8000, SPI1),
-            (0x4009_0000, I2C0),
-            (0x4009_8000, I2C1),
-            (0x400a_0000, ADC),
-            (0x400a_8000, PWM),
-            (0x400b_0000, TIMER0),
-            (0x400b_8000, TIMER1),
-            (0x400c_0000, HSTX),
-            (0x5060_0000, HSTX),
-            (0x400f_0000, TRNG),
-            (0x400f_8000, SHA),
-            (0x4010_0000, POWMAN),
-            (0x4010_8000, TICKS),
-            (0x5000_0000, DMA),
-            (0x5010_0000, USB),
-            (0x5011_0000, USB),
-            (0x5020_0000, PIO0),
-            (0x5030_0000, PIO1),
-            (0x5040_0000, PIO2),
+        for addr in [
+            0x4007_0000,
+            0x4007_8000,
+            0x4008_0000,
+            0x4008_8000,
+            0x4009_0000,
+            0x4009_8000,
+            0x400a_0000,
+            0x400a_8000,
+            0x400b_0000,
+            0x400b_8000,
+            0x400c_0000,
+            0x5060_0000,
+            0x400f_0000,
+            0x400d_8000,
+            0x400f_8000,
+            0x4010_0000,
+            0x4010_8000,
+            0x5000_0000,
+            0x5010_0000,
+            0x5011_0000,
+            0x5020_0000,
+            0x5030_0000,
+            0x5040_0000,
         ] {
-            let mut bits = mask;
-            while bits != 0 {
-                let bit = bits.trailing_zeros();
-                let off = 0xac + 4 * (bit / 32);
-                s.periph
-                    .sysctrl
-                    .clocks
-                    .write(off, 1 << (bit % 32), WriteKind::Clr, 0);
-                assert!(s.periph.sysctrl.clocks.blocked(addr));
-                let mut port = s.make_dma_bus();
-                assert!(port.read32(addr).is_none());
-                assert!(!port.write8(addr, 1));
-                assert!(!port.write32(addr + 0x2000, 1));
-                s.periph
-                    .sysctrl
-                    .clocks
-                    .write(off, 1 << (bit % 32), WriteKind::Xor, 0);
-                assert!(!s.periph.sysctrl.clocks.blocked(addr));
-                bits &= bits - 1;
-            }
+            let bit = endpoint(addr).trailing_zeros();
+            let off = 0xac + 4 * (bit / 32);
+            s.periph
+                .sysctrl
+                .clocks
+                .write(off, 1 << (bit % 32), WriteKind::Clr, 0);
+            assert!(s.periph.sysctrl.clocks.blocked(addr));
+            let mut port = s.make_dma_bus();
+            assert!(port.read32(addr).is_none());
+            assert!(!port.write8(addr, 1));
+            assert!(!port.write32(addr + 0x2000, 1));
+            s.periph
+                .sysctrl
+                .clocks
+                .write(off, 1 << (bit % 32), WriteKind::Xor, 0);
+            assert!(!s.periph.sysctrl.clocks.blocked(addr));
         }
     }
+}
+
+#[test]
+fn sleepctrl_light_sleep_avoids_five_restart_cycles() {
+    // RP2350 Table 371, M33_EPPB SLEEPCTRL.
+    for light in [0, 1] {
+        let mut s = Rp2350System::new();
+        s.scs0.eppb_write(8, light);
+        let base = 0x2000_0000;
+        s.bus
+            .sram_mut()
+            .load(base, &[0x20, 0xbf, 1, 0x20, 0xfe, 0xe7]);
+        let CpuCore::Arm(c) = &mut s.core0 else {
+            unreachable!()
+        };
+        c.reg.set_pc(base);
+        assert!(s.step_one());
+        assert!(s.is_wfe_sleeping(0));
+        s.signal_event(0);
+        let mut b = s.fork().unwrap();
+        let end = Tick(if light == 0 { 6 } else { 1 });
+        while s.current_tick() < end {
+            assert!(s.step_one());
+        }
+        b.run_until(end);
+        for sys in [&mut s, &mut b] {
+            let CpuCore::Arm(c) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(c.reg.pc(), base + 2);
+            assert!(sys.step_one());
+            let CpuCore::Arm(c) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(c.reg.r[0], 1);
+        }
+    }
+}
+
+#[test]
+fn infrastructure_gates_follow_address_and_bank() {
+    // RP2040 §2.15 and RP2350 §8.1, WAKE_EN and SLEEP_EN.
+    assert_eq!(infra(0x20000004), 1 << 37 | BUSFABRIC);
+    assert_eq!(infra(0x40068000), 1 << 5 | BUSFABRIC);
+}
+
+#[test]
+fn stopped_sram_does_not_prevent_sleep_skips() {
+    // RP2350 §8.1, SLEEP_EN. No bus traffic occurs while both cores wait.
+    let mut s = Rp2350System::new();
+    s.wfi_sleeping[0] = true;
+    s.periph.sysctrl.clocks.off = INFRA;
+    s.periph.sysctrl.refresh_bus();
+    assert!(s.window_with::<true, true>(Tick(1000)).is_some());
 }

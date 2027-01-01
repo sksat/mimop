@@ -7,6 +7,7 @@
 //! SoC crates own instance identities and capability tables, base addresses, RCC identities,
 //! IRQ/DMA request wiring, clocks, and bus decode.
 pub mod adc;
+pub mod bxcan;
 pub mod comp;
 pub mod crc;
 pub mod cryp;
@@ -19,6 +20,7 @@ pub mod dma_cselr;
 pub mod dmamux;
 pub mod dwc2;
 pub mod eth;
+pub mod fmc;
 pub mod gpio;
 pub mod gpio_f1;
 pub mod hash;
@@ -105,5 +107,6 @@ impl ResetCause {
             }
     }
 }
+pub mod fdcan;
 pub mod flash;
 pub mod ramecc;

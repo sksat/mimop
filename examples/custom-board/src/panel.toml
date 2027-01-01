@@ -1,0 +1,37 @@
+version = 1
+[identity]
+name = "Panel"
+mcu = "stm32f411re"
+[look]
+size = { width = 32, height = 45 }
+background = { kind = "outline", color = "#176b50" }
+
+[[connectors]]
+id = "left"
+side = "left"
+at = { x = 2.5, y = 5 }
+pitch = 8
+pins = ["PA0", "PA1", "PA2", "PA3", "GND"]
+
+[[connectors]]
+id = "right"
+side = "right"
+first = 6
+at = { x = 29.5, y = 5 }
+pitch = 8
+pins = ["3V3", "PB0", "PB1", "PB2", "PB3"]
+
+[[look.leds]]
+index = 0
+color = "#ff3030"
+shape = "circle"
+at = { x = 16, y = 12 }
+
+[[look.buttons]]
+name = "B1"
+at = { x = 13, y = 28 }
+size = { width = 6, height = 5 }
+
+[[look.uarts]]
+port = 0
+label = "Console"

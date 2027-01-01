@@ -1,4 +1,6 @@
 import { isControl, MAX_BUS_COMPONENTS } from "./specs";
+import { isKnownBoard } from "../boards";
+import { isAvr, nativeBoard } from "../nativeBoard";
 import { pendingPad } from "@sksat/mimop-component-view/data";
 export { headerSignal } from "@sksat/mimop-component-view/data";
 import type { Board } from "../wasm";
@@ -52,13 +54,22 @@ export function componentPins(specs: string[], componentStatus: BusComponentInfo
     for (const field of (live?.spec ?? spec).split(",").slice(1)) {
       const [signal, token] = field.toUpperCase().split("=").map(part => part.trim());
       if (token && /^(SCL|SDA|SCK|MOSI|MISO|CS|BL|DC|RST|UP|DOWN|LEFT|RIGHT|PRESS|PIN)$/.test(signal)) {
-        const pin = !live && board ? pendingPad(board, token) : token;
-        pins.set(pin, { pin, signal, linked: live?.routed ?? isControl(spec), reason: null });
+        const pin = live || !board ? token : isKnownBoard(board) ? pendingPad(board, token)
+          : nativeBoard(board)?.inventory.pins.find(p => p.aliases.includes(token))?.name ?? token;
+        pins.set(pin, { pin, signal, linked: live?.routed ?? isControl(spec), reason: null, ...(isControl(spec) && { control: true }) });
       }
     }
     for (const status of live?.signals ?? []) pins.set(status.pin, status);
   });
   return pins;
+}
+
+/** The supply that the other side of a button, a joystick or an LED connects to. */
+export function returnRail(spec: string, board: Board) {
+  const fields = spec.split(",");
+  const toSupply = fields[0] === "led" ? fields.includes("active=low") : fields.includes("active=high");
+  if (!toSupply) return "GND";
+  return isAvr(board) ? "5V" : "3V3";
 }
 
 /** Pin order printed on common modules. */

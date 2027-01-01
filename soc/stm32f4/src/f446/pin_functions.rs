@@ -315,4 +315,6 @@ pub static SIGNALS: &mimop_stm32_common::pin_functions::Signals = &[
     (50, 12, &["SDIO_CMD"]),
     (50, 13, &["DCMI_D11"]),
     (50, 16, &[]),
+    (112, 16, &[]),
+    (113, 16, &[]),
 ];

@@ -117,9 +117,10 @@ fn bonded(pin: u8) -> bool {
 }
 
 pub trait Wiring: Sized {
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 21;
+    const SCHEMA_VERSION: u32 = 23;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -547,6 +548,9 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         Some(self.system.bus_mut())
     }
@@ -599,11 +603,13 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: BONDED,
+            gpio_drive_upper: 0,
             buttons: vec![],
             adc_channels: 0x3ff,
             paced_uart_ports: 0b111,
             ethernet: false,
             usb: true,
+            can: 1,
             reset: true,
         }
     }
@@ -759,13 +765,24 @@ impl<W: Wiring> BoardSignals for Board<W> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         self.uart_config(port)
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LED" => return Some(W::LED_PIN),
-            "TX" => return Some(9),
-            "RX" => return Some(10),
-            _ => {}
+        if W::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LED" => return Some(W::LED_PIN),
+                "TX" => return Some(9),
+                "RX" => return Some(10),
+                _ => {}
+            }
         }
         let digits = n
             .strip_prefix("GPIO_")

@@ -49,6 +49,7 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
             | 0x4000_3000
             | 0x4000_5c00
             | 0x4000_6000
+            | 0x4000_6400
             | m::USART2_BASE
             | m::USART3_BASE
             | m::PWR_BASE

@@ -24,6 +24,7 @@ use mimop::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
+mod can;
 mod rtc;
 mod spi_i2c;
 mod usb;
@@ -109,9 +110,11 @@ enum Target {
     I2c(usize, u32),
     Usart(usize, u32),
     Rtc,
+    Fmc,
     Crc,
     Iwdg(u32),
     Wwdg(u32),
+    Can(u32),
     Usb(u32),
     Dbg(u32),
     Syscfg(u32),
@@ -131,7 +134,7 @@ impl Target {
         let off = address & 0x3fc;
         match self {
             // RM0383 §§9.5, 13.4, 15.4–20.5; RM0390 §§9.5, 20.4–26.7.
-            Dma(..) | Crc => WordOnly,
+            Dma(..) | Crc | Can(_) => WordOnly,
             // RM0383/RM0390 §§3.8.2–3.8.3 restrict both unlock keys.
             FlashIf(_) if matches!(off, 4 | 8) => WordOnly,
             // RM0383 §8.4.5 and RM0390 §7.4.5 restrict IDR reads.
@@ -256,8 +259,14 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     rtc: Box<mimop_stm32_common::ip::rtc_clock::Domain>,
+    fmc: C::Fmc,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
+    #[serde(
+        serialize_with = "can::save::<C, _>",
+        deserialize_with = "can::load::<C, _>"
+    )]
+    pub(crate) can: Box<mimop_stm32_common::ip::bxcan::BxCan>,
     usb: Box<usb::Link>,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     flash_if: FlashInterface,
@@ -302,7 +311,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     dma_servicing: bool,
     #[serde(skip)]
-    dma_active: bool,
+    dma_order: [u32; 2],
     #[serde(skip)]
     dma_irq_dirty: u16,
     #[serde(skip)]
@@ -401,6 +410,7 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
         ];
         if routing_after != self.routing_before {
             self.bus.reroute_ports();
+            self.bus.schedule_can();
         }
         if let Some(before) = self.cs_levels_before {
             let after = self.bus.gpio[self.index].cs_levels();
@@ -475,6 +485,7 @@ impl<C: F4Chip> Drop for RccGuard<'_, C> {
     fn drop(&mut self) {
         self.bus.auxiliary.clock_initialized = false;
         self.bus.refresh_rcc();
+        self.bus.schedule_can();
     }
 }
 
@@ -716,6 +727,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         if self.debug_hold != hold {
             self.debug_hold = hold;
+            self.schedule_can();
             self.refresh_timer_clocks();
             self.invalidate_all_tim_deadlines();
         }
@@ -797,8 +809,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             debug_hold: false,
             last_watchdog_reset: None,
             rtc: Default::default(),
+            fmc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F4),
+            can: Box::new(mimop_stm32_common::ip::bxcan::BxCan::new(
+                if C::NAME == "Stm32f446" { 2 } else { 0 },
+            )),
             usb: Box::new(usb::Link::new(
                 mimop_stm32_common::ip::dwc2::Device::new(C::OTG_FS),
                 false,
@@ -847,7 +863,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             next_adc_event: std::cell::Cell::new(None),
             adc_deadline_dirty: std::cell::Cell::new(true),
             dma_servicing: false,
-            dma_active: false,
+            dma_order: [0; 2],
             dma_irq_dirty: u16::MAX,
             dma_irq_active: 0,
             request_event: Default::default(),
@@ -893,7 +909,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
-        fresh.inherit_usb(self);
+        fresh.inherit_cables(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);
         if self.standby() {
@@ -968,7 +984,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .then(|| read_bytes(bytes, offset, width))
     }
 
-    const EXTRA_ADCS: usize = if C::ADC1_SIZE == 0x100 { 2 } else { 0 };
+    const EXTRA_ADCS: usize = C::EXTRA_ADCS;
 
     fn adcs(&self) -> impl Iterator<Item = &Adc> {
         std::iter::once(&self.adc).chain(&self.extra_adc)
@@ -1253,7 +1269,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 earliest(self.usart_events.next(), self.ports.deadlines.next()),
                 earliest(self.tim_events.next(), self.request_event.get()),
             ),
-            earliest(self.next_adc_event.get(), self.auxiliary.next),
+            earliest(
+                self.next_adc_event.get(),
+                earliest(self.auxiliary.next, self.can_deadline()),
+            ),
         );
         self.next_event.set(next);
         self.events_dirty.set(false);
@@ -1283,7 +1302,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         due
     }
 
-    fn service_auxiliary(&mut self, due: Tick) {
+    fn service_auxiliary(&mut self, due: Tick) -> bool {
+        let mut sof = false;
         // Establish the serialized clock phase even before the first RCC write.
         if !self.auxiliary.clock_initialized || self.auxiliary.watchdog == Some(due) {
             self.sync_watchdogs(due);
@@ -1291,8 +1311,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if self.rtc.clock.next == Some(due) {
             self.sync_rtc();
         }
+        if self.can_deadline() == Some(due) {
+            self.can.service(due.0);
+            self.can_changed();
+        }
         if self.usb.due == Some(due) {
-            self.usb.step();
+            sof = self.usb.step_with_sof();
             self.schedule_usb();
         }
         if self.flash_if.deadline() == Some(due) {
@@ -1300,6 +1324,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.service_dma();
             self.refresh_auxiliary(IRQ_FLASH);
         }
+        sof
     }
 
     #[cold]
@@ -1308,9 +1333,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
             self.now = due;
-            if !self.auxiliary.clock_initialized || self.auxiliary.next == Some(due) {
-                self.service_auxiliary(due);
-            }
+            let sof = (!self.auxiliary.clock_initialized
+                || self.auxiliary.next == Some(due)
+                || self.can_deadline() == Some(due))
+                && self.service_auxiliary(due);
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
             // at the end of SMP, so a simultaneous timer edge is visible.
@@ -1332,6 +1358,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.invalidate_all_tim_deadlines();
                     due_mask = u16::MAX;
                 }
+                timer_serviced = true;
+            }
+            if sof && self.timer_requests.usb_sof(&mut self.tim, due) {
+                self.invalidate_all_tim_deadlines();
+                due_mask = u16::MAX;
                 timer_serviced = true;
             }
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
@@ -1609,6 +1640,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             for pin in 0..16 {
                 if let Some((timer, source)) = self.timer_routes[index][pin]
                     && self.tim[timer].uses_input(source)
+                    // SPDIFRX_FRAME_SYNC has no producer on the emulated F446.
+                    && !(timer == TimId::Eleven.index() && C::NAME == "Stm32f446"
+                        && self.tim[timer].peek(crate::tim::reg::OR) == 1)
                 {
                     self.capture_pin_masks[index] |= 1 << pin;
                 }
@@ -1643,10 +1677,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             (PortId::A, 0, 1, TimId::Two, 0),
             (PortId::A, 15, 1, TimId::Two, 0),
             (PortId::A, 5, 1, TimId::Two, 0),
+            (PortId::B, 8, 1, TimId::Two446, 0),
             (PortId::D, 2, 2, TimId::Three, 0),
         ] {
             let index = port.index();
             let i = id.index();
+            if id == TimId::Two446 && C::TIMERS[i] != id {
+                continue;
+            }
             if self.tim[i].uses_aux(signal) && Self::pad_af(&self.gpio[index], pin) == Some(af) {
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
                 if self
@@ -2157,7 +2195,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.rcc
     }
 
+    fn fmc_enabled(&self) -> bool {
+        use crate::f446::rcc::reg::{AHB3ENR, AHB3RSTR};
+        self.rcc.read(AHB3ENR) & !self.rcc.read(AHB3RSTR) & 1 != 0
+    }
     fn write_rcc(&mut self, offset: u32, value: u32, lanes: u32) {
+        if offset == crate::f446::rcc::reg::AHB3RSTR && value & lanes & 1 != 0 {
+            self.fmc = Default::default();
+        }
         if offset == crate::rcc::reg::AHB1RSTR && value & lanes & 4096 != 0 {
             self.crc = Default::default();
         }
@@ -2215,6 +2260,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        if C::NAME == "Stm32f446" && address.wrapping_sub(0x40006400) < 2048 {
+            return Some(Target::Can(address - 0x40006400));
+        }
         for (index, port) in PortId::ALL.iter().enumerate() {
             let base = port.base();
             if address >= base && address < base + 0x400 {
@@ -2274,6 +2322,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             0x4000_2800 => Some(Target::Rtc),
             0x4000_2c00 if off < 12 => Some(Target::Wwdg(off)),
             0x4000_3000 if off < 16 => Some(Target::Iwdg(off)),
+            0xa000_0000
+                if C::NAME == "Stm32f446"
+                    && mimop_stm32_common::ip::fmc::Fmc::implemented(off & !3, true) =>
+            {
+                Some(Target::Fmc)
+            }
             0x4002_3000 => Some(Target::Crc),
             0x5000_0000..=0x5000_ffff => Some(Target::Usb(address - 0x5000_0000)),
             _ => None,
@@ -2328,10 +2382,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return self.rcc.read(0x40) & (1 << 29) != 0 && self.rcc.read(0x20) & (1 << 29) == 0;
         }
         if Self::EXTRA_ADCS != 0
-            && let Target::Adc(o @ 0x100..=0x2ff) = target
+            && let Target::Adc(o) = target
         {
-            return self.rcc.read(0x44) & (1 << (8 + (o >> 8))) != 0
-                && !self.rcc.in_reset(PeripheralId::Adc1);
+            let gates = self.rcc.read(crate::rcc::reg::APB2ENR);
+            let mask = if o >= 0x300 {
+                0x700
+            } else {
+                1 << (8 + (o >> 8))
+            };
+            return !self.rcc.in_reset(PeripheralId::Adc1) && gates & mask != 0;
         }
         Self::id(target).is_none_or(|id| self.enabled_mask & (1 << id as u32) != 0)
     }
@@ -2495,22 +2554,33 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             dma::DmaStart::StaleFlags => {
                 self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
             }
-            dma::DmaStart::Unsupported(reason) => self.attention.set_unsupported(reason),
+            dma::DmaStart::Unsupported(reason) => {
+                self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
+                self.attention.set_unsupported(reason)
+            }
         }
     }
 
     fn refresh_dma_active(&mut self) {
-        self.dma_active = self
-            .dma
-            .iter()
-            .any(|d| d.streams.iter().any(|s| s.enabled()));
+        self.dma_order = self.dma.each_ref().map(dma::service_order);
+    }
+
+    /// Deliver a routed peripheral's last single or burst request (zero-based indices).
+    pub fn dma_last_request(&mut self, c: usize, i: usize, burst: bool) {
+        if self.dma_servicing {
+            return;
+        }
+        self.dma_servicing = true;
+        dma::last_request(self, c, i, burst);
+        self.dma_servicing = false;
+        self.refresh_i2c_dma();
     }
 
     fn service_dma(&mut self) {
         if self.dma_servicing {
             return;
         }
-        if !self.dma_active || self.attention.has_unsupported() {
+        if self.dma_order == [0; 2] || self.attention.has_unsupported() {
             self.clear_timer_requests();
             return;
         }
@@ -2518,7 +2588,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         dma::service(self);
         self.dma_servicing = false;
         self.refresh_i2c_dma();
-        self.refresh_dma_active();
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -2590,6 +2659,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.bump_boundary_generation();
                 self.rtc_access(address, lanes, None)
             }
+            Target::Fmc => {
+                if self.fmc_enabled() {
+                    self.fmc.as_ref()[0].read(address & 0x3fc).unwrap()
+                } else {
+                    0
+                }
+            }
             Target::Crc => {
                 self.bump_boundary_generation();
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
@@ -2610,6 +2686,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
+            Target::Can(o) => self.can_access(o, None),
             Target::Usb(o) => self.usb_access(o, lanes, None),
             Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(offset) => self.dbg.read(offset & !3),
@@ -2657,6 +2734,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        // Keep aligned SRAM writes independent of the external register decoder.
+        let index = address.wrapping_sub(m::SRAM_BASE);
+        if index < C::SRAM_SIZE && width == AccessWidth::Word && index & 3 == 0 {
+            let i = index as usize;
+            self.sram[i..i + 4].copy_from_slice(&value.to_le_bytes());
+            return Ok(());
+        }
         let target = self.check(address, width)?;
         let (byte_count, lanes) = access_lanes(address, width);
         match target {
@@ -2699,6 +2783,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Rcc(offset) => {
                 self.write_rcc(offset & !3, value, lanes);
                 self.schedule_usb();
+                self.schedule_can();
                 if matches!(
                     offset & !3,
                     crate::rcc::reg::CR | crate::rcc::reg::CFGR | crate::rcc::reg::PLLCFGR
@@ -2738,6 +2823,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.gpio[index].write(offset & !3, value, lanes);
                 if old_route_value.is_some_and(|old| old != self.gpio[index].config(offset & !3)) {
                     self.reroute_ports();
+                    self.schedule_can();
                     if index == 0 {
                         self.schedule_usb();
                     }
@@ -2848,6 +2934,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             Target::Dma(index, offset) => {
+                if (0x10..=0xb8).contains(&offset)
+                    && (offset - 0x10).is_multiple_of(0x18)
+                    && lanes & 1 != 0
+                    && value & 1 == 0
+                {
+                    let i = ((offset - 0x10) / 0x18) as usize;
+                    if self.dma[index].streams[i].enabled() {
+                        dma::suspend(self, index, i);
+                    }
+                }
                 let start = self.dma[index].write(offset & !3, value, lanes);
                 self.dma_irq_dirty |= 0xff << (8 * index);
                 self.irq_sample_mask |= IRQ_DMA;
@@ -2862,6 +2958,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::Rtc => {
                 self.rtc_access(address, lanes, Some(value));
+            }
+            Target::Fmc => {
+                if self.fmc_enabled()
+                    && let Err(reason) =
+                        self.fmc.as_mut()[0].write_unbonded(address & 0x3fc, value, lanes)
+                {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32F4 {reason} at {address:#x}"));
+                }
             }
             Target::Crc => {
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
@@ -2880,12 +2985,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
+            Target::Can(o) => {
+                self.can_access(o, Some(value));
+            }
             Target::Usb(o) => {
                 self.usb_access(o, lanes, Some(value));
             }
             Target::Wwdg(o) => self.write_wwdg(o & !3, value, lanes),
             Target::Dbg(offset) => {
                 self.dbg.write(offset & !3, value, lanes);
+                self.schedule_can();
                 if self.debug_hold {
                     self.refresh_timer_clocks();
                     self.invalidate_all_tim_deadlines();
@@ -2974,6 +3083,9 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         self.flash_if.deadline().is_some() && (a & !0x08000000) < self.flash.len() as u32
     }
 
+    fn service_order(&self, controller: usize) -> u32 {
+        self.dma_order[controller]
+    }
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
         let (id, mask) =
             crate::dma_map::timer(C::TIMER_COUNT > 8, c, s, self.dma[c].streams[s].channel())?;
@@ -3078,15 +3190,34 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         })
     }
 
+    fn diagnostic(&mut self, reason: &'static str) {
+        self.attention
+            .set_unsupported(format!("unsupported: {reason}"));
+    }
+    fn read_beat(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
+        let width = match size {
+            1 => AccessWidth::Byte,
+            2 => AccessWidth::HalfWord,
+            _ => AccessWidth::Word,
+        };
+        self.read(a, width).map_err(|_| DmaPortError)
+    }
+    fn write_beat(&mut self, a: u32, size: usize, value: u32) -> Result<(), DmaPortError> {
+        let width = match size {
+            1 => AccessWidth::Byte,
+            2 => AccessWidth::HalfWord,
+            _ => AccessWidth::Word,
+        };
+        self.write(a, width, value).map_err(|_| DmaPortError)
+    }
     fn transfer(
         &mut self,
-        controller: usize,
-        stream: usize,
+        _controller: usize,
+        _stream: usize,
         source: u32,
         destination: u32,
         size: usize,
     ) -> Result<(), DmaPortError> {
-        self.dma_irq_dirty |= 1 << (controller * 8 + stream);
         let width = match size {
             1 => AccessWidth::Byte,
             2 => AccessWidth::HalfWord,
@@ -3115,9 +3246,11 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         }
     }
 
-    fn dma_irq_dirty(&mut self) {
-        // The transfer identifies the stream before the engine updates its flags.
-        debug_assert_ne!(self.dma_irq_dirty, 0);
+    fn dma_irq_dirty(&mut self, controller: usize, stream: usize) {
+        if !self.dma[controller].streams[stream].enabled() {
+            self.dma_order[controller] = dma::service_order(&self.dma[controller]);
+        }
+        self.dma_irq_dirty |= 1 << (controller * 8 + stream);
         self.irq_sample_mask |= IRQ_DMA;
     }
 }
@@ -3214,6 +3347,9 @@ restore_noop!(
 
 impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if !self.can.valid(if C::NAME == "Stm32f446" { 2 } else { 0 }) {
+            return Err(mimop::state::StateError::InvalidState("bxCAN".into()));
+        }
         self.usb.host.validate_restored()?;
         if !self.rtc.clock.valid(self.now)
             || !self.rtc.rtc.valid()
@@ -3234,9 +3370,11 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             debug_hold: _,
             last_watchdog_reset: _,
             rtc: _,
+            fmc: _,
             crc: _,
             iwdg: _,
             wwdg: _,
+            can: _,
             usb: _,
             flash_if,
             gpio,
@@ -3252,7 +3390,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             timer_requests: _,
             dma,
             dma_servicing: _,
-            dma_active: _,
+            dma_order: _,
             dma_irq_dirty: _,
             dma_irq_active: _,
             request_event: _,
@@ -3315,9 +3453,11 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             debug_hold: _,
             last_watchdog_reset: _,
             rtc: _,
+            fmc: _,
             crc: _,
             iwdg: _,
             wwdg: _,
+            can: _,
             usb: _,
             flash_if,
             gpio,
@@ -3333,7 +3473,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             timer_requests: _,
             dma,
             dma_servicing: _,
-            dma_active: _,
+            dma_order: _,
             dma_irq_dirty: _,
             dma_irq_active: _,
             request_event: _,
@@ -3386,6 +3526,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
         self.restore_caches();
         self.usb.host.rebuild_caches();
         self.schedule_usb();
+        self.can_changed();
         self.refresh_links();
     }
 }

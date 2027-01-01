@@ -1,6 +1,6 @@
 import type { Arrangement } from "./arrangement";
 import { type Point, type Scene, type Size } from "./boardView";
-import { around, arrangedAbove, arrangedLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
+import { around, arrangedAbove, arrangedLayout, facingSide, nearestRail, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
 
 // Distinct on the light and the dark surface.
 const COLORS = ["#e0a100", "#2f7fe0", "#1f9d55", "#d6457f", "#8a5cd6", "#e06a1c", "#12a0a8", "#8b6b4a"];
@@ -9,19 +9,34 @@ const COLORS = ["#e0a100", "#2f7fe0", "#1f9d55", "#d6457f", "#8a5cd6", "#e06a1c"
 function boardAnchors(art: HTMLElement, board: Size) {
   const box = art.getBoundingClientRect();
   const anchors = new Map<string, Anchor>();
+  const rails = new Map<string, Anchor[]>();
   for (const end of art.querySelectorAll<SVGGElement>("[data-wire]")) {
     const matrix = end.ownerSVGElement?.getScreenCTM?.();
     if (!matrix || !matrix.a) continue;
     const scale = matrix.a * end.ownerSVGElement!.viewBox.baseVal.width / board.width;
-    const point = new DOMPoint(Number(end.dataset.x), Number(end.dataset.y)).matrixTransform(matrix);
-    anchors.set(end.dataset.wire!, {
-      side: end.dataset.side as Side,
-      x: (point.x - box.x - box.width / 2) / scale,
-      y: (point.y - box.y - box.height / 2) / scale,
-    });
+    const at = (x: number, y: number) => {
+      const point = new DOMPoint(x, y).matrixTransform(matrix);
+      return { x: (point.x - box.x - box.width / 2) / scale, y: (point.y - box.y - box.height / 2) / scale };
+    };
+    const { wire, side, x, y, lead } = end.dataset;
+    const anchor = { side: side as Side, ...at(Number(x), Number(y)), lead: lead?.split(" ").map(point => at(...point.split(",").map(Number) as [number, number])) };
+    if (/^(GND|3V3|5V)$/.test(wire!)) rails.set(wire!, [...rails.get(wire!) ?? [], anchor]);
+    else anchors.set(wire!, anchor);
   }
-  return anchors;
+  return { anchors, rails };
 }
+
+/** A component uses the nearest pin of a supply, so that pin belongs to the component. */
+function wireRails(anchors: Map<string, Anchor>, rails: ReadonlyMap<string, Anchor[]>, pins: readonly HTMLElement[][]) {
+  pins.forEach((list, index) => {
+    const signals = list.flatMap(pin => anchors.get(pin.dataset.pin!) ?? []);
+    for (const pin of list) {
+      const rail = pin.dataset.rail !== undefined && nearestRail(rails.get(pin.dataset.pin!) ?? [], signals);
+      if (rail) anchors.set(pinKey(pin, index), rail);
+    }
+  });
+}
+const pinKey = ({ dataset }: HTMLElement, component: number) => dataset.rail === undefined ? dataset.pin! : `${dataset.pin}#${component}`;
 
 function measureComponents(elements: readonly HTMLElement[], pins: readonly HTMLElement[][]) {
   return elements.map((element, index): ComponentBox => ({
@@ -29,7 +44,7 @@ function measureComponents(elements: readonly HTMLElement[], pins: readonly HTML
     height: element.offsetHeight,
     at: element.dataset.x === undefined ? undefined : { x: Number(element.dataset.x), y: Number(element.dataset.y) },
     pins: pins[index].map(pin => ({
-      pin: pin.dataset.pin!,
+      pin: pinKey(pin, index),
       x: pin.offsetLeft + pin.offsetWidth / 2 - element.offsetWidth / 2,
       y: pin.offsetTop + pin.offsetHeight / 2 - element.offsetHeight / 2,
     })),
@@ -48,13 +63,19 @@ export interface PlacedScene extends Scene {
 export function placeComponents(art: HTMLElement, components: HTMLElement, board: Size, arrangement: Arrangement): PlacedScene {
   const moves = arrangement.moves;
   const elements = Array.from(components.querySelectorAll<HTMLElement>(".component"));
-  const anchors = boardAnchors(art, board);
+  const { anchors, rails } = boardAnchors(art, board);
   const pins = elements.map(element => Array.from(element.querySelectorAll<HTMLElement>("[data-pin]")));
-  pins.flat().forEach(pin => pin.toggleAttribute("data-wired", anchors.has(pin.dataset.pin!)));
+  wireRails(anchors, rails, pins);
+  pins.forEach((list, index) => list.forEach(pin => pin.toggleAttribute("data-wired", anchors.has(pinKey(pin, index)))));
   // The pins of a component above the board are along its lower edge, which changes its size.
   function face(index: number, side: string) {
     elements[index].dataset.side = side;
-    for (const pin of pins[index]) pin.style.order = side === "above" ? String(pinOrder(anchors.get(pin.dataset.pin!))) : "";
+    // The pins of a chip keep the order of its module.
+    const ordered = side === "above" || elements[index].dataset.control !== undefined;
+    for (const pin of pins[index]) {
+      const end = ordered ? anchors.get(pinKey(pin, index)) : undefined;
+      pin.style.order = end ? String(side === "above" ? pinOrder(end) : Math.round(end.y)) : "";
+    }
   }
   const arranged = elements.every(element => element.dataset.x !== undefined);
   elements.forEach((_, index) => face(index, arranged ? "above" : "right"));
@@ -87,7 +108,7 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
   });
   boxes = measureComponents(elements, pins);
   const wires = document.createDocumentFragment();
-  const ends: { from: Anchor; to: Point; pin: HTMLElement; path?: string; colour: string }[] = [];
+  const ends: { from: Anchor; to: Point; pin: HTMLElement; path?: string; colour?: string }[] = [];
   const lanes = placed.flatMap(({ side }, index) => side === "above" ? [] :
     boxes[index].pins.filter(({ pin }) => anchors.has(pin) && anchors.get(pin)!.side !== side)).length;
   let lane = 0;
@@ -99,8 +120,9 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
     boxes[index].pins.forEach((pin, i) => {
       const end = anchors.get(pin.pin);
       if (!end) return;
-      const from = { side: end.side, x: scene.board.x + end.x, y: scene.board.y + end.y };
-      const common = { from, pin: pins[index][i], colour: COLORS[i % COLORS.length] };
+      const onBoard = ({ x, y }: Point) => ({ x: scene.board.x + x, y: scene.board.y + y });
+      const from = { side: end.side, ...onBoard(end), lead: end.lead?.map(onBoard) };
+      const common = { from, pin: pins[index][i], colour: pin.pin.includes("#") ? undefined : COLORS[i % COLORS.length] };
       if (side === "above") ends.push({ ...common, to: { x: x + pin.x!, y: y + height / 2 } });
       else {
         const to = { x: x + (side === "left" ? width : -width) / 2, y: y + pin.y };
@@ -110,13 +132,14 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
   });
   const upward = ends.filter(({ path }) => !path);
   wiresAbove(upward, { ...scene.board, ...board }).forEach((path, index) => { upward[index].path = path; });
-  ends.forEach(({ pin, path = "", colour }) => {
+  ends.forEach(({ from, pin, path = "", colour }) => {
     for (const name of ["casing", "wire"]) {
       const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
       line.setAttribute("class", name);
-      line.setAttribute("d", path);
+      line.setAttribute("d", from.lead ? `M${[...from.lead, from].map(({ x, y }) => `${x} ${y}`).join("L")}${path}` : path);
       if (name === "wire") {
-        line.setAttribute("stroke", colour);
+        if (colour) line.setAttribute("stroke", colour);
+        else line.setAttribute("data-rail", pin.dataset.pin!);
         line.setAttribute("data-linked", pin.dataset.linked!);
       }
       wires.append(line);
@@ -142,6 +165,6 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
 }
 
 /** Wires cross least when the lowest pin on the left side and the highest on the right come first. */
-function pinOrder(end: Anchor | undefined) {
-  return Math.round(end ? (end.side === "left" ? -end.y : end.y) : 0);
+function pinOrder(end: Anchor) {
+  return Math.round(end.side === "left" ? -end.y : end.y);
 }

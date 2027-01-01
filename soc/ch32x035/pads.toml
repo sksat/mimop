@@ -1,0 +1,10 @@
+# ADC entries are linear GPIO numbers. -1 denotes an internal or unavailable channel.
+[ch32x035]
+family = "WCH"
+ports = [0]
+adc = []
+# G8U6, DS V2.3 note 5.
+shared = { PB1 = "PB5", PC17 = "PC10", PC16 = "PC11" }
+package = "G8U6"
+bonded = [[0, 7], [16, 17], [19, 28], [32, 32], [35, 35], [42, 43], [46, 51]]
+starts = { PA = 0, PB = 16, PC = 32 }

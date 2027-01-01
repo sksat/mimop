@@ -144,6 +144,11 @@ impl Syscfg {
         let i = off as usize / 4;
         // RM0351 SYSCFG permits software to clear FWDIS only.
         const FWDIS: u32 = 1;
+        if off == 0x1c {
+            self.0[i] |= v & lanes & 15;
+            self.0[i] &= !(v & lanes & 0x100);
+            return;
+        }
         let mut mask = Self::MASK[i];
         if off == CFGR1 {
             mask &= !FWDIS | self.0[i];

@@ -16,7 +16,8 @@ use crate::toolchain::require_toolchain_or_skip;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Convert flash PT_LOAD data to RP2040-family UF2 blocks with 256-byte payloads.
+/// Convert flash PT_LOAD data to RP2040-family UF2 blocks. Each block holds one aligned flash
+/// page, which is the only form that the boot ROM accepts (RP2040 §2.8.5.3).
 pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
     use object::LittleEndian;
     use object::elf::{FileHeader32, PT_LOAD};
@@ -26,7 +27,7 @@ pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
     let segments = header
         .program_headers(LittleEndian, elf_data)
         .map_err(|e| e.to_string())?;
-    let mut payloads = Vec::new();
+    let mut payloads = std::collections::BTreeMap::new();
     for segment in segments {
         if segment.p_type(LittleEndian) != PT_LOAD || segment.p_filesz(LittleEndian) == 0 {
             continue;
@@ -41,10 +42,9 @@ pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
         let data = elf_data
             .get(offset..offset + size)
             .ok_or("ELF segment exceeds file")?;
-        for (index, chunk) in data.chunks(256).enumerate() {
-            let mut payload = [0xff; 256];
-            payload[..chunk.len()].copy_from_slice(chunk);
-            payloads.push((addr + (index * 256) as u32, payload));
+        for (address, byte) in (addr..).zip(data) {
+            let page = payloads.entry(address & !255).or_insert([0xff; 256]);
+            page[(address & 255) as usize] = *byte;
         }
     }
     if payloads.is_empty() {
@@ -1960,6 +1960,7 @@ fn build_f103_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
 
 /// Blue Pill HAL examples for Cortex-M3.
 pub struct F103HalElfs {
+    pub can_echo: Vec<u8>,
     pub i2c_ten: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub i2c_scanner: Vec<u8>,
@@ -1978,6 +1979,7 @@ pub struct F103HalElfs {
 pub fn build_f103_hal(manifest_dir: &str) -> Option<F103HalElfs> {
     let dir = build_f103_bins(manifest_dir, "firmware-hal")?;
     Some(F103HalElfs {
+        can_echo: read_elf(&dir.join("can-echo")),
         i2c_ten: read_elf(&dir.join("i2c_ten")),
         spi_slave: read_elf(&dir.join("spi_slave")),
         i2c_scanner: read_elf(&dir.join("i2c_scanner")),
@@ -2067,6 +2069,7 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
 
 /// ELF images for the Nucleo-L476RG stm32l4xx-hal examples.
 pub struct L476HalElfs {
+    pub can: Vec<u8>,
     pub uart4: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub spi_dma_rxtx: Vec<u8>,
@@ -2091,6 +2094,7 @@ pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     // other HAL ELFs, whose bytes the icount baseline fingerprints.
     let bus = build_l476_bins(manifest_dir, "firmware-hal-bus", false)?;
     Some(L476HalElfs {
+        can: read_elf(&dir.join("can")),
         uart4: read_elf(&dir.join("uart4")),
         spi_slave: read_elf(&bus.join("spi_slave")),
         spi_dma_rxtx: read_elf(&bus.join("spi_dma_rxtx")),
@@ -2160,6 +2164,7 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
 /// Nucleo-F446RE HAL firmware images.
 pub struct F446Elfs {
     pub dac: Vec<u8>,
+    pub can: Vec<u8>,
     pub usart3: Vec<u8>,
     pub delay_syst_blinky: Vec<u8>,
     pub blinky_timer_irq: Vec<u8>,
@@ -2173,6 +2178,7 @@ pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-hal")?;
     Some(F446Elfs {
         dac: read_elf(&dir.join("dac")),
+        can: read_elf(&dir.join("can")),
         usart3: read_elf(&dir.join("usart3")),
         delay_syst_blinky: read_elf(&dir.join("delay-syst-blinky")),
         blinky_timer_irq: read_elf(&dir.join("blinky-timer-irq")),
@@ -2359,6 +2365,7 @@ pub struct H743HalElfs {
     pub blinky_timer: Vec<u8>,
     pub vos0: Vec<u8>,
     pub blinky: Vec<u8>,
+    pub dma_pipeline: Vec<u8>,
     pub half_duplex: Vec<u8>,
     pub serial: Vec<u8>,
     pub gpio_with_input: Vec<u8>,
@@ -2397,7 +2404,7 @@ fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
         return None;
     }
     let mut cmd = Command::new("cargo");
-    cmd.args(["build", "-j", "4", "--release", "--bins", "--locked"]);
+    cmd.args(["build", "-j", "3", "--release", "--bins", "--locked"]);
     if hal {
         // Upstream dma.rs denies warnings and takes references to static mut.
         cmd.args([
@@ -2432,6 +2439,7 @@ pub fn build_h743_embassy_eth(manifest_dir: &str) -> Option<Vec<u8>> {
 }
 
 pub struct H743EmbassyElfs {
+    pub can_fd: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub adc: Vec<u8>,
     pub blinky: Vec<u8>,
@@ -2445,6 +2453,7 @@ pub struct H743EmbassyElfs {
 pub fn build_h743_embassy(manifest_dir: &str) -> Option<H743EmbassyElfs> {
     let bin = build_h743_bins(manifest_dir, "firmware-embassy")?;
     Some(H743EmbassyElfs {
+        can_fd: read_elf(&bin.join("can_fd")),
         spi_slave: read_elf(&bin.join("spi_slave")),
         adc: read_elf(&bin.join("adc")),
         blinky: read_elf(&bin.join("blinky")),
@@ -2482,6 +2491,7 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
         blinky_timer: read_elf(&bin.join("blinky_timer")),
         vos0: read_elf(&bin.join("vos0")),
         blinky: read_elf(&bin.join("blinky")),
+        dma_pipeline: read_elf(&bin.join("dma_pipeline")),
         half_duplex: read_elf(&bin.join("half_duplex")),
         serial: read_elf(&bin.join("serial")),
         gpio_with_input: read_elf(&bin.join("gpio_with_input")),

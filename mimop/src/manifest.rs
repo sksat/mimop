@@ -73,13 +73,17 @@ fn one_board<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Board, D::Error> 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Board {
+    pub view: Option<String>,
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,
     pub firmware: String,
+    pub usb_peer: Option<String>,
     pub load_addr: Option<u32>,
     pub revision: Option<String>,
     pub package: Option<String>,
+    pub gpin0_hz: Option<std::num::NonZeroU32>,
+    pub gpin1_hz: Option<std::num::NonZeroU32>,
     pub timer2_clock: Option<String>,
     #[serde(default)]
     pub xip_cache_exact: bool,
@@ -117,6 +121,9 @@ struct Component {
     #[serde(default)]
     pins: BTreeMap<String, String>,
     address: Option<u8>,
+    bank: Option<usize>,
+    size: Option<usize>,
+    image: Option<String>,
     bus: Option<u8>,
     active: Option<String>,
     width: Option<u16>,
@@ -147,6 +154,9 @@ impl Component {
             spec.push_str(&format!(",{key}={value}"));
         }
         for (key, value) in [
+            ("bank", self.bank.map(|n| n.to_string())),
+            ("size", self.size.map(|n| n.to_string())),
+            ("image", self.image.clone()),
             ("active", self.active.clone()),
             ("name", self.name.clone()),
             ("width", self.width.map(|n| n.to_string())),
@@ -249,7 +259,23 @@ pub fn load(path: impl AsRef<Path>) -> Result<Project<PathBuf>, ProjectError> {
             path: root.join("mimop.toml"),
             source,
         })?;
-    parse(&text, |_, name| inside(name))
+    let mut project = parse(&text, |_, name| inside(name))?;
+    for (_, component) in &mut project.components {
+        if let ComponentSpec::Memory(m) = component
+            && let Some(name) = &m.image
+        {
+            m.bytes = Some(
+                inside(name)
+                    .and_then(fs::read)
+                    .map_err(|source| ProjectError::Read {
+                        path: root.join(name),
+                        source,
+                    })?
+                    .into(),
+            );
+        }
+    }
+    Ok(project)
 }
 
 /// Parse a manifest and resolve its relative files. The host must check

@@ -46,10 +46,17 @@ fn build_fixture(name: &str) -> Option<(mimop_testkit::scratch::ScratchDir, Path
     }
     let dir = scratch(name);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = root.join("tests/fixtures").join(format!("{name}.s"));
+    let mut assembler = Command::new("arm-none-eabi-as");
+    let source_name = if name == "reset_banner_rp2350" {
+        assembler.args(["--defsym", "RP2350=1"]);
+        "reset_banner"
+    } else {
+        name
+    };
+    let source = root.join("tests/fixtures").join(format!("{source_name}.s"));
     let obj = dir.join(format!("{name}.o"));
     let elf = dir.join(format!("{name}.elf"));
-    let as_out = Command::new("arm-none-eabi-as")
+    let as_out = assembler
         .args(["-mcpu=cortex-m0plus", "-mthumb"])
         .arg(source)
         .arg("-o")
@@ -412,7 +419,7 @@ fn unsupported_and_unknown_actions_fail_before_run() {
 }
 
 #[test]
-fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
+fn run_input_reset_restarts_rp_and_avr_boards() {
     let Some((_fw_dir, fw)) = build_fixture("reset_banner") else {
         return;
     };
@@ -423,7 +430,13 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
         "version = 1\n[[event]]\nt = '300us'\nreset = true\n",
     )
     .unwrap();
-    for board in ["pico", "xiao-rp2040"] {
+    let (_dir2, fw2) = build_fixture("reset_banner_rp2350").unwrap();
+    for (board, fw) in [
+        ("pico", &fw),
+        ("xiao-rp2040", &fw),
+        ("pico2", &fw2),
+        ("xiao-rp2350", &fw2),
+    ] {
         let out = run(&[
             "run",
             fw.to_str().unwrap(),
@@ -464,21 +477,6 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
         assert_eq!(out.stdout, b"Hello\nHello\n");
     } else {
         mimop_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
-    }
-    for board in ["pico2", "xiao-rp2350"] {
-        let out = run(&[
-            "run",
-            fw.to_str().unwrap(),
-            "--board",
-            board,
-            "--input",
-            script.to_str().unwrap(),
-        ]);
-        assert_eq!(out.status.code(), Some(2), "{board}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("unsupported action"),
-            "{board}"
-        );
     }
 }
 

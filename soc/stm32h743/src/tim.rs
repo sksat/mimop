@@ -100,6 +100,16 @@ impl TimInstance for TimId {
             _ => 0,
         }
     }
+    fn usb_sof(self, ts: u32, _options: u32) -> bool {
+        matches!((self, ts), (Self::Tim2, 10) | (Self::Tim5, 12))
+    }
+    fn can_cycle(self, ts: u32) -> bool {
+        (self, ts) == (Self::Tim5, 10)
+    }
+    fn internal_input(self, channel: usize, select: u32) -> bool {
+        // RM0433 TIM5_TISEL: fdcan1_tmp and fdcan1_rtp.
+        self == Self::Tim5 && channel == 0 && select <= 2
+    }
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
         let row = match self {
             Self::Tim1 => [
@@ -155,10 +165,10 @@ impl TimInstance for TimId {
         row[ts]
     }
     fn dormant_trigger(self, ts: u32) -> bool {
-        // RM0433 table 341. PPS, USB SOF and FDCAN SOC have no producer yet.
+        // RM0433 table 341. PPS and USB1 SOF have no producer yet.
         matches!(
             (self, ts),
-            (Self::Tim2, 8..=10) | (Self::Tim3, 8) | (Self::Tim5, 10..=12)
+            (Self::Tim2, 8..=9) | (Self::Tim3, 8) | (Self::Tim5, 11)
         )
     }
     fn dma_supported(self) -> bool {
@@ -207,7 +217,7 @@ impl TimInstance for TimId {
                 smcr: 0x1fff7,
                 cr2: 0xf5_7ffd,
                 dier: 0x7fff,
-                sr: 0x31fff,
+                sr: 0x33fff,
                 egr: 0x1ff,
                 ccer: 0x33_bfff,
                 rcr: 0xffff,
@@ -358,3 +368,32 @@ pub(crate) const PINS: &[(PortId, usize, u32, TimId, usize)] = &[
     (PortId::F, 8, 9, TimId::Tim13, 0),
     (PortId::F, 9, 9, TimId::Tim14, 0),
 ];
+
+// Match each bonded timer channel in the ST alternate function table.
+#[test]
+fn timer_channels_match_st_pin_data() {
+    for &(pad, af, signals) in crate::pin_functions::SIGNALS {
+        for &name in signals {
+            if !name.starts_with("TIM") || !name.contains("_CH") {
+                continue;
+            }
+            let &(_, _, _, id, ch) = PINS
+                .iter()
+                .find(|&&(port, pin, function, _, _)| {
+                    port as u8 == pad / 16
+                        && pin == usize::from(pad % 16)
+                        && function == u32::from(af)
+                })
+                .unwrap_or_else(|| panic!("{name} on {pad} AF{af}"));
+            let suffix = if ch >= 4 { "N" } else { "" };
+            assert_eq!(
+                name,
+                format!(
+                    "TIM{}_CH{}{suffix}",
+                    format!("{id:?}").trim_start_matches("Tim"),
+                    ch % 4 + 1
+                )
+            );
+        }
+    }
+}

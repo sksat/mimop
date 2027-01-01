@@ -1,4 +1,6 @@
 export interface GpioState {
+  upper?: number[];
+  upperEnable?: number[];
   pinCount: number;
   outputLo: number;
   outputHi?: number;
@@ -18,6 +20,11 @@ export function readPinState(
 ): { out: boolean; oe: boolean } {
   if (gpio === undefined || gpioNum === undefined) return { out: false, oe: false };
   if (gpioNum >= gpio.pinCount) return { out: false, oe: false };
+  if (gpioNum >= 64) {
+    const word=(gpioNum>>5)-2;
+    const bit=1<<(gpioNum%32);
+    return {out:!!((gpio.upper?.[word]??0)&bit),oe:!!((gpio.upperEnable?.[word]??0)&bit)};
+  }
   if (gpioNum < 32) {
     const bit = (1 << gpioNum) >>> 0;
     return {

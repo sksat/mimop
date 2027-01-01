@@ -196,7 +196,11 @@ fn direct_elf_shared_bus_routes_hazard3_and_samples_bootsel() {
     assert_eq!(bus.read32(&(), 0x4010_001c), Ok(0xa1));
     assert_ne!(bus.read32(&(), 0xd000_0008).unwrap() & (1 << 27), 0);
     assert_ne!(sys.periph.sio_debug_read(0, 8) & (1 << 27), 0);
+    // RP2350 Table 1432. The pad changes before the synchronized SIO input.
     sys.set_bootsel(true);
+    let mut bus = test_bus(&mut sys, &mut effects);
+    assert_ne!(bus.read32(&(), 0xd000_0008).unwrap() & (1 << 27), 0);
+    bus.write32(&(), 0x4000_8008, 1 << 27).unwrap();
     assert_eq!(sys.periph.sio_debug_read(0, 8) & (1 << 27), 0);
     assert_eq!(
         test_bus(&mut sys, &mut effects)

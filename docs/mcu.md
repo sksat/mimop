@@ -1,5 +1,12 @@
 # MCU support
 
+A [board definition](boards.md#run-firmware-on-your-own-board) names the pins
+and describes the wiring. The selected MCU determines which pads are bonded,
+which functions they can select and which ADC channels they feed.
+
+The native browser client uses each MCU board’s reported GPIO and UART inputs. See [custom boards](boards.md#run-firmware-on-your-own-board).
+GPIO indices count 16 per STM32 port. The second bank covers PE through PH where present in the model. The board’s input mask determines which pins accept a drive.
+
 This page lists the supported features of each MCU. The
 [feature table](../README.md#mcu-features) compares the MCUs at a glance.
 
@@ -22,7 +29,7 @@ do not run. Where a feature has no effect instead, the notes say so. With
 
 ## Instruction timing
 
-Every Arm and RISC-V instruction takes one clock cycle, whatever it takes on the chip.
+Arm and RISC-V instructions have a base cost of one clock cycle. RP2350 RCP instructions can add up to 127 cycles.
 Flash wait states, caches and exception entry add no time. A delay loop tuned on a real
 board therefore has a different length. AVR instructions take the cycles given in the
 datasheet.
@@ -39,8 +46,8 @@ sleep modes also stop clocks or power:
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
 | ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | · |
-| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
-| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | Clock restart latency and infrastructure gates |
+| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | None |
+| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | POWMAN rail voltages, thresholds and sequencing |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
 | STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
 | STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART, I2C1 address. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by UART address, `SLEEPONEXIT` |
@@ -60,10 +67,13 @@ uses one of the missing features.
 | ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | ✅ |
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
+| RP2040-E3: Interrupt completion can report the previous EPx selector | B0, B1, B2 | ✅ |
+| RP2040-E4: Single-buffer writeback can land in BUF1 | B0, B1, B2 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
 | RP2040-E6: Direct boot leaves GPIO26–29 digital inputs enabled | B0, B1 | 🟡 |
 | RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
 | RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
+| RP2040-E16: Inject missed USB host status with `lose_usb_host_status()` | B0, B1, B2 | ✅ |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
@@ -72,6 +82,7 @@ uses one of the missing features.
 | RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |
 | RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
 | RP2350-E9: Released GPIO can remain high despite a pull-down | A2 | 🟡 |
+| RP2350-E12: Inject missed USB host status with `lose_usb_host_status()` | A2, A3, A4 | ✅ |
 | RP2350-E13: Earlier RP2040 IMAGE_DEF prevents direct boot | A2 | 🟡 |
 | RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
 | RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
@@ -85,17 +96,14 @@ uses one of the missing features.
 | MCU | Errata | Revisions | Requirement or missing behaviour |
 |---|---|---|---|
 | RP2040 | E9, E14 | B0–B2 | Matching ROM for cache-as-SRAM boot and UF2 writes |
-| RP2040 | E3, E4 | B0–B2 | ❌ USB host mode |
 | RP2040 | E8 | B0–B2 | ❌ A synchronous FIFO fill leaves no outstanding QSPI read at abort |
 | RP2040 | E11 | B0–B2 | ❌ Analogue ADC nonlinearity |
 | RP2040 | E12, E13 | B0–B2 | ❌ DMA reads and writes retire together, so no outstanding address correction or late completion IRQ |
-| RP2040 | E16 | B0–B2 | ❌ USB clock-domain crossing depends on phase and physical timing |
 | RP2350 | E10, E14, E15, E23 | A2 | Matching ROM for UF2 partitions, flash connection, OTP API and PICOBOOT |
 | RP2350 | E18, E25 | A2, A3 | Matching ROM for partition slot size and LOAD_MAP validation |
 | RP2350 | E30 | A2–A4 | Matching ROM for zero-delay reboot |
 | RP2350 | E4 | A2–A4 | ❌ Debug System Bus Access during gated core 1 sleep |
 | RP2350 | E11 | A2–A4 | ❌ Dirty XIP cache tags and writeback |
-| RP2350 | E12 | A2–A4 | ❌ USB clock-domain crossing depends on phase and physical timing |
 | RP2350 | E16, E20, E21 | A2 | ❌ Physical fault injection |
 | RP2350 | E24 | A2, A3 | ❌ Physical fault injection |
 | RP2350 | E26 | A2–A4 | ❌ Power side channels |
@@ -133,14 +141,29 @@ cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware
 GDB sees both cores as threads. The RP2350 Arm view exposes Secure registers only.
 See [debugging](debugging.md) for the separate probe-rs chip names.
 
+### USB host
+
+RP2040 and RP2350 firmware can talk to [USB devices](connecting.md#usb-devices)
+at full or low speed, directly or through a hub. Firmware starts transfers on EPx
+and can ask the controller to poll up to 15 interrupt endpoints in the background.
+
+mimop times packets without bit stuffing or cable delay, treats undriven lines as
+low and samples packets at the token. It uses the minimum two-bit gap and a
+16-bit response timeout (17 with `MULTI_HUB_FIX`). `SIM_TIMING` shortens frame,
+reset and suspend timers by a factor of four. On RP2350 the retry count saturates
+at 1023 and resets on START_TRANS, and SM_STATE reports idle (0), waiting (1)
+or transferring (2). Call `lose_usb_host_status()` on either system to inject
+RP2040-E16 or RP2350-E12 at the next frame or packet completion.
+
 ### USB device
 
 The register audit covers RP2040 §§4.1.2–4.1.4 and RP2350 §§12.7.2–12.7.5.
 ADDR_ENDP1–15, SOF_WR, INT_EP_CTRL, NAK_POLL, host commands, speed, host
-interrupts and the polling interval are host-only. Enabling host mode stops execution.
+interrupts and the polling interval are host-only.
 
+<!-- support:begin rp-usb -->
 | Device function | RP2040 | RP2350 | Scope and gaps |
-|---|---|---|---|
+|---|:-:|:-:|---|
 | ADDR_ENDP, MAIN_CTRL, SIE_CTRL and SIE_STATUS | 🟡 | 🟡 | Address, enable, SETUP, EP0 controls and status. No simulation timing or serial line sampling |
 | Endpoint enable, type, interrupt enables, aligned base | ✅ | ✅ | Control, bulk and interrupt use handshakes. Isochronous endpoints skip them |
 | Both buffer halves | ✅ | ✅ | FULL, LAST, PID, AVAILABLE, length, selector reset and STALL. EP0 buffers start at 0x100 |
@@ -153,10 +176,11 @@ interrupts and the polling interval are host-only. Enabling host mode stops exec
 | USB_MUXING, USB_PWR | 🟡 | 🟡 | VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. VBUS output override, external PHY and digital pad routing warn |
 | USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM | 🟡 | 🟡 | Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. Pull-down overrides, trim and slew adjustments warn. No overvoltage or current limits |
 | Clocks and wake | 🟡 | 🟡 | Loss of 48 MHz detaches the link. IRQ delivery depends on clock gates. RP2350 DP/DM can wake DORMANT through GPIO bank 1. No phase model or LPOSC recovery |
-| PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING | — | 🟡 | Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing |
-| SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG | — | 🟡 | Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable |
-| Short OUT, EP_TX_ERROR, EP_RX_ERROR | — | 🟡 | Short packet stop, timeout count and sequence/transaction flags. No serial decode stages |
+| PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING | · | 🟡 | Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing |
+| SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG | · | 🟡 | Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable |
+| Short OUT, EP_TX_ERROR, EP_RX_ERROR | · | 🟡 | Short packet stop, timeout count and sequence/transaction flags. No serial decode stages |
 | Virtual host | 🟡 | 🟡 | All configuration descriptors, raw transfers, HID and single-sector bulk-only storage. No automatic class discovery beyond CDC, hub support or error recovery for storage |
+<!-- support:end -->
 
 The manuals do not specify a complete bus-reset register image, the latency
 of abort acknowledgement or the numerical device state-machine encodings.
@@ -200,50 +224,95 @@ and `sequence`. Error injection requires an outstanding transaction.
 
 #### USB boot
 
-In RomFlash, RP2040 stops when ROM asserts USBCTRL reset before the first
-USB transfer. RP2350 stops at the transition to non-secure nsboot.
+In RomFlash, RP2040 allows USBCTRL reset. USB enumeration with the B2 ROM is unverified. RP2350 stops at the transition to non-secure nsboot.
 Neither path exposes the ROM mass-storage or PICOBOOT interface.
 
 ### Cores and boot
 
+<!-- support:begin rp-cores -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | Both Arm cores | ✅ | ✅ |
 | Hazard3 (RISC-V) cores | · | 🟡 |
-| Double-precision coprocessor | · | 🟡 |
+| GPIO coprocessor (CP0) | · | ✅ |
+| Double-precision coprocessor (CP4 and CP5) | · | 🟡 |
+| Redundancy coprocessor (CP7) | · | 🟡 |
+| RUN reset and brownout injection | ✅ | ✅ |
+| Glitch detector and CHIP_RESET | · | 🟡 |
 | Real boot ROM | ✅ | 🟡 |
-| USB boot (BOOTSEL) | ❌ | ❌ |
-| `SLEEPONEXIT`, `SEVONPEND` | ❌ | ✅ |
+| USB boot (BOOTSEL) | ✅ | ❌ |
+| `SLEEPONEXIT`, `SEVONPEND` | ✅ | ✅ |
+<!-- support:end -->
 
 An Arm ELF starts at its vector table with flash already set up, without running the boot
 ROM. The ROM functions available in this mode are:
 
-- **RP2040**: lookup, flash, memory and bit operations. USB BOOTSEL and soft-float
-  routines halt.
+- **RP2040**: lookup, flash, memory, bit operations and the versioned SF and SD
+  tables (§2.8.3.2). `reset_usb_boot` halts. Scientific functions use host math.
+  Exact ROM rounding near range limits and the sign of infinities substituted
+  for NaNs are unverified. Out-of-range trigonometric calls halt.
 - **RP2350 Arm**: lookup, flash operations, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)`, which reports a device ID of zero.
 
-The [real boot ROM](debugging.md#boot-roms) runs on Arm.
+The [real boot ROM](debugging.md#boot-roms) runs on Arm. With it, the RP2040 also boots over
+USB: hold BOOTSEL during a reset or call `reset_usb_boot`, and the ROM shows its UF2 drive and
+the PICOBOOT interface.
 
-On the RP2040, `SLEEPONEXIT` and `SEVONPEND` have no effect, `AIRCR.SYSRESETREQ` resets
-only the core that requests it, and a bus error on an address without a peripheral halts
-instead of raising HardFault.
+RP2040 Rescue DP assertion records HAD_PSM_RESTART. DirectElf acknowledges
+the restart flag and halts on release. RomFlash leaves acknowledgement to the ROM.
+
+RP2040 §2.4.2.9 limits `AIRCR.SYSRESETREQ` to the requesting processor
+core. The other processor, debug and PMU retain state. Unmapped CPU accesses
+raise HardFault under the default delivery policy. RP2350 firmware and the
+Arm probe share each core's DWT cycle counter (§3.7.5, Table 150).
+
+The RP2350 DCP executes all instructions in §3.6.2.5. Each core has separate
+Secure and Non-secure registers. SDK interrupt handlers can test the engaged
+flag and save only an active instance. The datasheet omits the reciprocal
+and inverse square root table entries, the raw status layout and the
+version value. The model computes Q31 seeds, uses the SDK save protocol
+and returns version zero. Raw reads and fast math can differ from hardware.
+
+RCP uses the §3.6.3.6 generators and output bits 6–0. The text leaves open
+whether to sample before or after advancing the generators and whether a
+failed check advances them. The model samples first and advances on success.
+The instruction listing and SDK use odd parity despite §3.6.3.3 specifying even
+parity. A salt write from core 1 faults. The text assigns writes to core 0
+without specifying the result on core 1. Faults raise NMI on both cores. A subsequent stalled RCP instruction halts.
+
+Use `run_pin_reset()` or `inject_brownout()` at a step boundary. RP2350 also
+accepts `inject_glitch(0..=3)`. A forced detector event latches its status
+and resets the chip when armed. POWMAN tracks reset sources, including RUN,
+BOR, watchdog and P1 wake. `glitch_sensitivity` reports the effective
+two-bit setting to the host. Injection represents a detector firing.
+The reset lasts the nominal 120 µs. Table 1006 gives ARM precedence
+over DISARM, while §10.9.2 requires DISARM to be inactive. The model
+follows Table 1006. Voltage ramps, physical trigger thresholds and
+simultaneous reset causes are unspecified.
 
 ### SIO on the RP2040 and RP2350
 
+<!-- support:begin rp-sio -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | GPIO access, FIFO between the cores, spinlocks | ✅ | ✅ |
 | Integer divider | ✅ | · |
 | Interpolators, with blend and clamp mode | ✅ | ✅ |
 | Doorbells, RISC-V software interrupts and timer | · | ✅ |
-| TMDS encoder | · | ❌ |
+| Secure access to the Non-secure SIO mirror | · | ✅ |
+| TMDS encoder | · | ✅ |
+<!-- support:end -->
+
+At `0xd0020000` Secure code sees the Non-secure FIFO, spinlocks and
+doorbells. GPIO access follows the pin masks and interpolators follow
+`PERI_NONSEC`, as does the TMDS encoder of each core.
 
 ### RP2350 RISC-V
 
 A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 
-| Feature | | Missing |
+<!-- support:begin rp2350-riscv -->
+| | Support | Details |
 |---|:-:|---|
 | Both cores, also one Arm and one RISC-V core | ✅ | |
 | Peripheral, timer and software interrupts, nesting | ✅ | |
@@ -253,18 +322,21 @@ A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 | Switching between Arm and RISC-V at a reboot | ❌ | |
 | GDB | ✅ | CPU watches include LR, SC and read-modify-write atomics. DMA is excluded |
 | probe-rs | 🟡 | GPR commands, two-word program buffer subset, SBA and four execute triggers. Flash loading unverified |
+<!-- support:end -->
 
 Firmware on one RISC-V core runs about as fast as on an Arm core. With both cores running,
 it is several times slower.
 
 ### GPIO
 
+<!-- support:begin rp-gpio -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | Pull-up, pull-down, input and output enable | ✅ | ✅ |
 | Pad isolation (`ISO`) | · | ✅ |
 | Edge and level interrupts of the GPIO pins | ✅ | ✅ |
 | Edge and level interrupts of the QSPI pins | ✅ | ✅ |
+<!-- support:end -->
 
 **Buttons.** For a button wired to ground, enable the input and the pull-up in
 `PADS_BANK0`; on the RP2350, also clear `ISO`. Drive the pin low to press the button and
@@ -305,6 +377,7 @@ an edge or level interrupt that depends on it halts, or prints a warning with
 
 ### UART, SPI and I2C
 
+<!-- support:begin rp-serial -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ |
@@ -317,6 +390,7 @@ an edge or level interrupt that depends on it halts, or prints a warning with
 | I2C 10-bit addresses, general call, START byte | ✅ | ✅ |
 | I2C arbitration between masters | ✅ | ✅ |
 | I2C SMBus, PMBus, hardware bus clear | · | · |
+<!-- support:end -->
 
 RTS and CTS are active low. The terminal paces input against the RX watermark
 when RTSEN is set. See [RP and STM32 serial wiring](connecting.md#rp-and-stm32-serial-wiring) for
@@ -347,13 +421,15 @@ before each data byte. The default is zero.
 
 ### Flash controller and XIP
 
+<!-- support:begin rp-flash -->
 | Function | RP2040 (§2.6.3, §4.10) | RP2350 (§4.4, §12.14) |
-| --- | --- | --- |
+|---|---|---|
 | Serial controller | ✅ SSI FIFO, single, dual and quad transfers, addresses through 60 bits | ✅ CS0 and CS1, direct FIFO, programmable phase widths and SDR/DTR timing |
 | Mapped reads | ✅ Lookup, allocate and bypass aliases, timed SSI misses in exact mode | ✅ ATRANS, uncached and untranslated windows, ACCESSCTRL |
 | XIP_CTRL and maintenance | ✅ Flush waits, status polling and line invalidation | ✅ Way partitioning, permissions, pin, invalidate and clean |
 | Cache as SRAM | ✅ Mirrored RAM, retained data and write-to-read wait state | ✅ Physical pin replacement, clean fills in exact mode |
 | NOR programming | ✅ Page program, erase and timed BUSY | ✅ Page program, erase and timed BUSY |
+<!-- support:end -->
 
 The default model skips clean flash fills. After an SSI or QMI program or
 erase it treats **every changed eight-byte line** as resident until invalidated.
@@ -422,6 +498,7 @@ access at reset. Setting MAINT_NONSEC explicitly permits Non-secure maintenance
 
 ### DMA and PIO
 
+<!-- support:begin rp-dma -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | **DMA**: all channels, control blocks, rings, byte swapping | ✅ | ✅ |
@@ -434,6 +511,7 @@ access at reset. Setting MAINT_NONSEC explicitly permits Non-secure maintenance
 | **PIO**: all blocks | ✅ | ✅ |
 | PIO version 1: new instructions, interrupts between blocks, random FIFO access, `GPIOBASE` | · | ✅ |
 | PIO sticky output and output-enable (`EXECCTRL`) | ✅ | ✅ |
+<!-- support:end -->
 
 DMA reaches the same peripheral registers as the CPU, including the atomic aliases. An
 access to SIO or the PPB is a DMA bus error. The timing is simplified: overlapping bus
@@ -460,7 +538,8 @@ Inputs pass through two system clocks of synchronisation unless the correspondin
 
 ### Security on the RP2350
 
-| | |
+<!-- support:begin rp2350-security -->
+| | RP2350 |
 |---|:-:|
 | Secure state | ✅ |
 | Non-secure code | ❌ |
@@ -468,6 +547,7 @@ Inputs pass through two system clocks of synchronisation unless the correspondin
 | `ACCESSCTRL` between the PIO blocks | ✅ |
 | DMA MPU (`MPU_CTRL`, `MPU_BAR`, `MPU_LAR`) | ✅ |
 | `SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC` | ✅ |
+<!-- support:end -->
 
 `ACCESSCTRL` and the DMA MPU check each transfer with the security level of its channel. A
 denied read or write is a DMA bus error.
@@ -480,12 +560,15 @@ Secure-only selection to the null function (0x1f).
 
 ### Deep sleep on the RP2040 and RP2350
 
+<!-- support:begin rp-sleep -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | SLEEP: `SLEEP_EN` stops peripheral clocks while both cores sleep | ✅ | ✅ |
 | DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
-| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | 🟡 | 🟡 |
+| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | ✅ | ✅ |
+| Infrastructure gates, PSM and wake timing | ✅ | ✅ |
 | POWMAN P0 and P1: cores and SRAM lose power | · | 🟡 |
+<!-- support:end -->
 
 - **SLEEP** selects `SLEEP_EN0/1` while both cores sleep and DMA is idle. An unstarted
   core 1 counts as asleep. Either core waking restores `WAKE_EN0/1`. The RP2040 needs
@@ -508,19 +591,36 @@ Secure-only selection to the null function (0x1f).
   missed while gated, including unpaced input. Gating USB looks like a disconnect
   to the host and restarts connection detection when the clock returns.
   PIO, PWM and ADC sample current input levels when they resume.
-- The emulator reports unsupported gates in the leniency list. It omits wake latency
-  and WIC handshaking. Access to a stopped RP2350 peripheral faults immediately,
-  without waiting for the APB timeout. The RP2040 rejects stopped SPI, I2C and USB
-  accesses. The older RP2040 execution gates still allow register access.
+- **Clock gates**: every bit of `SLEEP_EN` and `WAKE_EN` takes effect, including those of the
+  bus fabric, ROM, XIP, each SRAM bank, SIO, TICKS and the watchdog. A wake-up restores the clocks
+  at once. RP2350 Arm sleep adds five restart cycles unless LIGHT_SLEEP keeps the clocks requested.
+  Hazard3 deep sleep adds one cycle.
+- **Access to a stopped block** is a bus error. On the RP2040 the bus fabric and CLOCKS keep their
+  clock while a core is awake. On the RP2350 an access to ADC, `HSTX_CTRL`, OTP or POWMAN also
+  crosses into the clock of that block. Without that clock the APB bridge gives up after 65,535
+  cycles, and every other APB access waits behind it. ADC and `HSTX_CTRL` therefore need `clk_adc`
+  and `clk_hstx`, which are off after reset.
+- **PSM**: a stage that `FRCE_OFF` holds in reset also resets every stage behind it, in the order of
+  the register bits. `FRCE_ON` keeps an RP2040 stage on and has no effect on production RP2350 parts.
+  Blocks in reset answer with a bus error, and the processors wait for the release. The datasheets
+  give no startup times, so a released stage is ready one tick later.
 - **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
-  still meanwhile, and a debugger cannot wake the chip.
-- **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Its frequency can
-  be set only from Rust, with `Rp2040System::set_gpin_hz`.
+  still meanwhile, and a debugger cannot wake the chip. XOSC uses STARTUP.
+  Neither datasheet gives a deterministic ROSC restart time for all operating
+  conditions. The model allows one nominal 6 MHz period.
+- **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Use `--gpin0-hz`
+  or `--gpin1-hz`, `gpin0_hz` or `gpin1_hz` in `[[boards]]`, or
+  `Rp2040System::set_gpin_hz`. The CLI overrides the corresponding project value.
 - **AON timer**: it runs from the LPOSC or the XOSC at the nominal frequency, or from pulses
-  on a GPIO. An external clock that replaces the LPOSC is missing.
-- **POWMAN**: from P1, a pin or the timer restarts the firmware from the boot ROM, the flash
+  on a GPIO. With DRIVE_LPCK, rising edges on GPIO12, 20, 14 or 22
+  replace the LPOSC input to the timer. The power sequencer does not count
+  individual LPCK edges.
+- **POWMAN**: from P1, a pin, a CoreSight power request or the timer restarts the firmware from the boot ROM, the flash
   or SRAM that kept its power. SRAM without power loses its contents. Hazard3 firmware
-  cannot restart through the boot ROM, and external power supplies are not controlled.
+  cannot restart through the boot ROM. SEQ_CFG applies the selected VREG and BOD
+  entry and exit settings on switched-core transitions. BOD.EN gates injected events.
+  Rail voltages, detection thresholds, LPOSC trim, POW_FASTDIV and POW_DELAY
+  timing are unmodelled. Enabling EXT_CTRL GPIO sequencing halts execution.
 
 When nothing inside the chip can wake it, the run goes on to its timeout and reports that
 it waits for external input. Change a pin with a scenario, `--input`, the browser or
@@ -528,40 +628,86 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 
 ### Other peripherals
 
+<!-- support:begin rp-other -->
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | Timers, PWM, ADC, watchdog | ✅ | ✅ |
 | RTC | ✅ | · |
 | [USB device](#usb-device) | 🟡 | 🟡 |
-| USB host | ❌ | ❌ |
+| USB host | ✅ | ✅ |
 | SHA-256 | · | ✅ |
 | TRNG (deterministic numbers) | · | ✅ |
 | OTP | · | 🟡 |
-| HSTX | · | 🟡 |
-| Bus priority and performance counters (BUSCTRL) | ❌ | ❌ |
-| NMI mask | ❌ | ✅ |
-| Input synchronizer bypass, memory power-down (SYSCFG) | ❌ | ❌ |
-| Clock frequency counter | ❌ | ✅ |
-| Clock resuscitation (RESUS) | ❌ | ❌ |
+| HSTX | · | ✅ |
+| Bus priority and performance counters (BUSCTRL) | 🟡 | 🟡 |
+| NMI mask | ✅ | ✅ |
+| External GPIO synchronizer bypass (SYSCFG) | 🟡 | 🟡 |
+| Memory power-down and retention (SYSCFG) | ✅ | ✅ |
+| DBGFORCE and debug pins | 🟡 | 🟡 |
+| Clock frequency counter | ✅ | ✅ |
+| `clk_sys` at the frequency that the firmware sets | ❌ | ❌ |
+| Clock resuscitation (RESUS) | ✅ | ✅ |
+| TBMAN.PLATFORM | ✅ | ✅ |
+| XIP_AUX.QMI_DIRECT_TX read | · | 🟡 |
+| DWT cycle counter | · | ✅ |
+| GDB on the Arm cores | ✅ | 🟡 |
 | Arm debug port (FPB, DWT and reset catch) | 🟡 | 🟡 |
 | Trace capture FIFO and DREQ 53 | · | 🟡 |
 | CTI | · | 🟡 |
 | ITM software stimulus packets | · | 🟡 |
 | Trace generation (ETM, DWT packets, funnel, TPIU) | · | ❌ |
+<!-- support:end -->
 
 The RP2350 Arm probe models local CTI application triggers and routes halt
 and DWT events to debug request, restart and interrupt outputs. Cross-core
 channels, ETM connections, firmware programming of the probe units and
 internal TPIU output are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
-BUSCTRL remains unsupported. The SYSCFG registers that lack
-support keep the written value.
+RP2350 §4.4.6 describes the TX FIFO write only. A read returns zero like
+the QMI register, with no FIFO side effect. The chip read value is unspecified.
 
-OTP can be read but not programmed. HSTX lacks TMDS encoding.
+BUSCTRL counts routed transactions and same-tick conflicts. Equal priorities
+rotate on monitored ports. RP2350 counts exact QMI wait cycles on the
+two striped XIP ports. ACK is immediate. Transfers retire in issue order
+and losers wait on the following tick. Instruction accesses use emulator fetch widths. Downstream
+wait states outside the QMI timing model are missing.
+Firmware writes to BUSCTRL end the current CPU batch. Subsequent transfers use the new settings, including after a saved state is restored.
+RP2040 FC0 integrates nominal input rates over the programmed interval
+after mux delay. It tracks GPIN start, rate changes and loss. External
+edge phase is unspecified. The result rounds down to 1/32 kHz.
+
+**System clock.** The cores always run at 125 MHz on the RP2040 and 150 MHz on the RP2350,
+whatever frequency the firmware sets for `clk_sys`. Overclocking or a slow clock does not
+change the speed. Only the baud rates of UART and SPI follow the programmed
+frequencies.
+
+`clk_sys` stops when its source stops: the PLL is switched off or reset, the crystal is
+disabled or still starting, or the selected GPIO input carries no clock. The chip then stands
+still. With RESUS enabled it continues from `clk_ref` after the timeout and raises the clocks
+interrupt. Without RESUS, or when `clk_ref` is lost too, only a reset with RUN or a power
+cycle restarts it, and mimop says so. The ring oscillator is taken to run at 6 MHz.
+
+External GPIO, BOOTSEL and RP2350 USB GPIO edges reach SIO two cycles
+later unless bypassed. Internal output loopback still has immediate readback.
+RP2350 AUXCTRL stores the overrides and warns. The model lacks the POWMAN
+clock switchover pulse, entropy mixing and OTP analogue supply detection. DBGFORCE selects the external or software drive through
+`swd_inputs`. A host can supply SWDO via `set_swdo`. RP2040 `targetsel` includes
+each programmed DAP instance ID. The datasheets refer SWD transactions to
+Arm ADI. No built-in wire protocol engine drives SWDO. Powered-down memory retains its contents. Access
+is blocked through the 20 ns restoration interval. The datasheets warn
+of possible corruption without specifying the resulting data.
+
+OTP can be read but not programmed.
+
+HSTX runs at the rate of `CLK_HSTX_CTRL` and `CLK_HSTX_DIV`. Firmware must
+start that clock, as the SDK does. When it is faster than `clk_sys`, GPIO
+traces show the last output of each system clock cycle. Either edge of
+`NUDGE` delays the divider by one input cycle. The datasheet does not say when the command expander resets
+the DC balance of its TMDS encoder. Here every raw command does.
 
 ## STM32
 
 The H753 is an H743 with HASH and CRYP. The F446 also has USART3 and UART4/5.
-It also has TIM6–8 and TIM12–14. ADC2/3 are still missing.
+It also has TIM6–8 and TIM12–14. ADC2 and ADC3 share the ADC prescaler and IRQ with ADC1.
 
 Exceeding a clock or voltage limit prints a warning and continues. Pass
 `--op-limits strict` to halt on it.
@@ -572,6 +718,7 @@ for your MCU when writing firmware or changing a register in the debugger.
 
 ### Timers and watchdogs
 
+<!-- support:begin stm32-timers -->
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Up-counting, compare, PWM | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -586,6 +733,7 @@ for your MCU when writing firmware or changing a register in the debugger.
 | IWDG and WWDG, WWDG early warning, debug freeze | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IWDG refresh window | ✅ | · | · | ✅ | ✅ |
 | IWDG in Stop and Standby | ✅ | ✅ | ✅ | ✅ | ✅ |
+<!-- support:end -->
 
 TIM counts up, down or on both slopes. A qualified TI or ETR edge can reset,
 gate, start or clock a counter. Encoder mode reads the levels on both pins.
@@ -621,27 +769,76 @@ H743 and H753 HRTIM has a master and five timing units. CKPSC values 5–7
 divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves the phase after a stopped prescaler change unspecified. The model starts a new divider period. Compare and
 rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
 timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
-compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity
-and complementary dead time. Synchronization and update events cannot drive the crossbar. The model lacks
-preload and update gating, chopper, burst mode, external events, fault
-handling, and burst DMA.
+compare and output events. PC6–8, PA8–12 and PG6–7 carry outputs A–E with polarity
+and complementary dead time. Updates can drive the crossbar and capture CNT.
+Synchronization inputs remain unsupported. CMP1CxR aliases CMP1 and REP
+in one access (§37.5.20). Burst DMA walks the selected register bits in order and saves the cursor
+between writes (RM0433 §37.3.21, figure 334). FLT1–5 sample PA15, PC11, PD4,
+PB3 and PG10 on AF2. A qualified fault can disable selected outputs until software
+rearms them. The model aligns samples to the clock grid and omits sub-clock
+delays (§§37.5.58–59).
+
+EEV1–10 take their pad inputs from RM0433 table 312. EEV6–10 support
+digital filtering. ADC1R/3R see EEV1–5 and ADC2R/4R see EEV6–10 before
+local blanking and windowing, even with counters stopped (§37.3.18).
+Timing units can capture events, latch them during blanking and generate
+a timeout at the end of a window (§§37.3.7–8, tables 314–315).
+For edge-driven set/reset the model applies fast events in the current
+tick. For regular events it uses the next sampling edge plus five clocks
+within the range in table 313. It does not model jitter.
+
+Burst mode supports single shots, continuous operation, preloaded compare
+and period pairs, period interrupts and holding selected counters in reset.
+The controller counts HRTIM rollovers or prescaled kernel clocks. Software,
+master and timing-unit events and filtered EEV7/8 can trigger it. The latter
+can wait for the following A or D period. TIM16/17 and TIM7 clock inputs,
+the TIM7 trigger, live changes without preload and delayed idle entry with
+dead time are unsupported (RM0433 §37.3.13, table 324 and §§37.5.47–50).
+
+The chopper times the initial pulse at zero carrier duty. The phase of the
+carrier after synchronization is unclear in figure 324. Nonzero duty and
+chopping with dead time are unsupported. Remaining HRTIM gaps include
+timing-unit preload and update gating, level-sensitive
+external set/reset, internal event sources, external counter resets and
+delayed protection (RM0433 §§37.3.7–8, 37.3.13–15, 37.5.27–38 and
+37.5.51–53). The register audit is incomplete.
+
+| HRTIM registers in RM0433 | Remaining restrictions |
+|---|---|
+| MCR, TIMxCR (§§37.5.1, 37.5.12) | Writes outside `0x263f001f` and `0x0606001f` respectively report unsupported control modes. Live prescaler changes are rejected. |
+| SETx1R through RSTx2R (§§37.5.27–30) | Bit 1 (synchronization) and level-sensitive external output requests are unsupported. |
+| EEFxR1/2, RSTxR (§§37.5.31–33) | Filters must be set before enabling the unit. Programmable counter reset sources are unsupported. |
+| CHPxR, OUTxR (§§37.5.34, 37.5.37) | Only zero carrier duty is supported. Delayed idle entry, push-pull and delayed protection remain incomplete. |
+| CR1, CR2 (§§37.5.39–40) | Software resets and updates are implemented. Update inhibition and ADC trigger register preloading are missing. |
+| BMCR, BMTRGR (§§37.5.47–48) | BMCLK 6–8 and OCHPEV are unsupported. Burst output idle mode with complementary dead time is rejected. |
+| EECR1–3 (§§37.5.51–53) | GPIO is routed. Timer outputs, analog watchdogs and OPAMP1 are unsupported. Sources with no producer remain inactive. |
 
 #### Timer gaps by instance
 
+LPTIM external clock filtering is incomplete. With CKSEL set, the model
+rejects nonzero CKFLT or TRGFLT (RM0444 §26.7.4, RM0351 §34.7.4 and
+RM0433 §43.7.4). TIM DCR bursts that extend beyond BDTR are unsupported.
+
 Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
-BRK2 has a separate flag and shares the break interrupt. Internal break
-paths from comparators, PVD, CSS, lockup, SRAM parity and DFSDM are
-incomplete. G071 supports active-low bidirectional break on open-drain
-pads and software disarming. The complete set of alternate pad
-routes has not been verified. Separate OCREF_CLR sources are incomplete.
+BRK2 has a separate flag and shares the break interrupt. SYSCFG locks route
+core lockup and flash double errors to system break on G071, L476 and H7. H7 also routes selected RAM double errors and
+drives HRTIM SYSFLT (RM0444 §8.1.2, RM0351 §9.2.8, RM0433 §12.3.6).
+An active source holds MOE clear. TIM1/8 report SBIF. The smaller timers
+report BIF where present. For G071 TIM15 the model follows the status
+register in RM0444 §25.4.13 despite the SBIF label in figure 261.
+The PVD lock protects the detector settings. Comparator, PVD, CSS,
+SRAM parity and DFSDM event paths remain incomplete. G071 supports active-low bidirectional break on open-drain
+pads and software disarming. TIM channels, ETR, break pads and LPTIM routes were checked
+against STM32_open_pin_data revision `45c04599` for the R packages and
+H743ZI/H753ZI. HRTIM synchronization pins remain unsupported. Separate OCREF_CLR sources are incomplete.
 
 | Manual and connection tables | Instance-specific limits |
 |---|---|
-| G071 RM0444 119, 123, 130, 138–139 | High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
-| F411 RM0383 49, 53, 56 | TIM2 ITR1 remap and TIM5 CH4 and TIM11 CH1 source selection are incomplete. TIM4/5 ITR3 are reserved. |
-| F446 RM0390 108, 112, 115 | TIM8 feeds TIM2 ITR1 and TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. Alternate input remaps remain incomplete. ADC2/3 and DAC have no model. |
-| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 USB SOF and OR input remaps remain incomplete. TS is three bits. TIM15 takes OC1 from TIM16/17. |
-| H743/H753 RM0433 336, 341, 344, 349, 358–362 | Extended ITRs for Ethernet PPS (TIM2/3), USB SOF (TIM2/5) and FDCAN1 SOC (TIM5) can be selected but receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete. LPTIM3–5 lack SAI1/2/4 frame sync. |
+| G071 RM0444 119, 123, 130, 138–139 | See §§21.4.23, 21.4.27–29, 22.4.22–30, 24.4.12, 25.5.20, 25.6.17–20 and 26.7.9. High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
+| F411 RM0383 49, 53, 56 | TIM2 ITR1 accepts USB FS SOF (§13.4.19). Ethernet and USB HS have no signal. TIM5 CH4 LSI, LSE and RTC wake-up and TIM11 CH1 HSE_RTC remain unsupported (§§13.4.20, 14.5.11). TIM4/5 ITR3 are reserved. |
+| F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). |
+| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete (§§30.4.23–24, 30.4.28–31, 31.4.22–25, 32.6.19–20, 32.7.17–20 and 34.7.9–10). TS is three bits. TIM15 takes OC1 from TIM16/17. |
+| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF and Ethernet PPS (TIM2/3) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete (§§38.4.26–31, 39.4.22–29, 40.4.15, 40.5.12–13, 41.5.20 and 41.6.17–20). LPTIM3–5 lack SAI1/2/4 frame sync (§43.7). |
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
@@ -656,6 +853,7 @@ reports a broken operating condition.
 
 ### Serial interfaces
 
+<!-- support:begin stm32-serial -->
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -676,9 +874,10 @@ reports a broken operating condition.
 | USB isochronous transfers, remote wakeup | · | ❌ | ❌ | ❌ | ❌ |
 | USB DMA, high speed | · | · | · / ❌ | · | ❌ |
 | USB host | · | · | ❌ | ❌ | ❌ |
-| CAN | · | ❌ | · / ❌ | ❌ | ❌ |
+| CAN | · | ✅ | · / ✅ | ✅ | ✅ |
 | Ethernet | · | · | · | · | ✅ |
 | Ethernet PTP time stamps, IP filters, ARP offload, low-power idle and wake-up | · | · | · | · | ❌ |
+<!-- support:end -->
 
 [STM32 I2C targets](connecting.md#i2c-targets) support clock stretching,
 interrupts and DMA. G071 I2C2 lacks SMBus and address wake-up (· for both).
@@ -755,39 +954,56 @@ USB needs a 48 MHz clock from the firmware and uses the embedded full-speed PHY.
 is on PA11 and PA12 with AF10. On the F103, enabling CAN1 and USB together halts because
 they share the packet memory.
 
+The H743 and H753 have two FDCAN controllers with classical and CAN FD frames, the shared
+message RAM, the clock calibration unit and, in FDCAN1, time-triggered CAN. The reference
+manual leaves these points open:
+
+| Point | mimop |
+|---|---|
+| Timing of message RAM accesses | Instant. The RAM access failure and watchdog interrupts do not occur |
+| Byte and halfword writes to the message RAM | Write the value to all lanes of the word |
+| Edge filter during bus integration | Accepted without effect, since the bus has no glitches |
+| Reset values of TURCF and TURNA | 0x1000_0000 and 0x0001_0000, as in the Bosch user manual |
+| Ethernet PPS and PTP as the source of time-triggered events | No events, because the Ethernet MAC has no PTP yet |
+
 ### ADC and DAC
 
+<!-- support:begin stm32-analog -->
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Regular sequences, timer and EXTI triggers, DMA | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Injected conversions | · | ✅ | ❌ | ❌ | ✅ |
-| Analog watchdog | ❌ | ✅ | ✅ | ❌ | ✅ |
-| Discontinuous mode | ✅ | 🟡 | ✅ | ❌ | ✅ |
-| Oversampling | ✅ | · | · | ❌ | ✅ |
-| Differential inputs | · | · | · | ❌ | ✅ |
-| Dual mode | · | ❌ | · / ❌ | ❌ | ❌ |
-| DAC | ❌ | · | · / ❌ | ❌ | 🟡 |
+| Injected conversions | · | ✅ | ✅ | ✅ | ✅ |
+| Analog watchdog | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Discontinuous mode | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Oversampling | ✅ | · | · | ✅ | ✅ |
+| Differential inputs | · | · | · | ✅ | ✅ |
+| Dual mode | · | ✅ | · / ✅ | ✅ | ✅ |
+| DAC | ✅ | · | · / ✅ | ✅ | ✅ |
+<!-- support:end -->
 
-**ADC on the H743 and H753.** Resolution is 8 to 16 bits, and offsets are applied.
-Conversions take as long as in the reference manual and have no noise or error. The
-injected queue and DFSDM halt. Regular and injected sequences accept
-LPTIM1–3 and HRTIM triggers.
+Conversions take as long as in the reference manuals and have no noise or error.
+Set input voltages on the analog pins with input files, scenarios or the web UI.
 
-Without DMA, read the data register after each conversion: as on the chip, the
-end-of-sequence flag appears only when the last result reaches that register. If a
-differential input leaves its negative channel out of `PCSEL`, `mimop` warns and takes
-that side as 0 V. ST's HAL does this on ADC3, and Zephyr on every ADC. The
-[board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the channel numbers
-for input files, scenarios and the web UI.
+| Chip | Behaviour |
+|---|---|
+| F103, F411 and F446 | Changing a sequence register while its group converts halts, where the chip restarts the conversion |
+| F446 | The common DMA buffer holds three results. A fourth halts |
+| L476 | `VREF+` is bonded to `VDDA` in this package, where the datasheet requires VREFBUF to stay off. Enabling it halts |
+| H743 and H753 | Without DMA, the end-of-sequence flag appears only when the last result reaches the data register, as on the chip. Read the register after each conversion |
+| H743 and H753 | If a differential input leaves its negative channel out of `PCSEL`, `mimop` warns and takes that side as 0 V. ST's HAL does this on ADC3, and Zephyr on every ADC. The [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the channel numbers |
 
-**DAC on the H743 and H753.** Both channels output immediately, on a software trigger,
-or three APB1 clocks after a TIM, LPTIM or HRTIM trigger.
-The voltage is 3.3 V × DOR / 4096, without settling time, loading or buffer errors. A
-connected DAC takes priority over an external input on the same pad. EXTI and overlapping triggers,
-DMA, wave generation, calibration and sample-and-hold halt.
+**DAC.** Each channel supports software, timer and EXTI triggers, DMA, noise and triangle
+waves. The G071, L476, H743 and H753 add the output buffer with its trimming registers and
+sample-and-hold. The voltage follows the data register without settling time, loading or
+buffer errors. A connected DAC takes priority over an external input on the same pad. The
+manuals leave a trigger during a pending conversion open: `mimop` halts.
+
+**Operational amplifiers on the L476, H743 and H753.** Follower and PGA modes drive the output
+pad and the internal ADC inputs. Trimming, calibration and external feedback networks halt.
 
 ### Flash on the STM32
 
+<!-- support:begin stm32-flash -->
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Programming and erasing | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -801,6 +1017,7 @@ DMA, wave generation, calibration and sample-and-hold halt.
 | ECC error reporting | ✅ | · | · | ✅ | ✅ |
 | Bank swap | · | · | · | ✅ | ✅ |
 | Flash CRC | · | · | · | · | 🟡 |
+<!-- support:end -->
 
 | | Programs | Erases |
 |---|---|---|
@@ -811,9 +1028,10 @@ DMA, wave generation, calibration and sample-and-hold halt.
 
 Instructions and CPU data reads wait for a busy bank. Code in SRAM or another
 bank can keep running. A second programming store can set a sequence error.
-The H7 has a queue and stalls when it fills. DMA into H7 flash or from a busy
-H7 bank halts. The H7 model treats a second, different write to a programmed
-word as a double ECC error. Silicon may produce a different result.
+The H7 has a queue and stalls when it fills. DMA streams and MDMA program H7 flash
+through the same queue. A stream waits on a busy source bank. MDMA halts on a
+busy bank or an ECC fault. The H7 model treats a second, different write to a
+programmed word as a double ECC error. Silicon may produce a different result.
 
 **Option bytes.** On F103, unlock KEYR and OPTKEYR, erase with OPTER and
 program halfwords at `0x1fff_f800` with OPTPG. The controller supplies the
@@ -879,13 +1097,17 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 
 ### DMA, memory and other peripherals
 
+<!-- support:begin stm32-other -->
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
-| DMA with circular and memory-to-memory transfers | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DMA FIFO packing and bursts | · | · | ❌ | · | 🟡 |
-| BDMA, MDMA | · | · | · | · | ✅ |
+| Circular and memory-to-memory DMA | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DMA streams, FIFO packing and bursts | · | · | 🟡 | · | 🟡 |
+| DMAMUX | 🟡 | · | · | · | 🟡 |
+| BDMA | · | · | · | · | 🟡 |
+| MDMA | · | · | · | · | 🟡 |
+| DMA2D (Chrom-ART) | · | · | · | · | 🟡 |
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
-| External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
+| External memory (FMC) | · | · | · / ✅ | ✅ | 🟡 |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
 | RTC: calendar, alarms, wakeup timer, timestamps | ✅ | · | ✅ | ✅ | ✅ |
 | RTC: counter with second, alarm and overflow interrupts | · | ✅ | · | · | · |
@@ -896,28 +1118,63 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 | RNG | · | · | · | ❌ | ✅ |
 | RAMECC | · | · | · | · | 🟡 |
 | HASH and CRYP (H753 only) | · | · | · | · | ✅ |
-| Comparators | ❌ | · | · | ❌ | ❌ |
+| Comparators | ✅ | · | · | ✅ | ✅ |
 | USB PD | ❌ | · | · | · | · |
-| Operational amplifiers | · | · | · | ❌ | ❌ |
-| Voltage reference buffer (VREFBUF) | ❌ | · | · | ❌ | ❌ |
-| DFSDM | · | · | · | ❌ | ❌ |
+| Operational amplifiers | · | · | · | 🟡 | 🟡 |
+| Voltage reference buffer (VREFBUF) | ✅ | · | · | ✅ | ✅ |
+| DFSDM | · | · | · | ✅ | ✅ |
 | SAI | · | · | · / ❌ | ❌ | ❌ |
 | SPDIFRX, camera interface (DCMI) | · | · | · / ❌ | · | ❌ |
 | HDMI-CEC | ❌ | · | · / ❌ | · | ❌ |
 | FMPI2C | · | · | · / ❌ | · | · |
-| LCD-TFT, DMA2D and JPEG codec | · | · | · | · | ❌ |
+| LCD-TFT and JPEG codec | · | · | · | · | ❌ |
 | Segment LCD, touch sensing (TSC), firewall | · | · | · | ❌ | · |
 | SWPMI | · | · | · | ❌ | ❌ |
 | MDIOS, hardware semaphores (HSEM), clock recovery (CRS) | · | · | · | · | ❌ |
 | Supply supervision (PVD, brown-out reset) | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Trace (ITM, ETM, TPIU) | · | ❌ | ❌ | ❌ | ❌ |
+<!-- support:end -->
 
 In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral.
 The supply voltage is always sufficient, so the detectors never trigger.
 
-**Memory on the H743 and H753.** QUADSPI works in indirect mode, not memory-mapped. The
-caches hold no data of their own, so a missing cache flush before a DMA transfer goes
-unnoticed.
+**DMA streams.** The F4 and H7 share a 16-byte FIFO per stream, priority arbitration,
+packing in both directions, double buffering and flushing on disable. Direct transmit
+preloads one item. Peripheral flow control starts at 65535. A final single or burst
+request through `dma_last_request` flushes the stream. SDIO cannot supply that
+signal yet. The bus grants requests immediately, so contention errors such as
+`DMEIF` and the timing of H7 bufferable writes are missing. F446 ADC2 and ADC3
+can send independent requests to DMA2. ADC multimode is unavailable.
+
+**DMAMUX.** Synchronization and request generators count acknowledgements, chain
+events and report overruns. EXTI, low-power timers and G071 TIM14 can drive
+requests. Some D3 wake and interrupt sources need explicit input through
+`dmamux_edge`. Configuration writes take effect immediately.
+
+**H743 and H753.** BDMA can use SRAM4 and backup SRAM with D3 running alone.
+SAI4 is missing. MDMA can follow a circular list one hardware request at a time.
+Requesting the entire circular list at once halts. DMA completion, QUADSPI and
+DMA2D can trigger MDMA. LTDC, JPEG and SDMMC are absent. DMA2D supports
+copying, filling, conversion, CLUTs, blending and YCbCr. It advances a pixel,
+a pair of packed 4-bit pixels or a palette entry per virtual tick plus programmed
+dead time. Bus contention and exact AXI timing are missing.
+
+**Memory on the H743 and H753.** QUADSPI supports indirect transfers and mapped
+SDR reads through the wired NOR device. Mapped reads issue one transaction per
+access. Prefetch, access latency and continuous read mode are missing.
+
+The FMC reaches [attached SRAM, NOR, NAND and SDRAM](connecting.md#components) from the CPU
+and from DMA, runs code from them and takes the programmed bank timings. NAND covers ECC and
+the ready interrupt, SDRAM the commands and the refresh errors. Contention between transfers
+and extensions by `NWAIT` are missing.
+
+The caches hold no data of their own by default, so a missing cache flush before a DMA
+transfer goes unnoticed. `bus.enable_exact_cache()` in the Rust API makes them hold data, and
+the firmware then reads stale memory as on the chip. Speculative fills and cache latency are
+missing.
+
+**FMC on the F446 and L476.** The registers, clock gate and reset are present. The LQFP64
+package has no pins for an external memory, so none can be attached.
 
 **RTC.** The clock follows virtual time and runs from the LSE, the LSI or the HSE. In Stop
 and Standby, use the LSE or LSI. After a system reset, wait for `RSF` or set `BYPSHAD`
@@ -938,7 +1195,9 @@ Changes of supply, voltage and temperature do not count as tampers.
 
 **RAMECC on the H743 and H753.** The monitors of the three domains share IRQ 145. RAM
 never fails on its own. Reported errors latch the flags and can capture the address and
-data. ECC codes and bit correction are missing.
+data. `inject_ram_fault(address, data, check)` in the Rust API flips stored data and check
+bits: a read corrects one wrong bit and reports two. ST does not publish the check matrix, so
+the syndrome in `FECR` can differ from the chip. The trace RAM is missing.
 
 The LSE of the F103 is ready at once.
 
@@ -946,8 +1205,9 @@ The LSE of the F103 is ready at once.
 
 ### Silicon revisions and errata
 
-The socketed UNO R3 uses PDIP28. The SoC registry also accepts TQFP32,
-VQFN28 and VQFN32 (DS40002061B, ordering information, p. 635).
+The socketed UNO R3 uses PDIP28 and the Nano VQFN32. The SoC registry also accepts
+TQFP32 and VQFN28 (DS40002061B, ordering information, p. 635). The 32-pin packages
+have two more ADC inputs, ADC6 and ADC7.
 Revisions A, B and D are selectable. D is the default. C was never released.
 
 | DS80000855 issue | Revisions | Behaviour |
@@ -958,23 +1218,25 @@ Revisions A, B and D are selectable. D is the default. C was never released.
 
 Arduino sketches built with PlatformIO run unmodified.
 
-| | |
-|---|:-:|
-| avr-gdb, flash load and data spaces, Z2/Z3/Z4 on instruction data accesses | ✅ |
-| debugWIRE | ✅ DWEN with unprogrammed lock bits takes over RESET. BREAK halts execution in this mode (§25.4). Section 25 omits the wire command encoding and sleep clock list. mimop has no wire transport and retains normal sleep clocks. |
-| Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ |
-| Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ |
-| Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
-| UART, SPI | ✅ |
-| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ |
-| Electrical bus arbitration | ✅ |
-| ADC: single conversions, free running mode | ✅ |
-| ADC: all seven interrupt flag triggers | ✅ |
-| Analog comparator, external interrupts, watchdog | ✅ |
-| EEPROM | ✅ |
-| Flash writing with SPM, lock bits, boot fuses | ✅ mimop halts on duplicate buffer loads, reserved signature reads or blocked RWW accesses. Section 27 gives no result for these cases. |
-| Clock fuses | ✅ CLKPR takes effect at the write boundary. The ripple counter phase is unspecified. |
-| `SLEEP`, SMCR, BODS and PRR | ✅ |
+<!-- support:begin atmega328p -->
+| | Support | Details |
+|---|:-:|---|
+| avr-gdb, flash load and data spaces, Z2/Z3/Z4 on instruction data accesses | ✅ | |
+| debugWIRE | ✅ | DWEN with unprogrammed lock bits takes over RESET. BREAK halts execution in this mode (§25.4). Section 25 omits the wire command encoding and sleep clock list. mimop has no wire transport and retains normal sleep clocks. |
+| Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ | |
+| Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ | |
+| Timer2 from a watch crystal or external clock (`ASSR`) | ✅ | |
+| UART, SPI | ✅ | |
+| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ | |
+| Electrical bus arbitration | ✅ | |
+| ADC: single conversions, free running mode | ✅ | |
+| ADC: all seven interrupt flag triggers | ✅ | |
+| Analog comparator, external interrupts, watchdog | ✅ | |
+| EEPROM | ✅ | |
+| Flash writing with SPM, lock bits, boot fuses | ✅ | mimop halts on duplicate buffer loads, reserved signature reads or blocked RWW accesses. Section 27 gives no result for these cases. |
+| Clock fuses | ✅ | CLKPR takes effect at the write boundary. The ripple counter phase is unspecified. |
+| `SLEEP`, SMCR, BODS and PRR | ✅ | |
+<!-- support:end -->
 
 ### AVR timers and PWM
 
@@ -1121,7 +1383,8 @@ limits or errata. RM §19 identifies flash capacity and the unique device ID.
 The generic QingKe version field gives no CH32X035 revision mapping.
 The CLI rejects `--revision` and `--errata` for this board.
 
-| Feature | Mark | Missing |
+<!-- support:begin ch32x035 -->
+| | Support | Details |
 |---|:-:|---|
 | GDB | ✅ | CPU data watchpoints include XW, LR, SC and read-modify-write atomics |
 | probe-rs | ✅ | Virtual JTAG probe through BMP with probe-rs 0.32. The WCH-Link protocol is not emulated |
@@ -1137,11 +1400,12 @@ The CLI rejects `--revision` and `--errata` for this board.
 | Sleep, Stop and Standby | ✅ | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
-| USB host | ✅ | DMA for control, bulk, interrupt and isochronous transfers, low-speed PRE through a full-speed hub, forced SE0/J/K |
+| USB host | ✅ | DMA for control, bulk, interrupt and isochronous transfers, SOF, low-speed PRE through a full-speed hub, forced SE0/J/K. Packet times do not include stuffed bits |
 | Programmable protocol I/O (PIOC) | ✅ | The WCH manuals leave codec rounding and the first Manchester polarity open. mimop moves a fractional edge to the next HCLK. A Manchester zero stays low and a one goes high, then low |
 | Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | ✅ | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
+<!-- support:end -->
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
 three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and
@@ -1266,6 +1530,11 @@ and completion events on IRQ49. Hard and cable reset follow RM §3.1.
 RM §21 does not specify the filter width, when IF_RX_BIT reports one
 versus five bits, or wake input qualification. IF_RX_BIT is set on each decoded bit, including the preamble. RX_STATE and the nibble indicator follow symbol progress. PD_FILT_EN delays comparator updates by two stable HCLK cycles. IE_PD_IO routes a transition to WAKE_POLAR on the selected comparator to EXTI29. The BMC API takes decoded half-bit levels and cannot represent shorter glitches.
 
+To attach a device to the host port, see [USB devices](connecting.md#usb-devices).
+The chip uses its internal full-speed PHY. RM §18.2.3.9 mentions `bUH_TX_BUS_RESUME`, which
+sends a 30 ms wake-up signal, but no register of the manual contains this bit. Firmware can
+drive the wake-up signal (K) with `BASE_CTRL`.
+
 In USBFS host mode, use `System::set_usb_peer` with
 `Some(mimop::usb::link::Peer::keyboard())`, `Some(Peer::cdc())`,
 `Some(Peer::isochronous())`, or `None` to unplug. Set PC16 and PC17 to
@@ -1274,7 +1543,7 @@ J or K via BASE_CTRL[5:4] and read the line levels in HOST_CTRL.
 `set_usb_peer_behind_hub(Peer::keyboard())` models an enabled downstream
 port. The root sees full-speed idle and SOF. Select low speed and set
 UH_PRE_PID_EN for downstream transactions. Direct low-speed ports use
-keep-alives. The fixture models PRE routing for one peer.
+keep-alives. With `Peer::hub`, power and reset each port before addressing its child.
 
 Use `usb_peer_mut` to enqueue keyboard reports on EP1 or packets on EP2
 and to collect EP2 output. The streaming peer uses 64-byte banks with
@@ -1317,9 +1586,11 @@ because the bootloader and UF2 files are not supported.
 
 ## nRF52840
 
-| Feature | Mark | Missing |
+<!-- support:begin nrf52840 -->
+| | Support | Details |
 |---|:-:|---|
 | GPIO with SENSE, GPIOTE | ✅ | |
+| EasyDMA | 🟡 | Each peripheral above and below transfers with its own EasyDMA. They do not compete for the bus |
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. `bus.set_vddh_mv` derives VDD from REGOUT0. `bus.regulators()` reports active converters. Analog load and ramp behavior are absent |
@@ -1354,6 +1625,7 @@ because the bootloader and UF2 files are not supported.
 | Power-fail comparator (POF) | ✅ | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. Sampling continues in sleep during HFXO, synthesized LFCLK, UART reception, radio listening, I2S, SAADC and timed HF transfers. The PS gives no complete request list. Other sleeping configurations use periodic sampling. |
 | Trace (ITM, ETM) | 🟡 | TRACECONFIG selects SWO or parallel pins and divided TRACECLK. ITM stimulus and DWT FUNCTION=3 value packets use Arm DDI0553B.n F1.2.10 and F1.2.2. Select NRZ (SPPR=2) and formatter bypass. P1.00 in CLI `--vcd` sends 8N1 at trace port speed divided by ACPR+1. Read completed bytes with `bus.take_swo()`. The trace bus ID is stored but has no effect in bypass. Exception, sync and timestamp packets follow DDI0553B.n B13.1 and F1.2.6–16. Both timestamp clocks use virtual CPU ticks, with 28-bit local and 64-bit global counts. DEBUGCTRL gates ITM and FPB on reset. No formatter frames, asynchronous timestamps, Manchester, parallel data or ETM instruction stream. The local ARM text describes FFCR but lacks the CoreSight frame encoding and Cortex-M4 ETM protocol. |
 | CryptoCell engines | 🟡 | CC_RNG accepts completed 192-bit samples via `bus.supply_cc310_entropy`, with EHR and host interrupts. nrf-pac 0.4.0 maps the engines. Synchronous memory DMA supports bypass, software-key AES-128 ECB and CBC in both directions, CTR, CBC-MAC, CMAC, SHA-1, SHA-224/256 and ChaCha20. CCM combines CTR and CBC-MAC. ChaCha20-Poly1305 combines key generation and mapped PKA arithmetic. PKA shifts support zero and one fill across word boundaries. The SVD does not specify the shift encoding. mimop uses the low five bits of operand B plus one. Neither is a single DMA command. The SVD does not explain all PKA address units (mimop uses word indices) or engine latency. CPU FIFO uses DIN_CPU_DATA and aligned final words for the supported flows. Chained flows hash AES output or the original input. Flow 10 writes the digest in standard byte order, which the SVD leaves open. RNG SRAM DMA uses byte offsets, transfers up to the system RAM size and reverses each word for big-endian access. The SVD gives no capacity, so unwritten bytes fault. Noise acquisition, ModMulN and full status flags are missing. Unsupported commands halt. |
+<!-- support:end -->
 
 For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.
 Pass the resulting `mimop::air::Medium` to each peer with `bus.inject_air(batch.clone())`

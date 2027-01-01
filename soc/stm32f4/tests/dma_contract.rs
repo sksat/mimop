@@ -392,8 +392,8 @@ fn half_transfer_flag_without_interrupt_does_not_block_rearm() {
 }
 
 #[test]
-fn dma2_m2m_overlap_is_item_order_and_bus_error_sets_teif() {
-    // RM0383 §9.3.6/§9.3.16: transfers see prior writes, and a bad bus access stops the stream.
+fn dma2_m2m_overlap_reads_fifo_before_flush_and_bus_error_sets_teif() {
+    // RM0383 §9.3.6/§9.3.16: the FIFO fills before the first write, and a bad bus access stops the stream.
     let mut bus = Stm32f411Bus::new(None);
     write(&mut bus, m::RCC_BASE + reg::AHB1ENR, 1 << 22);
     write(&mut bus, m::SRAM_BASE, 0x0403_0201);
@@ -402,7 +402,7 @@ fn dma2_m2m_overlap_is_item_order_and_bus_error_sets_teif() {
     write(&mut bus, st + 8, m::SRAM_BASE);
     write(&mut bus, st + 12, m::SRAM_BASE + 1);
     write(&mut bus, st, 2 << 6 | 1 << 9 | 1 << 10 | 1);
-    assert_eq!(read(&mut bus, m::SRAM_BASE), 0x0101_0101);
+    assert_eq!(read(&mut bus, m::SRAM_BASE), 0x0302_0101);
     write(&mut bus, m::DMA2_BASE + 8, 0x3d);
     write(&mut bus, st + 4, 1);
     write(&mut bus, st + 8, 0x6000_0000);
@@ -520,7 +520,7 @@ fn usart2_rx_dma_immediate_and_circular() {
 }
 
 #[test]
-fn circular_usart2_rx_rejects_non_dr_par_and_pinc() {
+fn circular_usart2_rx_allows_pinc_and_detects_stuck_level() {
     for (par, pinc) in [(m::SRAM_BASE, false), (m::USART2_BASE + 4, true)] {
         let mut bus = Stm32f411Bus::new(None);
         write(&mut bus, m::RCC_BASE + reg::AHB1ENR, (1 << 21) | 1);
@@ -536,17 +536,22 @@ fn circular_usart2_rx_rejects_non_dr_par_and_pinc() {
         write(&mut bus, st, 4 << 25 | 1 << 8 | (u32::from(pinc) << 9) | 1);
         assert!(bus.inject_rx_on_pin(PortId::A, 3, b'A' as u16, Tick(0)));
         assert_eq!(read(&mut bus, st + 4), 1);
+        if pinc {
+            assert_eq!(bus.read8(&(), m::SRAM_BASE + 16).unwrap(), b'A');
+            assert_eq!(bus.take_unsupported(), None);
+            continue;
+        }
         assert_eq!(bus.read8(&(), m::SRAM_BASE + 16).unwrap(), 0);
         assert_ne!(read(&mut bus, m::USART2_BASE) & (1 << 5), 0);
         assert_eq!(
             bus.take_unsupported().as_deref(),
-            Some("unsupported: DMA peripheral address is not the request's data register")
+            Some("unsupported: DMA circular request did not deassert")
         );
     }
 }
 
 #[test]
-fn circular_usart2_tx_rejects_non_dr_par() {
+fn circular_usart2_tx_detects_stuck_level() {
     let (mut bus, st) = tx_setup(1);
     write(&mut bus, st + 8, m::SRAM_BASE + 16);
     write(&mut bus, st, 4 << 25 | 1 << 6 | 1 << 8 | 1);
@@ -554,7 +559,7 @@ fn circular_usart2_tx_rejects_non_dr_par() {
     assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
     assert_eq!(
         bus.take_unsupported().as_deref(),
-        Some("unsupported: DMA peripheral address is not the request's data register")
+        Some("unsupported: DMA circular request did not deassert")
     );
 }
 
@@ -779,16 +784,8 @@ fn unsupported_modes_and_narrow_dma_registers_halt() {
     assert_eq!(read(&mut bus, m::DMA2_BASE + 0x14), 0);
     for (controller, cr, reason) in [
         (0, 2 << 6, "unsupported: DMA1 memory-to-memory"),
-        (1, 1 << 5, "unsupported: DMA PFCTRL"),
-        (1, 1 << 21, "unsupported: DMA burst"),
-        (1, 1 << 15, "unsupported: DMA PINCOS"),
-        (1, 1 << 13, "unsupported: DMA FIFO packing"),
         (1, 3 << 6, "unsupported: DMA reserved direction"),
-        (
-            1,
-            0,
-            "unsupported: DMA peripheral address is not the request's data register",
-        ),
+        (1, (1 << 5) | (1 << 18), "unsupported: circular DMA PFCTRL"),
     ] {
         let base = if controller == 0 {
             m::DMA1_BASE
@@ -819,7 +816,7 @@ proptest! {
     }
 
     #[test]
-    fn random_m2m_matches_ordered_item_copy(
+    fn random_m2m_matches_fifo_copy(
         width_log in 0u32..3,
         count in 1u32..17,
         source_increment in any::<bool>(),
@@ -827,7 +824,7 @@ proptest! {
         overlap in 0u32..6,
         seed in any::<u32>(),
     ) {
-        // RM0383 §9.3.6: each item reads the bus after the preceding item writes it.
+        // RM0383 §9.3.6. The reset FTH drains groups of eight bytes.
         let width = 1usize << width_log;
         let source = 32usize;
         let destination = source + overlap as usize * width;
@@ -840,11 +837,13 @@ proptest! {
         for (i, byte) in reference.iter().enumerate() {
             bus.write8(&(), m::SRAM_BASE + i as u32, *byte).unwrap();
         }
+        let mut before_drain = reference;
         for i in 0..count as usize {
+            if (i * width).is_multiple_of(8) {before_drain=reference;}
             let src = source + if source_increment { i * width } else { 0 };
             let dst = destination + if destination_increment { i * width } else { 0 };
-            let item = reference[src..src + width].to_vec();
-            reference[dst..dst + width].copy_from_slice(&item);
+            let item = &before_drain[src..src + width];
+            reference[dst..dst + width].copy_from_slice(item);
         }
         let st = m::DMA2_BASE + 0x10;
         write(&mut bus, st + 4, count);

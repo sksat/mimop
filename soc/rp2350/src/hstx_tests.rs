@@ -47,7 +47,7 @@ fn traced() -> Hstx {
 /// Run `cycles` HSTX cycles, returning every recorded sample.
 fn run(h: &mut Hstx, start: u64, cycles: u64) -> Vec<HstxSample> {
     for t in start..start + cycles {
-        h.step_cycle(Tick(t));
+        h.step_cycle(Tick(t), 0);
     }
     h.take_trace()
 }
@@ -204,7 +204,7 @@ fn wof_survives_the_hstx_draining_the_fifo() {
     wr(&mut h, bit_reg(0), bitcfg(0, 0, false, false));
     wr(&mut h, CSR, csr(true, false, 0, 1, 1, 0));
     for t in 0..3 {
-        assert!(h.step_cycle(Tick(t)));
+        assert!(h.step_cycle(Tick(t), 0));
     }
     assert_eq!(h.fifo_level(), 5);
     assert_eq!(
@@ -251,7 +251,7 @@ fn dreq_is_not_full_independent_of_enable() {
     assert!(!h.dreq(), "full → DREQ low");
     // Enabling (and draining one word) re-asserts it.
     wr(&mut h, CSR, csr(true, false, 1, 1, 1, 0));
-    h.step_cycle(Tick(0));
+    h.step_cycle(Tick(0), 0);
     assert!(h.dreq());
 }
 
@@ -261,10 +261,10 @@ fn fifo_is_not_popped_while_disabled_and_survives_en_low() {
     h.push_fifo(1);
     h.push_fifo(2);
     assert!(!h.is_active(), "EN=0 → idle");
-    assert!(!h.step_cycle(Tick(0)));
+    assert!(!h.step_cycle(Tick(0), 0));
     assert_eq!(h.fifo_level(), 2);
     wr(&mut h, CSR, csr(true, false, 0, 4, 1, 0));
-    h.step_cycle(Tick(1)); // pops word 1 into the shifter
+    h.step_cycle(Tick(1), 0); // pops word 1 into the shifter
     assert_eq!(h.fifo_level(), 1);
     wr(&mut h, CSR, csr(false, false, 0, 4, 1, 0));
     assert_eq!(h.fifo_level(), 1, "EN low keeps FIFO contents");
@@ -463,7 +463,7 @@ fn underflow_holds_pads_and_stops_clock_then_resumes() {
     // FIFO empty, shifter empty → idle; stepping does nothing, pads hold.
     assert!(!h.is_active());
     for t in 1..10 {
-        assert!(!h.step_cycle(Tick(t)), "no work while underflowed");
+        assert!(!h.step_cycle(Tick(t), 0), "no work while underflowed");
     }
     assert!(h.take_trace().is_empty(), "stall cycles are not recorded");
     assert_eq!((h.pad_p() & 3, h.pad_n() & 3), (0b01, 0b01), "pads hold");
@@ -885,13 +885,110 @@ fn expander_ignores_command_upper_half_word() {
     assert_eq!(view(&run(&mut h, 0, 3)), [None, Some(0x42)]);
 }
 
+/// Output words of N_SHIFTS = 5, SHIFT = 2 with three lanes on pins 0, 2 and 4.
+fn symbols(h: &mut Hstx, cycles: u64) -> Vec<u32> {
+    let shifted: Vec<_> = run(h, 0, cycles)
+        .into_iter()
+        .filter(|s| s.shifted)
+        .collect();
+    shifted
+        .as_chunks::<5>()
+        .0
+        .iter()
+        .map(|word| {
+            (0..30).fold(0, |w, i| {
+                let (lane, bit) = (i / 10, i % 10);
+                let s = word[bit / 2];
+                let level = if bit % 2 == 0 { s.p } else { s.n } >> (2 * lane) & 1;
+                w | u32::from(level) << i
+            })
+        })
+        .collect()
+}
+
+fn dvi(expand_shift: u32, expand_tmds: u32, fifo: &[u32]) -> Hstx {
+    let mut h = traced();
+    for &w in fifo {
+        h.push_fifo(w);
+    }
+    for lane in 0..3 {
+        let at = 10 * lane;
+        wr(&mut h, bit_reg(2 * lane), bitcfg(at, at + 1, false, false));
+    }
+    wr(&mut h, EXPAND_SHIFT, expand_shift);
+    wr(&mut h, EXPAND_TMDS, expand_tmds);
+    wr(&mut h, CSR, csr(true, true, 2, 5, 5, 0));
+    h
+}
+
+/// pico-examples hstx/dvi_out_hstx_encoder: RGB332, four pixels per word.
+const RGB332: u32 = 2 << 21 | 2 << 13 | 29 << 8 | 1 << 5 | 26;
+const FOUR_PIXELS: u32 = 4 << 24 | 8 << 16 | 1 << 8;
+
 #[test]
-fn expander_unsupported_opcode_stalls_deterministically_until_en_low() {
-    for op in [TMDS, 0x3000, 0x4000, 0xe000] {
+fn expander_tmds_encodes_rgb332_pixels() {
+    // Black, white, black with the balance carried over; then a control symbol.
+    let mut h = dvi(
+        FOUR_PIXELS,
+        RGB332,
+        &[TMDS | 3, 0x0000_ff00, RAW | 1, 0x2ab, TMDS | 1, 0],
+    );
+    let black = 0x1004_0100;
+    let got = symbols(&mut h, 40);
+    assert_eq!(got.len(), 5);
+    assert_eq!(got[0], black);
+    // Blue has two bits, 0xc0; red and green three, 0xe0.
+    let mut lanes = Lanes::default();
+    let want: Vec<u32> = [[0, 0, 0], [0xc0, 0xe0, 0xe0], [0, 0, 0]]
+        .iter()
+        .map(|c| (0..3).fold(0, |w, i| w | lanes.encode(i, c[i], 7) << (10 * i)))
+        .collect();
+    assert_eq!(got[..3], want);
+    assert_eq!(got[3], 0x2ab, "RAW bypasses the encoder");
+    assert_eq!(got[4], black, "RAW starts the balance over");
+}
+
+#[test]
+fn expander_tmds_repeat_rotates_by_enc_shift_and_keeps_one_word() {
+    let mut h = dvi(
+        FOUR_PIXELS,
+        RGB332,
+        &[0x3000 | 5, 0xff00_0000, 0xf000, 0xf000],
+    );
+    let got = symbols(&mut h, 40);
+    assert_eq!(got.len(), 5);
+    assert_eq!(got[0], 0x1004_0100);
+    assert_eq!(got[1], 0x3fff_ffff, "black again, inverted");
+    assert_ne!(got[3], got[2]);
+    assert_eq!(h.fifo_level(), 0);
+}
+
+#[test]
+fn coupled_mode_shows_pio_outputs_without_fifo_data() {
+    let mut h = traced();
+    wr(&mut h, bit_reg(0), bitcfg(24, 25, false, false));
+    wr(&mut h, bit_reg(1), bitcfg(31, 0, true, false));
+    wr(&mut h, bit_reg(2), bitcfg(3, 3, false, false));
+    assert_eq!(h.coupled_pio(), None);
+    wr(&mut h, CSR, csr(true, false, 1, 1, 1, 0) | 1 << 4 | 2 << 5);
+    assert_eq!(h.coupled_pio(), Some(2));
+    assert!(h.is_active());
+    h.step_cycle(Tick(0), 0b0000_0001);
+    assert_eq!((h.pad_p(), h.pad_n()), (0b011, 0b010));
+    h.push_fifo(0xff00_0008);
+    h.step_cycle(Tick(1), 0b1000_0010);
+    assert_eq!((h.pad_p(), h.pad_n()), (0b100, 0b111));
+    wr(&mut h, CSR, csr(false, false, 1, 1, 1, 0) | 1 << 4 | 2 << 5);
+    assert!(!h.is_active());
+}
+
+#[test]
+fn expander_reserved_opcode_stalls_deterministically_until_en_low() {
+    for op in [0x4000, 0xe000] {
         let mut h = expander(1, raw_shift(1, 0), &[op | 2, 0x11, 0x22]);
         let s = run(&mut h, 0, 10);
         assert_eq!(view(&s), [None], "op {op:#x}: command popped, then stall");
-        assert_eq!(h.expander_state(), ExpanderState::Unsupported);
+        assert_eq!(h.expander_state(), ExpanderState::Reserved);
         assert_eq!(h.fifo_level(), 2, "following words are not consumed");
         assert!(!h.is_active(), "stall is idle (no busy loop)");
         // EN low resets the expander; the FIFO's next word becomes a command
@@ -928,13 +1025,13 @@ fn trace_is_off_by_default_and_bounded_when_enabled() {
     h.push_fifo(0);
     wr(&mut h, CSR, csr(true, false, 1, 0, 1, 0));
     for t in 0..8 {
-        h.step_cycle(Tick(t));
+        h.step_cycle(Tick(t), 0);
     }
     assert!(h.take_trace().is_empty(), "no trace unless enabled");
 
     h.enable_trace(4);
     for t in 8..16 {
-        h.step_cycle(Tick(t));
+        h.step_cycle(Tick(t), 0);
     }
     let s = h.take_trace();
     assert_eq!(s.len(), 4, "bounded ring keeps the newest samples");
@@ -953,4 +1050,18 @@ fn deterministic_replay_same_inputs_same_trace() {
         run(&mut h, 0, 64)
     };
     assert_eq!(go(), go());
+}
+
+#[test]
+fn a_running_state_stays_valid_when_the_divider_or_the_shift_count_shrinks() {
+    let mut h = Hstx::new();
+    wr(&mut h, CSR, csr(true, false, 1, 0, 0, 0));
+    h.push_fifo(W0);
+    run(&mut h, 0, 13);
+    assert_eq!((h.clk_phase, h.shreg_count), (26, 13));
+    wr(&mut h, CSR, csr(true, false, 1, 8, 2, 0));
+    assert!(h.valid_saved_state());
+    run(&mut h, 13, 1);
+    assert!(h.clk_phase < 4);
+    assert!(h.valid_saved_state());
 }

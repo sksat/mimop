@@ -1,3 +1,4 @@
+import { DOCS_URL } from "../links";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import type { Sample } from "../samples";
@@ -30,5 +31,6 @@ export function Welcome({ samples, consoleProject, busy, initializing, failed, s
     <button disabled={initializing} popoverTarget="project-menu">Projects</button>
     <button disabled={busy || initializing} onClick={chooseFile}>Choose file</button>
     <button disabled={busy || initializing} onClick={chooseBoard}>Change board</button>
+    <a href={DOCS_URL} target="_blank" rel="noreferrer">Documentation</a>
   </section>;
 }

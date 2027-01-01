@@ -10,6 +10,7 @@ use mimop::{
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoState<S> {
     soc: S,
+    upper_drive: GpioDrive,
     host_drive_mask: u64,
     host_drive_level: u64,
     host_adc: [Option<u32>; 16],
@@ -24,6 +25,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             firmware_fingerprint,
             system,
             host_drive,
+            upper_drive,
             host_adc,
             button_pressed,
             next_rx_start,
@@ -38,6 +40,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             },
             &NucleoState {
                 soc: system.to_state()?,
+                upper_drive: *upper_drive,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
                 host_adc: *host_adc,
@@ -51,6 +54,12 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoState<Stm32f4State<B::Chip>>) =
             decode_state(bytes, B::ID, B::SCHEMA_VERSION)?;
+        if state.upper_drive.drive & !super::UPPER != 0
+            || state.upper_drive.level & !state.upper_drive.drive != 0
+        {
+            return Err(StateError::InvalidState("Invalid upper GPIO drive".into()));
+        }
+
         if state.host_adc.iter().flatten().any(|mv| *mv > 3300) {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
@@ -63,6 +72,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_adc: state.host_adc,
+            upper_drive: state.upper_drive,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,
@@ -94,7 +104,7 @@ mod format_tests {
     impl NucleoProfile for NucleoF411reWiring {
         type Chip = crate::f411::Stm32f411;
         const ID: &'static str = "nucleo-f411re";
-        const SCHEMA_VERSION: u32 = 19;
+        const SCHEMA_VERSION: u32 = 21;
     }
     type NucleoF411re = Nucleo64F4<NucleoF411reWiring>;
 
@@ -119,7 +129,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 19);
+        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 21);
         let bytes = NucleoF411re::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -127,7 +137,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "ca7c41101de2c556ae3393db6f3e0df4e3acc443dc88fe350982fa9d7c0af09d",
+            hash, "b0319767294c49623d504b65eebd6b94e131ac2f7b931ed6c8eacff5ebe9f822",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

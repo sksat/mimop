@@ -33,6 +33,10 @@ impl Pll {
             && (16..=320).contains(&self.fbdiv)
     }
     pub fn output_hz(&self, xosc_stable: bool) -> Option<u64> {
+        // CS.BYPASS passes the reference clock to the output.
+        if self.cs & (1 << 8) != 0 {
+            return xosc_stable.then_some(XOSC_HZ);
+        }
         if !self.locked(xosc_stable) || self.pwr & (1 << 3) != 0 {
             return None;
         }

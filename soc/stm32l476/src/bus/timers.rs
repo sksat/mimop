@@ -67,6 +67,35 @@ impl Stm32l476Bus {
         }
         self.timer_cache.filters = timers;
     }
+    pub(crate) fn core_lockup(&mut self, now: Tick) {
+        if self.syscfg.read(0x1c) & 1 == 0 {
+            return;
+        }
+        self.lockup_break = true;
+        self.system_break(true, now);
+    }
+    pub(crate) fn flash_break(&mut self, now: Tick) {
+        if self.syscfg.read(0x1c) & 8 != 0 {
+            self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
+        }
+    }
+    fn system_break(&mut self, memory_fault: bool, now: Tick) {
+        // Clearing an ECC flag must not release a break that lockup still holds.
+        let active = memory_fault || self.lockup_break;
+        for id in [
+            TimId::One,
+            TimId::Eight,
+            TimId::Fifteen,
+            TimId::Sixteen,
+            TimId::Seventeen,
+        ] {
+            self.tim[id.index()].system_break(active, now);
+            self.dirty.tim.insert(id);
+        }
+        self.timer_cache.events.invalidate_all();
+        self.route_timers();
+    }
+
     pub(super) fn timer_enabled(&self, id: TimId) -> bool {
         let (en, bit) = id.gate();
         self.rcc.gate(en, bit)
@@ -112,6 +141,12 @@ impl Stm32l476Bus {
             ),
         )
     }
+    pub(super) fn invalidate_linked_timers(&mut self) {
+        self.timer_cache.events.invalidate_all();
+        for id in TimId::ALL {
+            self.dirty.tim.insert(id);
+        }
+    }
     pub(super) fn sync_timers(&mut self) {
         for id in self.timer_cache.enabled {
             let i = id.index();
@@ -155,10 +190,7 @@ impl Stm32l476Bus {
             }
         }
         if self.timer_requests.propagate(&mut self.tim, self.now) {
-            self.timer_cache.events.invalidate_all();
-            for id in TimId::ALL {
-                self.dirty.tim.insert(id);
-            }
+            self.invalidate_linked_timers();
         }
     }
     pub(super) fn rebuild_timer_cache(&mut self) {

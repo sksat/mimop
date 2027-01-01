@@ -5,7 +5,7 @@ pub struct Tbman;
 
 impl Tbman {
     pub fn contains(addr: u32) -> bool {
-        (0x4006_c000..0x4007_0000).contains(&addr)
+        addr & !0x3003 == 0x4006_c000
     }
 
     pub fn read(&self, addr: u32) -> u32 {

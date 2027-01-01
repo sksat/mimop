@@ -1,5 +1,16 @@
-import { adcChannelGpio } from "@sksat/mimop-component-view/data";
-export { adcChannelGpio, adcChannelLabel } from "@sksat/mimop-component-view/data";
+import { isKnownBoard } from "../../boards";
+import * as catalog from "@sksat/mimop-component-view/data";
+import { isAvr, nativeBoard } from "../../nativeBoard";
+
+export function adcChannelGpio(board: Board, channel: number) {
+  const profile = isKnownBoard(board) ? board : nativeBoard(board)?.inventory.profile;
+  return profile ? catalog.adcChannelGpio(profile, channel) : undefined;
+}
+
+export function adcChannelLabel(board: Board, channel: number) {
+  const profile = isKnownBoard(board) ? board : nativeBoard(board)?.inventory.profile;
+  return profile ? catalog.adcChannelLabel(profile, channel) : String(channel);
+}
 import type { Board } from "../../wasm";
 import type { InputCapabilities } from "../../recording/types";
 
@@ -25,7 +36,7 @@ export function analogByPin(board: Board, caps: InputCapabilities | undefined, a
 }
 
 export function adcFullScaleMillivolts(board: Board): number {
-  return board === "arduino-uno" ? 5000 : 3300;
+  return isAvr(board) ? 5000 : 3300;
 }
 
 export function formatMillivolts(mv: number): string {

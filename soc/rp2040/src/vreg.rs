@@ -28,6 +28,11 @@ impl Vreg {
         self.chip_reset = 1 << 16;
     }
 
+    pub(crate) fn reset_rescue(&mut self) {
+        *self = Self::new();
+        self.chip_reset = (1 << 20) | (1 << 24);
+    }
+
     /// The chip-level reset latch survives PSM watchdog resets.
     pub fn reset_psm_domain(&mut self) {
         let chip_reset = self.chip_reset;

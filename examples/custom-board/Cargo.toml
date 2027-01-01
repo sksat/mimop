@@ -10,3 +10,7 @@ publish = false
 mimop = { path = "../../mimop" }
 mimop-cli = { path = "../../cli" }
 mimop-stm32f4 = { path = "../../soc/stm32f4" }
+
+[features]
+default = ["view"]
+view = []

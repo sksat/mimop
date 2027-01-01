@@ -16,7 +16,6 @@ firmware = "fw.elf"
 id = "switch"
 type = "button"
 name = "Press"
-active = "high"
 pins = { pin = "GP2" }
 
 [scenario]
@@ -36,8 +35,8 @@ of the repository, then run it:
 
 ```sh
 arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
-  -T soc/rp2040/tests/firmware/minimal.ld cli/tests/fixtures/scenario/_startup.s \
-  cli/tests/fixtures/scenario/s1.c -o examples/press/s1.elf
+  -T soc/rp2040/tests/firmware/minimal.ld -I cli/tests/fixtures/scenario \
+  cli/tests/fixtures/scenario/_startup.s examples/press/press.c -o examples/press/press.elf
 mimop check examples/press --verbose
 ```
 
@@ -60,8 +59,9 @@ A project has one board.
 | `firmware` | The firmware file |
 | `load_addr` | Address of a raw binary, such as `0x20000000` |
 | `revision`, `package`, `errata` | [Chip revision and errata](../README.md#chip-revisions-and-errata), for example `package = "qfn60"` and `errata = ["RP2350-E2=off"]` |
-| `boot` | `"direct"` (default), or `"rom-flash"` to start through the [boot ROM](debugging.md#boot-roms) that you pass with `--bootrom` |
+| `boot` | `"direct"` (default), or `"rom-flash"` or `"rom-usb"` to start through the [boot ROM](debugging.md#boot-roms) that you pass with `--bootrom` |
 | `mmio` | `"strict"` (default) or `"lenient"`, see [When a run halts](debugging.md#when-a-run-halts) |
+| `usb_peer` | [USB device](connecting.md#usb-devices) for host firmware, such as `"keyboard"` or `"board:device.elf"` |
 | `position` | See [positions](#positions) |
 
 ### `[[components]]`

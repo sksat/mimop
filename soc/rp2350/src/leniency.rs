@@ -11,7 +11,7 @@ pub enum Leniency {
     TimerWithoutTick,
     FixedSysClock,
     TickRateFixed,
-    PsmNotModelled,
+    PowmanTiming,
     AdcFixedClock,
     CoreSightDreq,
     AccessctrlEnforcement,
@@ -19,9 +19,11 @@ pub enum Leniency {
     XipCacheUnmodelled,
     DeterministicTrng,
     DeepSleepAsSleep,
-    ClockGate,
+    DebugPins,
+    BusTiming,
     UsbPhy,
     FirmwareTrace,
+    AuxCtrl,
 }
 
 impl Leniency {
@@ -43,7 +45,9 @@ impl Leniency {
             Self::TickRateFixed => {
                 "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
             }
-            Self::PsmNotModelled => "PSM forced power-off does not gate subsystems",
+            Self::PowmanTiming => {
+                "POWMAN power sequencing is instantaneous. Rail voltages, thresholds and oscillator trim are unmodelled"
+            }
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
@@ -62,9 +66,15 @@ impl Leniency {
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
-            Self::ClockGate => "Infrastructure clock gates are not modelled",
+            Self::AuxCtrl => {
+                "SYSCFG AUXCTRL clock switching, entropy mixing and OTP supply sensing are unmodelled"
+            }
+            Self::DebugPins => "DBGFORCE needs a host SW-DP for bit-level SWD transfers",
+            Self::BusTiming => {
+                "BUSCTRL samples bus transactions. Fetch width, non-QMI waits and grant timing are approximate"
+            }
             Self::DeepSleepAsSleep => {
-                "SLEEPDEEP uses normal sleep. SysTick keeps running with no wake-up latency, and SEVONPEND can still wake WFE"
+                "SLEEPDEEP keeps SysTick running and SEVONPEND can still wake WFE"
             }
         }
     }
@@ -90,7 +100,7 @@ impl LeniencyBits {
             Leniency::TimerWithoutTick,
             Leniency::FixedSysClock,
             Leniency::TickRateFixed,
-            Leniency::PsmNotModelled,
+            Leniency::PowmanTiming,
             Leniency::AdcFixedClock,
             Leniency::CoreSightDreq,
             Leniency::AccessctrlEnforcement,
@@ -98,9 +108,11 @@ impl LeniencyBits {
             Leniency::XipCacheUnmodelled,
             Leniency::DeterministicTrng,
             Leniency::DeepSleepAsSleep,
-            Leniency::ClockGate,
+            Leniency::DebugPins,
+            Leniency::BusTiming,
             Leniency::UsbPhy,
             Leniency::FirmwareTrace,
+            Leniency::AuxCtrl,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

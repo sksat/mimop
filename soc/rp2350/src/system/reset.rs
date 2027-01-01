@@ -3,6 +3,60 @@
 use super::*;
 
 impl Rp2350System {
+    pub fn run_pin_reset(&mut self) {
+        self.chip_reset(18);
+    }
+
+    pub fn inject_brownout(&mut self) {
+        if self.periph.sysctrl.rom.powman.read(0x1c) & 1 != 0 {
+            self.chip_reset(17);
+        }
+    }
+
+    /// Hosts can use the effective setting to decide which detectors fire.
+    pub fn glitch_sensitivity(&self, detector: u8) -> Result<u8, &'static str> {
+        let r = &self.periph.sysctrl.rom;
+        r.glitch.sensitivity(detector, r.otp.read(0x148))
+    }
+
+    pub fn inject_glitch(&mut self, detector: u8) -> Result<(), &'static str> {
+        if detector >= 4 {
+            return Err("glitch detector index must be 0..=3");
+        }
+        let g = &mut self.periph.sysctrl.rom.glitch;
+        g.write(0x14, 1 << detector, WriteKind::Normal);
+        if g.armed(self.periph.sysctrl.rom.otp.read(0x148)) {
+            self.chip_reset(26);
+        }
+        Ok(())
+    }
+
+    pub(super) fn chip_reset(&mut self, bit: u8) {
+        let s = &mut self.periph.sysctrl;
+        if bit <= 21 {
+            s.rom.powman.reset_manager(bit, self.current_tick.0);
+        } else {
+            s.rom.powman.record_reset(bit);
+        }
+        let glitch = s.rom.glitch.clone();
+        s.psm = Default::default();
+        s.watchdog = Default::default();
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_values();
+        }
+        self.switch_ram();
+        self.apply_reset_domains(0x01ff_ffff, 0);
+        if bit == 26 {
+            // §10.9.2 keeps POWMAN running during the nominal 120 µs reset.
+            let ticks = crate::timer::SYS_CLK_HZ * 120 / 1_000_000;
+            self.periph.sysctrl.xosc.power =
+                mimop_rp_common::Dormant::Starting(self.current_tick.0.saturating_add(ticks));
+        }
+        if bit >= 26 {
+            self.periph.sysctrl.rom.glitch = glitch;
+        }
+    }
+
     pub fn inject_watchdog_reset(&mut self) {
         self.periph.sysctrl.watchdog.fire_timer(self.current_tick.0);
         self.reset_watchdog_domains();
@@ -22,8 +76,11 @@ impl Rp2350System {
         let wdsel = self.periph.sysctrl.rom.powman.read(0x30);
         if domains & (1 << 5) != 0 && wdsel & 0x1111 != 0 {
             domains = 0x01ff_ffff;
+            let p = &mut self.periph.sysctrl.rom.powman;
             if wdsel & 0x11 != 0 {
-                self.periph.sysctrl.rom.powman.reset_keep_scratch_boot();
+                p.reset_manager(if wdsel & 1 != 0 { 22 } else { 23 }, self.current_tick.0);
+            } else {
+                p.record_reset(if wdsel & 256 != 0 { 24 } else { 28 });
             }
             // §7.3.1: chip-level resets include the PSM and watchdog scratch.
             self.periph.sysctrl.psm = Default::default();
@@ -118,6 +175,8 @@ impl Rp2350System {
             }
         }
         if peripherals & (1 << 2) != 0 {
+            s.clocks.leave_apb(2);
+            s.clocks.apb.dma = None;
             self.dma = DmaControllerN::new().with_errata(
                 self.errata.has(crate::errata::RP2350_E5),
                 self.errata.has(crate::errata::RP2350_E8),
@@ -167,9 +226,13 @@ impl Rp2350System {
         if peripherals & (1 << 19) != 0 {
             p.spi1 = Spi::new();
         }
+        if peripherals & 2 != 0 {
+            s.busctrl = Default::default();
+        }
         if peripherals & (1 << 20) != 0 {
             s.syscfg = Default::default();
         }
+        s.refresh_bus();
         if peripherals & (1 << 21) != 0 {
             s.sysinfo = sysctrl::Sysinfo::new(self.variant);
         }
@@ -314,10 +377,16 @@ impl Rp2350System {
             if proc0 {
                 self.rcp.fault = None;
                 self.rcp.cores[0] = Default::default();
+                self.rcp.until[0] = 0;
+                self.periph.sysctrl.clocks.set_restart(0, 0);
+                self.periph.sysctrl.clocks.leave_apb(0);
                 self.global_monitor.clear_core(0);
             }
             if proc1 {
-                self.rcp.cores[1] = Default::default();
+                self.rcp.cores[1] = self.arch_sel().secondary_rcp();
+                self.rcp.until[1] = 0;
+                self.periph.sysctrl.clocks.set_restart(1, 0);
+                self.periph.sysctrl.clocks.leave_apb(1);
                 self.global_monitor.clear_core(1);
             }
             self.decode_cache = DecodeCache::new();
@@ -835,6 +904,19 @@ mod tests {
         }
     }
 
+    // RP2350 §3.6.3.1 lets core 1 enter Arm ROM without a salt write.
+    #[test]
+    fn hazard3_primary_forces_arm_secondary_salt_valid() {
+        let mut sys = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        assert!(sys.rcp.cores[1].salt_valid);
+        sys.apply_reset_domains(1 << 24, 0);
+        assert!(sys.rcp.cores[1].salt_valid);
+        assert!(!sys.rcp.cores[0].salt_valid);
+    }
+
     #[test]
     fn rcp_fault_latch_clears_only_on_warm_processor_reset() {
         let mut sys = Rp2350System::new();
@@ -844,4 +926,62 @@ mod tests {
         sys.apply_reset_domains(1 << 23, 0);
         assert_eq!(sys.rcp.fault, None);
     }
+}
+
+// RP2350 §§6.4 (CHIP_RESET), 10.9. A glitch restarts the PSM and preserves POWMAN.
+#[test]
+fn chip_reset_sources() {
+    let mut s = Rp2350System::new();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 16);
+    s.periph
+        .sysctrl
+        .rom
+        .powman
+        .write(0x2c, 0x5afe0001, WriteKind::Normal);
+    s.run_pin_reset();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), (1 << 18) | 1);
+    s.inject_brownout();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 17);
+    s.periph.sysctrl.rom.glitch.write(0, 0, WriteKind::Normal);
+    s.periph.sysctrl.rom.glitch.write(12, 1, WriteKind::Normal);
+    s.periph
+        .sysctrl
+        .rom
+        .glitch
+        .write(0, 0x5bad, WriteKind::Normal);
+    s.inject_glitch(2).unwrap();
+    assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 26);
+    assert_eq!(s.periph.sysctrl.rom.glitch.read(16), 4);
+}
+
+#[test]
+fn glitch_sensitivity_and_psm_restart_interval() {
+    // RP2350 §10.9.2 and Tables 1005–1009. Detector 2 overrides the OTP setting.
+    let mut s = Rp2350System::new();
+    s.boot_target = Some(image_def::BootTarget {
+        pc: 0x2000_0100,
+        sp: 0x2008_0000,
+        vtor: 0,
+        msplim: None,
+    });
+    s.periph
+        .sysctrl
+        .rom
+        .glitch
+        .write(8, 0xde00_1020, WriteKind::Normal);
+    assert_eq!(s.glitch_sensitivity(2), Ok(2));
+    assert_eq!(s.glitch_sensitivity(0), Ok(0));
+    s.periph.sysctrl.rom.glitch.write(0, 0, WriteKind::Normal);
+    s.inject_glitch(2).unwrap();
+    assert!(s.is_dormant());
+    s.run_until(Tick(809));
+    let mut b = s.fork().unwrap();
+    while s.current_tick() < Tick(18000) {
+        assert!(s.step_one());
+    }
+    b.run_until(Tick(18000));
+    assert!(!b.is_dormant());
+    assert_eq!(s.current_tick(), b.current_tick());
+    assert_eq!(b.periph.sysctrl.rom.glitch.read(16), 4);
+    assert_eq!(s.periph.timer0.stopped, b.periph.timer0.stopped);
 }

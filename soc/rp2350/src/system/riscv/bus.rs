@@ -89,7 +89,7 @@ impl HartBus<'_> {
         let reason = match address & !3 {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
-            0xd000_0190 => Some("SIO PERI_NONSEC"),
+            0xd002_0000..=0xd002_0fff if privilege == Priv::User => return Err(denied),
             0xd000_01c0..=0xd000_01e4 => Some("SIO TMDS"),
             0x4012_0158 | 0x4012_4158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),

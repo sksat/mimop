@@ -199,6 +199,16 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
         let Some(expected) = expected_mask(block, name, svd_mask(reg)) else {
             continue;
         };
+        // RM0351 §9.2.8. Locks are set-only and SPF is W1C.
+        if block == "SYSCFG" && off == 0x1c {
+            assert_eq!(expected, 0x10f);
+            let mut b = reset_bus.clone();
+            b.write32(&(), addr, !0).unwrap();
+            assert_eq!(b.read32(&(), addr), Ok(15));
+            b.write32(&(), addr, 0).unwrap();
+            assert_eq!(b.read32(&(), addr), Ok(15));
+            continue;
+        }
         let actual = if block.starts_with("ADC") {
             // Command bits, W1C flags and calibration trims depend on power state.
             mimop_stm32l476::adc::writable(if base == ADC_COMMON_BASE {
@@ -414,7 +424,8 @@ fn apb2_timer_masks() {
         // RM0351 specifies a full REP field and a second TIM15 channel missing in the SVD.
         if matches!(base, TIM1_BASE | TIM8_BASE) {
             masks[CR2 as usize / 4] |= 0xf5_0000;
-            masks[SR as usize / 4] |= 0x3_0000;
+            // RM0351 §30.4.5 includes SBIF at bit 13.
+            masks[SR as usize / 4] |= 0x3_2000;
             masks[CCER as usize / 4] |= 0x33_0000;
             masks[RCR as usize / 4] = 0xffff;
             // RM0351 §§30.4.3, 32.6.3 place SMS[3] at bit 16.

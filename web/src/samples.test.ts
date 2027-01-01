@@ -73,10 +73,10 @@ it("classifies parsed projects by wiring or scenario, including the shared press
   expect(eeprom.components).toEqual(["24c02@0x50,scl=PB8,sda=PB9"]);
   expect(isSampleProject(eeprom)).toBe(true);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ok:true,json:async()=>({version:1,samples:[
-    {...sample,id:"scenario-s1",file:"scenario-s1.elf",projects:["scenario-s1/mimop.toml"]}
+    {...sample,id:"press",file:"press.elf",projects:["../../examples/press/mimop.toml"]}
   ]})}));
   const { getSamplesForBoard, loadSampleScenario } = await import("./samples");
   const press = (await getSamplesForBoard("pico")).find(s=>s.id==="press")!;
-  expect(press).toMatchObject({file:"scenario-s1.elf",seed:"42"});
+  expect(press).toMatchObject({file:"press.elf",seed:"42"});
   expect(await loadSampleScenario(press.scenario!)).toContain("ready");
 });

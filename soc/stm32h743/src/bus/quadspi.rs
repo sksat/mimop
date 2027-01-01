@@ -38,6 +38,13 @@ pub(super) struct Port {
     pub(super) lines_dirty: bool,
 }
 impl Port {
+    pub(super) fn mdma_flags(&self) -> u32 {
+        if self.ip.kernel_ratio().is_some() {
+            self.ip.status() & 6
+        } else {
+            0
+        }
+    }
     pub(super) fn line(&self) -> bool {
         self.ip.kernel_ratio().is_some() && self.ip.irq()
     }
@@ -145,6 +152,10 @@ impl Stm32h743Bus {
         };
         (&mut q.ip, pins)
     }
+    pub(super) fn mapped_qspi(&mut self, a: u32, n: usize) -> Option<u64> {
+        let (ip, mut pins) = self.qspi_pins();
+        ip.mapped_read(&mut pins, a.checked_sub(0x90000000)?, n)
+    }
     pub(super) fn sync_qspi(&mut self) {
         let now = self.now;
         let (ip, mut pins) = self.qspi_pins();
@@ -173,6 +184,13 @@ impl Stm32h743Bus {
             self.qspi.due = due;
             self.refresh_link_deadline();
             self.deadline.set(None);
+        }
+        let flags = self.qspi.mdma_flags();
+        if flags & 4 != 0 {
+            self.mdma_request(22);
+        }
+        if flags & 2 != 0 {
+            self.mdma_request(23);
         }
         self.qspi.lines_dirty = true;
         self.links_dirty = true;

@@ -18,6 +18,7 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
         Board::XiaoRp2040 => mimop_xiao_rp2040::XiaoRp2040::new().fault_capabilities(),
         Board::Pico2 => mimop_pico2::Pico2::new().fault_capabilities(),
         Board::XiaoRp2350 => mimop_xiao_rp2350::XiaoRp2350::new().fault_capabilities(),
+        Board::ArduinoNano => mimop_arduino_nano::ArduinoNano::new().fault_capabilities(),
         Board::ArduinoUno => mimop_arduino_uno::ArduinoUno::new().fault_capabilities(),
         Board::NucleoF411re => mimop_nucleo_f411re::NucleoF411re::new().fault_capabilities(),
         Board::NucleoF446re => mimop_nucleo_f446re::NucleoF446re::new().fault_capabilities(),

@@ -4,13 +4,8 @@ use super::*;
 use mimop_stm32_common::ip::dma_channel::{
     self as channel, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*,
 };
-use mimop_stm32_common::ip::dmamux::reg as mux;
 
 pub type Bdma = channel::ChannelDma<8, 8>;
-const EGE: u32 = 1 << 9;
-const SE: u32 = 1 << 16;
-const GE: u32 = 1 << 16;
-
 const fn control(i: usize) -> u32 {
     CHANNEL_BASE + CHANNEL_STRIDE * i as u32
 }
@@ -29,8 +24,8 @@ impl Stm32h743Bus {
         }
         Err(match self.mux2.selected_request(i) {
             Some(9..=14) if cr & PINC != 0 => "BDMA incrementing serial peripheral address",
-            None | Some(9..=12) => return Ok(()),
-            Some(1..=8) => "DMAMUX2 request generator",
+            None | Some(1..=12) => return Ok(()),
+
             Some(13 | 14) if cr & (3 << 8) == 0 => return Ok(()),
             Some(13 | 14) => "I2C4 BDMA peripheral width",
             Some(15 | 16) => "SAI4 BDMA request",
@@ -59,8 +54,8 @@ impl Stm32h743Bus {
                 self.bdma.write(offset, 0, EN);
                 return result;
             }
-            self.service_bdma();
         }
+        self.service_bdma();
         Ok(())
     }
     pub(super) fn write_mux2(
@@ -70,18 +65,19 @@ impl Stm32h743Bus {
         lanes: u32,
     ) -> Result<(), &'static str> {
         let old = self.mux2.read(offset);
+        self.lines_dirty = true;
         let result = match self.mux2.write(offset, value, lanes) {
-            Some(_) if offset >= mux::RG_BASE => Err("DMAMUX2 request generator (GE)"),
-            Some(_) => Err("DMAMUX2 synchronization (SE)"),
-            None if offset < 32 && self.mux2.read(offset) & EGE != 0 => {
-                Err("DMAMUX2 event generation (EGE)")
-            }
+            Some(reason) => Err(reason),
             None if offset < 32 => self.bdma_route(offset as usize / 4),
             None => Ok(()),
         };
         if result.is_err() {
             self.mux2.write(offset, old, !0);
         } else {
+            self.rebuild_mux2_inputs();
+            if self.lptim.configured() {
+                self.route_lptim(self.now);
+            }
             self.service_bdma();
         }
         result
@@ -89,26 +85,100 @@ impl Stm32h743Bus {
     pub(super) fn valid_bdma(&self) -> bool {
         self.bdma.valid_saved_state()
             && self.mux2.valid_saved_state()
-            && self.mux2.read(mux::CSR) == 0
-            && self.mux2.read(mux::RGSR) == 0
             && (0..8).all(|i| {
-                self.mux2.read(4 * i as u32) & (SE | EGE) == 0
-                    && self.mux2.read(mux::RG_BASE + 4 * i as u32) & GE == 0
-                    && self.bdma_route(i).is_ok()
+                self.bdma_route(i).is_ok()
                     && (self.bdma.read(control(i)) & EN == 0
                         || channel::validate_start(self, 0, i) == DmaStart::Valid)
             })
     }
+    pub(super) fn bdma_running(&self) -> bool {
+        self.rcc.bdma_enabled()
+            && match self.power {
+                PowerState::Run => true,
+                PowerState::Sleep => self.rcc.sleep_gate((crate::rcc::registers::AHB4ENR, 21)),
+                PowerState::StopRunD3 => self.autonomous(0),
+                _ => false,
+            }
+    }
+    // RM0433 Tables 129–130. Rebuild the previous levels without replaying an edge.
+    pub(crate) fn rebuild_mux2_inputs(&mut self) {
+        self.mux2_inputs = [9, 11, 13, 14, 19, 22, 23, 24, 25, 26, 27, 28, 29]
+            .into_iter()
+            .any(|id| self.mux2.listens((id == 19).then_some(13), Some(id)))
+            .then(|| self.mux2_levels());
+    }
+    fn mux2_levels(&self) -> u32 {
+        let uart = self.usart(UsartId::Lpuart1);
+        let status = uart.config(usart::reg::ISR).unwrap_or_default();
+        let enabled = uart.config(usart::reg::CR1).unwrap_or_default();
+        let spi = SpiId::Spi6;
+        let i2c = I2cId::I2c4;
+        let mut levels = self.rtc_lines() & (1 << 19);
+        for (id, high) in [
+            (9, self.lptim.irq(1)),
+            (11, self.lptim.irq(2)),
+            (13, self.lptim.irq(3)),
+            (14, self.lptim.irq(4)),
+            (
+                22,
+                self.rcc.link_enabled(i2c.gate()) && self.links.i2c[i2c.index()].ev_irq_line(),
+            ),
+            (
+                23,
+                self.rcc.link_enabled(spi.gate()) && self.links.spi[spi.index()].irq_line(),
+            ),
+            (
+                24,
+                self.rcc.usart_enabled(UsartId::Lpuart1)
+                    && enabled & status & (usart::bit::ISR_TXE | usart::bit::ISR_TC) != 0,
+            ),
+            (
+                25,
+                self.rcc.usart_enabled(UsartId::Lpuart1)
+                    && enabled & status & usart::bit::ISR_RXNE != 0,
+            ),
+            (26, self.adc_irq(127)),
+            (
+                27,
+                self.peek_adc(0x58026000, 4, self.now).unwrap_or_default() & (1 << 7) != 0,
+            ),
+            (28, self.bdma.irq(0)),
+            (29, self.bdma.irq(1)),
+        ] {
+            levels |= u32::from(high) << id;
+        }
+        levels
+    }
+    fn sample_mux2_inputs(&mut self) {
+        let Some(old) = self.mux2_inputs else { return };
+        let levels = self.mux2_levels();
+        let mut changed = levels ^ old;
+        self.mux2_inputs = Some(levels);
+        while changed != 0 {
+            let id = changed.trailing_zeros() as u8;
+            changed &= changed - 1;
+            self.mux2
+                .edge((id == 19).then_some(13), Some(id), levels & (1 << id) != 0);
+            self.lines_dirty = true;
+        }
+    }
     pub(super) fn service_bdma(&mut self) {
-        if !self.rcc.bdma_enabled() || self.servicing_bdma {
+        if !self.bdma_running() || self.servicing_bdma {
             return;
         }
         // D3 MMIO writes may themselves change a request level.
         self.servicing_bdma = true;
-        while self.rcc.bdma_enabled()
-            && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
-        {
+        self.sample_mux2_inputs();
+        let mut passes = 0;
+        while self.bdma_running() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i))) {
+            passes += 1;
+            if passes > 65535 {
+                self.attention
+                    .set_unsupported_if_absent(|| "unsupported: BDMA request cycle".into());
+                break;
+            }
             channel::service(self, 0);
+            self.sample_mux2_inputs();
         }
         self.servicing_bdma = false;
     }
@@ -145,6 +215,12 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         let Some(request) = self.mux2.selected_request(i) else {
             return false;
         };
+        if !self.mux2.open(i) {
+            return false;
+        }
+        if request <= 8 {
+            return self.mux2.generated(request);
+        }
         if request == 17 {
             return cr & MEM2MEM == 0
                 && self.adc.model.request(2)
@@ -163,39 +239,40 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         // An off-domain CPAR must still attempt the transfer to raise TEIF.
         level && (reg == par || d3(par, width).is_err())
     }
-    fn transfer(&mut self, src: u32, dst: u32, size: usize) -> Result<(), DmaPortError> {
-        // RM0433 §8.7.38. D3 RAM has an independent autonomous clock.
-        if src == 0x5802_6040 && self.power == PowerState::StopRunD3 {
-            let reason = match m::window(dst, size as u32) {
-                Some((5, _)) if !self.autonomous(29) => {
-                    Some("ADC3 BDMA in CStop requires SRAM4AMEN")
-                }
-                Some((6, _)) if !self.autonomous(28) => {
-                    Some("ADC3 BDMA in CStop requires BKPRAMAMEN")
-                }
-                Some((5 | 6, _)) => None,
-                _ => Some("ADC3 BDMA in CStop outside D3 RAM"),
-            };
-            if let Some(reason) = reason {
-                self.attention
-                    .set_unsupported_if_absent(|| format!("unsupported: {reason} at {dst:#010x}"));
+    fn check_item(
+        &mut self,
+        _: usize,
+        _: usize,
+        _: u32,
+        par: u32,
+        mar: u32,
+    ) -> Result<(), DmaPortError> {
+        if self.power == PowerState::StopRunD3 {
+            for addr in [par, mar] {
+                let reason = match m::window(addr, 1) {
+                    Some((5, _)) if !self.autonomous(29) => "SRAM4AMEN",
+                    Some((6, _)) if !self.autonomous(28) => "BKPRAMAMEN",
+                    _ => continue,
+                };
+                self.attention.set_unsupported_if_absent(|| {
+                    format!("unsupported: BDMA in CStop requires {reason} at {addr:#010x}")
+                });
                 return Err(DmaPortError);
             }
         }
-        let v = ChannelDmaPort::read(self, src, size)?;
-        ChannelDmaPort::write(self, dst, size, v)
+        Ok(())
     }
     fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
-        if !self.master_allowed(a, size, false) {
-            return Err(DmaPortError);
-        }
         self.read(a, d3(a, size)?).map_err(|_| DmaPortError)
     }
     fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), DmaPortError> {
-        if !self.master_allowed(a, size, true) {
-            return Err(DmaPortError);
-        }
         self.write(a, d3(a, size)?, v).map_err(|_| DmaPortError)
+    }
+    fn item_transferred(&mut self, _: usize, i: usize) {
+        if self.bdma.read(control(i)) & MEM2MEM == 0 {
+            self.mux2.acknowledge(i);
+            self.lines_dirty = true;
+        }
     }
     fn dma_irq_dirty(&mut self) {
         self.lines_dirty = true;

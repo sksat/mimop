@@ -31,6 +31,22 @@ use mimop::board_io::{
 use mimop::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop::time::Tick;
 
+const UPPER: u64 = 0x0003_0000_0000_ffff;
+const LOW_PORTS: &[(usize, PortId)] = &[
+    (0, PortId::A),
+    (1, PortId::B),
+    (2, PortId::C),
+    (3, PortId::D),
+];
+const HIGH_PORTS: &[(usize, PortId)] = &[(4, PortId::E), (7, PortId::H)];
+fn port_at(index: usize) -> Option<PortId> {
+    PORTS.get(index).copied().or_else(|| {
+        HIGH_PORTS
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, p)| *p)
+    })
+}
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
 /// Board identity and state schema are independent of the bare SoC.
@@ -39,6 +55,7 @@ pub trait NucleoProfile: Sized {
     const BUTTON_PIN: u8 = 45;
     fn connect(_board: &mut Nucleo64F4<Self>) {}
     type Chip: F4Chip;
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const SCHEMA_VERSION: u32;
 }
@@ -51,6 +68,7 @@ pub struct Nucleo64F4<B: NucleoProfile> {
     system: Stm32f4System<B::Chip>,
     components: Vec<(BusComponentSpec, u8)>,
     host_drive: GpioDrive,
+    upper_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
@@ -104,6 +122,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
             system: Stm32f4System::new(enabled.then_some(HSE_HZ)),
             components: Vec::new(),
             host_drive: GpioDrive::default(),
+            upper_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,
             next_rx_start: 0,
@@ -131,6 +150,20 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
                 .bus_mut()
                 .set_analog_input(channel as u8, *volts);
         }
+        for &(index, port) in HIGH_PORTS {
+            for pin in 0..16 {
+                let bit = 1u64 << ((index - 4) * 16 + pin);
+                if UPPER & bit == 0 {
+                    continue;
+                }
+                let level = (self.upper_drive.drive & bit != 0)
+                    .then_some(self.upper_drive.level & bit != 0);
+                self.system
+                    .bus_mut()
+                    .gpio_mut(port)
+                    .set_external(pin, level);
+            }
+        }
         for (port_index, port) in PORTS.into_iter().enumerate() {
             for pin in 0..16 {
                 let linear = port_index * 16 + pin;
@@ -157,7 +190,10 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
     /// LD2 is active high on PA5 (UM1724).
     pub fn led_on(&self) -> bool {
-        let gpio = self.system.bus().gpio(PORTS[usize::from(B::LED_PIN / 16)]);
+        let gpio = self
+            .system
+            .bus()
+            .gpio(port_at(usize::from(B::LED_PIN / 16)).expect("LED port"));
         (gpio.config(gpio_reg::MODER) >> ((B::LED_PIN % 16) * 2)) & 3 == 1
             && gpio.pad_levels() & (1 << (B::LED_PIN % 16)) != 0
     }
@@ -473,6 +509,12 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        if B::Chip::NAME != "Stm32f446" {
+            return None;
+        }
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         self.system.bus_mut().usb_connector()
     }
@@ -530,31 +572,38 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,
+            gpio_drive_upper: UPPER,
             buttons: vec!["B1".into()],
             adc_channels: 0xffff,
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
+            can: if B::Chip::NAME == "Stm32f446" { 2 } else { 0 },
             reset: true,
         }
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
-        if pin >= 64 {
+        if !self.input_capabilities().can_drive(pin) {
             return Err(InputError::InvalidArgument(format!("GPIO {pin}")));
         }
-        let bit = 1u64 << pin;
+        let drive = if pin < 64 {
+            &mut self.host_drive
+        } else {
+            &mut self.upper_drive
+        };
+        let bit = 1u64 << (pin % 64);
         match level {
             Some(high) => {
-                self.host_drive.drive |= bit;
+                drive.drive |= bit;
                 if high {
-                    self.host_drive.level |= bit;
+                    drive.level |= bit;
                 } else {
-                    self.host_drive.level &= !bit;
+                    drive.level &= !bit;
                 }
             }
             None => {
-                self.host_drive.drive &= !bit;
-                self.host_drive.level &= !bit;
+                drive.drive &= !bit;
+                drive.level &= !bit;
             }
         }
         self.apply_inputs();
@@ -596,6 +645,56 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
         Ok(())
     }
 }
+impl<B: NucleoProfile> Nucleo64F4<B> {
+    fn pad_bank(&self, ports: &[(usize, PortId)]) -> u64 {
+        let bus = self.system.bus();
+        let mut levels = 0;
+        for &(index, port) in ports {
+            let pads = bus
+                .gpio(port)
+                .pad_levels_with(|pin| bus.serial_output(port, pin));
+            levels |= u64::from(pads) << ((index % 4) * 16);
+        }
+        levels
+    }
+    fn bank(&self, upper: bool) -> GpioSnapshot {
+        let mut output = 0u64;
+        let mut output_enable = 0u64;
+        let ports = if upper { HIGH_PORTS } else { LOW_PORTS };
+        for &(index, port) in ports {
+            let gpio = self.system.bus().gpio(port);
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                let mode = moder >> (pin * 2) & 3;
+                let high = match mode {
+                    1 => Some(odr & (1 << pin) != 0),
+                    2 => self.system.bus().serial_output(port, pin),
+                    _ => None,
+                };
+                if let Some(high) = high {
+                    let bit = 1u64 << ((index % 4) * 16 + pin);
+                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
+                        output_enable |= bit;
+                    }
+                    if high {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        let mask = if upper { UPPER } else { u64::MAX };
+        GpioSnapshot {
+            output: output & mask,
+            output_enable: output_enable & mask,
+            pin_count: if upper {
+                (64 - UPPER.leading_zeros()) as u8
+            } else {
+                64
+            },
+        }
+    }
+}
 impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         if index != 0 {
@@ -615,7 +714,7 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
         mimop_stm32_common::pin_functions::functions(B::Chip::PIN_SIGNALS, pin)
     }
     fn selected_pin_functions(&self, pin: u8) -> u32 {
-        PORTS.get(usize::from(pin / 16)).map_or(0, |&port| {
+        port_at(usize::from(pin / 16)).map_or(0, |port| {
             mimop_stm32_common::pin_functions::selected(
                 B::Chip::PIN_SIGNALS,
                 self.system.bus().gpio(port),
@@ -623,54 +722,25 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
             )
         })
     }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let mut output = 0u64;
-        let mut output_enable = 0u64;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let gpio = self.system.bus().gpio(port);
-            let moder = gpio.config(gpio_reg::MODER);
-            let odr = gpio.config(gpio_reg::ODR);
-            for pin in 0..16 {
-                let mode = moder >> (pin * 2) & 3;
-                let high = match mode {
-                    1 => Some(odr & (1 << pin) != 0),
-                    2 => self.system.bus().serial_output(port, pin),
-                    _ => None,
-                };
-                if let Some(high) = high {
-                    let bit = 1u64 << (index * 16 + pin);
-                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
-                        output_enable |= bit;
-                    }
-                    if high {
-                        output |= bit;
-                    }
-                }
-            }
-        }
-        GpioSnapshot {
-            output,
-            output_enable,
-            pin_count: 64,
-        }
+    fn external_gpio_upper(&self) -> GpioDrive {
+        self.upper_drive
     }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        self.bank(false)
+    }
+    fn gpio_upper_state(&self) -> Option<GpioSnapshot> {
+        Some(self.bank(true))
+    }
+
     fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
 
     fn gpio_pad_levels(&self) -> Option<u64> {
-        let bus = self.system.bus();
-        let mut levels = 0;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let mut gpio = bus.gpio(port).clone();
-            for pin in 0..16 {
-                if let Some(high) = bus.serial_output(port, pin) {
-                    gpio.set_af_output(pin, Some(high));
-                }
-            }
-            levels |= u64::from(gpio.pad_levels()) << (index * 16);
-        }
-        Some(levels)
+        Some(self.pad_bank(LOW_PORTS))
+    }
+    fn gpio_upper_levels(&self) -> u64 {
+        self.pad_bank(HIGH_PORTS) & UPPER
     }
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
@@ -690,20 +760,31 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        B::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some((_, pin)) = B::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LD2" | "LED" => return Some(B::LED_PIN),
-            "A0" => return Some(0),
-            "A1" => return Some(1),
-            "A2" => return Some(4),
-            "A3" => return Some(16),
-            "A4" => return Some(33),
-            "A5" => return Some(32),
-            "B1" | "USER" => return Some(B::BUTTON_PIN),
-            "TX" | "VCP_TX" => return Some(2),
-            "RX" | "VCP_RX" => return Some(3),
-            _ => {}
+        if B::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LD2" | "LED" => return Some(B::LED_PIN),
+                "A0" => return Some(0),
+                "A1" => return Some(1),
+                "A2" => return Some(4),
+                "A3" => return Some(16),
+                "A4" => return Some(33),
+                "A5" => return Some(32),
+                "B1" | "USER" => return Some(B::BUTTON_PIN),
+                "TX" | "VCP_TX" => return Some(2),
+                "RX" | "VCP_RX" => return Some(3),
+                _ => {}
+            }
         }
         let lower = name.trim().to_ascii_lowercase();
         let digits = lower
@@ -711,7 +792,10 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
             .or_else(|| lower.strip_prefix("gpio"))
             .unwrap_or(&lower);
         if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return digits.parse::<u8>().ok().filter(|pin| *pin < 64);
+            return digits
+                .parse::<u8>()
+                .ok()
+                .filter(|pin| *pin < 64 || *pin < 128 && UPPER & (1 << (*pin - 64)) != 0);
         }
         let port = n.as_bytes().get(1).copied()?;
         if !n.starts_with('P') {
@@ -722,13 +806,15 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
             b'B' => 16,
             b'C' => 32,
             b'D' => 48,
+            b'E' => 64,
+            b'H' => 112,
             _ => return None,
         };
         let pin = n.get(2..)?.parse::<u8>().ok()?;
-        (pin < 16).then_some(base + pin)
+        (pin < 16 && (base < 64 || UPPER & (1 << (base + pin - 64)) != 0)).then_some(base + pin)
     }
     fn pin_label(&self, pin: u8) -> String {
-        if pin < 64 {
+        if pin < 64 || pin < 128 && UPPER & (1 << (pin - 64)) != 0 {
             format!("P{}{}", (b'A' + pin / 16) as char, pin % 16)
         } else {
             format!("gpio{pin}")

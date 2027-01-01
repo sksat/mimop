@@ -64,9 +64,9 @@ impl Rp2040System {
 /// Adds the MPU registers to the CPU's bus. The unchecked step reaches it only
 /// by replaying an instruction that failed as unmapped, so the bus that the
 /// fused loops inline knows nothing of the MPU.
-pub(super) struct ScsBus<'a>(pub(super) SystemBus<'a>);
+pub(super) struct ScsBus<'a, const WATCH: bool = true>(pub(super) CpuBus<'a, WATCH>);
 
-impl BusAccessor<MasterId> for ScsBus<'_> {
+impl<const WATCH: bool> BusAccessor<MasterId> for ScsBus<'_, WATCH> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
         self.0.read8(ctx, address)
     }
@@ -105,7 +105,7 @@ impl BusAccessor<MasterId> for ScsBus<'_> {
     }
 }
 
-impl ProtectedPort<MasterId, 8> for ScsBus<'_> {
+impl<const WATCH: bool> ProtectedPort<MasterId, 8> for ScsBus<'_, WATCH> {
     fn mpu(&self) -> &Pmsa<8> {
         self.0.nvic.mpu()
     }
@@ -119,7 +119,7 @@ impl ProtectedPort<MasterId, 8> for ScsBus<'_> {
     }
 }
 
-impl ScsBus<'_> {
+impl<const WATCH: bool> ScsBus<'_, WATCH> {
     pub(super) fn protected(self, cpu: &CpuState) -> ProtectedBus<Self, MasterId, 8> {
         let negative = self.0.nvic.negative_priority();
         ProtectedBus::new(self, cpu, negative)
@@ -127,10 +127,10 @@ impl ScsBus<'_> {
 }
 
 #[inline(never)]
-pub(super) fn step(
+pub(super) fn step<const WATCH: bool>(
     cache: &mut DecodeCache,
     cpu: &mut CpuState,
-    bus: SystemBus<'_>,
+    bus: CpuBus<'_, WATCH>,
     master: &MasterId,
 ) -> Result<(), CpuError> {
     let mut bus = ScsBus(bus).protected(cpu);
@@ -152,7 +152,7 @@ pub(super) trait CpuView<'a, const CHECKED: bool>: Sized {
     ) -> Result<(&'c DecodedInsn, u32, bool), CpuError>;
 }
 
-impl<'a> CpuView<'a, false> for SystemBus<'a> {
+impl<'a> CpuView<'a, false> for QuietBus<'a> {
     type Bus = Self;
 
     fn open(self, _: &CpuState) -> Self {
@@ -171,8 +171,8 @@ impl<'a> CpuView<'a, false> for SystemBus<'a> {
     }
 }
 
-impl<'a> CpuView<'a, true> for SystemBus<'a> {
-    type Bus = ProtectedBus<ScsBus<'a>, MasterId, 8>;
+impl<'a> CpuView<'a, true> for QuietBus<'a> {
+    type Bus = ProtectedBus<ScsBus<'a, false>, MasterId, 8>;
 
     // The permission windows inside may be as old as this call: a write to the
     // MPU breaks the batch, a CONTROL write raises a request, and exceptions

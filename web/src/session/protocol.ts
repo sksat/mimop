@@ -6,11 +6,15 @@ export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button"
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
+export type UsbPeer = { spec: string; bytes: Uint8Array };
+export type PeerState = { device: string; address: number; configured: boolean; pending: number; output: number[]; ports: PeerState[] };
 export type UsbState = {
+  peer?: PeerState;
   cable: boolean;
   status: "detached" | "enumerating" | "ready" | "no_serial" | "malformed" | "stalled";
 };
 export type UsbCommand =
+  | { type: "usb_peer"; spec: string; bytes: number[] }
   | { type: "usb_cable"; plugged: boolean }
   | { type: "usb_serial"; data: Uint8Array }
   | { type: "usb_dtr"; high: boolean };
@@ -18,14 +22,14 @@ export type UsbCommand =
 export type SessionCommand =
   | UsbCommand
   | { type: "prepare_project"; specs: string[] }
-  | { type: "load_project"; data: Uint8Array; name: string }
+  | { type: "load_project"; peer?: UsbPeer; data: Uint8Array; name: string }
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array; name?: string }
   | { type: "save_state"; requestId: number; compressed: boolean }
   | { type: "restore_state"; data: Uint8Array; firmware?: { name: string; bytes: Uint8Array } }
   | { type: "set_boot_rom"; data: Uint8Array; forRestore?: boolean }
   | { type: "clear_boot_rom" }
-  | { type: "set_components"; specs: string[] }
+  | { type: "set_components"; specs: string[]; image?: Uint8Array }
   | { type: "set_mmio_policy"; policy: MmioPolicy }
   | { type: "reset" }
   | { type: "take_spi_result" }
@@ -119,6 +123,9 @@ export interface GpioSnapshot {
   functions?: number[];
   padLo?: number;
   padHi?: number;
+  padUpper?: number[];
+  upper?: number[];
+  upperEnable?: number[];
   pinCount: number;
   outputLo: number;
   outputHi?: number;

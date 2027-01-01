@@ -18,7 +18,28 @@ All of them give the same result on every run.
 ```sh
 mimop check fw.elf --timeout 1.6s --expect-uart-contains ready
 mimop check fw.elf --timeout 1.6s --assert 'r0 == 42' --expect-no-halt
-mimop check fw.elf --fixture path/to/fixture.toml
+mimop check fw.elf --timeout 200000tick --fixture checks.toml
+```
+
+An `--assert` expression is evaluated at the end of the run and must be true:
+
+| In the expression | |
+|---|---|
+| `r0`, `sp`, `lr`, `pc` and the other registers | CPU registers of core 0 |
+| `memory_u8[0x20000000]`, `memory_u16`, `memory_u32`, `memory_u64` | Memory at an address |
+| `gpio_out`, `gpio_oe` | Output level and output enable, one bit per pin of the MCU |
+| `halted`, `tick` | Whether the CPU has halted, and the clock cycles since reset |
+| `==` `<` `&&` `\|\|` `!` `+` `&` `<<` … | The operators of Rust, with its precedence |
+
+`--fixture` reads the same expressions from a file. The firmware, the board and the length of the
+run still come from the command line; `firmware` is required in the file but not used:
+
+```toml
+firmware = "fw.elf"
+
+[[assertion]]
+name = "the interrupt ran once"
+expr = "memory_u32[0x20010000] == 1"
 ```
 
 `check` exits with 0 if everything holds, 1 if something does not, and 2 for

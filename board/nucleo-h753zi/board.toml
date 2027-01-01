@@ -1,0 +1,159 @@
+version = 1
+
+[identity]
+id = "nucleo-h753zi"
+name = "ST Nucleo-H753ZI"
+mcu = "stm32h753zi"
+
+[electrical]
+usb = {}
+clocks = { external_hz = 8_000_000 }
+leds = [{ signal = "PB0" }, { signal = "PE1" }, { signal = "PB14" }]
+buttons = [{ name = "B1", signal = "PC13", pressed_low = false, pull = "down" }]
+serial_bridge = { peripheral = "USART3", tx = "PD8", rx = "PD9" }
+
+[electrical.aliases]
+PA0 = ["D32"]
+PA3 = ["A0"]
+PA4 = ["D24"]
+PA5 = ["D13"]
+PA6 = ["D12"]
+PA15 = ["D20"]
+PB0 = ["D33", "LD1", "LED"]
+PB1 = ["A3"]
+PB2 = ["D72", "D27"]
+PB3 = ["D23"]
+PB4 = ["D25"]
+PB5 = ["D22"]
+PB6 = ["D1"]
+PB7 = ["D0"]
+PB8 = ["D15"]
+PB9 = ["D14"]
+PB10 = ["D36"]
+PB11 = ["D35"]
+PB12 = ["D19"]
+PB13 = ["D18"]
+PB14 = ["LD3"]
+PB15 = ["D17"]
+PC0 = ["A1"]
+PC2 = ["A4"]
+PC3 = ["A2"]
+PC6 = ["D16"]
+PC7 = ["D21"]
+PC8 = ["D43"]
+PC9 = ["D44"]
+PC10 = ["D45"]
+PC11 = ["D46"]
+PC12 = ["D47"]
+PC13 = ["B1", "USER"]
+PD0 = ["D67"]
+PD1 = ["D66"]
+PD2 = ["D48"]
+PD3 = ["D55"]
+PD4 = ["D54"]
+PD5 = ["D53"]
+PD6 = ["D52"]
+PD7 = ["D51"]
+PD8 = ["TX", "VCP_TX"]
+PD9 = ["RX", "VCP_RX"]
+PD11 = ["D30"]
+PD12 = ["D29"]
+PD13 = ["D28"]
+PD14 = ["D10"]
+PD15 = ["D9"]
+PE0 = ["D34"]
+PE1 = ["LD2"]
+PE2 = ["D56", "D31"]
+PE3 = ["D60"]
+PE4 = ["D57"]
+PE5 = ["D58"]
+PE6 = ["D59", "D38"]
+PE7 = ["D41"]
+PE8 = ["D42"]
+PE9 = ["D71", "D6"]
+PE10 = ["D40"]
+PE11 = ["D5"]
+PE12 = ["D39"]
+PE13 = ["D3"]
+PE14 = ["D4"]
+PE15 = ["D37"]
+PF0 = ["D68"]
+PF1 = ["D69"]
+PF2 = ["D70"]
+PF3 = ["D8"]
+PF4 = ["A6"]
+PF5 = ["A7"]
+PF6 = ["A8"]
+PF7 = ["D62"]
+PF8 = ["D61"]
+PF9 = ["D63"]
+PF10 = ["A5"]
+PG0 = ["D65"]
+PG1 = ["D64"]
+PG2 = ["D49"]
+PG3 = ["D50"]
+PG6 = ["D26"]
+PG12 = ["D7"]
+PG14 = ["D2"]
+
+[[connectors]]
+id = "CN7"
+pins = [
+  "D16", "D15", "D17", "D14", "D18", "VREFP", "D19", "GND", "D20", "D13", "D21", "D12",
+  "D22", { label = "D11" }, "D23", "D10", "D24", "D9", "D25", "D8",
+]
+
+[[connectors]]
+id = "CN8"
+pins = [
+  "NC", "D43", "IOREF", "D44", "NRST", "D45", "3V3", "D46", "5V", "D47", "GND", "D48",
+  "GND", "D49", "VIN", "D50",
+]
+
+[[connectors]]
+id = "CN9"
+pins = [
+  "A0", "D51", "A1", "D52", "A2", "D53", "A3", "D54", "A4", "D55", "A5", "GND", "D72",
+  "D56", "D71", "D57", "D70", "D58", "D69", "D59", "D68", "D60", "GND", "D61", "D67",
+  "D62", "D66", "D63", "D65", "D64",
+]
+
+[[connectors]]
+id = "CN10"
+pins = [
+  "AVDD", "D7", "AGND", "D6", "GND", "D5", "A6", "D4", "A7", "D3", "A8", "D2", "D26", "D1",
+  "D27", "D0", "GND", "D42", "D28", "D41", "D29", "GND", "D30", "D40", "D31", "D39", "GND",
+  "D38", "D32", "D37", "D33", "D36", "D34", "D35",
+]
+
+[[connectors]]
+id = "CN11"
+pins = [
+  "PC10", "PC11", "PC12", "PD2", "3V3_VDD", "5V_EXT", "BOOT0", "GND", "PF6", "NC", "PF7",
+  "IOREF", "PA13", "NRST", "PA14", "3V3", "PA15", "5V", "GND", "GND", "PB7", "GND", "PC13",
+  "VIN", "PC14", "NC", "PC15", "PA0", "PH0", "PA1", "PH1", "PA4", "VBAT", "PB0", "PC2",
+  "PC1", "PC3", "PC0", "PD4", "PD3", "PD5", "PG2", "PD6", "PG3", "PD7", "PE2", "PE3",
+  "PE4", "GND", "PE5", "PF1", "PF2", "PF0", "PF8", "PD1", "PF9", "PD0", "PG1", "PG0",
+  "GND", "PE1", "PE6", "PG9", "PG15", "PG12", "PG10", "NC", "PG13", "PD9", "PG11",
+]
+
+[[connectors]]
+id = "CN12"
+pins = [
+  "PC9", "PC8", "PB8", "PC6", "PB9", "PC5", "VREFP", "5V_USB_STLK", "GND", "PD8", "PA5",
+  "PA12", "PA6", "PA11", "PA7", "PB12", "PB6", "PB11", "PC7", "GND", "PA9", "PB2", "PA8",
+  "PB1", "PB10", "PB15", "PB4", "PB14", "PB5", "PB13", "PB3", "AGND", "PA10", "PC4", "PA2",
+  "PF5", "PA3", "PF4", "GND", "PE8", "PD13", "PF10", "PD12", "PE7", "PD11", "PD14", "PE10",
+  "PD15", "PE12", "PF14", "PE14", "PE9", "PE15", "GND", "PE13", "PE11", "PF13", "PF3",
+  "PF12", "PF15", "PG14", "PF11", "GND", "PE0", "PD10", "PG8", "PG7", "PG5", "PG4", "PG6",
+]
+
+[look]
+art = "board.svg"
+
+# UM2407 rev 6 tables 14 and 18. Close the named bridge and open the other.
+[configurations]
+default = "SB35"
+[configurations.routes]
+SB35 = { "CN7:14" = "PB5" }
+SB33 = { "CN7:14" = "PA7" }

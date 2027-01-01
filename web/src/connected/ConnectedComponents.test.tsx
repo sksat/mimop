@@ -44,8 +44,21 @@ it("shows every component with its pins and only one live display", () => {
   expect(v.getAllByLabelText("ST7789")).toHaveLength(1);
   expect(Array.from(v.getAllByRole("list", { name: "ST7789 pins" })[0].children, pin => pin.getAttribute("data-pin")))
     .toEqual(["GP18", "GP19", "GP20", "GP16", "GP17", "GP21"]);
-  expect(v.getByRole("list", { name: "B pins" })).toHaveTextContent("PIN GP7");
+  expect(v.getByRole("list", { name: "B pins" })).toHaveTextContent("GP7GND");
   expect(v.getByRole("list", { name: "24C02@0X50 pins" })).toHaveTextContent("SCL GP5SDA GP4");
+});
+
+it("connects the other side of a control to the supply that its active level needs", () => {
+  const rails = (board: "pico" | "arduino-uno", components: string[]) => {
+    const v = render(<ConnectedComponents board={board} componentStatus={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
+      canvas={{ current: null }} config={{ components }} />);
+    const found = Array.from(v.container.querySelectorAll("[data-rail]"), pin => pin.getAttribute("data-pin"));
+    v.unmount();
+    return found;
+  };
+  expect(rails("pico", ["button,pin=GP2,name=A", "button,pin=GP3,name=B,active=high", "led,pin=GP4,name=C", "led,pin=GP5,name=D,active=low", "24c02@0x50,scl=GP7,sda=GP6"]))
+    .toEqual(["GND", "3V3", "GND", "3V3"]);
+  expect(rails("arduino-uno", ["button,pin=D2,name=A,active=high"])).toEqual(["5V"]);
 });
 
 it("shows LED levels without driving the pad", () => {

@@ -12,6 +12,7 @@ import { ThemePicker } from "./components/ThemePicker";
 import { Timeline } from "./workbench/Timeline";
 import { Dock, type View } from "./workbench/Dock";
 import { Welcome } from "./workbench/Welcome";
+import { DOCS_URL, SOURCE_URL } from "./links";
 import { RecordedInputs } from "./components/RecordedInputs";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { Components } from "./components/Components";
@@ -44,6 +45,7 @@ import { BoardArea } from "./workbench/BoardArea";
 import { TopBar } from "./workbench/TopBar";
 import { TerminalPanel } from "./workbench/TerminalPanel";
 import { Notices, RuntimeNotices } from "./workbench/Notices";
+import { useNewVersion } from "./newVersion";
 
 const phone = window.matchMedia?.("(max-width: 899px)");
 function watchPhone(notify: () => void) {
@@ -226,6 +228,7 @@ function Workbench({
     document.getElementById("firmware-menu")?.hidePopover?.();
   };
 
+  const updated = useNewVersion(project.failure?.message ?? emu.sampleError ?? emu.error ?? emu.loadError ?? (samplesError ? "samples" : undefined));
   const showWelcome = !denied.firmware && welcome && uiState === "no-firmware";
   return (
     <div className="workbench" inert={project.busy || (initializing && !showWelcome)}>
@@ -317,6 +320,9 @@ function Workbench({
             onMmio={setMmioPolicy} onRom={setBootRom} onDirect={clearBootRom}
           />
           <nav className="workbench-links" aria-label="Project links">
+            <a href={DOCS_URL} target="_blank" rel="noreferrer">
+              Documentation
+            </a>
             <a href={SOURCE_URL} target="_blank" rel="noreferrer">
               Source
             </a>
@@ -348,6 +354,7 @@ function Workbench({
           <div className="notices">
             <Notices
               board={board}
+              updated={updated}
               loadBusy={loadBusy}
               linkRomMissing={linkRomMissing}
               incomingError={incomingError}
@@ -454,7 +461,6 @@ function Workbench({
 }
 
 /** mimop is MPL-2.0; the source of this build is the public repository. */
-const SOURCE_URL = "https://github.com/sksat/mimop";
 /**
  * Notices of the third-party code in this bundle (Rust crates in the wasm,
  * npm packages), or `undefined` when this build does not ship them. A build
@@ -499,7 +505,7 @@ function BoardSession({session, pending, settle, children, defer}: {
     if (started.current) return;
     started.current = true;
     const {bytes, project} = pending.opened;
-    void loadProject(bytes, project.file, project.components ?? []).catch(e => settle(pending, e));
+    void loadProject(bytes, project.file, project.components ?? [], project.peer).catch(e => settle(pending, e));
   }, [pending, settle, wasmReady, bootConfigReady, error, loadProject, loaded, loadError]);
   return pending ? null : children(emu, boot);
 }
@@ -536,7 +542,7 @@ function NativeSession({active, pending, settle, follow, children}: {
     if (loading.current === pending) return;
     loading.current = pending;
     const {bytes, project} = pending.opened;
-    void loadProject(bytes, project.file, project.components ?? []).catch(e => fail(pending, e));
+    void loadProject(bytes, project.file, project.components ?? [], project.peer).catch(e => fail(pending, e));
   }, [pending, ready, loaded, loadError, loadProject, settle]);
   useEffect(() => {
     if (!pending && board && board !== active.board) follow(board, true);

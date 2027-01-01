@@ -102,7 +102,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.2",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB host mode is unsupported"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2040-E4",
@@ -114,7 +114,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.3",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB host mode is unsupported"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2040-E5",
@@ -262,7 +262,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.6",
         fixed_by: "Documentation, Software. Not fixed in the RP2040 bootrom.",
-        model: ModelStatus::NotModelled("USB clock phase and metastability are not simulated"),
+        model: ModelStatus::Modelled,
     },
 ];
 
@@ -309,7 +309,10 @@ mod tests {
             assert!(entry.id.starts_with("RP2040-"));
             assert!(!entry.affects.revisions.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
-                assert!(matches!(entry.id, "RP2040-E1" | "RP2040-E2"));
+                assert!(matches!(
+                    entry.id,
+                    "RP2040-E1" | "RP2040-E2" | "RP2040-E3" | "RP2040-E4" | "RP2040-E16"
+                ));
             }
         }
         for (step, affected) in [("B0", true), ("B1", true), ("B2", false)] {
@@ -319,6 +322,7 @@ mod tests {
             assert_eq!(set.has(RP2040_E2), affected);
             assert_eq!(set.has(RP2040_E6), affected);
             assert!(set.has(RP2040_E1));
+            assert!(set.has(RP2040_E3) && set.has(RP2040_E4) && set.has(RP2040_E16));
         }
         let c = ErrataConfig::new(crate::errata::REGISTRY.default);
         assert!(matches!(
@@ -345,7 +349,7 @@ mod tests {
             Err(ErrataError::DuplicateOverride(_))
         ));
         assert!(matches!(
-            ErrataSet::resolve(&c.with_override("RP2040-E3", Override::ForceOn), ERRATA),
+            ErrataSet::resolve(&c.with_override("RP2040-E8", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
     }

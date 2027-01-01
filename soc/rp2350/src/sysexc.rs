@@ -493,8 +493,11 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         CpuError::BusError(BusError::AccessViolation { address }) => {
             Some(FaultCause::DAccViol { address })
         }
-        CpuError::BusError(BusError::PrivilegeViolation { address }) => {
-            Some(FaultCause::PreciseBus { address })
+        CpuError::BusError(
+            BusError::PrivilegeViolation { address } | BusError::Refused { address },
+        ) => Some(FaultCause::PreciseBus { address }),
+        CpuError::FetchError(BusError::Refused { address }) => {
+            Some(FaultCause::InstrBus { address })
         }
         CpuError::FetchError(BusError::AccessViolation { address }) => {
             Some(FaultCause::IAccViol { address })
@@ -945,9 +948,11 @@ pub fn deliver_lazy_fp_fault<Ctx, B: BusAccessor<Ctx>>(
 pub fn bus_error_is_architectural(error: &BusError) -> bool {
     match *error {
         BusError::Unmapped { address } => address_has_no_slave(address),
-        // Access-policy denials (MPU, privileged-only registers) are
-        // always the firmware's.
-        BusError::AccessViolation { .. } | BusError::PrivilegeViolation { .. } => true,
+        // Denials (MPU, privileged-only registers, access control, stopped
+        // slaves) are always the firmware's.
+        BusError::AccessViolation { .. }
+        | BusError::PrivilegeViolation { .. }
+        | BusError::Refused { .. } => true,
         BusError::Alignment { .. } | BusError::ReadOnly { .. } => false,
     }
 }

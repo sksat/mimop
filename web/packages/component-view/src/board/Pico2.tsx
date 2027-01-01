@@ -1,12 +1,10 @@
+import { PICO2_PINS } from "./generatedPins";
 import type { BoardInput } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import pico2BoardSvgRaw from "./assets/board-rp-pico2.svg?raw";
 import {
-  PICO_DEBUG_PINS,
   PICO_DEBUG_PIN_LAYOUT,
-  PICO_LEFT_PINS,
-  PICO_RIGHT_PINS,
   picoLedTransform,
 } from "./picoFamily";
 
@@ -43,9 +41,7 @@ const PICO2_CONFIG: BoardConfig = {
   ledLabel: "GPIO25 LED",
   ledSvgTransform: picoLedTransform,
   pinLayout: PICO_DEBUG_PIN_LAYOUT,
-  leftPins: PICO_LEFT_PINS,
-  rightPins: PICO_RIGHT_PINS,
-  bottomPins: PICO_DEBUG_PINS,
+  ...PICO2_PINS,
 };
 
 export function Pico2Board({ ledOn, gpio, input }: Pico2BoardProps) {

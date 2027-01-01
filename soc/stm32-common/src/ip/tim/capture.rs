@@ -117,9 +117,28 @@ impl<I: TimInstance> Tim<I> {
         self.get(reg::CCER) & (1 << (ch * 4)) != 0
             && self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8) & 3 == 3
     }
+    pub(super) fn uses_sof(&self) -> bool {
+        self.id.usb_sof(self.ts(), self.get(reg::OR)) && self.uses_trigger()
+    }
+    pub(super) fn uses_can_cycle(&self) -> bool {
+        self.id.can_cycle(self.ts()) && self.uses_trigger()
+    }
+    fn uses_trigger(&self) -> bool {
+        self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))
+    }
+    /// The TISEL field of a channel.
+    pub fn input_route(&self, channel: usize) -> u32 {
+        self.route_register(0x68) >> (8 * channel) & 15
+    }
+    pub(super) fn external_itr(&self) -> bool {
+        self.id.dormant_trigger(self.ts())
+            || self.id.usb_sof(self.ts(), self.get(reg::OR))
+            || self.id.can_cycle(self.ts())
+            || self.id.unconnected_itr(self.ts(), self.get(reg::OR))
+    }
     pub(super) fn itr(&self) -> Option<(usize, bool)> {
         let ts = self.ts() as usize;
-        if ts < 4 && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))) {
+        if ts < 4 && !self.external_itr() && self.uses_trigger() {
             self.id.itr(ts)
         } else {
             None
@@ -398,7 +417,7 @@ impl<I: TimInstance> Tim<I> {
     pub fn drives_break(&self, pin: usize) -> bool {
         self.bridge
             .as_ref()
-            .is_some_and(|b| b.break_drive & (1 << pin) != 0)
+            .is_some_and(|b| pin != 0 && b.breaks & (1 << pin) != 0)
     }
     pub(super) fn break_request(&mut self, pin: usize) {
         let bd = self.get(reg::BDTR);
@@ -408,7 +427,7 @@ impl<I: TimInstance> Tim<I> {
             && self.uses_aux(pin)
             && (bd & polarity != 0) == (self.route_register(0x5c + pin as u32 * 4) & 512 != 0)
         {
-            self.bridge.get_or_insert_with(Default::default).break_drive |= 1 << pin;
+            self.bridge.get_or_insert_with(Default::default).breaks |= 1 << pin;
         }
     }
     pub(super) fn disarm_break(&mut self, pin: usize) {
@@ -419,7 +438,7 @@ impl<I: TimInstance> Tim<I> {
         }
         let b = self.bridge.get_or_insert_with(Default::default);
         if bd & 0x8000 == 0 && bd & (1 << (27 + pin)) != 0 {
-            b.break_drive &= !(1 << pin);
+            b.breaks &= !(1 << pin);
         }
         if !b.aux[pin] || bd & 0x8000 != 0 {
             self.set(reg::BDTR, bd & !disarm);
@@ -427,7 +446,7 @@ impl<I: TimInstance> Tim<I> {
     }
     pub(super) fn broken(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| {
-            b.break_drive != 0
+            b.breaks != 0
                 || (1..=2)
                     .any(|p| b.aux[p] && (self.uses_aux(p) || b.internal_break & (1 << p) != 0))
         })
@@ -530,12 +549,14 @@ impl<I: TimInstance> Tim<I> {
     }
 
     pub(super) fn capture_unsupported(&self) -> Option<&'static str> {
-        // TIM2 ITR1_RMP only feeds the slave-mode trigger, which is rejected on its own.
-        // A TI remap matters only to a capture that reads the remapped TI.
         let remapped_source =
-            self.id.capabilities().ti_remap.and_then(|(mask, source)| {
-                (self.get(reg::OR) & mask != 0).then_some(source as usize)
-            });
+            self.id
+                .capabilities()
+                .ti_remap
+                .and_then(|(shift, choices, source)| {
+                    let selection = self.get(reg::OR) >> shift & 3;
+                    (choices & (1 << selection) != 0).then_some(source as usize)
+                });
         if let Some(source) = remapped_source
             && (0..self.id.capabilities().channels as usize)
                 .any(|ch| self.input_source(ch) == Some(source))
@@ -547,9 +568,7 @@ impl<I: TimInstance> Tim<I> {
                 continue;
             }
             let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
-            if ccmr & 3 == 3
-                && (self.itr().is_none() && !self.id.dormant_trigger(self.ts()) || ccmr & 0xf0 != 0)
-            {
+            if ccmr & 3 == 3 && (self.itr().is_none() && !self.external_itr() || ccmr & 0xf0 != 0) {
                 return Some("unsupported: TIM TRC input capture");
             }
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {

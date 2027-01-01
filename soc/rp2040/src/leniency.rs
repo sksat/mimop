@@ -1,20 +1,22 @@
 //! Explicitly reported RP2040 model deviations.
 
+/// The numbers are bit positions in saved states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Leniency {
-    MissingGpin,
-    ClockGate,
-    UsbPhy,
-    UartFallbackClock,
-    TimerWithoutWatchdogTick,
-    SysTickWithoutWatchdogTick,
-    HostDrainBypassedWire,
-    PsmProc0ResetIgnored,
-    ResetsAccessUngated,
-    UnreliableBadwrite,
-    UnreliableCount,
-    RoscStub,
+    MissingGpin = 0,
+    DebugPins = 1,
+    BusTiming = 2,
+    UsbPhy = 4,
+    UartFallbackClock = 5,
+    TimerWithoutWatchdogTick = 6,
+    SysTickWithoutWatchdogTick = 7,
+    HostDrainBypassedWire = 8,
+    ResetsAccessUngated = 10,
+    UnreliableBadwrite = 11,
+    UnreliableCount = 12,
+    RoscStub = 13,
+    FrequencyCounter = 14,
 }
 
 impl Leniency {
@@ -26,8 +28,9 @@ impl Leniency {
             Self::UsbPhy => {
                 "USB external PHY, digital pad routing, analogue settings and serial timing are outside the packet model"
             }
-            Self::ClockGate => {
-                "Clock gates outside DMA, ADC, PIO, PWM, RTC, TIMER, UART, SPI, I2C and USB are unmodelled"
+            Self::DebugPins => "DBGFORCE needs a host SW-DP for bit-level SWD transfers",
+            Self::BusTiming => {
+                "BUSCTRL samples bus transactions. Fetch width, downstream waits and grant timing are approximate"
             }
             Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
             Self::TimerWithoutWatchdogTick => {
@@ -39,7 +42,7 @@ impl Leniency {
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
             }
-            Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
+            Self::FrequencyCounter => "FC0 waiting for an available source and nonzero FC0_REF_KHZ",
             Self::RoscStub => "ROSC COUNT and STATUS use register storage only",
             Self::UnreliableCount => {
                 "RP2040-E7: OSC COUNT is unreliable on hardware, no error magnitude specified"
@@ -67,12 +70,13 @@ impl LeniencyBits {
             Leniency::TimerWithoutWatchdogTick,
             Leniency::SysTickWithoutWatchdogTick,
             Leniency::HostDrainBypassedWire,
-            Leniency::PsmProc0ResetIgnored,
             Leniency::ResetsAccessUngated,
             Leniency::UnreliableBadwrite,
             Leniency::UnreliableCount,
             Leniency::RoscStub,
-            Leniency::ClockGate,
+            Leniency::FrequencyCounter,
+            Leniency::DebugPins,
+            Leniency::BusTiming,
             Leniency::UsbPhy,
             Leniency::MissingGpin,
         ]

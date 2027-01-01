@@ -21,6 +21,7 @@ pub type RpScs = Scs<32, mimop_cortex_m::v6m::pmsav6::Pmsa<8>>;
 pub enum SleepKind {
     Wfe,
     Wfi,
+    ExceptionReturn,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -99,6 +100,10 @@ impl Core {
     /// Enter or leave WFI sleep after the instruction retires.
     pub fn set_wfi_sleeping(&mut self, sleeping: bool) {
         self.sleep_kind = sleeping.then_some(SleepKind::Wfi);
+    }
+
+    pub(crate) fn sleep_on_exit(&mut self) {
+        self.sleep_kind = Some(SleepKind::ExceptionReturn);
     }
 
     pub fn event_register(&self) -> bool {

@@ -1,4 +1,4 @@
-//! Version 8 Arduino UNO board state.
+//! Version 9 Arduino UNO board state.
 #[cfg(test)]
 use super::ArduinoUno;
 use super::{Board, Wiring};
@@ -9,20 +9,21 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArduinoUnoState {
     soc: Atmega328pState,
     host_drive_mask: u64,
     host_drive_level: u64,
-    host_adc: [Option<u32>; 6],
+    host_adc: [Option<u32>; 8],
 }
 
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             wiring: _,
+            config: _,
             firmware_fingerprint,
             mmio_policy: _,
             system,
@@ -31,7 +32,7 @@ impl<W: Wiring> SaveState for Board<W> {
         } = self;
         encode_state_with(
             mimop::state::StateMeta {
-                id: W::ID,
+                id: mimop::board::Board::state_id(self),
                 variant: &system.silicon.header()?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
@@ -47,13 +48,18 @@ impl<W: Wiring> SaveState for Board<W> {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, ArduinoUnoState) = decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
+        let (header, state): (_, ArduinoUnoState) = decode_state(
+            bytes,
+            mimop::board::Board::state_id(self),
+            W::SCHEMA_VERSION,
+        )?;
         let system = Atmega328pSystem::from_state(state.soc)?;
         if header.variant != system.silicon.header()? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }
         *self = Self {
             wiring: std::marker::PhantomData,
+            config: self.config.clone(),
             firmware_fingerprint: header.firmware_fingerprint,
             mmio_policy: self.mmio_policy,
             system,
@@ -71,6 +77,7 @@ impl<W: Wiring> Board<W> {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
         fork.mmio_policy = self.mmio_policy;
+        fork.config = self.config.clone();
         fork.restore_state(&self.save_state()?)?;
         Ok(fork)
     }
@@ -104,7 +111,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
         let bytes = ArduinoUno::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -112,7 +119,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "0ab4d299d3945ff5637e59303a80430537f9d4d102949c8d917149dfc6cb28f4",
+            hash, "23bd1453b2e7d28b1af0b2ddf722a4275baa529e1a84ad680e56561cc4c4ede1",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

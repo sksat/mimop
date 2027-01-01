@@ -2,8 +2,8 @@ use super::*;
 impl Controller {
     pub(super) fn needs_warning(&self) -> bool {
         self.registers[USB_MUXING] & (USB_MUXING_TO_DIGITAL_PAD | USB_MUXING_TO_EXTPHY) != 0
-            || self.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN != 0
-            || self.registers[MAIN_CTRL] & MAIN_CTRL_SIM_TIMING != 0
+            || !self.hosting() && self.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN != 0
+            || !self.hosting() && self.registers[MAIN_CTRL] & MAIN_CTRL_SIM_TIMING != 0
             || self.registers[USBPHY_TRIM]
                 != USBPHY_TRIM_DM_PULLDN_TRIM | USBPHY_TRIM_DP_PULLDN_TRIM
             || self.registers[SIE_CTRL] & SIE_CTRL_RPU_OPT != 0
@@ -15,9 +15,10 @@ impl Controller {
                     | USBPHY_DIRECT_OVERRIDE_TX_FSSLEW_OVERRIDE_EN)
                 != 0
             || self.is_rp2350()
+                && !self.hosting()
                 && self.registers[LINESTATE_TUNING] & !LINESTATE_TUNING_DEV_LS_WAKE_FIX != 0x78
     }
-    fn signal(&self, enable: u32, value: u32, normal: bool) -> bool {
+    pub(super) fn signal(&self, enable: u32, value: u32, normal: bool) -> bool {
         if self.registers[USBPHY_DIRECT_OVERRIDE] & enable != 0 {
             self.registers[USBPHY_DIRECT] & value != 0
         } else {
@@ -51,6 +52,9 @@ impl Controller {
             )
     }
     pub(super) fn rx(&self) -> u32 {
+        self.sample_lines(self.registers[SIE_STATUS] & SPEED)
+    }
+    pub(super) fn sample_lines(&self, speed: u32) -> u32 {
         let sie = self.registers[SIE_CTRL];
         let direct = sie & SIE_CTRL_DIRECT_EN != 0;
         let pd = sie & SIE_CTRL_TRANSCEIVER_PD != 0;
@@ -80,7 +84,7 @@ impl Controller {
                 USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN,
                 USBPHY_DIRECT_DP_PULLUP_EN,
                 sie & SIE_CTRL_PULLUP_EN != 0,
-            )
+            ) || speed == 512
         };
         let dm = if diff && tx && dp_oe {
             !dp
@@ -102,7 +106,7 @@ impl Controller {
                 USBPHY_DIRECT_OVERRIDE_DM_PULLUP_OVERRIDE_EN,
                 USBPHY_DIRECT_DM_PULLUP_EN,
                 false,
-            )
+            ) || speed == 256
         };
         let rx = !self.signal(
             USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,

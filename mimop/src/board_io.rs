@@ -3,7 +3,7 @@ use crate::fault::{Fault, FaultCapabilities};
 use std::fmt;
 
 /// One board-held host stimulus layer, independent of circuit and fixed wiring.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpioDrive {
     /// Pins for which the host specifies a level.
     pub drive: u64,
@@ -16,6 +16,8 @@ pub struct GpioDrive {
 pub struct InputCapabilities {
     /// SoC pins that accept host GPIO drive.
     pub gpio_drive_mask: u64,
+    /// Host drive for linear GPIOs 64 through 127.
+    pub gpio_drive_upper: u64,
     /// Button names accepted by `set_button`, in component order.
     pub buttons: Vec<String>,
     /// Bitmask of voltage-injectable ADC channels.
@@ -26,6 +28,17 @@ pub struct InputCapabilities {
     pub reset: bool,
     pub ethernet: bool,
     pub usb: bool,
+    /// Number of CAN controllers.
+    pub can: u8,
+}
+impl InputCapabilities {
+    pub fn can_drive(&self, pin: u8) -> bool {
+        match pin {
+            0..64 => self.gpio_drive_mask & (1 << pin) != 0,
+            64..128 => self.gpio_drive_upper & (1 << (pin - 64)) != 0,
+            _ => false,
+        }
+    }
 }
 
 /// A stimulus the board cannot represent or a malformed argument.
@@ -181,12 +194,29 @@ pub trait BoardInput {
         None
     }
 
+    fn usb_peer(&mut self, _spec: &str, _bytes: &[u8]) -> Result<(), InputError> {
+        Err(InputError::Unsupported("firmware USB host port".into()))
+    }
+    fn usb_peer_state(&self) -> Option<crate::usb::link::PeerState> {
+        None
+    }
+    fn can(&mut self) -> Option<&mut dyn crate::can::CanHost> {
+        None
+    }
     fn usb(&mut self) -> Option<&mut dyn crate::usb::UsbHost> {
         None
     }
     /// The Ethernet connector, on boards that have one.
     fn ethernet(&mut self) -> Option<&mut dyn crate::ethernet::EthernetHost> {
         None
+    }
+    fn attach_memory(
+        &mut self,
+        _spec: &crate::components::component::MemorySpec,
+    ) -> Result<(), InputError> {
+        Err(InputError::Unsupported(
+            "external memory on this package".into(),
+        ))
     }
     /// Whether `attach_bus_component` is supported.
     fn bus_component_support(&self) -> bool {
@@ -278,6 +308,10 @@ impl PinFunction {
 
 /// Observable board signals, including the host drive applied to GPIO pins.
 pub trait BoardSignals {
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        Vec::new()
+    }
+
     /// Drain UART TX buffer. `index` selects the port.
     /// RP2040: 0=UART0, 1=UART1. ATmega328P: 0=USART0.
     /// Out-of-range index returns an empty Vec.
@@ -296,7 +330,16 @@ pub trait BoardSignals {
         &[]
     }
 
-    /// GPIO output state snapshot (MCU pin number basis).
+    /// Additional 64-bit bank, starting at GPIO 64.
+    fn gpio_upper_levels(&self) -> u64 {
+        0
+    }
+    fn gpio_upper_state(&self) -> Option<GpioSnapshot> {
+        None
+    }
+    fn external_gpio_upper(&self) -> GpioDrive {
+        GpioDrive::default()
+    }
     fn gpio_output_state(&self) -> GpioSnapshot {
         GpioSnapshot {
             output: 0,

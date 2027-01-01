@@ -59,7 +59,9 @@ pub fn restore_controls<B: BoardInput + BoardSignals + crate::board::Board + ?Si
                 if matches!(component, ComponentSpec::Bus(_)) {
                     return Err("invalid saved control".into());
                 }
-                controls.push(component.clone());
+                if !matches!(component, ComponentSpec::Memory(_)) {
+                    controls.push(component.clone());
+                }
                 components.push(component);
             }
         }

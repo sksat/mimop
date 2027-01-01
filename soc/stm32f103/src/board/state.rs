@@ -10,7 +10,7 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 21;
+const SCHEMA_VERSION: u32 = 23;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
@@ -98,7 +98,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 21);
+        assert_eq!(SCHEMA_VERSION, 23);
         let bytes = BluePill::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -106,7 +106,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "995ab7fb267be4d958cc539a54522d2df86d1f5715eeffd80f13c3ad15a84812",
+            hash, "77f9ddf41f28198018a5fb6ecec77d30c42434925903fe806fc75e0a793b990a",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

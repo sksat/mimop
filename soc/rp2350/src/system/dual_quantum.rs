@@ -317,7 +317,7 @@ impl Rp2350System {
         let mut effects = BusEffects::default();
         // SRAM and the admitted system register reads are time-independent.
         // A fresh fused state forces lazy FP work onto the ordinary path.
-        let bus = SystemBus {
+        let bus = QuietBus {
             bus: &mut self.bus,
             periph: &mut self.periph,
             dma: &mut self.dma,
@@ -479,7 +479,7 @@ impl Rp2350System {
                     #[cfg(debug_assertions)]
                     now,
                 );
-                let mut bus = SystemBus {
+                let mut bus = QuietBus {
                     bus: &mut self.bus,
                     periph: &mut self.periph,
                     dma: &mut self.dma,

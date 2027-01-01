@@ -2540,6 +2540,7 @@ fn fifo_overflow_does_not_trigger_event() {
 #[test]
 fn core1_error_halts_system() {
     let mut sys = Rp2040System::new();
+    sys.set_fault_policy(mimop::board::FaultPolicy::HaltBeforeDelivery);
 
     // Core 0: infinite loop
     let core0_base = 0x20000000u32;
@@ -3155,6 +3156,7 @@ fn wfe_irq_wake_exception_return_advances_past_wfe() {
 
 fn masked_wfe_irq(sevonpend: bool) -> Rp2040System {
     let mut sys = Rp2040System::new();
+    sys.core0.scs.nvic.set_pending(15); // Isolate the test from the ROM ready word.
     sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Vector table

@@ -1,0 +1,73 @@
+version = 1
+
+[identity]
+id = "arduino-uno"
+name = "Arduino UNO"
+mcu = "atmega328p"
+
+[electrical]
+unused = ["PB6", "PB7", "PC6"]
+leds = [{ signal = "D13" }]
+flash = { bytes = 32_768 }
+clocks = { external_hz = 16_000_000 }
+serial_bridge = { peripheral = "USART0", tx = "D1", rx = "D0" }
+
+[electrical.aliases]
+D8 = ["PB0"]
+D9 = ["PB1"]
+D10 = ["PB2", "SS"]
+D11 = ["PB3", "MOSI"]
+D12 = ["PB4", "MISO"]
+D13 = ["PB5", "SCK"]
+A0 = ["PC0"]
+A1 = ["PC1"]
+A2 = ["PC2"]
+A3 = ["PC3"]
+A4 = ["PC4", "SDA"]
+A5 = ["PC5", "SCL"]
+D0 = ["PD0", "RX"]
+D1 = ["PD1", "TX"]
+D2 = ["PD2"]
+D3 = ["PD3"]
+D4 = ["PD4"]
+D5 = ["PD5"]
+D6 = ["PD6"]
+D7 = ["PD7"]
+
+[[connectors]]
+id = "POWER"
+side = "left"
+unnumbered = true
+at = { x = 2.54, y = 27.94 }
+pitch = 2.54
+pins = ["NC", "IOREF", "RESET", "3V3", "5V", "GND", "GND", "VIN"]
+
+[[connectors]]
+id = "ADCL"
+side = "left"
+unnumbered = true
+at = { x = 2.54, y = 50.8 }
+pitch = 2.54
+pins = [
+  "A0", "A1", "A2", "A3", { pin = "A4/SDA", color = "adc" },
+  { pin = "A5/SCL", color = "adc" },
+]
+
+[[connectors]]
+id = "IOH"
+side = "right"
+unnumbered = true
+at = { x = 50.8, y = 18.796 }
+pitch = 2.54
+pins = ["SCL", "SDA", "AREF", "GND", "D13/SCK", "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8"]
+
+[[connectors]]
+id = "IOL"
+side = "right"
+unnumbered = true
+at = { x = 50.8, y = 45.72 }
+pitch = 2.54
+pins = ["D7", "D6", "D5", "D4", "D3", "D2", "D1/TX", "D0/RX"]
+
+[look]
+art = "board.svg"

@@ -3,8 +3,7 @@ use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Dwt {
-    control: u32,
-    cycles: u32,
+    pub(super) control: u32,
     sleep: u8,
     exception: u8,
     comp: [u32; 4],
@@ -18,7 +17,6 @@ impl Dwt {
         let i = ((a.wrapping_sub(0x20) >> 4) & 3) as usize;
         match a {
             0 => 4 << 28 | self.control,
-            4 => self.cycles,
             12 => self.exception.into(),
             16 => self.sleep.into(),
             0x20..=0x58 if a & 15 == 0 => self.comp[i],
@@ -39,7 +37,6 @@ impl Dwt {
                     eprintln!("warning: unsupported DWT profiling or trace control {v:#x}")
                 }
             }
-            4 => self.cycles = v,
             12 => self.exception = v as u8,
             16 => self.sleep = v as u8,
             0x20..=0x58 if a & 15 == 0 => self.comp[i] = v,
@@ -65,9 +62,6 @@ impl Dwt {
         self.function.iter().any(|v| v & 15 != 0)
     }
     pub fn tick(&mut self, sleep: bool, exception: bool) {
-        if self.control & 0x800001 == 1 {
-            self.cycles = self.cycles.wrapping_add(1)
-        }
         if sleep && self.control & 0x80000 != 0 {
             self.sleep = self.sleep.wrapping_add(1)
         }
@@ -75,7 +69,13 @@ impl Dwt {
             self.exception = self.exception.wrapping_add(1)
         }
     }
-    pub fn check(&mut self, pc: u32, access: Option<(u32, u32, bool)>, value: Option<u32>) -> bool {
+    pub fn check(
+        &mut self,
+        pc: u32,
+        access: Option<(u32, u32, bool)>,
+        value: Option<u32>,
+        cycles: u32,
+    ) -> bool {
         self.events = 0;
         let mut halt = false;
         for (i, &f) in self.function.iter().enumerate() {
@@ -89,7 +89,7 @@ impl Dwt {
                     base | (size - 1)
                 };
             let hit = match mode {
-                1 => self.cycles == base,
+                1 => cycles == base,
                 2 => (base..=limit).contains(&pc),
                 4..=6 | 8..=10 => access.is_some_and(|(a, n, w)| {
                     if mode & 3 == 1 && !w || mode & 3 == 2 && w {
@@ -132,5 +132,4 @@ fn counters() {
     d.write(0, 0x8c0001);
     d.tick(false, true);
     assert_eq!(d.read(12), 0);
-    assert_eq!(d.read(4), 1);
 }

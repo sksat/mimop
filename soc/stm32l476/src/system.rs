@@ -83,7 +83,7 @@ impl Stm32l476System {
         let mmio_policy = self.mmio_policy();
         let mut staged = Stm32l476Bus::with_oscillators(self.lse_present, self.bus.rcc().hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
-        staged.inherit_usb(&mut self.bus);
+        staged.inherit_cables(&mut self.bus);
         staged.inherit_analog(&self.bus);
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
@@ -118,6 +118,7 @@ impl Stm32l476System {
         self.boundary_dirty = true;
         self.bus.mark_flash_irq();
         if double {
+            self.bus.flash_break(self.tick);
             let _ = self.scs.write(0xe000ed04, 1 << 31);
         }
         true
@@ -543,6 +544,14 @@ impl Stm32l476System {
         }
     }
 
+    #[cold]
+    fn exception_halt(&mut self, reason: String) {
+        if reason.starts_with("lockup:") {
+            self.bus.core_lockup(self.tick);
+        }
+        self.halt = Some(reason);
+    }
+
     fn service_boundary(&mut self) {
         self.service_boundary_impl::<true>()
     }
@@ -589,7 +598,7 @@ impl Stm32l476System {
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
             } else {
                 self.apply_exception_limits();
                 self.sleep.event = true;
@@ -742,7 +751,7 @@ impl Stm32l476System {
                 if let Err(reason) =
                     exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
                 {
-                    self.halt = Some(reason);
+                    self.exception_halt(reason);
                 } else {
                     self.apply_exception_limits();
                     self.sleep.event = true;
@@ -758,7 +767,7 @@ impl Stm32l476System {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
             {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
                 return;
             }
             self.apply_exception_limits();
@@ -777,7 +786,7 @@ impl Stm32l476System {
             self.bus.attention_mut(),
         ) {
             None => {}
-            Some(Exit::Halt(reason)) => self.halt = Some(reason),
+            Some(Exit::Halt(reason)) => self.exception_halt(reason),
             Some(Exit::Reset) => {
                 if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software)
                 {

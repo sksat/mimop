@@ -798,26 +798,9 @@ pub enum DecodedInsn {
     /// see `v7m::dsp`.
     Dsp(super::dsp::DspInsn),
 
-    /// Residual coprocessor-space stub: LDC/STC on the non-FP
-    /// coprocessors and the `op1 = 00000x` / `11xxxx` rows of the non-FP
-    /// coprocessor space. Every CP10/CP11 word decodes to a VFP variant or
-    /// `Undefined` (see `v7m::fp`; VLSTM / VLLDM are UNDEFINED without the
-    /// Security Extension).
-    ///
-    /// Register transfers / data processing on the *non-FP* coprocessors
-    /// (MCR/MRC/MCRR/MRRC/CDP and their `2` forms) are decoded losslessly
-    /// into [`DecodedInsn::Mcr`] and friends instead. The profile supplies SoC-specific coprocessor wiring.
-    ///
-    /// Execution is a silent no-op: any destination register listed in
-    /// `rt` / `rt2` is overwritten with zero (the "no-op result" of the
-    /// MRRC/MRC-shaped FP forms). Side-effect-only encodings leave both
-    /// fields as `None`. The stub is **not** gated on CPACR (KNOWN
-    /// LIMITATION, unchanged): real Cortex-M33 raises NOCP for a
-    /// disabled coprocessor and UNDEFINSTR for LDC/STC to a non-FP
-    /// coprocessor (the M33 coprocessor interface has no LDC/STC).
+    /// Keep the first halfword and port for the M33 LDC/STC fault gate.
     CoprocStub {
-        rt: Option<u8>,
-        rt2: Option<u8>,
+        transfer: Option<(u16, u8)>,
     },
 
     // --- Coprocessor register transfer / data processing (non-FP CPs) ---
@@ -2536,78 +2519,11 @@ fn decode_coproc_insn(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     None
 }
 
-/// Decode the writeback shape of a residual coprocessor-space instruction
-/// (see [`DecodedInsn::CoprocStub`] for what still lands here).
-///
-/// Only the ARM-side destination register fields are extracted; the
-/// coprocessor number, opcodes and immediate fields are intentionally
-/// discarded — every stubbed access is executed as a silent no-op.
-///
-/// The classification covers three sub-encodings:
-/// * **MCRR / MRRC** shape (`hw1 = 111x 1100 010L Rt2`, i.e. op1 =
-///   `00010L`): `MRRC` (e.g. the CP11 64-bit `VMOV Rt,Rt2,Dm`) writes
-///   both `Rt = hw2[15:12]` and `Rt2 = hw1[3:0]`. `MCRR` writes nothing.
-///   (Previously the P bit `hw1[8]` was not checked, so
-///   the `P=1 U=0 D=1 W=0` LDC/STC rows were misread as MRRC and zeroed
-///   two unrelated registers.)
-/// * **MCR / MRC / CDP / VMSR / VMRS** (top byte 0xEE / 0xFE,
-///   `hw2[4] = 1` for MCR/MRC, `0` for CDP/data-proc): `MRC`-family
-///   (L bit = `hw1[4]` set) writes `Rt = hw2[15:12]`. CDP and `MCR`
-///   write nothing.
-/// * **LDC / STC / other** (everything else): no ARM register is written.
-///   Real `LDC` with writeback (`W=1`) would update `Rn`; the stub
-///   intentionally does not, on the grounds that any firmware reaching
-///   this point is already running outside its supported configuration.
 fn decode_coproc_stub(hw1: u16, hw2: u16) -> DecodedInsn {
-    let top = (hw1 >> 8) as u8;
-    // op1 = hw1[9:4] == 00010L (hw1[9:5] == 00010).
-    let is_double_xfer = (hw1 & 0x03E0) == 0x0040;
-    let is_mcr_mrc_byte = matches!(top, 0xEE | 0xFE);
-
-    if is_double_xfer {
-        let l_bit = (hw1 >> 4) & 1;
-        if l_bit == 1 {
-            // MRRC / VMOV Rt,Rt2,Dm: writes Rt and Rt2.
-            let rt = ((hw2 >> 12) & 0xF) as u8;
-            let rt2 = (hw1 & 0xF) as u8;
-            return DecodedInsn::CoprocStub {
-                rt: Some(rt),
-                rt2: Some(rt2),
-            };
-        }
-        // MCRR / VMOV Dm,Rt,Rt2: side-effect only.
-        return DecodedInsn::CoprocStub {
-            rt: None,
-            rt2: None,
-        };
-    }
-
-    if is_mcr_mrc_byte && (hw2 & 0x0010) != 0 {
-        // MCR (L=0) or MRC (L=1). L bit lives at hw1[4]. VMRS Rt,FPSCR
-        // shares the MRC encoding shape, so it lands here too.
-        let l_bit = (hw1 >> 4) & 1;
-        if l_bit == 1 {
-            let rt = ((hw2 >> 12) & 0xF) as u8;
-            return DecodedInsn::CoprocStub {
-                rt: Some(rt),
-                rt2: None,
-            };
-        }
-        // MCR / VMSR: side-effect only.
-        return DecodedInsn::CoprocStub {
-            rt: None,
-            rt2: None,
-        };
-    }
-
-    // CDP, CDP2, LDC/STC, Advanced SIMD data processing, VFP data
-    // processing, VFP single-register transfers (`VMOV Sn,Rt` uses the
-    // MCR-shape above; pure-FP `VADD.F32` etc. lands here): no ARM
-    // register is written.
-    DecodedInsn::CoprocStub {
-        rt: None,
-        rt2: None,
-    }
+    let cp = ((hw2 >> 8) & 15) as u8;
+    // MCRR and MRRC have already been removed from the P/U/W space.
+    let transfer = (hw1 & 0x0200 == 0 && hw1 & 0x01a0 != 0 && cp < 8).then_some((hw1, cp));
+    DecodedInsn::CoprocStub { transfer }
 }
 
 /// Decode Thumb-2 32-bit load/store single data item.
@@ -4839,8 +4755,7 @@ mod tests {
             assert_eq!(
                 decode_t32(hw1, hw2),
                 DecodedInsn::CoprocStub {
-                    rt: None,
-                    rt2: None,
+                    transfer: Some((hw1, 4))
                 }
             );
         }
@@ -4850,8 +4765,7 @@ mod tests {
         assert_eq!(
             decode_t32(0xED54, 0x2404),
             DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
+                transfer: Some((0xed54, 4))
             }
         );
     }

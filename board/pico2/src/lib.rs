@@ -5,11 +5,7 @@ pub use rp2350::board::DEFAULT_VARIANT;
 use rp2350::{Board, Wiring};
 pub struct Pico2Wiring;
 pub type Pico2 = Board<Pico2Wiring>;
-impl Wiring for Pico2Wiring {
-    const ID: &'static str = "pico2";
-    const STATE_ID: &'static str = "rp-pico2";
-    type Adc = [Option<u32>; 4];
-}
+include!("generated.rs");
 #[cfg(test)]
 use mimop::board::Board as BoardTrait;
 #[cfg(test)]

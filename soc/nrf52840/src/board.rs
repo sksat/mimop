@@ -276,6 +276,7 @@ impl<W: Wiring> BoardInput for Board<W> {
             usb: W::USB,
             adc_channels: 255,
             gpio_drive_mask: (1 << 48) - 1,
+            gpio_drive_upper: 0,
             buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
             reset: true,
             ..Default::default()
@@ -402,6 +403,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
             drive: self.system.bus.drive,
             level: self.system.bus.level,
         }
+    }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::ALIASES.to_vec()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let s = name.trim().to_ascii_uppercase();

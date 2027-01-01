@@ -86,12 +86,15 @@ impl Exti {
         (self.rpr | self.fpr) & self.imr & 0x60000 != 0
     }
     pub fn sample(&mut self, levels: [u16; 5]) -> u32 {
+        self.sample_with_edges(levels, |_, _| {})
+    }
+    pub(crate) fn sample_with_edges(
+        &mut self,
+        levels: [u16; 5],
+        mut on_edge: impl FnMut(u8, bool),
+    ) -> u32 {
         let mut edge = 0;
-        // DAC and ADC listen on lines 9 and 11 independently of EXTI masks.
-        let mut lines = (self.rtsr | self.ftsr | (1 << 9) | (1 << 11)) & 0xffff;
-        while lines != 0 {
-            let pin = lines.trailing_zeros() as usize;
-            lines &= lines - 1;
+        for pin in 0..16 {
             let port = (self.exticr[pin / 4] >> ((pin % 4) * 8)) & 15;
             let index = match port {
                 0 => 0,
@@ -106,6 +109,9 @@ impl Exti {
             let now = levels[index] & bit != 0;
             if pin == 9 && now && !was {
                 edge |= 4;
+            }
+            if was != now {
+                on_edge(pin as u8, now);
             }
             if pin == 11 {
                 edge |= mimop_stm32_common::ip::tim::trgo::pad_edge(was, now);

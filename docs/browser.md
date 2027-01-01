@@ -11,7 +11,7 @@ out everything after `?` and `#`, so the content of a shared link is not include
 ## Run firmware
 
 Choose a board under **Board**. Then open an ELF file under **Firmware**, or drop the
-file on the page. The Arduino UNO also takes Intel HEX. The same menu lists the samples for
+file on the page. The Arduino UNO and Nano also take Intel HEX. The same menu lists the samples for
 the board. **Project** has [sample projects](projects.md#in-the-browser), which bring
 their own board, components and wiring.
 

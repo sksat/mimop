@@ -1,0 +1,44 @@
+version = 1
+
+[identity]
+id = "pico2"
+name = "Raspberry Pi Pico 2"
+mcu = "rp2350"
+state_id = "rp-pico2"
+
+[electrical]
+unused = ["GP23", "GP24"]
+leds = [{ signal = "GP25" }]
+flash = { bytes = 4_194_304 }
+clocks = { external_hz = 12_000_000 }
+usb = {}
+
+[[connectors]]
+id = "left"
+side = "left"
+pins = [
+  "GP0", "GP1", "GND", "GP2", "GP3", "GP4", "GP5", "GND", "GP6", "GP7", "GP8", "GP9",
+  "GND", "GP10", "GP11", "GP12", "GP13", "GND", "GP14", "GP15",
+]
+
+[[connectors]]
+id = "right"
+side = "right"
+first = 40
+reverse = true
+pins = [
+  "VBUS", { pin = "VSYS", sense = { signal = "GP29", divider = 3 } }, "GND", "3V3_EN",
+  "3V3", "ADC_VREF", "GP28", "GND", "GP27", "GP26", "RUN", "GP22", "GND", "GP21", "GP20",
+  "GP19", "GP18", "GND", "GP17", "GP16",
+]
+
+[[connectors]]
+id = "bottom"
+side = "bottom"
+unnumbered = true
+pins = ["SWCLK", "GND", "SWDIO"]
+
+[look]
+art = "board.svg"
+pitch = 46.59
+first = 61.76

@@ -3,6 +3,7 @@ import { parseBusComponents } from "../connected/busComponents";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
 import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
 import type { LoadFailed, ProjectRead, ReadProject, WorkerCommand, WorkerEvent } from "./protocol";
+import { fetchNewFile } from "./fetchNewFile";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
@@ -22,6 +23,7 @@ export interface EmulatorBridgeLike {
   clear_boot_rom?(): void;
   bus_component_support?(): boolean;
   set_components?(specs: string): void;
+  set_components_with_image?(specs: string, image: Uint8Array): void;
   changed_frame?(): Uint8Array | undefined;
   bus_components_json?(): string;
   set_mmio_policy?(policy: string): void;
@@ -37,6 +39,7 @@ export interface EmulatorBridgeLike {
   attach_firmware(data: Uint8Array): boolean;
   input_capabilities_json(): string;
   usb_state_json(): string | undefined;
+  usb_peer?(spec: string, bytes: Uint8Array): void;
   usb_cable(plugged: boolean): void;
   usb_dtr(high: boolean): void;
   usb_serial(data: Uint8Array): number;
@@ -913,6 +916,7 @@ export function createHandler(
           } else {
             if (!staged) throw Error("Project wiring was not prepared.");
             staged.load_elf(cmd.data);
+            if (cmd.peer) staged.usb_peer!(cmd.peer.spec, cmd.peer.bytes);
             const candidate = staged;
             staged = null;
             loadElf(cmd.data, cmd.name, candidate);
@@ -939,7 +943,11 @@ export function createHandler(
         try {
           if (cmd.type === "set_boot_rom") { parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data))); bootRomBytes = cmd.data.slice(); }
           if (cmd.type === "clear_boot_rom") { emu.clear_boot_rom?.(); bootRomBytes = null; }
-          if (cmd.type === "set_components") emu.set_components!(cmd.specs.join("\n"));
+          if (cmd.type === "set_components") {
+            const specs = cmd.specs.join("\n");
+            if (cmd.image) emu.set_components_with_image!(specs, cmd.image);
+            else emu.set_components!(specs);
+          }
           if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
           postBootConfig();
           // A ROM for a pending restore is applied by that restore; reloading
@@ -1024,7 +1032,7 @@ export function createHandler(
         }
         const action = cmd.action;
         if (!action || typeof action !== "object" ||
-          (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 63 || !["high", "low", "release"].includes(action.level))) ||
+          (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 127 || !["high", "low", "release"].includes(action.level))) ||
           (action.kind === "adc" && (!Number.isInteger(action.channel) || action.channel < 0 || action.channel > 31 || !Number.isInteger(action.millivolts) || action.millivolts < 0 || action.millivolts > 4294967 || (inputCapabilities !== null && ((inputCapabilities.adcChannels >>> action.channel) & 1) === 0))) ||
           (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
           (action.kind === "ethernet" && (!inputCapabilities?.ethernet || !emu.set_ethernet_cable || typeof action.plugged !== "boolean")) ||
@@ -1142,12 +1150,15 @@ export function createHandler(
         break;
       }
 
+      case "usb_peer":
       case "usb_cable":
       case "usb_dtr":
       case "usb_serial": {
         if (!emu || !inputCapabilities?.usb) break;
         try {
-          if (cmd.type === "usb_cable") {
+          if (cmd.type === "usb_peer") {
+            emu.usb_peer!(cmd.spec, new Uint8Array(cmd.bytes));
+          } else if (cmd.type === "usb_cable") {
             pendingUsb = new Uint8Array();
             emu.usb_cable(cmd.plugged);
           } else if (cmd.type === "usb_dtr") emu.usb_dtr(cmd.high);
@@ -1256,9 +1267,7 @@ export function createHandler(
 if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
   (async () => {
     const { default: init, EmulatorBridge, parse_project } = await import("mimop-wasm");
-    const response = await fetch(wasmUrl);
-    if (!response.ok) throw new Error(`HTTP ${response.status} for ${wasmUrl}`);
-    await init({ module_or_path: response });
+    await init({ module_or_path: await fetchNewFile(wasmUrl) });
 
     const handle = createHandler(
       (event, transfer, epoch) => self.postMessage({ ...event, epoch }, { transfer }),
@@ -1268,7 +1277,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
         const scenarioUrl = (
           await import("mimop-wasm-scenario/mimop_wasm_scenario_bg.wasm?url")
         ).default;
-        await scenario.default({ module_or_path: scenarioUrl });
+        await scenario.default({ module_or_path: await fetchNewFile(scenarioUrl) });
         return {
           create: (board: string) => new scenario.EmulatorBridge(board) as unknown as ScenarioBridgeLike,
           compile: (source: string) =>

@@ -11,6 +11,7 @@ use super::{Board, Wiring};
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PicoState {
     soc: Rp2040State,
+    companion: Option<Box<Rp2040State>>,
     bootsel_pressed: bool,
     host_drive_mask: u64,
     host_drive_level: u64,
@@ -27,7 +28,9 @@ impl<W: Wiring> Board<W> {
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
+            companion,
             wiring: _,
+            config: _,
             firmware_fingerprint,
             system,
             bootsel_pressed,
@@ -45,12 +48,13 @@ impl<W: Wiring> SaveState for Board<W> {
         debug_assert!(button_labels.is_empty());
         encode_state_with(
             mimop::state::StateMeta {
-                id: W::STATE_ID,
+                id: mimop::board::Board::state_id(self),
                 variant: &mimop::state::variant_bytes(&(system.variant(), system.errata()))?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
             &PicoState {
+                companion: companion.as_ref().map(|c| Box::new(c.device.to_state())),
                 soc: system.to_state(),
                 bootsel_pressed: *bootsel_pressed,
                 host_drive_mask: host_drive.drive,
@@ -67,8 +71,13 @@ impl<W: Wiring> SaveState for Board<W> {
                 "an external circuit is attached".into(),
             ));
         }
-        let (header, state): (_, PicoState) = decode_state(bytes, W::STATE_ID, W::SCHEMA_VERSION)?;
+        let (header, state): (_, PicoState) = decode_state(
+            bytes,
+            mimop::board::Board::state_id(self),
+            W::SCHEMA_VERSION,
+        )?;
         let PicoState {
+            companion,
             soc,
             bootsel_pressed,
             host_drive_mask,
@@ -79,7 +88,7 @@ impl<W: Wiring> SaveState for Board<W> {
             BootMode::RomFlash(rom) => Some(rom),
             BootMode::DirectElf => None,
         };
-        let system = Rp2040System::from_state(soc, boot_rom)?;
+        let mut system = Rp2040System::from_state(soc, boot_rom)?;
         if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }
@@ -88,8 +97,23 @@ impl<W: Wiring> SaveState for Board<W> {
                 "Pico BOOTSEL input differs from SoC".into(),
             ));
         }
+        if mimop_rp_common::usb::Participant::link(&mut system).paired_host() != companion.is_some()
+        {
+            return Err(StateError::InvalidState("USB companion mismatch".into()));
+        }
+        let companion = if let Some(saved) = companion {
+            let device = Rp2040System::from_state(*saved, None)?;
+            Some(Box::new(
+                mimop_rp_common::usb::Companion::resume(&mut system, device)
+                    .map_err(|e| StateError::InvalidState(e.into()))?,
+            ))
+        } else {
+            None
+        };
         *self = Self {
+            companion,
             wiring: std::marker::PhantomData,
+            config: self.config.clone(),
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             bootsel_pressed,
@@ -115,6 +139,7 @@ impl<W: Wiring> Board<W> {
         fork.system
             .set_boot_mode(self.system.boot_mode().clone())
             .map_err(StateError::InvalidState)?;
+        fork.config = self.config.clone();
         fork.restore_state(&bytes)?;
         fork.system = system;
         Ok(fork)

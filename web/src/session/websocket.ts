@@ -51,11 +51,14 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     uploads.delete(id);
     const epoch = generation;
     switch (command?.type) {
+      case "scenario_run":
+      case "scenario_stop": return emit({type:"scenario_error",epoch,message});
       case "save_state": return emit({ type:"state_error", requestId:command.requestId, epoch, message });
       case "restore_state": return emit({ type:"state_error", epoch, message });
       case "prepare_project":
       case "load_project": return emit({ type:"project_failed", epoch, message });
       case "board_input":
+      case "usb_peer":
       case "usb_serial":
       case "usb_cable":
       case "usb_dtr":
@@ -239,6 +242,9 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         emit({ ...v, type: "host_drives" });
         emit(v);
       }
+      if (v.scenario?.type === "scenario_started") {
+        emit({ type:"scenario_started",epoch });
+      } else if (["scenario_done","scenario_error","scenario_stopped"].includes(v.scenario?.type)) emit({...v.scenario,epoch});
       if (v.usbRecording) {
         for (const entry of usbInputs(v.usbRecording)) emit({ type:"input_applied", epoch, entry });
       }
@@ -258,7 +264,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     takeControl() { if (status.connection.state === "open") socket?.send(JSON.stringify({ type: "take_control", epoch:generation, id:++serial })); },
     send(command) {
       if (!socket || status.role !== "control" || status.connection.state !== "open") return;
-      if (command.type.includes("debug_snapshot") || command.type.startsWith("scenario_")) return;
+      if (command.type.includes("debug_snapshot") || (command.type.startsWith("scenario_") && !status.capabilities.scenarios)) return;
       if (command.type === "usb_serial") {
         for (let i = 0; i < command.data.length; i += 4000) usbQueue.push(command.data.slice(i, i + 4000));
         return sendUsb();
@@ -282,10 +288,11 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         send({ ...command, data:Array.from(command.data) });
       } else if ("data" in command) {
         const { data, type:kind } = command;
-        const attachment = command.type === "restore_state" ? command.firmware : undefined;
+        const peer = command.type === "load_project" ? command.peer : undefined;
+        const attachment = command.type === "restore_state" ? command.firmware : peer && { name:peer.spec, bytes:peer.bytes };
         const name = "name" in command ? command.name : attachment?.name;
         const length = data.length + (attachment?.bytes.length ?? 0);
-        if (!send({type:"begin", kind, name:name?.split(/[\\/]/).pop() || kind, length, stateLength:data.length,
+        if (!send({type:"begin", kind, name:name?.split(/[\\/]/).pop() || kind, length, stateLength:data.length, usbPeer:peer?.spec,
           forRestore:command.type === "set_boot_rom" && command.forRestore})) return;
         const ws = socket;
         uploads.set(id, () => {

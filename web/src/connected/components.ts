@@ -1,11 +1,13 @@
-import { BOARD_ART_BUTTONS } from "../boards";
+import { nativeBoard } from "../nativeBoard";
+import { BOARD_ART_BUTTONS, isKnownBoard } from "../boards";
 import type { Board } from "../wasm";
 import { headerPins, type HeaderPin } from "@sksat/mimop-component-view/data";
-import { componentExamples, isControl } from "./specs";
+import { componentExamples } from "./examples";
+import { isControl } from "./specs";
 
 const isRp = (board: Board) => board.startsWith("pico") || board.startsWith("xiao-rp");
 
-export type ComponentId = "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom";
+export type ComponentId = "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom" | "sram" | "nor" | "nand" | "sdram";
 interface Option { value: string; label: string }
 export interface ComponentKind {
   id: ComponentId;
@@ -23,7 +25,17 @@ const ACTIVE = { id: "active", label: "When pressed", choices: [
 const EEPROMS = [["24c01", "128 bytes"], ["24c02", "256 bytes"], ["24c32", "4 KiB"], ["24c64", "8 KiB"], ["24c128", "16 KiB"], ["24c256", "32 KiB"]];
 const ADDRESSES = Array.from({ length: 8 }, (_, i) => `0x5${i}`);
 
+const MEMORY = ["sram", "nor", "nand", "sdram"] as const;
+/** SRAM and NOR share the chip selects NE1 to NE4. */
+const chipSelect = (id: string) => id === "nor" ? "sram" : id;
 const KINDS: ComponentKind[] = [
+  ...MEMORY.map(id => ({
+    id, title: id.toUpperCase(), detail: "FMC, AF12 wiring", signals: [],
+    options: [
+      { id: "bank", label: "Bank", choices: Array.from({ length: id === "nand" ? 1 : id === "sdram" ? 2 : 4 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })) },
+      { id: "size", label: "Size", choices: [1, 2, 4, 8, 16].map(n => ({ value: String(n * 1048576), label: n + " MiB" })) },
+    ],
+  })),
   { id: "button", title: "Push button", detail: "Drives one pin while you press it", signals: ["pin"], options: [NAME, ACTIVE] },
   { id: "led", title: "LED", detail: "Lights when the pin is high", signals: ["pin"], options: [NAME] },
   { id: "joystick", title: "5-way joystick", detail: "Four directions and a center press, one pin each",
@@ -44,6 +56,9 @@ export const kindOf = (spec: string): ComponentKind | undefined => {
 /** The components that work on this board. */
 export function componentKinds(board: Board): ComponentKind[] {
   const chips = new Set(componentExamples(board).map(spec => kindOf(spec)?.id));
+  if (board === "nucleo-h743zi2" || board === "nucleo-h753zi") {
+    for (const id of MEMORY) chips.add(id);
+  }
   return KINDS.filter(({ id }) => id === "led" || id === "button" || id === "joystick" || (chips.has(id) && !(id === "eeprom" && isRp(board))));
 }
 
@@ -60,6 +75,14 @@ export function componentTitle(spec: string) {
   const kind = kindOf(spec);
   if (!kind) return head;
   return fields.get("name") ? `${kind.title} ${fields.get("name")}` : `${kind.title} (${head.toUpperCase().split("@")[0]})`;
+}
+
+/** What a chip is, and below it the model and the address. A control has a name of its own. */
+export function chipLabel(spec: string): { title?: string; detail?: string } {
+  const kind = kindOf(spec);
+  if (!kind || isControl(spec)) return {};
+  const [model, address] = fieldsOf(spec).head.split("@");
+  return { title: kind.title, detail: [model.toUpperCase(), address?.toLowerCase()].filter(Boolean).join(" · ") };
 }
 
 /** What each header pin is used for by the components on the board. */
@@ -91,7 +114,7 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
   const buttons = Object.values(BOARD_ART_BUTTONS[board] ?? {});
   // The labels with an Arduino name are easier to find on the board than the others.
   const arduino = ({ aliases }: HeaderPin) => aliases.some(alias => /^[AD]\d+$/.test(alias));
-  const header = headerPins(board).filter(({ gpio }) => gpio === undefined || !buttons.includes(gpio))
+  const header = (isKnownBoard(board) ? headerPins(board) : nativeBoard(board)?.inventory.pins ?? []).filter(({ gpio }) => gpio === undefined || !buttons.includes(gpio))
     .sort((a, b) => Number(arduino(b)) - Number(arduino(a)));
   const uses = pinUses(header, kind.id === "led" ? [] : specs);
   const control = kind.signals.every(signal => !BUS.has(signal));
@@ -131,7 +154,12 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
     taken.add(name);
   }
 
-  for (const { id, choices } of kind.options) values[id] = choices?.[0].value ?? "";
+  if (kind.options.some(({ id }) => id === "bank")) {
+    const used = new Set(specs.map(fieldsOf).filter(({ head }) => chipSelect(head) === chipSelect(kind.id)).map(({ fields }) => fields.get("bank")));
+    kind = { ...kind, options: kind.options.map(option => option.id === "bank"
+      ? { ...option, choices: option.choices?.filter(({ value }) => !used.has(value)) } : option) };
+  }
+  for (const { id, choices } of kind.options) values[id] = choices?.[0]?.value ?? "";
   if (kind.id === "eeprom") {
     values.model = "24c02";
     const used = new Set(specs.map(spec => fieldsOf(spec).head.split("@")[1]?.toLowerCase()));
@@ -147,6 +175,7 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
 export function draftSpec({ kind }: Draft, values: Record<string, string>, board: Board) {
   const head = kind.id === "eeprom" ? `${values.model}@${values.address}` : kind.id;
   const fields = kind.signals.map(signal => `${signal}=${values[signal]}`);
+  if (values.bank && values.size) fields.push(`bank=${values.bank}`, `size=${values.size}`);
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);
   if (values.active === "high") fields.push("active=high");
   // The pins of the example reach two controllers. For others the emulator finds the controller.
@@ -157,6 +186,7 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
 }
 
 export function draftError({ kind }: Draft, values: Record<string, string>, board: Board) {
+  if (values.bank === "") return "Every bank for this memory is in use.";
   const missing = kind.signals.filter(signal => !values[signal]);
   if (missing.length) return `Choose a pin for ${missing.map(signal => signal.toUpperCase()).join(", ")}.`;
   if (new Set(kind.signals.map(signal => values[signal])).size < kind.signals.length) return "Each signal needs a pin of its own.";

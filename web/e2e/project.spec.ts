@@ -40,7 +40,8 @@ test("components are wired to the board and share its zoom", async ({ page }) =>
   }
   await page.keyboard.press("Escape");
   const wires = page.locator(".component-wires .wire");
-  await expect(wires).toHaveCount(5);
+  // The button also connects to GND.
+  await expect(wires).toHaveCount(6);
 
   const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
   const board = await box(".pico-board-svg-wrapper");
@@ -79,7 +80,7 @@ test("GamePico shows a stick on each side of its display", async ({ page }) => {
   await expect(lcd).toBeVisible();
   const board = page.locator(".pico-board-svg-wrapper");
   await expect(board).toBeVisible();
-  await expect(page.locator(".component-wires .wire")).toHaveCount(16);
+  await expect(page.locator(".component-wires .wire")).toHaveCount(18);
   await sides();
 });
 
@@ -200,6 +201,30 @@ test("project links, failed replacement, firmware edits and the unsaved dialog",
   await page.goto("/?project=press#v=1&board=blue-pill");
   await expect(page.locator("#board-select")).toHaveAttribute("data-board","blue-pill");
   await expect(project).toHaveText(/Untitled/);
+});
+
+test("offers to reload a page from before a deployment", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#project-select")).toBeVisible();
+  await page.route("**/nucleo-eeprom.elf", route => route.fulfill({ status: 404 }));
+  await loadExample(page, "nucleo-eeprom");
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  await expect(reload).toHaveCount(0);
+  await page.getByRole("button", { name: "Dismiss sample error" }).click();
+
+  const entry = /src="[^"]+"(?=><\/script>\s*<\/body>)/;
+  await page.route(url => url.pathname === "/", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(entry, 'src="/assets/index-new.js"') });
+  }, { times: 1 });
+  await loadExample(page, "nucleo-eeprom");
+  await expect(page.getByRole("alert")).toContainText("mimop has been updated");
+  await page.unroute("**/nucleo-eeprom.elf");
+  await reload.click();
+  await expect(reload).toHaveCount(0);
+  await loadExample(page, "nucleo-eeprom");
+  await expect(page.locator("#project-select")).toHaveText(/EEPROM/);
 });
 
 test("a failed save keeps the dialog open until Discard",async({page})=>{

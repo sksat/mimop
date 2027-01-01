@@ -63,3 +63,34 @@ fn unsupported_sources() {
         assert!(s.halt_reason().unwrap().contains("TIM DMA request"));
     }
 }
+
+#[test]
+fn packed_double_buffer_on_timer_update() {
+    // RM0383 and RM0390 §9.3, Tables 27/28 respectively. TIM2_UP on DMA1 S1 CH3.
+    let mut s = machine();
+    for (a, v) in [
+        (0x40023830, 1 << 21),
+        (0x40023840, 1),
+        (0x4000000c, 256),
+        (MEM, 0x44332211),
+        (UP + 4, 4),
+        (UP + 8, MEM),
+        (UP + 12, MEM + 16),
+        (UP + 16, MEM + 20),
+        (UP + 20, 7),
+        (UP, 3 << 25 | 0x44701),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    for i in 1..=12 {
+        s.cpu_write32(0x40000014, 1).unwrap();
+        s.run_until(mimop::time::Tick(i));
+        if i == 4 {
+            assert_ne!(s.cpu_read32(UP).unwrap() & (1 << 19), 0);
+            s.cpu_write32(UP + 12, MEM + 24).unwrap();
+        }
+    }
+    for offset in [16, 20, 24] {
+        assert_eq!(s.cpu_read32(MEM + offset), Ok(0x44332211));
+    }
+}

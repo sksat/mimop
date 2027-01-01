@@ -106,9 +106,8 @@ pub struct TimCapabilities {
     pub dmar: u32,
     /// Implemented OR bits; 0 when the register is absent.
     pub or: u32,
-    /// OR bits that replace a GPIO TI source by an internal signal, and that source
-    /// (RM0383 §13.4.21, §14.5.13).
-    pub ti_remap: Option<(u32, u8)>,
+    /// Two-bit OR field shift, bitmap of unsupported selections and affected TI index.
+    pub ti_remap: Option<(u8, u8, u8)>,
 }
 impl TimCapabilities {
     const fn width(self) -> u32 {
@@ -129,6 +128,22 @@ pub trait TimInstance:
     /// Master index and whether ITR selects OC1 instead of TRGO.
     fn itr(self, _ts: usize) -> Option<(usize, bool)> {
         None
+    }
+    /// True when TS and the option register select the connected USB FS controller.
+    fn usb_sof(self, _ts: u32, _options: u32) -> bool {
+        false
+    }
+    /// Whether `ts` selects the start of cycle of a time-triggered CAN controller.
+    fn can_cycle(self, _ts: u32) -> bool {
+        false
+    }
+    /// Whether the SoC drives this selection of TISEL other than the pad.
+    fn internal_input(self, _channel: usize, _select: u32) -> bool {
+        false
+    }
+    /// An option register can disconnect a timer master even without a replacement signal.
+    fn unconnected_itr(self, _ts: u32, _options: u32) -> bool {
+        false
     }
     /// Bonded trigger from a peripheral without an event producer.
     fn dormant_trigger(self, _ts: u32) -> bool {
@@ -794,7 +809,14 @@ impl<I: TimInstance> Tim<I> {
             reg::DCR if (n & 31) + (n >> 8 & 31) > 17 => {
                 return Some("unsupported: TIM DMA burst outside CR1..BDTR");
             }
-            reg::SR => self.set(offset, old & (value | !lanes)),
+            reg::SR => {
+                let held = if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) {
+                    self.system_break_flag()
+                } else {
+                    0
+                };
+                self.set(offset, old & (value | !lanes) | held);
+            }
             reg::EGR => {
                 if n & 32 != 0 {
                     self.transfer_controls();
@@ -904,13 +926,12 @@ impl<I: TimInstance> Tim<I> {
                 offset == reg::BDTR && old & 0x8000 == 0 || offset == reg::CCER,
             );
         }
-        if self.sms() >= 4 && self.ts() < 4 && self.itr().is_none() || self.sms() > 8 {
+        if self.sms() >= 4 && self.ts() < 4 && self.itr().is_none() && !self.external_itr()
+            || self.sms() > 8
+        {
             return Some("unsupported: TIM slave mode trigger source");
         }
-        if offset == reg::SMCR
-            && value & lanes & 0x300000 != 0
-            && !self.id.dormant_trigger(self.ts())
-        {
+        if offset == reg::SMCR && value & lanes & 0x300000 != 0 && !self.external_itr() {
             return Some("unsupported: TIM extended trigger selection");
         }
         if (1..=3).contains(&self.sms()) && self.mask(reg::CR1) & 16 == 0 {
@@ -943,9 +964,32 @@ impl<I: TimInstance> Tim<I> {
     pub fn irq(&self) -> bool {
         self.get(reg::SR) & self.get(reg::DIER) & 0x7f != 0 || self.break_irq()
     }
+    fn system_break_flag(&self) -> u32 {
+        if self.id.capabilities().sr & 0x2000 != 0 {
+            0x2000
+        } else {
+            128
+        }
+    }
+    /// A system break bypasses the application break filter and enable.
+    pub fn system_break(&mut self, active: bool, now: Tick) {
+        if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) == active {
+            return;
+        }
+        self.sync(now);
+        let bridge = self.bridge.get_or_insert_with(Default::default);
+        if active {
+            bridge.breaks |= 1;
+            self.break_request(1);
+            self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
+            self.set(reg::SR, self.get(reg::SR) | self.system_break_flag());
+        } else {
+            bridge.breaks &= !1;
+        }
+    }
     /// Whether the break interrupt is pending.
     pub fn break_irq(&self) -> bool {
-        self.get(reg::SR) & 0x180 != 0 && self.get(reg::DIER) & 128 != 0
+        self.get(reg::SR) & 0x2180 != 0 && self.get(reg::DIER) & 128 != 0
     }
     /// Whether the trigger or commutation interrupt is pending.
     pub fn trigger_commutation_irq(&self) -> bool {

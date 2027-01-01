@@ -42,6 +42,7 @@ fn sevonpend_is_local_and_independent_of_enable_and_primask() {
             for sev in [false, true] {
                 for asleep in [false, true] {
                     let mut s = machine(core, &[if asleep { WFE } else { 0xbf00 }, WFE, WFE]);
+                    scs(&mut s, core).eppb_write(8, 1); // Table 371 LIGHT_SLEEP
                     if sev {
                         let scs = if core == 0 { &mut s.scs0 } else { &mut s.scs1 };
                         scs.write(SCR, SEVONPEND);
@@ -75,6 +76,7 @@ fn sevonpend_is_local_and_independent_of_enable_and_primask() {
 #[test]
 fn asserted_level_needs_icpr_for_a_second_event() {
     let mut s = machine(0, &[WFE, WFE, WFE, 0xe7fe]);
+    s.scs0.eppb_write(8, 1); // Table 371 LIGHT_SLEEP
     s.scs0.write(SCR, SEVONPEND);
     s.periph.timer0.write(Tick(0), 0x40, 1);
     s.periph.timer0.write(Tick(0), 0x44, 1);
@@ -240,6 +242,7 @@ fn peer_sev_resumes_wfe_before_cpsie_dispatches() {
     for core in 0..2 {
         // Core 1 can resume in the SEV tick, so leave a NOP before CPSIE.
         let mut s = irq_machine(core, &[WFE, 0xbf00, 0xb662, 0xe7fe]);
+        scs(&mut s, core).eppb_write(8, 1); // Table 371 LIGHT_SLEEP
         let peer = cpu(&mut s, 1 - core).reg.pc();
         s.bus
             .sram_mut()
@@ -274,7 +277,7 @@ fn timer_alarm_between_cpsid_and_cpsie_requires_sevonpend() {
             assert!(nvic(&mut s, core).is_pending(0));
             assert!(cpu(&mut s, core).reg.primask);
             assert_eq!(s.is_wfe_sleeping(core), !sev);
-            for _ in 0..4 {
+            for _ in 0..9 {
                 assert!(s.step_one());
             }
             assert_eq!(s.is_wfe_sleeping(core), !sev);

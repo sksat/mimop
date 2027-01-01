@@ -252,6 +252,12 @@ impl Host {
             d.handshake(at, false);
         }
     }
+    pub(crate) fn step_with_sof(&mut self, d: &mut impl UsbDevicePort, at: u64) -> bool {
+        let before = self.number;
+        self.step(d, at);
+        self.cursor == 1 && self.number != before
+    }
+
     /// Dispatch one event returned by next_due.
     pub fn step(&mut self, d: &mut impl UsbDevicePort, at: u64) {
         if !d.pull_up() {
@@ -301,9 +307,7 @@ impl Host {
             && let Some(Transfer::Iso { endpoint, data }) = &mut self.raw.active
         {
             self.cursor = COUNT + 1;
-            let r = d
-                .iso(at, self.address, *endpoint, data)
-                .filter(|&n| n <= data.len())
+            let r = bus::iso(d, at, self.address, *endpoint, data)
                 .map(|n| {
                     if *endpoint & 128 != 0 {
                         data[..n].to_vec()
@@ -318,7 +322,16 @@ impl Host {
         let Some(token) = self.slot(i) else {
             return;
         };
-        let answer = d.token(at, token);
+        let answer = bus::fs_transaction(
+            d,
+            at,
+            if token.ep == 0 {
+                Endpoint::Control
+            } else {
+                Endpoint::Bulk
+            },
+            token,
+        );
         match answer {
             Answer::Stall if i == 0 && self.raw.active.is_some() => {
                 self.raw.finish(Err(Status::Stalled));

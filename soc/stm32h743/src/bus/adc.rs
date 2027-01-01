@@ -178,7 +178,15 @@ impl Stm32h743Bus {
             .chain(dac.deadline())
             .min();
         self.adc.pads = self.adc.model.watches_pads() || enabled && dac.watches_exti9();
-        let mask = self.adc.model.watch_mask() | self.adc.dac_mask | self.blanking().2;
+        let mask = self.adc.model.watch_mask()
+            | self.adc.dac_mask
+            | self.blanking().2
+            | self.can.watched
+            | if self.mux.listens(Some(7), Some(7)) {
+                1 << TimId::Tim12 as usize
+            } else {
+                0
+            };
         // Lazy timers can still point at periods before ADSTART. Only subsequent edges count.
         let mut added = mask & !self.adc.watched;
         while added != 0 {
@@ -211,11 +219,20 @@ impl Stm32h743Bus {
             .chain(self.blanking().1)
             .chain(self.adc.model.trigger_deadline(&self.tim))
             .chain(
+                (self.adc.watched & (1 << TimId::Tim12 as usize) != 0)
+                    .then(|| self.tim[TimId::Tim12 as usize].trigger_deadline(None))
+                    .flatten(),
+            )
+            .chain(
                 self.adc
                     .model
                     .dac()
                     .timers()
                     .filter(|_| self.adc.dac_mask != 0)
+                    .filter_map(|i| self.tim[i].trigger_deadline(None)),
+            )
+            .chain(
+                mimop_stm32_common::boundary::indices(self.can.watched.into())
                     .filter_map(|i| self.tim[i].trigger_deadline(None)),
             )
             .min()

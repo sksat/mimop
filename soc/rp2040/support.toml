@@ -1,0 +1,119 @@
+# What mimop emulates of this chip: "full", "partial", "missing" or "absent" (not on the chip).
+# docs/support.toml has the names. After a change, run `python3 scripts/support.py`.
+cpu = "2× Cortex-M0+"
+# README rows for which the chip has no hardware.
+absent = ["dsp", "fpu", "i2s", "dac", "analog", "ramecc", "rtc-backup", "crc", "ethernet", "can", "external-memory", "sdio", "camera-display", "radio", "usb-pd"]
+
+[core]
+instruction-set = "full"
+mpu = "full"
+probe-rs = "full"
+revisions = "full"
+errata = "partial"
+
+[rp-usb]
+registers = "partial"
+endpoints = "full"
+buffers = "full"
+isochronous = "full"
+buffer-status = "full"
+abort-and-stall = "full"
+interrupts = "full"
+bus-events = "partial"
+errors = "partial"
+muxing-and-power = "partial"
+phy-direct = "partial"
+clocks-and-wake = "partial"
+phy-pads = "absent"
+debug-registers = "absent"
+endpoint-errors = "absent"
+virtual-host = "partial"
+
+[rp-cores]
+arm-cores = "full"
+gpio-coprocessor = "absent"
+dcp = "absent"
+rcp = "absent"
+run-reset = "full"
+glitch-detector = "absent"
+boot-rom = "full"
+usb-boot = "full"
+sleep-on-exit = "full"
+
+[rp-sio]
+gpio-fifo-spinlocks = "full"
+divider = "full"
+interpolators = "full"
+doorbells = "absent"
+nonsecure-mirror = "absent"
+tmds = "absent"
+
+[rp-gpio]
+pulls-and-enables = "full"
+isolation = "absent"
+pin-interrupts = "full"
+qspi-pin-interrupts = "full"
+
+[rp-serial]
+uart = "full"
+uart-flow-control = "full"
+spi = "full"
+spi-slave = "full"
+spi-microwire-ti = "full"
+spi-timeout = "full"
+i2c = "full"
+i2c-addressing = "full"
+i2c-arbitration = "full"
+i2c-smbus = "absent"
+
+[rp-flash]
+serial-controller = { status = "full", note = "SSI FIFO, single, dual and quad transfers, addresses through 60 bits" }
+mapped-reads = { status = "full", note = "Lookup, allocate and bypass aliases, timed SSI misses in exact mode" }
+maintenance = { status = "full", note = "Flush waits, status polling and line invalidation" }
+cache-as-sram = { status = "full", note = "Mirrored RAM, retained data and write-to-read wait state" }
+nor-programming = { status = "full", note = "Page program, erase and timed BUSY" }
+
+[rp-dma]
+dma = "full"
+sniffer-timers-priority = "full"
+addressing-modes = "absent"
+pwm-requests = "full"
+xip-requests = "full"
+sha256-requests = "absent"
+dma-security = "absent"
+pio = "full"
+pio-v1 = "absent"
+pio-sticky = "full"
+
+[rp-sleep]
+sleep = "full"
+dormant = "full"
+timer-wake = "full"
+infrastructure-gates = "full"
+powman = "absent"
+
+[rp-other]
+timers-adc-watchdog = "full"
+rtc = "full"
+usb-host = "full"
+sha256 = "absent"
+trng = "absent"
+otp = "absent"
+hstx = "absent"
+busctrl = "partial"
+nmi-mask = "full"
+sync-bypass = "partial"
+memory-power = "full"
+dbgforce = "partial"
+frequency-counter = "full"
+sys-clock-rate = "missing"
+resus = "full"
+tbman = "full"
+qmi-direct-tx = "absent"
+cycle-counter = "absent"
+gdb = "full"
+arm-debug-port = "partial"
+trace-fifo = "absent"
+cti = "absent"
+itm-stimulus = "absent"
+trace-generation = "absent"

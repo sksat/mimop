@@ -23,7 +23,7 @@ impl<W: Wiring> PinWiring for Board<W> {
 
     fn pad(&self, name: &str) -> Option<(Pad, String)> {
         let pad = match self.pin_by_name(name) {
-            Some(n) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
+            Some(n) => (port_at(usize::from(n / 16))?, usize::from(n % 16)),
             None if name == "PF0" => (PortId::F, 0),
             None if name == "PF1" => (PortId::F, 1),
             None if name == "PF2" => (PortId::F, 2),

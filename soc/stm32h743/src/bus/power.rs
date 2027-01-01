@@ -31,6 +31,7 @@ impl Stm32h743Bus {
         self.sync_watchdogs(self.now);
         self.refresh_security();
         self.refresh_qspi();
+        self.refresh_fdcan();
         self.refresh_adc();
         self.bind_stop_usarts();
         self.deadline.set(None);
@@ -148,7 +149,7 @@ impl Stm32h743Bus {
     }
 
     fn bdma_due(&self) -> bool {
-        self.rcc.bdma_enabled() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
+        self.bdma_running() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
     }
 
     pub(crate) fn exit_stop(&mut self) -> Result<(), &'static str> {

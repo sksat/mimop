@@ -4,9 +4,11 @@
 
 pub mod adc;
 pub mod bus;
+pub mod busctrl;
 pub mod clock_gates;
 pub mod dma;
 pub mod elf;
+pub mod syscfg;
 pub use mimop::errata;
 pub mod gpio;
 pub mod interp;
@@ -59,8 +61,11 @@ pub enum Dormant {
     Rosc,
     Starting(u64),
     PowerDown,
+    /// `clk_sys` has no running source. The clocks change next at this tick.
+    ClockLost(u64),
 }
 impl Dormant {
+    pub const CLOCK_LOST: &'static str = "clk_sys is stopped because its source is not running. Only a reset with RUN or a power cycle restarts the chip";
     pub const EXTERNAL_WAIT: &'static str = "DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped";
     pub fn waiting(self) -> bool {
         matches!(self, Self::Xosc | Self::Rosc)

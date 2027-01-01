@@ -15,7 +15,7 @@
 //!
 //! # Fidelity model
 //!
-//! Every in-scope instruction is modelled on the six architected words
+//! Every listed instruction is modelled on the six architected words
 //! (`xm`, `ym`, the 14-bit exponents, the 4-bit flags, the 9-bit status)
 //! with the datapath the datasheet describes:
 //!
@@ -75,12 +75,7 @@
 //! what the SDK multiply needs), `VERSION`, non-canned instruction
 //! sequences, NaN payloads, timing.
 //!
-//! Out of scope (listed instructions answer [`DcpFault::Unimplemented`],
-//! which halts the core with `CpuError::Unimplemented`): ddiv, dsqrt, fdiv,
-//! fsqrt (and the `_fast` variants) and FMA — their initial approximation
-//! tables need HIL data — and everything only they use (`WXDD`, `WXDQ`,
-//! `WXFD`, `WXFQ`, `SQR0`, `NORM`, `RDFD`, `RDFQ`, `RYMR`, `RXMQ`, `RDDD`,
-//! `RDDQ`, `RXMS` / `RYMS` with `s != 0`, and their `P` forms).
+//! The SDK refines Q31 seeds. The silicon lookup table entries are unpublished.
 //! Encodings the SDK does not list (any `MCR`, `CDP2`, `MCRR2`, other
 //! opc1/CRn/CRm/opc2 values) are UNDEFINED ([`DcpFault::Undefined`] →
 //! UNDEFINSTR, not modelled → halt); silicon decode of unlisted encodings is
@@ -337,52 +332,6 @@ pub enum EngagedEffect {
 }
 
 impl DcpOp {
-    /// Whether this step models the instruction (else `Unimplemented`).
-    pub fn is_implemented(self) -> bool {
-        use DcpOp::*;
-        matches!(
-            self,
-            Wxmd | Wymd
-                | Wefd
-                | Wxup
-                | Wyup
-                | Wxyu
-                | Wxms
-                | Wxmo
-                | Wxuc
-                | Wxic
-                | Wxdc
-                | Wxfc
-                | Wxfm
-                | Init
-                | Add0
-                | Add1
-                | Sub1
-                | Nrdf
-                | Nrdd
-                | Ntdc
-                | Nrdc
-                | Rxvd
-                | Rcmp
-                | Rdfa
-                | Rdfs
-                | Rdfm
-                | Rdfg
-                | Rdic
-                | Rduc
-                | Rxmd
-                | Rymd
-                | Refd
-                | Rxms(0)
-                | Ryms(0)
-                | Rxyh
-                | Rdda
-                | Rdds
-                | Rddm
-                | Rddg
-        )
-    }
-
     /// The instruction's effect on the engaged flag.
     pub fn engaged_effect(self) -> EngagedEffect {
         use DcpOp::*;
@@ -704,16 +653,11 @@ pub fn decode(request: &CoprocRequest) -> Option<DcpInsn> {
 pub enum DcpFault {
     /// Not a listed DCP encoding → UNDEFINED.
     Undefined,
-    /// A listed DCP instruction outside this step's scope.
-    Unimplemented,
 }
 
 /// Execute one CPACR-approved request on a DCP instance.
 pub fn execute(dcp: &mut DcpState, request: &CoprocRequest) -> Result<CoprocResponse, DcpFault> {
     let insn = decode(request).ok_or(DcpFault::Undefined)?;
-    if !insn.op.is_implemented() {
-        return Err(DcpFault::Unimplemented);
-    }
     let (lo, hi) = match *request {
         CoprocRequest::Mcrr { lo, hi, .. } => (lo, hi),
         _ => (0, 0),
@@ -818,8 +762,47 @@ pub fn execute(dcp: &mut DcpState, request: &CoprocRequest) -> Result<CoprocResp
             let (lo, hi) = dcp.refd();
             CoprocResponse::Pair { lo, hi }
         }
-        DcpOp::Rxms(0) => split(dcp.xm),
-        DcpOp::Ryms(0) => split(dcp.ym),
+        DcpOp::Rxms(n) => split(dcp.xm >> n),
+        DcpOp::Ryms(n) => split(dcp.ym >> n),
+        DcpOp::Rymr | DcpOp::Rxmq => {
+            let root = insn.op == DcpOp::Rxmq;
+            let m = if root { dcp.xm } else { dcp.ym };
+            let x = m as f64 / (1u64 << 62) as f64;
+            let divisor = if root { x.sqrt() } else { x };
+            let lo = (2147483648.0 / divisor) as u32;
+            CoprocResponse::Pair {
+                lo: lo.min(i32::MAX as u32),
+                hi: (m >> if root { 32 } else { 31 }) as u32,
+            }
+        }
+        DcpOp::Sqr0 => {
+            let e = exp_value(dcp.xe) - 1023;
+            dcp.xm <<= e & 1;
+            dcp.xe = exp_reg((e >> 1) + 1023);
+            CoprocResponse::Done
+        }
+        DcpOp::Norm => {
+            normalise_round(dcp, 0, Rounding::Truncate);
+            CoprocResponse::Done
+        }
+        DcpOp::Wxdd | DcpOp::Wxfd => {
+            // The SDK returns a Q57 quotient for doubles and Q61 for singles.
+            let shift = if insn.op == DcpOp::Wxdd { 5 } else { 1 };
+            dcp.xm = join(lo, hi);
+            dcp.xe = exp_reg(exp_value(dcp.xe) - exp_value(dcp.ye) + 1023 + shift);
+            dcp.xf ^= dcp.yf & FLAG_SIGN;
+            CoprocResponse::Done
+        }
+        DcpOp::Wxdq | DcpOp::Wxfq => {
+            let shift = if insn.op == DcpOp::Wxdq { 2 } else { 1 };
+            dcp.xm = join(lo, hi);
+            dcp.xe = exp_reg(exp_value(dcp.xe) + shift);
+            CoprocResponse::Done
+        }
+        DcpOp::Rddd => split(pack_div(dcp, &F64)),
+        DcpOp::Rdfd => CoprocResponse::Word(pack_div(dcp, &F32) as u32),
+        DcpOp::Rddq => split(pack_sqrt(dcp, &F64)),
+        DcpOp::Rdfq => CoprocResponse::Word(pack_sqrt(dcp, &F32) as u32),
         DcpOp::Rxyh => CoprocResponse::Pair {
             lo: (dcp.xm >> 32) as u32,
             hi: (dcp.ym >> 32) as u32,
@@ -834,7 +817,6 @@ pub fn execute(dcp: &mut DcpState, request: &CoprocRequest) -> Result<CoprocResp
         DcpOp::Rdfg => CoprocResponse::Word(pack_general(dcp, &F32) as u32),
         DcpOp::Rdic => CoprocResponse::Word(read_int(dcp) as u32),
         DcpOp::Rduc => CoprocResponse::Word(read_uint(dcp)),
-        op => unreachable!("{op:?} is not implemented"),
     };
     match insn.op.engaged_effect() {
         EngagedEffect::Set if !insn.peek => dcp.set_engaged(true),
@@ -1065,6 +1047,11 @@ fn normalise_round(d: &mut DcpState, guard: u32, rounding: Rounding) {
         m <<= up;
         e -= up as i32;
     }
+    if guard == 0 {
+        d.xm = m;
+        d.xe = exp_reg(e);
+        return;
+    }
     let half = 1u64 << (guard - 1);
     let rem = m & ((1 << guard) - 1);
     m &= !((1 << guard) - 1);
@@ -1173,6 +1160,27 @@ fn pack_mul(d: &DcpState, fmt: &Format) -> u64 {
         fmt.signed(neg, 0)
     } else {
         fmt.finite(neg, d.xe, d.xm)
+    }
+}
+
+fn pack_div(d: &DcpState, fmt: &Format) -> u64 {
+    let neg = d.xf & FLAG_SIGN != 0;
+    if (d.xf | d.yf) & FLAG_NAN != 0 || d.xf & d.yf & (FLAG_INF | FLAG_ZERO) != 0 {
+        fmt.nan
+    } else if d.xf & FLAG_INF != 0 || d.yf & FLAG_ZERO != 0 {
+        fmt.signed(neg, fmt.inf())
+    } else if d.yf & FLAG_INF != 0 {
+        fmt.signed(neg, 0)
+    } else {
+        pack_general(d, fmt)
+    }
+}
+
+fn pack_sqrt(d: &DcpState, fmt: &Format) -> u64 {
+    if d.xf & (FLAG_SIGN | FLAG_ZERO) == FLAG_SIGN {
+        fmt.nan
+    } else {
+        pack_general(d, fmt)
     }
 }
 
@@ -1843,28 +1851,7 @@ mod tests {
     }
 
     #[test]
-    fn out_of_scope_instructions_fault_without_side_effects() {
-        for op in DcpOp::all().into_iter().filter(|op| !op.is_implemented()) {
-            let forms: &[bool] = if op.is_read() {
-                &[false, true]
-            } else {
-                &[false]
-            };
-            for &peek in forms {
-                let mut d = DcpState {
-                    xm: 7,
-                    status: STATUS_ENGAGED,
-                    ..Default::default()
-                };
-                let before = d;
-                assert_eq!(
-                    execute(&mut d, &DcpInsn { op, peek }.request(1, 2)),
-                    Err(DcpFault::Unimplemented),
-                    "{op:?}"
-                );
-                assert_eq!(d, before);
-            }
-        }
+    fn unlisted_mcr_is_undefined() {
         let mut d = DcpState::default();
         let mcr = CoprocRequest::Mcr {
             two: false,
@@ -2372,7 +2359,7 @@ mod tests {
         /// state (WEFD / WXMD can load anything): no panic, no overflow.
         #[test]
         fn implemented_instructions_never_panic(s in any_state(), lo in any::<u32>(), hi in any::<u32>()) {
-            for op in DcpOp::all().into_iter().filter(|op| op.is_implemented()) {
+            for op in DcpOp::all() {
                 for peek in [false, true] {
                     if peek && !op.is_read() {
                         continue;

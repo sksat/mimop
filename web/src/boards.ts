@@ -1,29 +1,20 @@
-import { boards, BOARD_ART_BUTTONS } from "@sksat/mimop-component-view/data";
-export { BOARD_ART_BUTTONS };
-import type { Board } from "./wasm";
+import { nativeBoard } from "./nativeBoard";
+import { builtinBoards, uartPorts, BOARD_ART_BUTTONS as artButtons } from "@sksat/mimop-component-view/data";
+export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = artButtons;
+import type { Board, BuiltinBoard } from "./wasm";
 
 export interface BoardInfo {
   id: Board;
   displayName: string;
 }
 
-export const BOARDS: BoardInfo[] = boards.filter(board => board.id !== "pico-w");
+export const BOARDS: { id: BuiltinBoard; displayName: string }[] = builtinBoards.map(({id,displayName}) => ({id, displayName}));
 
 export function getBoardInfo(id: Board): BoardInfo {
-  return BOARDS.find((b) => b.id === id)!;
+  return BOARDS.find((b) => b.id === id) ?? {id,displayName:nativeBoard(id)?.view?.name ?? id};
 }
 
-/**
- * WF-D: highest UART port index the frontend keeps state for, plus one.
- *
- * `useEmulatorWorker` holds one discrete `useState` per port rather than
- * a `Record<number, string>`, so the port count is baked into the hook.
- * `boards.test.ts` asserts every `BOARD_UART_PORTS` entry stays below
- * this bound, which is what stops an extra UART from being drained by the
- * worker and then dropped on the floor by a hook that has nowhere to put
- * it.
- */
-export const MAX_UART_PORTS = 3;
+export const MAX_UART_PORTS = 8;
 
 /**
  * WF-D: the UART ports the workbench surfaces for each board.
@@ -44,22 +35,7 @@ export const MAX_UART_PORTS = 3;
  * `Board::drain_uart_tx` returns empty for every other index
  * there, so listing more ports would only render dead panes.
  */
-export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
-  pico: [0, 1],
-  pico2: [0, 1],
-  "xiao-rp2040": [0, 1],
-  "xiao-rp2350": [0, 1],
-  "xiao-ch32x035": [0],
-  "nrf52840-dk": [0, 1], "xiao-nrf52840": [0, 1],
-  "arduino-uno": [0],
-  "nucleo-f411re": [0],
-  "nucleo-l476rg": [0],
-  "nucleo-f446re": [0],
-  "nucleo-g071rb": [0],
-  "nucleo-h743zi2": [0],
-  "nucleo-h753zi": [0],
-  "blue-pill": [0, 1, 2],
-};
+export const BOARD_UART_PORTS: Record<Board, readonly number[]> = uartPorts;
 
 /**
  * WF-D: `BOARD_UART_PORTS` lookup for callers that hold an unvalidated
@@ -77,6 +53,8 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
  * fires — and hand the drain loop a `Function` to iterate.
  */
 export function uartPortsForBoard(board: string): readonly number[] {
+  const native = nativeBoard(board);
+  if (native) return native.inventory.ports;
   return Object.hasOwn(BOARD_UART_PORTS, board)
     ? (BOARD_UART_PORTS as Record<string, readonly number[]>)[board]
     : [0];
@@ -86,9 +64,9 @@ const STORAGE_KEY = "mimop:board";
 const URL_PARAM = "board";
 
 /** First entry of BOARDS is the default / fallback board. */
-const DEFAULT_BOARD: Board = BOARDS[0].id;
+const DEFAULT_BOARD: Board = "pico";
 
-export function isKnownBoard(value: string | null): value is Board {
+export function isKnownBoard(value: string | null): value is BuiltinBoard {
   return BOARDS.some((b) => b.id === value);
 }
 

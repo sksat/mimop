@@ -12,7 +12,7 @@ use crate::sio::GpioState;
 use crate::system::{BootParams, Peripherals, RomSend, StepEffects};
 
 /// Version of the RP2040 payload schema.
-pub const RP2040_STATE_SCHEMA_VERSION: u32 = 25;
+pub const RP2040_STATE_SCHEMA_VERSION: u32 = 29;
 
 /// Architectural fields retained across an RP2040 restore.
 /// Debugger clients must reapply host software breakpoints. Debug halt is
@@ -164,7 +164,7 @@ mod tests {
             .load(0x2000_0000, &0x6008u16.to_le_bytes());
         system.core0.cpu.pc = 0x2000_0000;
         system.core0.cpu.r[0] = 0x1234_5678;
-        system.core0.cpu.r[1] = 0x4003_0000;
+        system.core0.cpu.r[1] = 0x4003_0100;
         system.step_one();
         assert!(!system.is_halted());
         assert_eq!(system.lenient_mmio_warnings().len(), 1);
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(restored.lenient_mmio_warnings(), warnings);
         let mut fork = restored.fork().unwrap();
         assert_eq!(fork.save_state().unwrap(), bytes);
-        fork.core0.cpu.r[1] = 0x4003_0004;
+        fork.core0.cpu.r[1] = 0x4003_0104;
         fork.core0.cpu.pc = 0x2000_0000;
         fork.step_one();
         assert_eq!(fork.lenient_mmio_warnings().len(), 2);
@@ -212,7 +212,7 @@ mod tests {
             .sram_mut()
             .load(0x2000_0000, &0x6808u16.to_le_bytes());
         target.core0.cpu.pc = 0x2000_0000;
-        target.core0.cpu.r[1] = 0x4006_c000;
+        target.core0.cpu.r[1] = 0x4006_c100;
         target.step_one();
         let before = target.save_state().unwrap();
         let warnings = target.lenient_mmio_warnings();
@@ -341,8 +341,8 @@ mod lenient_state_tests {
         let valid = LenientMmioWarningState {
             block_name: "TBMAN".into(),
             block_base: 0x4006_c000,
-            address: 0x4006_c000,
-            first_address: 0x4006_c000,
+            address: 0x4006_c100,
+            first_address: 0x4006_c100,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

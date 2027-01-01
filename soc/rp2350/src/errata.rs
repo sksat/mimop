@@ -237,7 +237,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.11.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("USB clock phase and metastability are not simulated"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E13",
@@ -542,6 +542,7 @@ mod tests {
                         | "RP2350-E7"
                         | "RP2350-E8"
                         | "RP2350-E11"
+                        | "RP2350-E12"
                 ));
             }
             if entry.id == "RP2350-E5" {
@@ -567,6 +568,7 @@ mod tests {
                 assert!(set.has(RP2350_E2));
                 assert!(set.has(RP2350_E5));
                 assert!(set.has(RP2350_E8));
+                assert!(set.has(RP2350_E12));
                 let e5_off = ErrataSet::resolve(
                     &ErrataConfig::new(variant).with_override("RP2350-E5", Override::ForceOff),
                     ERRATA,

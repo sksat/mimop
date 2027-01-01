@@ -32,6 +32,12 @@ pub enum BusError {
     PrivilegeViolation {
         address: u32,
     },
+    /// Answered with a bus error: access control in front of a slave, or a slave
+    /// that is in reset or has no clock. An Arm core reports it as a precise
+    /// BusFault.
+    Refused {
+        address: u32,
+    },
 }
 
 /// Privilege override for the data accesses that follow
@@ -79,6 +85,10 @@ pub trait BusAccessor<Ctx> {
         _unpriv: bool,
         _privileged: bool,
     ) -> Option<u32> {
+        None
+    }
+    /// Sample only on dispatch so untimed cores need no clock in the instruction loop.
+    fn coprocessor_tick(&self) -> Option<u64> {
         None
     }
     /// Executing core for side-band coprocessor state, when the bus has one.

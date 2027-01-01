@@ -1,0 +1,50 @@
+version = 1
+
+[identity]
+id = "xiao-ch32x035"
+name = "Seeed Studio XIAO CH32X035"
+mcu = "ch32x035"
+
+[electrical]
+unused = ["PB5", "PB8", "PB9", "PC0", "PC10", "PC11", "PC14", "PC15", "PC16"]
+leds = [{ signal = "PA4", active_low = true }]
+buttons = [{ name = "R", signal = "PB12", pressed_low = true, pull = "up" }, { name = "B", signal = "PC17", pressed_low = false, pull = "none" }]
+usb = {}
+serial_bridge = { peripheral = "USART1", tx = "D6", rx = "D7" }
+
+[electrical.aliases]
+D0 = ["PA0", "A0"]
+D1 = ["PA1", "A1"]
+D2 = ["PA2", "A2"]
+D3 = ["PA3", "A3"]
+D8 = ["PA5", "SCK"]
+D9 = ["PA6", "MISO"]
+D10 = ["PA7", "MOSI"]
+D12 = ["PB0"]
+D15 = ["PB1"]
+D13 = ["PB3"]
+D14 = ["PB4"]
+D16 = ["PB6"]
+D17 = ["PB7"]
+D6 = ["PB10", "TX"]
+D7 = ["PB11", "RX"]
+PB12 = ["R"]
+D11 = ["PC3"]
+PC17 = ["B"]
+D5 = ["PC18", "SCL"]
+D4 = ["PC19", "SDA"]
+
+[[connectors]]
+id = "left"
+side = "left"
+pins = ["D0/A0", "D1/A1", "D2/A2", "D3/A3", "D4/SDA", "D5/SCL", "D6/TX"]
+
+[[connectors]]
+id = "right"
+side = "right"
+first = 14
+reverse = true
+pins = ["5V", "GND", "3V3", "D10/MOSI", "D9/MISO", "D8/SCK", "D7/RX"]
+
+[look]
+art = "board.svg"

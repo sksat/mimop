@@ -233,10 +233,14 @@ impl Rp2350System {
             );
         }
         let sleep = h.sleep_state().mode;
+        let deep = h.sleep_state().deepsleep;
         let unblock = h.take_unblock_out();
         self.gpio_dirty = dirty;
         if outcome == StepOutcome::Retired {
             self.profile.inc_cpu_steps();
+        }
+        if sleep != SleepMode::Awake && deep {
+            self.periph.sysctrl.clocks.set_restart(id as usize, 1);
         }
         match sleep {
             SleepMode::Wfi => self.wfi_sleeping[id as usize] = true,

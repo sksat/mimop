@@ -9,7 +9,4 @@ export const UNO_OVERHANG = 6.4;
 
 export const UNO_PITCH = 2.54;
 export const headerRow = (first: number, count: number) => Array.from({ length: count }, (_, i) => first + i * UNO_PITCH);
-/** Heights of the header pins: NC to VIN, then A0 to A5. */
-export const LEFT_ROWS = [...headerRow(27.94, 8), ...headerRow(50.8, 6)];
-/** Heights of the header pins: SCL to D8, then D7 to D0. */
-export const RIGHT_ROWS = [...headerRow(18.796, 10), ...headerRow(45.72, 8)];
+export { LEFT_ROWS, RIGHT_ROWS } from "./generatedPins.ts";

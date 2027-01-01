@@ -1,10 +1,7 @@
 //! blue-pill board profile.
 pub use mimop_stm32f103::board::*;
 pub struct BluePillWiring;
-impl Wiring for BluePillWiring {
-    const ID: &'static str = "blue-pill";
-    const LED_PIN: u8 = 45;
-}
+include!("generated.rs");
 pub type BluePill = Board<BluePillWiring>;
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,9 @@
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
-use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, SdkElfs, build_pico_sdk_rp2040};
+use mimop_testkit::firmware::{
+    PICO_SDK_HELLO_SERIAL_LINE, SdkElfs, build_pico_sdk_rp2040, elf_to_uf2,
+};
 use mimop_testkit::scratch::ScratchDir;
 
 static FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
@@ -535,4 +537,52 @@ fn real_rom_sdk_hello_when_supplied() {
         String::from_utf8_lossy(&fallback.stderr)
             .contains("rom-flash requires a flash-range payload")
     );
+}
+
+#[test]
+fn uf2_boots_through_the_usb_drive_when_supplied() {
+    let (Some(rom), Some(fw)) = (
+        mimop_testkit::bootrom::supplied_rp2040_rom(),
+        FIRMWARE
+            .get_or_init(|| build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")))
+            .as_ref(),
+    ) else {
+        return;
+    };
+    let dir = ScratchDir::new("rom-cli-usb");
+    let run = |name: &str, data: &[u8]| {
+        let firmware = dir.join(name);
+        std::fs::write(&firmware, data).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .args(["run", firmware.to_str().unwrap()])
+            .args(["--board", "pico", "--boot", "rom-usb", "--verbose"])
+            .args(["--bootrom", rom.to_str().unwrap()])
+            .args(["--timeout", "3s"])
+            .output()
+            .unwrap()
+    };
+    let output = run("hello.uf2", &elf_to_uf2(&fw.hello_serial).unwrap());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(output.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+    assert!(stderr.contains("UF2 copied over USB"), "{stderr}");
+
+    // A project takes the ROM from the environment.
+    std::fs::write(
+        dir.join("mimop.toml"),
+        "format_version = 1\nname = \"usb\"\n[[boards]]\nid = \"main\"\ntype = \"pico\"\nfirmware = \"hello.uf2\"\nboot = \"rom-usb\"\n",
+    )
+    .unwrap();
+    let project = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .args(["run", dir.path().to_str().unwrap(), "--timeout", "3s"])
+        .env("MIMOP_RP2040_BOOTROM", &rom)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&project.stderr);
+    assert!(project.status.success(), "{stderr}");
+    assert!(project.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+
+    let elf = run("hello.elf", &fw.hello_serial);
+    assert_eq!(elf.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&elf.stderr).contains("takes UF2 files"));
 }

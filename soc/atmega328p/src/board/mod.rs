@@ -27,7 +27,9 @@ const LED_PIN: u8 = 5;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 8;
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
+    const SCHEMA_VERSION: u32 = 9;
+    const VARIANT: mimop::errata::ChipVariant = DEFAULT_VARIANT;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -45,14 +47,29 @@ type ArduinoUno = Board<TestWiring>;
 /// (D13 LED on PB5).
 pub struct Board<W> {
     wiring: std::marker::PhantomData<W>,
+    config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Atmega328pSystem,
     host_drive: mimop::board_io::GpioDrive,
-    host_adc: [Option<u32>; 6],
+    host_adc: [Option<u32>; 8],
     firmware_fingerprint: Option<[u8; 32]>,
     mmio_policy: MmioPolicy,
 }
 
 impl<W: Wiring> Board<W> {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
+        // Another package is another chip; the same one keeps what is loaded.
+        if let Some(package) = config.package
+            && package != self.system.variant().package
+            && crate::errata::REGISTRY.packages.contains(&package)
+        {
+            let mut silicon = mimop::errata::ErrataConfig::new(self.system.variant());
+            silicon.variant.package = package;
+            self = Self::with_errata(silicon).expect("registered package");
+        }
+        self.config = Some(config);
+        self
+    }
+
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -64,7 +81,7 @@ impl<W: Wiring> Board<W> {
     }
 
     pub fn new() -> Self {
-        Self::with_errata(mimop::errata::ErrataConfig::new(DEFAULT_VARIANT)).expect("UNO default")
+        Self::with_errata(mimop::errata::ErrataConfig::new(W::VARIANT)).expect("valid default")
     }
     pub fn with_errata(
         config: mimop::errata::ErrataConfig,
@@ -76,9 +93,10 @@ impl<W: Wiring> Board<W> {
     ) -> Result<Self, mimop::errata::ErrataError> {
         let mut board = Self {
             wiring: std::marker::PhantomData,
+            config: None,
             system: Atmega328pSystem::with_resolved(resolved)?,
             host_drive: mimop::board_io::GpioDrive::default(),
-            host_adc: [None; 6],
+            host_adc: [None; 8],
             firmware_fingerprint: None,
             mmio_policy: MmioPolicy::Strict,
         };
@@ -160,7 +178,28 @@ impl<W: Wiring> Board<W> {
     /// LED on D13 (PB5): true if output-enabled and high.
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.gpio;
+        if let Some(c) = &self.config {
+            let Some((pin, low)) = c.leds[0] else {
+                return false;
+            };
+            let (port, bit) = match pin {
+                0..=7 => (&gpio.portb, pin),
+                8..=14 => (&gpio.portc, pin - 8),
+                15..=22 => (&gpio.portd, pin - 15),
+                _ => return false,
+            };
+            return port.ddr & (1 << bit) != 0 && (port.read_pin() & (1 << bit) != 0) != low;
+        }
         gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.read_pin() & (1 << W::LED_PIN) != 0
+    }
+
+    /// ADC6 and ADC7 have pins on the 32-lead packages only.
+    fn adc_channels(&self) -> u8 {
+        if self.system.variant().package.ends_with("32") {
+            0xff
+        } else {
+            0x3f
+        }
     }
 
     /// Read-only access to the underlying SoC system.
@@ -191,7 +230,7 @@ impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
 impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.fresh_system();
-        self.host_adc = [None; 6];
+        self.host_adc = [None; 8];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
         self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
@@ -254,9 +293,12 @@ impl<W: Wiring> BoardTrait for Board<W> {
     fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         Self::firmware_fingerprint(self)
     }
+    fn state_id(&self) -> &'static str {
+        self.config.as_ref().map_or(W::ID, |c| c.state_id)
+    }
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
-        W::ID
+        self.config.as_ref().map_or(W::ID, |c| c.id)
     }
 
     /// Arduino UNO firmware ships as Intel HEX at least as often as ELF
@@ -264,7 +306,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         if data.first() == Some(&b':') {
             self.fresh_system();
-            self.host_adc = [None; 6];
+            self.host_adc = [None; 8];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
             self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
@@ -636,13 +678,25 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 23) - 1,
-            buttons: Vec::new(),
-            adc_channels: 0b11_1111,
+            gpio_drive_upper: 0,
+            buttons: self.config.iter().flat_map(|c| c.button_names()).collect(),
+            adc_channels: self.adc_channels().into(),
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
+            can: 0,
             reset: true,
         }
+    }
+    fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), mimop::board_io::InputError> {
+        if let Some((pin, level)) = self
+            .config
+            .as_ref()
+            .and_then(|c| c.button_drive(name, pressed))
+        {
+            return self.drive_gpio(pin, level);
+        }
+        Err(mimop::board_io::InputError::Unsupported("button".into()))
     }
     fn drive_gpio(
         &mut self,
@@ -681,7 +735,12 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         channel: u8,
         volts: f64,
     ) -> Result<(), mimop::board_io::InputError> {
-        if channel > 5 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+        if channel > 7
+            || self.adc_channels() >> channel & 1 == 0
+            || !volts.is_finite()
+            || volts < 0.0
+            || volts > u32::MAX as f64 / 1000.0
+        {
             return Err(mimop::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
@@ -709,9 +768,15 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         }
     }
     fn led_states(&self) -> LedStates {
+        if self.config.as_ref().is_some_and(|c| c.leds[0].is_none()) {
+            return LedStates::None;
+        }
         LedStates::Single { on: self.led_on() }
     }
     fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
+        if pin >= 23 && self.adc_channels() == 0x3f {
+            return Vec::new();
+        }
         crate::pin_functions::functions(pin)
     }
     fn selected_pin_functions(&self, pin: u8) -> u32 {
@@ -757,20 +822,44 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
                 line
             })
     }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        self.config.as_ref().map_or_else(
+            || W::SIGNALS.to_vec(),
+            |c| {
+                c.names
+                    .iter()
+                    .map(|(name, pin)| (name.as_str(), *pin))
+                    .collect()
+            },
+        )
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(c) = &self.config {
+            return c
+                .pin(name)
+                .or_else(|| mimop::board_io::default_pin_by_name(name).filter(|p| *p < 23));
+        }
         if let Some(pin) = mimop::board_io::default_pin_by_name(name) {
             return (pin < 23).then_some(pin);
         }
-        let n = name.trim().to_ascii_lowercase();
-        if let Some(index) = n.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()) {
-            return match index {
-                0..=7 => Some(15 + index),
-                8..=13 => Some(index - 8),
-                _ => None,
-            };
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
         }
-        if let Some(index) = n.strip_prefix('a').and_then(|n| n.parse::<u8>().ok()) {
-            return (index < 6).then_some(8 + index);
+        let n = name.trim().to_ascii_lowercase();
+        if W::SIGNALS.is_empty() {
+            if let Some(index) = n.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()) {
+                return match index {
+                    0..=7 => Some(15 + index),
+                    8..=13 => Some(index - 8),
+                    _ => None,
+                };
+            }
+            if let Some(index) = n.strip_prefix('a').and_then(|n| n.parse::<u8>().ok()) {
+                return (index < 6).then_some(8 + index);
+            }
         }
         let (base, digits) = if let Some(n) = n.strip_prefix("pb") {
             (0, n)
@@ -784,6 +873,12 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         (bit < if base == 8 { 7 } else { 8 }).then_some(base + bit)
     }
     fn pin_label(&self, pin: u8) -> String {
+        if let Some(c) = &self.config {
+            return c.label(pin);
+        }
+        if let Some((label, _)) = W::SIGNALS.iter().find(|(_, p)| *p == pin) {
+            return label.to_string();
+        }
         match pin {
             0..=5 => format!("D{}", pin + 8),
             8..=13 => format!("A{}", pin - 8),

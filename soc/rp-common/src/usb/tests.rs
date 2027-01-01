@@ -78,7 +78,7 @@ fn link_reset_and_interrupts() {
         d.reset();
         assert_eq!(d.dpram()[42], 9);
         assert!(!d.pull_up());
-        assert_eq!(d.write(0x40, 3, Normal), Err(UnsupportedHostMode));
+        d.write(0x40, 3, Normal).unwrap();
     }
 }
 // §4.1.2.8.1–2 / §12.7.3.8.1–2
@@ -612,4 +612,535 @@ fn wake_fix_observes_rx_override() {
             assert_eq!(d.read(0x50, 0) & SIE_STATUS_RESUME, 0);
         }
     }
+}
+
+// RP2040 §4.1.2.9, RP2350 §12.7.3.9. EPx setup followed by descriptor IN.
+fn host<const F: u64>(spec: &str) -> Link<F> {
+    let mut l = Link::default();
+    l.peer_input(spec, &[]).unwrap();
+    for (offset, value) in [(0x74, 1), (0x40, 3), (0x4c, 0x8e00), (0x90, 1)] {
+        l.write(REGS.start + offset, value, Normal).unwrap();
+    }
+    l.schedule(0, true, None);
+    assert!(l.irq);
+    l.write(REGS.start + 0x50, 768, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert!(!l.irq);
+    l
+}
+fn event<const F: u64>(l: &mut Link<F>) {
+    let t = l.due;
+    assert_ne!(t, u64::MAX);
+    l.step(t);
+    l.schedule(t, true, None);
+}
+fn descriptor<const F: u64>() {
+    let mut l = host::<F>("cdc");
+    for (offset, value) in [
+        (0, 0x01000680),
+        (4, 8 << 16),
+        (128, 0x6408),
+        (256, 0xa0000180),
+    ] {
+        l.write_word(DPRAM.start + offset, value);
+    }
+    l.write(REGS.start + 0x4c, 0x8f0b, Normal).unwrap();
+    l.write(REGS.start + 0x4c, 0x8e44, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.due, F * 1000);
+    event(&mut l);
+    event(&mut l);
+    let mut copy: Link<F> = restore(&l);
+    copy.validate_restored().unwrap();
+    copy.schedule(l.due - 1, true, None);
+    for _ in 0..3 {
+        event(&mut l);
+        event(&mut copy);
+    }
+    assert_eq!(l, copy);
+    assert_eq!(l.word(DPRAM.start + 0x180).unwrap() & 65535, 0x112);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0xe008));
+    assert_eq!(l.read(REGS.start + 0x58, 0), 1);
+    assert_ne!(l.read(REGS.start + 0x50, 0) & (1 << 18), 0);
+}
+#[test]
+fn host_setup_and_in() {
+    descriptor::<125>();
+    descriptor::<150>();
+}
+
+// RP2040 B.5.2–3 and RP2350 §12.7.2.1. Read BUF0 even on the second IN.
+#[test]
+fn host_single_writeback() {
+    for enabled in [true, false] {
+        let mut l = host::<125>("cdc");
+        l.port.e4 = enabled;
+        for (offset, value) in [
+            (0, 0x01000680),
+            (4, 16 << 16),
+            (128, 0x2408),
+            (256, 0xa0000180),
+        ] {
+            l.write_word(DPRAM.start + offset, value);
+        }
+        l.write(REGS.start + 0x4c, 0x8e0b, Normal).unwrap();
+        l.schedule(0, true, None);
+        for _ in 0..4 {
+            event(&mut l);
+        }
+        let t = 5000;
+        l.write_word(DPRAM.start + 128, 0x4408);
+        l.schedule(t, true, None);
+        event(&mut l);
+        event(&mut l);
+        assert_eq!(
+            l.word(DPRAM.start + 128),
+            Some(if enabled { 0xc0084408 } else { 0xc008 })
+        );
+    }
+}
+
+// RP2350 §12.7.2.2.2, D.11.1 and RP2040 §4.1.2.10.
+#[test]
+fn frame_power_and_sync_loss() {
+    let mut l = host::<150>("cdc");
+    l.write(REGS.start + 0x44, 2047, Normal).unwrap();
+    l.lose_host_status();
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x8c, 0) & 4, 0);
+    assert_eq!(l.read(REGS.start + 0x48, 0), 0);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x8c, 0) & 4, 4);
+    assert_eq!(l.read(REGS.start + 0x48, 0), 1);
+    l.power_inputs(1);
+    assert_ne!(l.read(REGS.start + 0x50, 0) & 1024, 0);
+    assert!(l.vbus_enabled());
+    l.write(REGS.start + 0x78, 2, Normal).unwrap();
+    l.schedule(300000, true, None);
+    assert!(!l.vbus_enabled());
+    assert_eq!(l.due, u64::MAX);
+    assert_eq!(l.read(REGS.start + 0x50, 0) & 768, 0);
+}
+
+// RP2040 §4.1.2.9.1–4 and RP2350 §12.7.3.9.
+fn configured<const F: u64>(spec: &str) -> Link<F> {
+    let mut l = host::<F>(spec);
+    l.write_word(DPRAM.start, 0x10900);
+    l.write_word(DPRAM.start + 128, 0x6400);
+    l.write_word(DPRAM.start + 256, 0xa0000180);
+    l.write(REGS.start + 0x4c, 0x8e0b, Normal).unwrap();
+    l.schedule(0, true, None);
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    assert!(l.peer_state().unwrap().configured);
+    l.write(REGS.start + 0x50, u32::MAX, Normal).unwrap();
+    l.write(REGS.start + 0x58, u32::MAX, Normal).unwrap();
+    l
+}
+#[test]
+// RP2040 Table 416 and RP2350 Table 1304. The host interval takes the place of the
+// device's NAK and STALL interrupt bits: 0x007 is 8 ms.
+fn periodic_slot_fifteen_and_e3() {
+    let mut l = configured::<125>("keyboard");
+    l.port.e3 = true;
+    l.write_word(DPRAM.start + 120, 0xac070180);
+    l.write_word(DPRAM.start + 248, 0x4408);
+    l.write(REGS.start + 60, 1 << 16, Normal).unwrap();
+    l.write(REGS.start + 84, 1 << 15, Normal).unwrap();
+    for _ in 0..3 {
+        event(&mut l);
+    }
+    assert_eq!(l.read(REGS.start + 88, 0), 0);
+    assert_eq!(l.read(REGS.start + 0x70, 0), 0);
+    assert_eq!(l.read(REGS.start + 0x8c, 0) & (1 << 19), 0);
+    assert_eq!(l.read(REGS.start + 72, 0), 1);
+    l.peer_input("input", &[0, 0, 4, 0, 0, 0, 0, 0]).unwrap();
+    while l.read(REGS.start + 88, 0) == 0 {
+        event(&mut l);
+    }
+    assert_eq!(l.read(REGS.start + 72, 0), 9);
+    assert_eq!(l.read(REGS.start + 88, 0), 1 << 30);
+    assert_eq!(l.read(REGS.start + 92, 0), 1 << 30);
+    assert_eq!(l.word(DPRAM.start + 384), Some(4 << 16));
+}
+#[test]
+fn nak_stop_and_retry() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x4440);
+    l.write(REGS.start + 0x6c, 1 << 26, Normal).unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x6c, 0), 3 << 26);
+    assert_ne!(l.read(REGS.start + 0x8c, 0) & 1 << 23, 0);
+    l.write(REGS.start + 0x6c, 1 << 27 | 10 << 16, Normal)
+        .unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(8000, true, None);
+    event(&mut l);
+    let t = l.due;
+    event(&mut l);
+    assert_eq!(l.due - t, 1500);
+    l.peer_input("input", b"test").unwrap();
+    event(&mut l);
+    l.bus_event(l.due - 1, BusEvent::Crc).unwrap();
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x110, 0), 1 << 4);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0x4440));
+    assert_ne!(l.read(REGS.start + 0x50, 0) & 1 << 24, 0);
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(16000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(
+        l.word(DPRAM.start + 384),
+        Some(u32::from_le_bytes(*b"test"))
+    );
+}
+#[test]
+fn host_iso_no_ack() {
+    let mut l = configured::<150>("iso");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0xc404);
+    l.write_word(DPRAM.start + 256, 0xa4000180);
+    l.write_word(DPRAM.start + 384, 0x04030201);
+    l.write(REGS.start + 0x4c, 0x8e05, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.peer_state().unwrap().output, [1, 2, 3, 4]);
+    assert_eq!(l.read(REGS.start + 0x50, 0) & (1 << 30 | 1 << 18), 1 << 18);
+}
+
+// RP2040 §4.1.2.9–10 and RP2350 §12.7.3.9–10.
+#[test]
+fn host_reset_suspend_resume() {
+    let mut l = configured::<150>("cdc");
+    assert_eq!(l.read(REGS.start + 80, 5000) & 12, 4);
+    l.write(REGS.start + 76, 0xae00, Normal).unwrap();
+    l.schedule(5000, true, None);
+    assert_eq!(l.read(REGS.start + 80, 5000) & 12, 0);
+    assert!(!l.peer_state().unwrap().configured);
+    assert_eq!(l.due, 1505000);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 80, 1505000) & 12, 4);
+    l.write(REGS.start + 76, 0x8800, Normal).unwrap();
+    l.schedule(1505000, true, None);
+    event(&mut l);
+    assert_eq!(l.due, u64::MAX);
+    assert_ne!(l.read(REGS.start + 80, 1955000) & 16, 0);
+    l.write(REGS.start + 76, 0x8e00, Normal).unwrap();
+    l.schedule(1955000, true, None);
+    assert_eq!(l.read(REGS.start + 80, 1955000) & 16, 0);
+    assert_eq!(l.due, 2105000);
+}
+
+// RP2040 §4.1.2.9, RP2350 §12.7.3.9. EPx reuses a single DPRAM buffer.
+fn bulk(l: &mut Link<150>, now: &mut u64, input: bool, toggle: &mut u32, bytes: &[u8]) {
+    let buf = 384..384 + bytes.len();
+    if input {
+        l.device.ram[buf.clone()].fill(0xff);
+    } else {
+        l.device.ram[buf.clone()].copy_from_slice(bytes);
+    }
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 256, 0xa8000180);
+    let flags = if input { 0x4400 } else { 0xc400 };
+    l.write_word(DPRAM.start + 128, flags | *toggle | bytes.len() as u32);
+    l.write(
+        REGS.start + 0x4c,
+        if input { 0x8e09 } else { 0x8e05 },
+        Normal,
+    )
+    .unwrap();
+    l.schedule(*now, true, None);
+    for _ in 0..5 {
+        *now = l.due;
+        event(l);
+        if l.read(REGS.start + 88, 0) & 1 != 0 {
+            assert_eq!(&l.device.ram[buf], bytes);
+            l.write(REGS.start + 88, 1, Normal).unwrap();
+            *toggle ^= 0x2000;
+            return;
+        }
+    }
+    panic!("EPx status {:#x}", l.read(REGS.start + 80, 0));
+}
+
+#[test]
+fn host_cdc_bulk() {
+    let mut l = configured::<150>("cdc");
+    let mut now = 5000;
+    bulk(&mut l, &mut now, false, &mut 0, b"echo");
+    let output = l.peer_state().unwrap().output;
+    assert_eq!(output, b"echo");
+    l.peer_input("input", &output).unwrap();
+    bulk(&mut l, &mut now, true, &mut 0, b"echo");
+}
+
+#[test]
+fn host_storage_bulk() {
+    let mut l = configured::<150>("storage");
+    let (mut now, mut rx, mut tx) = (5000, 0, 0);
+    for op in [0x2a, 0x28] {
+        let mut cbw = [0; 31];
+        cbw[..4].copy_from_slice(b"USBC");
+        cbw[4] = 9;
+        cbw[9] = 2;
+        cbw[12] = if op == 0x28 { 128 } else { 0 };
+        cbw[14] = 10;
+        cbw[15] = op;
+        cbw[20] = 1;
+        cbw[23] = 1;
+        bulk(&mut l, &mut now, false, &mut tx, &cbw);
+        for i in 0..8 {
+            if op == 0x28 {
+                bulk(&mut l, &mut now, true, &mut rx, &[i; 64]);
+            } else {
+                bulk(&mut l, &mut now, false, &mut tx, &[i; 64]);
+            }
+        }
+        bulk(&mut l, &mut now, true, &mut rx, b"USBS\x09\0\0\0\0\0\0\0\0");
+        l = restore(&l);
+    }
+}
+
+// RP2350 Tables 1320, 1332–36 and SIE_STATUS.RX_SHORT_PACKET.
+#[test]
+fn host_retry_and_short_in() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x0440);
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    assert_ne!(l.read(REGS.start + 0x108, 0), 0);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x6c, 0) >> 10 & 63, 1);
+    l.peer_input("input", b"x").unwrap();
+    event(&mut l);
+    event(&mut l);
+    assert_ne!(l.read(REGS.start + 0x8c, 0) & (1 << 20), 0);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x104, 150000), 0);
+}
+
+// RP2040 §4.1.2.9 and RP2350 §12.7.3.9, EP_ABORT is device only.
+// USB 2.0 §§7.1.18–19, 8.5. IN + NAK has no DATA or ACK.
+#[test]
+fn host_low_speed_retry() {
+    let mut l = configured::<125>("keyboard");
+    l.write(REGS.start + 0x60, 1, Normal).unwrap();
+    assert_eq!(l.read(REGS.start + 0x64, 0), 0);
+    l.write(REGS.start, 1 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x4408);
+    l.write(REGS.start + 0x6c, 7 | 20 << 16, Normal).unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(40000, true, None);
+    let start = l.due;
+    event(&mut l);
+    assert!((l.due - start).abs_diff(56 * 8 * 125 / 12) <= 1);
+    let end = l.due;
+    event(&mut l);
+    assert_eq!(l.due - end, 7 * 125);
+    l.write(REGS.start + 0x4c, 0x8e10, Normal).unwrap();
+    l.schedule(end, true, None);
+    assert_eq!(l.due, 125000);
+}
+
+// EP_STATUS_STALL_NAK is for devices (RP2040 §4.1.4, RP2350 §12.7.5); a host sees STALL_REC.
+#[test]
+fn host_stall_irq() {
+    let mut l = host::<125>("cdc");
+    l.write_word(DPRAM.start + 256, 0xa0020180);
+    l.write_word(DPRAM.start + 128, 0x4408);
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(0, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_ne!(l.word(DPRAM.start + 128).unwrap() & 0x800, 0);
+    assert_eq!(l.read(REGS.start + 0x70, 0), 0);
+    assert_ne!(l.read(REGS.start + 0x50, 0) & (1 << 29), 0);
+    assert_eq!(l.read(REGS.start + 0x58, 0), 0);
+}
+
+// RP2350 Tables 1327, 1335. USB 2.0 §7.1.19 bounds response timeout.
+#[test]
+fn host_tuning_and_timeout() {
+    for extra in [0, 1] {
+        let mut l = Link::<150>::default();
+        l.peer_input("cdc", &[]).unwrap();
+        for (a, x) in [
+            (0x88, 0xfa | extra << 2),
+            (0x74, 1),
+            (0x40, 3),
+            (0x4c, 0x8e00),
+        ] {
+            l.write(REGS.start + a, x, Normal).unwrap();
+        }
+        l.schedule(0, true, None);
+        assert_eq!(l.due, 13);
+        event(&mut l);
+        assert_eq!(l.read(REGS.start + 80, 13) & 768, 512);
+        l.write(REGS.start, 3, Normal).unwrap();
+        l.write(REGS.start + 76, 0x8e03, Normal).unwrap();
+        l.schedule(25, true, None);
+        let at = l.due;
+        event(&mut l);
+        assert!((l.due - at).abs_diff((35 + 2 + 35 + 64 + 16 + u64::from(extra)) * 150 / 12) <= 1);
+        event(&mut l);
+        assert_eq!(l.read(REGS.start + 0x10c, 0), 1);
+        assert_ne!(l.read(REGS.start + 0x8c, 0) & (1 << 21), 0);
+    }
+}
+
+// RP2040 §4.1.2.7.4 and RP2350 §12.7.3.7.4, unsuccessful periodic EPx IN.
+#[test]
+fn host_interrupt_failure_full() {
+    let mut l = host::<125>("cdc");
+    l.write_word(DPRAM.start + 256, 0xac000180);
+    l.write_word(DPRAM.start + 128, 0x4408);
+    l.write(REGS.start, 1, Normal).unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(0, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.word(DPRAM.start + 128).unwrap() & 0x8400, 0x8000);
+}
+
+// RP2040 §4.1.2.9.3 and RP2350 §12.7.3.9.3, BUFF_CPU_SHOULD_HANDLE.
+#[test]
+fn host_double_out() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 256, 0xe8000180);
+    l.write_word(DPRAM.start + 128, 0xe4018401);
+    l.write(REGS.start + 0x4c, 0x8e05, Normal).unwrap();
+    l.schedule(5000, true, None);
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    for second in [0, 1] {
+        assert_eq!(l.read(REGS.start + 88, 0), 1);
+        assert_eq!(l.read(REGS.start + 92, 0), second);
+        l.write(REGS.start + 88, 1, Normal).unwrap();
+    }
+    assert_eq!(l.read(REGS.start + 88, 0), 0);
+}
+
+// RP2040 §4.1.4 and RP2350 §12.7.5, MAIN_CTRL and USBPHY_DIRECT_OVERRIDE.
+#[test]
+fn host_live_power_and_simulation() {
+    let mut l = host::<150>("cdc");
+    l.write(REGS.start + 0x80, 1 << 9, Normal).unwrap();
+    l.write(REGS.start + 0x7c, 1 << 12, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.read(REGS.start + 80, 0) & 768, 0);
+    l.write(REGS.start + 0x80, 0, Normal).unwrap();
+    l.write(REGS.start + 64, 0x80000003, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert!(l.due < 150000);
+    assert!(!l.needs_warning());
+}
+
+// RP2040 §4.1.2.9.4 and RP2350 §12.7.3.9.4. Background polls can use a retry gap.
+#[test]
+fn host_retry_across_frame() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x4440);
+    l.write_word(DPRAM.start + 8, 0xac000180);
+    l.write_word(DPRAM.start + 136, 0x4408);
+    l.write(REGS.start + 4, 1 << 16, Normal).unwrap();
+    l.write(REGS.start + 84, 2, Normal).unwrap();
+    l.write(REGS.start + 108, 1023 << 16, Normal).unwrap();
+    l.write(REGS.start + 76, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    let retry = l.due + 1023 * 150;
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    // SOF and the unanswered background poll fit before the retry.
+    assert_eq!(l.due, retry);
+}
+
+// RP2040 §4.1.2.9.2–3, RP2350 §12.7.3.9.2–3 and USB 2.0 §8.5.5.
+// An ISO IN reserves the actual data phase. ISO OUT cannot observe a missing listener.
+#[test]
+fn host_iso_short_and_unanswered() {
+    let mut l = configured::<150>("iso");
+    l.peer_input("input", b"data").unwrap();
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x6440);
+    l.write_word(DPRAM.start + 256, 0xa4000180);
+    l.write(REGS.start + 76, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    let start = l.due;
+    event(&mut l);
+    assert_eq!(l.due - start, 104 * 150 / 12);
+    let mut copy: Link<150> = restore(&l);
+    copy.validate_restored().unwrap();
+    copy.schedule(start, true, None);
+    event(&mut l);
+    event(&mut copy);
+    assert_eq!(l, copy);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0xc004));
+    l.write(REGS.start, 2 << 16 | 1, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0xc404);
+    l.write(REGS.start + 76, 0x8e05, Normal).unwrap();
+    l.schedule(8000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0x4004));
+    assert_eq!(l.read(REGS.start + 80, 0) & (1 << 27), 0);
+}
+
+// RP2350 Tables 1332–33. RAW runs at 48 MHz even between FS bit boundaries.
+#[test]
+fn phy_counter_resolution() {
+    let mut l = host::<150>("cdc");
+    for tick in [4, 7, 10, 150000, 7_000_000] {
+        assert_eq!(
+            l.read(REGS.start + 256, tick),
+            (tick * 48 / 150) as u32 & 0x1fffff
+        );
+    }
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 260, 150000), 0);
+}
+
+// RP2350 Table 1327 and §12.7.2.2.4. An EOP can end error recovery early.
+#[test]
+fn host_bitstuff_recovery() {
+    for fix in [false, true] {
+        let mut l = host::<150>("cdc");
+        if !fix {
+            l.write(REGS.start + 0x88, 32, WriteKind::Clr).unwrap();
+        }
+        l.write(REGS.start + 76, 0x8e03, Normal).unwrap();
+        l.schedule(0, true, None);
+        event(&mut l);
+        let end = l.due;
+        l.bus_event(end - 1, BusEvent::BitStuff).unwrap();
+        l.schedule(end - 1, true, None);
+        assert_eq!(l.due - end, if fix { 0 } else { 100 });
+        event(&mut l);
+        assert_ne!(l.read(REGS.start + 80, 0) & (1 << 25), 0);
+    }
+}
+
+// RP2350 Tables 1322, 1324–25. The polarity switch precedes speed detection.
+#[test]
+fn host_swapped_lines_and_override() {
+    let mut l = host::<150>("cdc");
+    l.write(REGS.start + 116, 0x80000001, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.read(REGS.start + 80, 0) & 780, 256 | 8);
+    l.write(REGS.start + 128, 3 << 17, Normal).unwrap();
+    l.schedule(0, true, None);
+    assert_eq!(l.read(REGS.start + 80, 0) & 780, 0);
 }

@@ -1,0 +1,88 @@
+version = 1
+layout = "nucleo-64"
+
+[identity]
+id = "nucleo-g071rb"
+name = "ST Nucleo-G071RB"
+mcu = "stm32g071rb"
+
+[electrical]
+unused = ["PF2"]
+leds = [{ signal = "PA5" }]
+buttons = [{ name = "B1", signal = "PC13", pressed_low = true, pull = "up" }]
+serial_bridge = { peripheral = "USART2", tx = "PA2", rx = "PA3" }
+
+[electrical.aliases]
+PA0 = ["A0"]
+PA1 = ["A1"]
+PA2 = ["TX", "VCP_TX"]
+PA3 = ["RX", "VCP_RX"]
+PA4 = ["A2"]
+PA5 = ["D13", "LD4", "LED"]
+PA6 = ["D12"]
+PA7 = ["D11"]
+PA8 = ["D7"]
+PA9 = ["D8"]
+PA10 = ["D2"]
+PB0 = ["D10"]
+PB1 = ["A3"]
+PB3 = ["D3"]
+PB4 = ["D5"]
+PB5 = ["D4"]
+PB8 = ["D15"]
+PB9 = ["D14"]
+PB11 = ["A4"]
+PB12 = ["A5"]
+PB14 = ["D6"]
+PC4 = ["D1"]
+PC5 = ["D0"]
+PC7 = ["D9"]
+PC13 = ["B1", "USER"]
+
+[[connectors]]
+id = "CN6"
+pins = ["NC", "IOREF", "NRST", "3V3", "5V", "GND", "GND", "VIN"]
+
+[[connectors]]
+id = "CN8"
+pins = ["A0", "A1", "A2", "A3", "A4", "A5"]
+
+[[connectors]]
+id = "CN5"
+first = 10
+reverse = true
+pins = [
+  { pin = "D15", color = "i2c" }, { pin = "D14", color = "i2c" }, "AVDD", "GND",
+  { pin = "D13", color = "spi" }, { pin = "D12", color = "spi" },
+  { pin = "D11", color = "spi" }, { pin = "D10", color = "spi" }, "D9", "D8",
+]
+
+[[connectors]]
+id = "CN9"
+first = 8
+reverse = true
+pins = [
+  "D7", "D6", "D5", "D4", "D3", "D2", { pin = "D1", color = "uart" },
+  { pin = "D0", color = "uart" },
+]
+
+[[connectors]]
+id = "CN7"
+pins = [
+  "PC10", "PC11", "PC12", "PD2", "VDD", "E5V", "PA14", "GND", "PD0", "PD1", "PD3", "IOREF",
+  "PA13", "NRST", "PD4", "3V3", "PA15", "5V", "GND", "GND", "PB7", "GND", "PC13", "VIN",
+  "PC14", "PD5", "PC15", "PA0", "PF0", "PA1", "PF1", "PA4", "VBAT", "PB1", "PC2", "PB11",
+  "PC3", "PB12",
+]
+
+[[connectors]]
+id = "CN10"
+pins = [
+  "PC9", "PC8", "PB8", "PC6", "PB9", "PA3", "AVDD", "5V_CHG", "GND", "PD6", "PA5", "PA12",
+  "PA6", "PA11", "PA7", "PC1", "PB0", "PC0", "PC7", "GND", "PA9", "PB2", "PA8", "PB6",
+  "PB14", "PB15", "PB4", "PB10", "PB5", "PB13", "PB3", "AGND", "PA10", "PA2", "PC4", "PD8",
+  "PC5", "PD9",
+]
+
+[look]
+art = "board.svg"

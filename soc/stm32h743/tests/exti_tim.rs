@@ -408,3 +408,29 @@ fn comparator_pending_bits_hold_shared_line() {
         assert_eq!(s.scs().nvic.is_pending(137), still_high);
     }
 }
+
+// RM0433 §39.4.3 Table 341. USB2 is ITR6 on TIM2 and ITR8 on TIM5.
+#[test]
+fn usb2_sof_external_clock() {
+    use mimop::time::Tick;
+    use mimop_stm32_common::ip::tim::TimDmaRequests;
+    use mimop_stm32h743::tim::{Tim, TimId, reg};
+    let mut bank = [Tim::new(TimId::Tim2), Tim::new(TimId::Tim5)];
+    let mut requests = TimDmaRequests::<2>::default();
+    for (i, t) in bank.iter_mut().enumerate() {
+        t.set_clock(true, 1, Tick(0));
+        for (off, v) in [
+            (reg::ARR, 99),
+            (reg::SMCR, 0x100027 + (i as u32) * 32),
+            (reg::CR1, 1),
+        ] {
+            assert_eq!(requests.write(i, t, off, v, !0, Tick(0)), None);
+        }
+    }
+    for n in 1..=3 {
+        assert!(requests.usb_sof(&mut bank, Tick(n * 100)));
+        for t in &bank {
+            assert_eq!(t.peek(reg::CNT), n as u32);
+        }
+    }
+}

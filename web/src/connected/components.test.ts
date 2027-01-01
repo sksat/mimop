@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BOARDS } from "../boards";
 import { headerPins } from "@sksat/mimop-component-view";
-import { componentExamples } from "./specs";
+import { componentExamples } from "./examples";
 import { componentKinds, draftComponent, draftError, draftSpec, type ComponentId } from "./components";
 import type { Board } from "../wasm";
 
@@ -32,6 +32,20 @@ it("knows the header pins of every board under the names that specs use", () => 
 });
 
 describe("a second component", () => {
+  it("takes a free memory bank, which SRAM and NOR share", () => {
+    const specs: string[] = [];
+    for (const id of ["sram", "nor", "sdram", "nand", "sram", "nor", "sdram"] as const) {
+      const { spec, error } = add(id, "nucleo-h743zi2", specs);
+      expect(error).toBeUndefined();
+      specs.push(spec);
+    }
+    expect(specs.map(spec => spec.split(",").slice(0, 2).join(" "))).toEqual([
+      "sram bank=1", "nor bank=2", "sdram bank=1", "nand bank=1", "sram bank=3", "nor bank=4", "sdram bank=2"]);
+    for (const id of ["sram", "nor", "sdram", "nand"] as const) {
+      expect(add(id, "nucleo-h743zi2", specs).error).toBe("Every bank for this memory is in use.");
+    }
+  });
+
   it("shares the bus and takes its own chip select", () => {
     const first = add("w25q16", "nucleo-f411re", []).spec;
     const second = add("w25q16", "nucleo-f411re", [first]);

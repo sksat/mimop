@@ -70,9 +70,10 @@ mimop run fw.elf --board nucleo-f411re \
 | `st7789` | Colour display, 240×240 | `sck`, `mosi`, `dc`, `cs`, `rst`, `bl` |
 | `w25q16` | SPI flash, 2 MiB | `sck`, `mosi`, `miso`, `cs` |
 | `24c01`, `24c02`, `24c32`, `24c64`, `24c128`, `24c256` | I2C EEPROM, 128 bytes to 32 KiB | `scl`, `sda` |
+| `sram`, `nor`, `nand`, `sdram` | Parallel memory on the FMC of the Nucleo-H743ZI2 and H753ZI, with `bank` and `size` or `image` | fixed |
 | `spi-loopback`, `spi-echo`, `spi-regs` | Test devices for an SPI driver: MOSI connected to MISO, an echo that lags one byte, a register file | `sck`, `mosi`, `miso` and optionally `cs` |
 
-Up to eight SPI and I2C components and up to eight buttons, joysticks and LEDs can be
+Up to eight SPI, I2C and memory components and up to eight buttons, joysticks and LEDs can be
 connected. In a [project](projects.md), the same components are listed in `mimop.toml`. The
 [browser client](browser.md#components) shows them with their wires.
 
@@ -100,9 +101,14 @@ There are three ways to press a button:
 |---|:-:|:-:|:-:|
 | Pico, Pico 2, XIAO RP2040, XIAO RP2350 | ✅ | ✅ | ❌ |
 | Nucleo, Blue Pill | ❌ | ✅ | ✅ |
-| Arduino UNO | ❌ | ❌ | ✅ |
+| Arduino UNO, Arduino Nano | ❌ | ❌ | ✅ |
 | nRF52840 DK, XIAO nRF52840 | ✅ | ✅ | ✅ |
 | XIAO CH32X035 | ❌ | ❌ | ❌ |
+
+`--component sram,bank=1,size=1048576` connects a blank memory of 1 MiB, and `image=data.bin`
+one with the contents of a file. mimop never writes to that file. SRAM and NOR use the FMC
+banks 1 to 4, SDRAM the banks 1 and 2, and NAND has one bank. The firmware has to configure
+the FMC and its pins first, as on the real board.
 
 On the UNO, use `--component 24c02@0x50,sda=A4,scl=A5` or
 `--component i2c-regs@0x08,sda=PC4,scl=PC5`. These are fixed connections.
@@ -371,7 +377,122 @@ The Pico and Pico 2 have a **USB serial** sample to try it with.
 Limits:
 
 - Only the first serial port of the firmware is connected. HID devices can enumerate,
-  but the host does not read HID reports. USB host firmware is unsupported.
+  but the host does not read HID reports.
+
+## USB devices
+
+`--usb-peer` attaches a virtual device to firmware that acts as USB host. It works on
+the XIAO CH32X035 and boards with an RP2040 or RP2350.
+
+```sh
+mimop run usb_host.elf --board xiao-ch32x035 --usb-peer keyboard
+mimop run usb_host.elf --board xiao-ch32x035 --usb-peer hub:keyboard,cdc,storage
+mimop run usb_host.elf --board xiao-ch32x035 --usb-peer board:usb_device.elf
+```
+
+| Value | Device |
+|---|---|
+| `keyboard` | HID keyboard, low speed |
+| `cdc` | Serial port (CDC ACM) |
+| `storage` | USB drive with 2048 sectors, empty at the start. Saved states keep what the firmware writes |
+| `iso` | Isochronous test device with packets of up to 64 bytes |
+| `hub:A,B,…` | A hub with one to seven of these devices, on ports 1, 2 and so on |
+| `board:FILE` | A second board of the same model running FILE as a USB device |
+
+`--usb-peer` cannot be combined with `--usb`. In a [project](projects.md), set `usb_peer` in
+`[[boards]]` to the same value.
+
+On RP boards, use `--usb-peer board:device.elf` to run both firmwares together.
+For a virtual device, the port supplies power by default. Add `switched:`, as in
+`--usb-peer switched:keyboard`, to let the host’s VBUS enable signal control power.
+
+In Rust, connect two RP systems with the same clock rate and tick using
+`mimop_rp_common::usb::Pair::new(host, device)`. Advance both with
+`pair.run_until(tick)`. Save both systems at the same tick and pass the restored
+systems to `Pair::resume`.
+
+After the device connects, reset the bus before enumeration. If the host firmware
+doesn’t set `SIE_CTRL.RESET_BUS`, import `mimop::usb::{BusEvent, UsbHost}`, call
+`pair.host.bus_event(BusEvent::Reset)?` and advance the pair through the 10 ms reset.
+
+An [input file](testing.md#timed-input) sends data from the device. This line presses the A key
+on port 1 of a hub:
+
+```jsonl
+{"tick":4800000,"usb":"peer","text":"input:1","bytes":[0,0,4,0,0,0,0,0]}
+```
+
+| `text` | `bytes` | Effect |
+|---|---|---|
+| `input:PORT` | An 8-byte keyboard report or serial data | The host receives them |
+| `sector:PORT:N` | 512 bytes | Writes sector N of a drive |
+| `connect:PORT`, `disconnect:PORT` | empty | Plugs a device into the hub or unplugs it |
+| `detach` | empty | Unplugs everything |
+
+PORT is 0 for a device without a hub.
+
+## CAN
+
+The STM32F103, F446 and L476 boards have classical CAN controllers. Those of the H743 and
+H753 also support CAN FD.
+
+### One board
+
+In a [scenario](testing.md), `s.can(0)` is the other node on the cable of CAN1, and
+`s.can(1)` that of CAN2:
+
+```ts
+const can = s.can(0);
+can.acknowledge();
+can.send({ id: 0x123, data: [1, 2] });
+const reply = await s.wait(can.frame({ id: 0x456 }), { within: "5ms" });
+```
+
+| Function | Use |
+|---|---|
+| `acknowledge()` | Acknowledges what the firmware sends. Without it, the firmware gets an error and retries. |
+| `send(frame)` | Sends a frame at the bit rate of the firmware, which must have set up the controller. `extended` selects a 29-bit identifier, and `remote` with `dlc` a remote frame. `fd` selects a CAN FD frame with up to 64 bytes, and `brs` sends its data at the data bit rate. |
+| `frame(match)` | Waits for a frame of the firmware. `id`, `extended`, `remote`, `fd`, `brs` and `data` are optional. |
+
+[nucleo_can_reply.ts](../examples/scenarios/nucleo_can_reply.ts) is a complete example. In
+Rust, `Scenario::can` has the same functions.
+
+### Several boards
+
+`mimop can` joins boards to one cable and prints each frame as a line of JSON.
+
+```sh
+mimop can bus.json --vcd bus.vcd
+```
+
+```json
+{
+  "boards": [
+    { "board": "nucleo-f446re", "firmware": "sender.elf", "controllers": [0] },
+    { "board": "nucleo-l476rg", "firmware": "receiver.elf" }
+  ],
+  "inject": [
+    { "at": "5ms", "bitrate": 500000, "frame": { "id": 291, "data": [42] } }
+  ],
+  "expect": [{ "id": 291, "data": [42] }],
+  "until": "10ms"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `boards` | The boards on the cable. `firmware` is relative to the JSON file. `controllers` counts from 0 and is `[0]` by default. |
+| `inject` | Frames from a node outside the boards. This node also acknowledges the boards. |
+| `bitrate`, `data_bitrate` | The bit rate of an injected frame, and of the data of a CAN FD frame with `brs` |
+| `sample_point`, `data_sample_point` | The part of the bit before the sample point, such as `0.8`. The default is that of Linux: 0.875 up to 500 kbit/s, 0.8 up to 800 kbit/s and 0.75 above. |
+| `expect` | All delivered frames in order. A difference fails the run. |
+| `until` | End of the run |
+
+A frame can have `extended`, `remote` with `dlc`, `fd`, `brs` and `esi`. All nodes of a bus
+with `brs` need similar sample points, as on real hardware. Otherwise the run reports a
+`Stuff` error.
+
+The times in the output are in picoseconds. `--vcd` records the level of the bus.
 
 ## Ethernet
 

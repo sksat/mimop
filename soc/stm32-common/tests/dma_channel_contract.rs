@@ -204,12 +204,12 @@ fn bdma_switches_targets_and_protects_active_registers() {
     use dma::bit::*;
     let mut p = Port::<7>::new();
     p.dma.write(24, 80, !0);
-    p.configure(0, 2, 16, 64, DBM | MINC);
+    p.configure(0, 2, 16, 64, DBM | CIRC | MINC);
     p.requests[0] = true;
     for (a, v) in [(8, EN | CT), (12, 3), (16, 0), (20, 12), (24, 90)] {
         p.dma.write(a, v, !0);
     }
-    assert_eq!(p.dma.read(8), EN | DBM | MINC);
+    assert_eq!(p.dma.read(8), EN | DBM | CIRC | MINC);
     for i in 1..=4 {
         p.mem[16] = i;
         dma::service(&mut p, 0);

@@ -1,3 +1,6 @@
+import { outline, parseBoardView } from "@sksat/mimop-component-view";
+import { setNativeBoard } from "../nativeBoard";
+import { BOARDS, uartPortsForBoard } from "../boards";
 import { nativeToken, workbenchConnection, unconnected } from "../session/websocket";
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
@@ -126,7 +129,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [joinedBoard, setJoinedBoard] = useState<Board>();
   const activeBoard = joinedBoard ?? board;
   const boardRequest = useRef<{ board: Board; resolve: () => void; reject: (error: Error) => void } | null>(null);
-  const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
+  const project = useRef<{peer?:import("../session/protocol").UsbPeer;data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
   const allowed = useCallback((action: Action) => {
     const transport = transportRef.current;
     return !!transport && !blocked(transport.status, action);
@@ -135,6 +138,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     const transport = transportRef.current;
     if (transport?.status.connection.state === "open") transport.send(cmd);
   }, []);
+  const requestBoard = useCallback((next: Board) => new Promise<void>((resolve, reject) => {
+    if (!allowed("firmware") || boardRequest.current) return reject(new Error("Emulator unavailable."));
+    boardRequest.current = { board: next, resolve, reject };
+    send({ type: "init", board: next });
+  }), [allowed, send]);
+
   const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(activeBoard, send, allowed);
   const resetSessionOutput = useCallback(() => {
     clearCapture();
@@ -203,6 +212,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   useEffect(() => {
     if (deferInit) return;
     const transport = factory();
+    let uartPorts = uartPortsForBoard(board);
     const pendingSaves = pendingSavesRef.current;
     transportRef.current = transport;
     // The transport starts here, so its first status is known only now.
@@ -257,6 +267,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
             boardRequest.current = null;
           }
           if (replaced) rejectPending("Session replaced.");
+          const inventory = BOARDS.some(b=>b.id===event.board) ? undefined : event.inventory;
+          const buttons = [...(event.inputs?.buttons ?? []), ...(event.inputs?.reset ? ["RESET"] : [])];
+          const view = inventory && (event.view ? parseBoardView(event.view) :
+            outline(event.board, inventory.pins, inventory.leds, buttons));
+          setNativeBoard(event.board, inventory, view, event.registered, requestBoard);
+          uartPorts = uartPortsForBoard(event.board);
           setJoinedBoard(event.board);
           setUsb(event.usb);
           if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {
@@ -306,7 +322,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           break;
         }
         case "project_prepared":
-          if (project.current) send({type:"load_project",data:project.current.data,name:project.current.name});
+          if (project.current) send({type:"load_project",peer:project.current.peer,data:project.current.data,name:project.current.name});
           break;
         case "project_failed":
           project.current?.reject(new Error(event.message));
@@ -517,7 +533,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           break;
         case "uart":
           if (typeof event.epoch !== "number") break;
-          if (terminals.uart[event.port]) terminals.uart[event.port].append(event.data);
+          if (uartPorts.includes(event.port) && terminals.uart[event.port]) terminals.uart[event.port].append(event.data);
           else console.warn(`useEmulatorWorker: dropped ${event.data.length} B of UART output for unhandled port ${event.port}`);
           break;
         case "rtt":
@@ -578,7 +594,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
+  }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, requestBoard]);
 
   const stopToLoad = useCallback(() => {
     if (!running) return;
@@ -634,20 +650,14 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     if (!staged) send({ type: "load_elf", data, name });
   }, [allowed, setLoadBusy, resetSessionOutput, setWarning, send]);
 
-  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[]) =>
+  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[],peer?:import("../session/protocol").UsbPeer) =>
     new Promise<void>((resolve,reject) => {
       if (!allowed("firmware") || !allowed("wiring") || project.current) return reject(new Error("Emulator unavailable."));
-      project.current = {data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
+      project.current = {peer,data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
       send({type:"prepare_project",specs});
     }),[allowed, loadElf, send]);
 
   /** Starts over on a board, in a session that outlives its boards. */
-  const requestBoard = useCallback((next: Board) => new Promise<void>((resolve, reject) => {
-    if (!allowed("firmware") || boardRequest.current) return reject(new Error("Emulator unavailable."));
-    boardRequest.current = { board: next, resolve, reject };
-    send({ type: "init", board: next });
-  }), [allowed, send]);
-
   const reset = useCallback(() => {
     if (!allowed("run") || !loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
     if (!nativeToken) beginReload();
@@ -877,8 +887,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     bootNotice,
     busComponents: boot.busComponents,
     acceptedComponentSpecs: boot.acceptedComponentSpecs,
-    setComponents: (specs: string[]) => {
-      if (!boot.change({ type: "set_components", specs }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
+    setComponents: (specs: string[], image?: Uint8Array) => {
+      if (!boot.change({ type: "set_components", specs, ...(image && { image }) }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
     },
     setMmioPolicy,
     setBootRom,

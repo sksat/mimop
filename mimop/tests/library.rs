@@ -88,7 +88,7 @@ fn load_project_and_press_control() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let dir = mimop_testkit::scratch::ScratchDir::new("rust-project");
-    std::fs::write(dir.join("s1.elf"), elf)?;
+    std::fs::write(dir.join("press.elf"), elf)?;
     std::fs::write(dir.join("press.ts"), "")?;
     let path = dir.join("mimop.toml");
     std::fs::write(&path, include_str!("../../examples/press/mimop.toml"))?;
@@ -99,14 +99,15 @@ fn load_project_and_press_control() -> Result<(), Box<dyn std::error::Error>> {
     registry.register("pico", mimop_pico::Pico::new);
     let mut emu = Emulator::from_project(path, &registry)?;
     assert_eq!(emu.components().len(), 1);
+    let held_low = |drive: mimop::board_io::GpioDrive| drive.drive & !drive.level & 4 != 0;
     emu.set_button("Press", true)?;
-    assert_ne!(emu.gpio_drive().level & 4, 0);
+    assert!(held_low(emu.gpio_drive()));
     let snapshot = emu.save_state()?;
     let mut other = Emulator::new(mimop_pico::Pico::new)?;
     other.restore_state(&snapshot)?;
     assert_eq!(other.components(), emu.components());
     assert_eq!(other.save_state()?, snapshot);
     other.set_button("Press", false)?;
-    assert_eq!(other.gpio_drive().level & 4, 0);
+    assert!(!held_low(other.gpio_drive()));
     Ok(())
 }

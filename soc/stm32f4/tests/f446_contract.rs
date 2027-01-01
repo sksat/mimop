@@ -493,3 +493,156 @@ fn adc_clock_limit_at_apb2_div_two() {
         assert_eq!(s.bus().has_op_limits() || s.is_halted(), over);
     }
 }
+
+// RM0390 §17.4.19. Live ITR1 remapping disconnects TIM8 even without USB traffic.
+#[test]
+fn tim2_itr1_remap_disconnects_and_restores_tim8() {
+    let mut s = boot(None, 0xe7fe);
+    s.cpu_write32(RCC + 0x40, 1).unwrap();
+    s.cpu_write32(RCC + 0x44, 2).unwrap();
+    s.cpu_write32(0x40010404, 32).unwrap();
+    s.cpu_write32(0x4000002c, 99).unwrap();
+    s.cpu_write32(0x40000008, 0x17).unwrap();
+    s.cpu_write32(0x40000000, 1).unwrap();
+    for (sel, count) in [(0, 1), (2, 1), (3, 1), (0, 2)] {
+        s.cpu_write32(0x40000050, sel << 10).unwrap();
+        s.cpu_write32(0x40010414, 1).unwrap();
+        assert_eq!(s.cpu_read32(0x40000024), Ok(count));
+    }
+}
+
+// RM0390 §17.3.3 and STM32_open_pin_data STM32F446RE. AF1 shares TIM2_CH1 and ETR.
+#[test]
+fn tim2_external_clock_on_every_etr_pad() {
+    let mut count = 0;
+    for &(pad, af, signals) in Chip::PIN_SIGNALS {
+        if !signals.contains(&"TIM2_ETR") {
+            continue;
+        }
+        count += 1;
+        let mut s = boot(None, 0xe7fe);
+        let port = if pad < 16 { A } else { B };
+        let pin = usize::from(pad % 16);
+        let gpio = 0x40020000 + u32::from(pad / 16) * 1024;
+        for (a, v) in [
+            (RCC + 0x30, 3),
+            (RCC + 0x40, 1),
+            (
+                gpio + 32 + (pin as u32 / 8) * 4,
+                u32::from(af) << (pin % 8 * 4),
+            ),
+            (gpio, 2 << (pin * 2)),
+            (0x4000002c, 99),
+            (0x40000008, 1 << 14),
+            (0x40000000, 1),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        for high in [false, true, false, true] {
+            s.bus_mut().gpio_mut(port).set_external(pin, Some(high));
+        }
+        assert_eq!(s.cpu_read32(0x40000024), Ok(2), "pad {pad}");
+    }
+    assert_eq!(count, 4);
+}
+
+// RM0383 §14.5.11 and RM0390 §18.5.11. Only F446 selects SPDIFRX on 01.
+#[test]
+fn tim11_gpio_aliases_and_inactive_spdif() {
+    fn check<C: F4Chip>(spdif: bool) {
+        for option in [0, 1, 3] {
+            let mut s = mimop_stm32f4::system::Stm32f4System::<C>::new(None);
+            let base = TimId::Eleven.base();
+            for (a, v) in [
+                (RCC + 0x30, 2),
+                (RCC + 0x44, 1 << 18),
+                (0x40020424, 3 << 4),
+                (0x40020400, 2 << 18),
+                (base + 0x50, option),
+                (base + 0x18, 1),
+                (base + 0x20, 1),
+                (base, 1),
+            ] {
+                s.cpu_write32(a, v).unwrap();
+            }
+            for level in [false, true] {
+                s.bus_mut().gpio_mut(B).set_external(9, Some(level));
+            }
+            assert_eq!(
+                s.cpu_read32(base + 0x10).unwrap() & 2 != 0,
+                !(spdif && option == 1)
+            );
+        }
+    }
+    check::<mimop_stm32f4::f411::Stm32f411>(false);
+    check::<Chip>(true);
+}
+
+// DS10314 table 9 and DS10693 table 10, as exported by STM32_open_pin_data.
+#[test]
+fn timer_channels_match_st_pin_data() {
+    fn check<C: F4Chip>() {
+        use mimop_stm32f4::gpio::PortId;
+        let numbers = [1, 2, 3, 4, 5, 9, 10, 11, 6, 7, 8, 12, 13, 14];
+        for &(pad, af, signals) in C::PIN_SIGNALS {
+            for &name in signals {
+                if !name.starts_with("TIM") || !name.contains("_CH") {
+                    continue;
+                }
+                let (id, ch) = C::timer_route(
+                    PortId::ALL[usize::from(pad / 16)],
+                    usize::from(pad % 16),
+                    af.into(),
+                )
+                .unwrap_or_else(|| panic!("{name} on {pad} AF{af}"));
+                let suffix = if ch >= 4 { "N" } else { "" };
+                assert_eq!(
+                    name,
+                    format!("TIM{}_CH{}{suffix}", numbers[id.index()], ch % 4 + 1)
+                );
+            }
+        }
+    }
+    check::<mimop_stm32f4::f411::Stm32f411>();
+    check::<Chip>();
+}
+
+#[test]
+fn additional_adc_dma_routes() {
+    // RM0390 Table 29 and §13. ADC2 and ADC3 share the prescaler and status.
+    for (unit, stream) in [(1, 2), (1, 3), (2, 0), (2, 1)] {
+        let mut s = boot(None, 0xe7fe);
+        let adc = 0x40012000 + 256 * unit;
+        let d = 0x40026410 + 24 * stream;
+        s.bus_mut().set_analog_input(0, Some(1650));
+        for (a, v) in [
+            (RCC + 0x30, 1 << 22),
+            (RCC + 0x44, 1 << (8 + unit)),
+            (0x40012304, 1 << 16),
+            (d + 4, 1),
+            (d + 8, adc + 76),
+            (d + 12, 0x20000000),
+            (d, unit << 25 | 0x2801),
+            (adc + 8, 0x101),
+            (adc + 8, 0x40000101),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(10));
+        let mut restored = boot(None, 0xe7fe);
+        restored.restore_state(&s.save_state().unwrap()).unwrap();
+        for _ in 0..100 {
+            s.step_one();
+        }
+        restored.run_until(s.current_tick());
+        for sys in [&mut s, &mut restored] {
+            assert_eq!(sys.cpu_read32(0x20000000), Ok(2048));
+            assert_eq!(sys.cpu_read32(d + 4), Ok(0));
+            assert_eq!(
+                sys.cpu_read32(0x40012300).unwrap() >> (8 * unit) & 63,
+                sys.cpu_read32(adc).unwrap()
+            );
+        }
+        assert_eq!(s.save_state().unwrap(), restored.save_state().unwrap());
+    }
+}

@@ -2,12 +2,6 @@ use super::*;
 use crate::{Drive, PortId};
 use mimop::board_io::*;
 
-// Use 16-pin banks, extending C to include PC18/19.
-const DIGITAL: [u8; 18] = [
-    0, 1, 2, 3, 51, 50, 26, 27, 5, 6, 7, 35, 16, 19, 20, 17, 22, 23,
-];
-const USER: u8 = 28;
-const BOOT: u8 = 49;
 pub(super) const MASK: u64 = 0xff | (0x1ffb << 16) | (0xfcc09 << 32);
 
 fn pad(n: u8) -> (PortId, usize) {
@@ -48,7 +42,7 @@ impl<W: Wiring> Board<W> {
 
     pub(super) fn apply(&mut self, n: u8) -> Result<(), String> {
         let (port, p) = pad(n);
-        let d = if n == USER && self.io.r {
+        let d = if n == W::BUTTONS[0] && self.io.r {
             Drive::Low
         } else if self.io.drive >> n & 1 != 0 {
             if self.io.levels >> n & 1 != 0 {
@@ -56,7 +50,7 @@ impl<W: Wiring> Board<W> {
             } else {
                 Drive::Low
             }
-        } else if matches!(n, USER | 27) || n == BOOT && self.io.b {
+        } else if n == W::BUTTONS[0] || n == 27 || n == W::BUTTONS[1] && self.io.b {
             Drive::PullUp
         } else {
             Drive::Floating
@@ -79,6 +73,17 @@ impl<W: Wiring> BoardInput for Board<W> {
     }
     fn take_spi_result(&mut self) -> Option<SpiResult> {
         self.soc.bus.buses.replies.pop_front()
+    }
+    fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), InputError> {
+        if !W::USB {
+            return Err(InputError::Unsupported("no USB connector".into()));
+        }
+        self.soc
+            .usb_peer_input(spec, bytes)
+            .map_err(InputError::InvalidArgument)
+    }
+    fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.soc.usb_peer_state()
     }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         W::USB.then_some(&mut self.soc.bus)
@@ -134,6 +139,7 @@ impl<W: Wiring> BoardInput for Board<W> {
         InputCapabilities {
             buttons: vec!["R".into(), "B".into()],
             gpio_drive_mask: MASK,
+            gpio_drive_upper: 0,
             adc_channels: 0x37ef,
             paced_uart_ports: 1,
             usb: W::USB,
@@ -142,17 +148,17 @@ impl<W: Wiring> BoardInput for Board<W> {
     }
 
     fn button_gpio_mask(&self) -> u64 {
-        (1 << USER) | (1 << BOOT)
+        (1 << W::BUTTONS[0]) | (1 << W::BUTTONS[1])
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         let n = match name {
             "R" | "reset" => {
                 self.io.r = pressed;
-                USER
+                W::BUTTONS[0]
             }
             "B" | "boot" | "bootsel" => {
                 self.io.b = pressed;
-                BOOT
+                W::BUTTONS[1]
             }
             _ => return Err(InputError::Unsupported(format!("button {name}"))),
         };
@@ -231,9 +237,15 @@ impl<W: Wiring> BoardSignals for Board<W> {
         }
     }
 
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some(d) = name.strip_prefix('D') {
-            return DIGITAL.get(d.parse::<usize>().ok()?).copied();
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
         }
         (0..52)
             .find(|&n| MASK >> n & 1 != 0 && self.pin_label(n) == name)

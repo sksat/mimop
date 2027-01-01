@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ComponentPins } from "./ComponentPins";
 import { Nucleo64Board } from "./Nucleo64Board";
 import { NUCLEO64_HEADERS, NUCLEO64_PLACE } from "./nucleo64Layout";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
@@ -119,4 +120,36 @@ describe.each([
     rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, buttons: [] }} />);
     expect(screen.queryByRole('button', { name: 'B1 (user button)' })).toBeNull();
   });
+});
+
+it("starts the wire of an inner name at the name and ends it at the edge, between the outer names", () => {
+  const mark = { signal: "PIN", linked: true, control: true };
+  const { container } = render(<ComponentPins.Provider value={new Map(["PC11", "PB8"].map(pin => [pin, { ...mark, pin }]))}>
+    <Nucleo64Board board="nucleo-f411re" ledOn={false} input={input()} />
+  </ComponentPins.Provider>);
+  for (const [pin, side] of [["PC11", "left"], ["PB8", "right"]]) {
+    const wire = container.querySelector<SVGGElement>(`[data-wire="${pin}"]`)!;
+    const name = wire.parentElement!.querySelector("rect")!;
+    const [x, y, width, height] = ["x", "y", "width", "height"].map(key => Number(name.getAttribute(key)));
+    const [[startX, startY], [turnX, turnY]] = wire.dataset.lead!.split(" ").map(point => point.split(",").map(Number));
+    expect(wire.dataset.side).toBe(side);
+    expect(startX).toBeCloseTo(side === "left" ? x : x + width);
+    expect(startY).toBeCloseTo(y + height / 2);
+    expect(turnY).toBe(Number(wire.dataset.y));
+    expect(Math.sign(Number(wire.dataset.x) - turnX)).toBe(side === "left" ? -1 : 1);
+    const outer = Array.from(container.querySelectorAll(`[data-wire="${pin}"]`))[0].closest("[data-connector]")!;
+    for (const rect of outer.querySelectorAll("[data-pin-label] > rect:first-of-type")) {
+      const [left, middle] = [Number(rect.getAttribute("x")), Number(rect.getAttribute("y")) + height / 2];
+      if (Math.abs(left - x) > width / 2) expect(Math.abs(middle - turnY)).toBeGreaterThan(height * 0.4);
+    }
+  }
+});
+
+it("does not draw the level badge under the wire of a button", () => {
+  const driven = new Map([[10, "low" as const]]);
+  const board = (control: boolean) => render(<ComponentPins.Provider value={new Map([["PA10", { signal: "PIN", pin: "PA10", linked: true, control }]])}>
+    <Nucleo64Board board="nucleo-f411re" ledOn={false} input={{ ...input(), driven, pins: new Set([10]) }} />
+  </ComponentPins.Provider>).container.querySelector(".board-pin-badge");
+  expect(board(true)).toBeNull();
+  expect(board(false)).not.toBeNull();
 });

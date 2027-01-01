@@ -1,5 +1,6 @@
 //! RP2040 §2.8.3.1. Guest Thumb routines keep memory accesses, exceptions
 //! and interruption points visible to both execution paths.
+mod float;
 use crate::bus::FlatMemory;
 
 const LOOKUP: &[u16] = &[
@@ -40,7 +41,7 @@ const FUNCTIONS: &[(&[u8; 2], &str, &[u16])] = &[
     (b"FC", "flash_flush_cache", STOP),
     (b"RE", "flash_range_erase", STOP),
     (b"RP", "flash_range_program", STOP),
-    (b"UB", "reset_usb_boot (BOOTSEL)", STOP),
+    (b"UB", "reset_usb_boot (BOOTSEL, needs the boot ROM)", STOP),
 ];
 
 const CODE: u32 = 0x200;
@@ -66,15 +67,22 @@ pub(crate) fn install(rom: &mut FlatMemory, version: u8) {
         words(rom, pc, body);
     }
     for (i, code) in [b"SF", b"SD"].iter().enumerate() {
+        if version == 1 && i == 1 {
+            break;
+        }
         let table = 0x400 + i as u32 * 0x100;
         words(
             rom,
             0x180 + i as u32 * 4,
             &[u16::from_le_bytes(**code), table as u16],
         );
-        words(rom, table - 2, &[32]);
-        for slot in 0..32 {
-            let pc = FLOAT + i as u32 * 64 + slot * 2;
+        let size = if version == 1 { 21 } else { 32 };
+        words(rom, table - 2, &[size as u16]);
+        for slot in 0..size {
+            if matches!(slot, 4 | 5) || slot == 18 && version < 3 {
+                continue;
+            }
+            let pc = FLOAT + i as u32 * 128 + slot * 4;
             rom.load(table + slot * 4, &(pc | 1).to_le_bytes());
             words(rom, pc, STOP);
         }
@@ -127,6 +135,17 @@ impl crate::system::Rp2040System {
         } else {
             &mut self.core1.cpu
         };
+        if (FLOAT..FLOAT + 256).contains(&cpu.pc) {
+            let version = self.bus.rom().read8(0x13)?;
+            let slot = (cpu.pc - FLOAT) % 128 / 4;
+            let call = if cpu.pc < FLOAT + 128 {
+                float::single
+            } else {
+                float::double
+            };
+            cpu.pc += 2;
+            return Some(call(&mut cpu.r, slot, version));
+        }
         let name = trap(cpu.pc)?;
         if name == "flash_exit_xip" {
             cpu.pc += 2;
@@ -150,10 +169,6 @@ impl crate::system::Rp2040System {
 }
 
 fn trap(pc: u32) -> Option<String> {
-    if (FLOAT..FLOAT + 128).contains(&pc) {
-        let table = if pc < FLOAT + 64 { "SF" } else { "SD" };
-        return Some(format!("{table}[{}]", (pc - FLOAT) % 64 / 2));
-    }
     let offset = pc.checked_sub(CODE)?;
     let (_, name, body) = FUNCTIONS.get((offset / STRIDE) as usize)?;
     (offset.is_multiple_of(STRIDE) && *body == STOP).then(|| name.to_string())
@@ -186,6 +201,32 @@ mod tests {
             ptr.into(),
             [table.into(), u16::from_le_bytes(*code).into(), 0],
         )
+    }
+    // RP2040 §2.8.3.2 Tables 170–171. Enter through the SDK data lookup.
+    #[test]
+    fn float_abi() {
+        let mut s = Rp2040System::new();
+        let sf = lookup(&mut s, 0x16, b"SF");
+        let sd = lookup(&mut s, 0x16, b"SD");
+        for (off, x, y, want) in [
+            (0, 1f32.to_bits(), 2f32.to_bits(), 3f32.to_bits()),
+            (8, 1, 2f32.to_bits(), 0),
+            (0x18, (-1f32).to_bits(), 0, f32::NEG_INFINITY.to_bits()),
+            (0x1c, (-1.5f32).to_bits(), 0, (-2i32) as u32),
+            (0x20, 0.5f32.to_bits(), 16, 32768),
+            (0x24, f32::NAN.to_bits(), 0, u32::MAX),
+            (0x54, 0, 1f32.to_bits(), u32::MAX),
+        ] {
+            let ptr = s.bus.rom().read32(sf + off).unwrap();
+            assert_eq!(call(&mut s, ptr, [x, y, 0]), want);
+        }
+        let ptr = s.bus.rom().read32(sd + 0xc).unwrap();
+        s.core0.cpu.r[3] = 0x40000000;
+        assert_eq!(call(&mut s, ptr, [0, 0x40180000, 0]), 0);
+        assert_eq!(s.core0.cpu.r[1], 0x40080000);
+        let ptr = s.bus.rom().read32(sd + 0x48).unwrap();
+        call(&mut s, ptr, [0; 3]);
+        assert_eq!(s.core0.cpu.r[..4], [0, 0, 0, 0x3ff00000]);
     }
     #[test]
     fn exit_xip_selects_flash_for_boot2() {

@@ -44,11 +44,19 @@ fn pin_names_follow_bonded_pads() {
         assert_eq!(b.pin_by_name(&b.pin_label(pin)), bonded.then_some(pin));
         assert_eq!(b.drive_gpio(pin, Some(true)).is_ok(), bonded);
     }
-    for pin in ["PD0", "PD10", "PD15", "gpio55", "gpio63", "PH0", "PH1"] {
+    for pin in ["PD0", "PD10", "PD15", "gpio55", "gpio63", "PH2"] {
         assert_eq!(b.pin_by_name(pin), None, "{pin}");
     }
     for (pin, index) in [("PD2", 50), ("gpio50", 50), ("PC15", 47)] {
         assert_eq!(b.pin_by_name(pin), Some(index), "{pin}");
+    }
+    // DS10198, Pinouts and pin description, LQFP64 column.
+    for index in 112..114 {
+        let name = format!("PH{}", index - 112);
+        assert_eq!(b.pin_by_name(&name), Some(index));
+        assert_eq!(b.pin_label(index), name);
+        b.drive_gpio(index, Some(true)).unwrap();
+        assert_ne!(b.external_gpio_upper().level & (1 << (index - 64)), 0);
     }
 }
 

@@ -3879,8 +3879,9 @@ fn poll_ff_inline_dma_irq_escape_and_handler() {
 
 #[test]
 fn poll_ff_inline_dma_stop_at_window_end() {
+    // RP2040 §§2.5, 3.2. Delayed DMA beats must remain ordered with PIO across a window boundary.
     let make = || dma_pio_poll(1, false, false);
-    for end in [64, 65, 127, 128, 129, 255, 256, 257] {
+    for end in [64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513] {
         let mut reference = make();
         while reference.current_tick.0 < end && !reference.is_halted() {
             reference.step_one();
@@ -4050,7 +4051,7 @@ fn poll_ff_dma_overwrites_literal_in_code_line_matches_step_one() {
     );
 }
 
-/// One candidate advanced through many 256-tick windows reuses its proven
+/// One candidate advanced through many bounded windows reuses its proven
 /// lap. In debug builds `lap_for_attempt` re-proves on every reuse and asserts
 /// the lap is identical, so this covers the cache over 50k ticks; the dense
 /// pass covers each tick boundary of the first 600 ticks.

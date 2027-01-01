@@ -1,0 +1,6 @@
+gnd = ["GND", "AGND", "G"]
+sys = ["RESET", "NRST", "R", "RUN", "3V3_EN", "BOOT0"]
+debug = ["SWCLK", "SWDIO"]
+adc = ["ADC_VREF", "AREF", "VREFP"]
+nc = ["NC", "D1 (NC)", "D0 (NC)"]
+pwr = ["3V3", "5V", "VIN", "VB", "VDD", "AVDD", "VBUS", "VSYS", "IOREF", "E5V", "VBAT", "U5V", "5V_CHG", "3V3_VDD", "5V_EXT", "5V_USB_STLK"]

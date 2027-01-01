@@ -1,4 +1,5 @@
 //! Native workbench. Only this thread mutates the board or assigns input ticks.
+pub(super) mod inventory;
 use super::*;
 use crate::pace::Pacer;
 use crate::web_json::{Emulator, RttState};
@@ -6,6 +7,7 @@ use axum::extract::ws::Message;
 use mimop::board::MmioPolicy;
 use std::path::{Path, PathBuf};
 
+mod scenario;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -31,8 +33,12 @@ struct Upload {
 struct Client {
     tx: mpsc::Sender<Packet>,
     cursor: Cursor,
+    reported: bool,
 }
 struct Native {
+    scenario: Option<mimop_scenario_ts::ts::TsRun<'static>>,
+    outcome: Value,
+    scenario_cursor: [usize; RTT],
     session: String,
     peers: BTreeMap<u64, Client>,
     owner: Option<u64>,
@@ -71,6 +77,9 @@ impl Native {
     fn new(board: &str) -> Result<Self, String> {
         Ok(Self {
             session: String::new(),
+            scenario: None,
+            outcome: Value::Null,
+            scenario_cursor: [0; RTT],
             peers: BTreeMap::new(),
             owner: None,
             dtr: false,
@@ -105,6 +114,7 @@ impl Native {
             Client {
                 tx,
                 cursor: Cursor::new(self.lost),
+                reported: false,
             },
         );
         self.owner.get_or_insert(id);
@@ -134,6 +144,8 @@ impl Native {
         self.new_generation(loaded);
     }
     fn new_generation(&mut self, loaded: bool) {
+        self.outcome = Value::Null;
+        self.scenario_cursor = [0; RTT];
         self.running = false;
         self.pace = None;
         self.loaded = loaded;
@@ -225,7 +237,20 @@ impl Native {
                 } else {
                     self.emu.configured_copy()?
                 };
-                candidate.load_elf(&data)?;
+                if project && let Some(spec) = h["usbPeer"].as_str() {
+                    let n = h["stateLength"]
+                        .as_u64()
+                        .filter(|n| *n <= length as u64)
+                        .ok_or("invalid USB project length")? as usize;
+                    let bytes = data.split_off(n);
+                    candidate.load_elf(&data)?;
+                    candidate.usb_input(UsbInput::Peer {
+                        spec: spec.into(),
+                        bytes,
+                    })?;
+                } else {
+                    candidate.load_elf(&data)?;
+                }
                 self.firmware = Some((name, data));
                 self.project = Value::Null;
                 self.replace(candidate, true);
@@ -293,6 +318,17 @@ impl Native {
         if self.owner != Some(id) {
             return Err("observe only".into());
         }
+        if self.scenario.is_some()
+            && !matches!(
+                kind,
+                "scenario_stop" | "scenario_types" | "scenario_compile"
+            )
+        {
+            return Err("Stop the scenario first.".into());
+        }
+        if kind.starts_with("scenario_") {
+            return self.scenario_command(kind, v);
+        }
         if self.running
             && !matches!(
                 kind,
@@ -305,6 +341,7 @@ impl Native {
                     | "take_spi_result"
                     | "take_i2c_result"
                     | "push_uart_rx"
+                    | "usb_peer"
                     | "usb_cable"
                     | "usb_dtr"
                     | "usb_serial"
@@ -364,7 +401,8 @@ impl Native {
             "step" => {
                 self.emu.step_one();
             }
-            "board_input" | "push_uart_rx" | "usb_cable" | "usb_dtr" | "usb_serial" => {
+            "board_input" | "push_uart_rx" | "usb_peer" | "usb_cable" | "usb_dtr"
+            | "usb_serial" => {
                 return self.input(v);
             }
             "take_spi_result" => return Ok(json!(self.emu.take_spi_result())),
@@ -383,6 +421,9 @@ impl Native {
             let input = usb_command(v)?;
             let accepted = self.emu.usb_input(input.clone())?;
             action = match input {
+                UsbInput::Peer { spec, bytes } => {
+                    json!({"kind":"usb_peer","spec":spec,"bytes":bytes})
+                }
                 UsbInput::Cable(plugged) => json!({"kind":"usb_cable","plugged":plugged}),
                 UsbInput::Dtr(high) => {
                     self.dtr = high;
@@ -485,6 +526,12 @@ fn decode(s: &str) -> Value {
 }
 
 fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> {
+    let board = match board {
+        Some(file) if file.ends_with(".toml") => {
+            Some(crate::cli::definition::install(file.as_ref())?)
+        }
+        other => other,
+    };
     let Some(mut path) = input else {
         return Native::new(board.unwrap_or("pico"));
     };
@@ -499,7 +546,15 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         let root = dir.canonicalize().map_err(|e| e.to_string())?;
         let inside = |name: &str| crate::resolve_project::inside(&root, &root.join(name));
         let text = std::fs::read_to_string(inside("mimop.toml")?).map_err(|e| e.to_string())?;
-        Some(mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?)
+        let mut p =
+            mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?;
+        if p.board.kind.ends_with(".toml") {
+            p.board.kind = crate::cli::definition::install(&inside(&p.board.kind)?)?.into();
+        }
+        if let Some(spec) = &p.board.usb_peer {
+            p.board.usb_peer = Some(crate::resolve_project::project_peer(&root, spec)?)
+        }
+        Some(p)
     } else {
         None
     };
@@ -517,12 +572,14 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
             || p.board.package.is_some()
             || p.board.xip_cache_exact
             || p.board.xip_strict
+            || p.board.gpin0_hz.is_some()
+            || p.board.gpin1_hz.is_some()
             || p.board.timer2_clock.is_some()
             || !p.board.errata.is_empty()
             || p.board.boot.as_deref().is_some_and(|s| s != "direct")
         {
             return Err(
-                "serve does not support project load_addr, revision, package, XIP options, timer2_clock, errata or ROM boot".into(),
+                "serve does not support project load_addr, revision, package, XIP options, GPIN clocks, timer2_clock, errata or ROM boot".into(),
             );
         }
         if let Some(m) = &p.board.mmio {
@@ -545,6 +602,9 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     n.emu.load_elf(&bytes)?;
+    if let Some(spec) = project.as_ref().and_then(|p| p.board.usb_peer.as_ref()) {
+        n.emu.usb_input(crate::resolve_project::peer_input(spec)?)?;
+    }
     n.firmware = Some((
         path.file_name()
             .unwrap_or_default()
@@ -656,7 +716,9 @@ pub fn serve(args: Args) -> Result<(), String> {
         if dirty || n.last.elapsed() >= Duration::from_millis(33) {
             n.publish()
         }
-        if n.running {
+        if n.scenario.is_some() {
+            n.scenario_slice()
+        } else if n.running {
             n.slice()
         } else if rx.is_empty() {
             std::thread::sleep(Duration::from_millis(2))

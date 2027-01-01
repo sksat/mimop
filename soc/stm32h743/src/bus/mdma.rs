@@ -43,6 +43,8 @@ pub(crate) struct Mdma {
     #[serde(skip)]
     pending: u16,
     #[serde(skip)]
+    hardware: u16,
+    #[serde(skip)]
     active: Option<usize>,
 }
 
@@ -81,11 +83,17 @@ impl Mdma {
                 && (c.reg[ISR] & TE != 0 || c.reg[ESR] == 0)
                 && c.reload <= COUNT
                 && n <= c.reload
-                && (c.reg[CR] & 1 == 0 || c.reg[TCR] & SWRM != 0)
+                && (c.reg[CR] & 1 == 0 || c.reg[TCR] & SWRM != 0 || c.reg[TBR] & 63 <= 29)
         })
     }
 
     fn next(&self) -> Option<usize> {
+        if self.pending == 0 {
+            return None;
+        }
+        if self.pending.is_power_of_two() {
+            return Some(self.pending.trailing_zeros() as usize);
+        }
         (0..16)
             .filter(|i| self.pending & (1 << i) != 0)
             .max_by_key(|&i| ((self.channels[i].reg[CR] >> 6) & 3, 15 - i))
@@ -121,6 +129,36 @@ impl Stm32h743Bus {
             .set_unsupported_if_absent(|| format!("unsupported: MDMA channel {i} {reason}"));
     }
 
+    /// Assert one of the RM0433 Table 106 hardware request inputs.
+    pub fn mdma_request(&mut self, source: u8) {
+        if source > 29 || !self.rcc.mdma_enabled() {
+            return;
+        }
+        for (i, c) in self.mdma.channels.iter().enumerate() {
+            if c.reg[CR] & 1 != 0
+                && c.reg[TCR] & SWRM == 0
+                && c.reg[TBR] & 63 == u32::from(source)
+                && self.mdma.active != Some(i)
+            {
+                self.mdma.hardware |= 1 << i;
+                self.mdma.pending |= 1 << i;
+            }
+        }
+        if self.mdma.pending != 0 && self.mdma.active.is_none() {
+            self.service_mdma();
+        }
+    }
+    fn mdma_level(&self, source: u32) -> bool {
+        match source {
+            0..=15 => self.dma[source as usize / 8].stream_flags(source as usize % 8) & 32 != 0,
+            24..=26 => self
+                .dma2d
+                .as_ref()
+                .is_some_and(|d| d.flags() & [16, 2, 4][source as usize - 24] != 0),
+            22 | 23 => self.qspi.mdma_flags() & (1 << (24 - source)) != 0,
+            _ => false,
+        }
+    }
     pub(super) fn write_mdma(&mut self, offset: u32, value: u32, lanes: u32) {
         if offset == 0 {
             return;
@@ -144,21 +182,26 @@ impl Stm32h743Bus {
                 return;
             }
             CR => {
-                if v & 1 != 0 && c.reg[TCR] & SWRM == 0 {
-                    self.mdma_halt(i, "CxTCR.SWRM=0 hardware request CxTBR.TSEL");
+                if v & 1 != 0 && c.reg[TCR] & SWRM == 0 && c.reg[TBR] & 63 > 29 {
+                    self.mdma_halt(i, "reserved CxTBR.TSEL");
                     return;
                 }
                 let protected = if old & 1 != 0 { 0x70c0 } else { 0 };
                 c.reg[CR] = (v & MASK[CR] & !protected) | (old & protected);
                 if v & 1 == 0 {
                     self.mdma.pending &= !(1 << i);
+                    self.mdma.hardware &= !(1 << i);
                     if old & 1 != 0 {
                         c.reg[ISR] |= CTC;
                     }
                     return;
                 }
                 if v & SWRQ == 0 {
-                    return;
+                    let source = c.reg[TBR] & 63;
+                    if old & 1 != 0 || c.reg[TCR] & SWRM != 0 || !self.mdma_level(source) {
+                        return;
+                    }
+                    self.mdma.hardware |= 1 << i;
                 }
                 self.mdma.pending |= 1 << i;
             }
@@ -181,6 +224,7 @@ impl Stm32h743Bus {
     fn service_mdma(&mut self) {
         // MMIO destinations can post SWRQs to other channels. Arbitrate at
         // buffer boundaries without recursive entry into the transfer engine.
+        self.lines_dirty = true;
         let mut visited = BTreeSet::new();
         let mut serviced = 0u16;
         while let Some(i) = self.mdma.next() {
@@ -188,11 +232,24 @@ impl Stm32h743Bus {
             if serviced & (1 << i) != 0 {
                 self.mdma_halt(i, "CxCR.SWRQ cycle");
                 self.mdma.pending = 0;
+                self.mdma.hardware = 0;
                 break;
             }
             self.mdma.active = Some(i);
             let mut c = self.mdma.channels[i];
-            let result = c.buffer(self, i, &mut visited);
+            let hw = self.mdma.hardware & (1 << i) != 0;
+            let mut result = c.buffer(self, i, &mut visited);
+            if hw && !matches!(result, Ok(true)) {
+                self.mdma.hardware &= !(1 << i);
+                let regs = &self.mdma.channels[i].reg;
+                let (mask, data) = (regs[MAR], regs[MDR]);
+                if result.is_ok()
+                    && mask != 0
+                    && self.mdma_access(mask, 4, false, Some(data.into())).is_err()
+                {
+                    result = Err(Error::Fault(1 << 9));
+                }
+            }
             self.mdma.active = None;
             if matches!(result, Ok(true)) {
                 self.mdma.pending |= 1 << i;
@@ -212,6 +269,7 @@ impl Stm32h743Bus {
             self.mdma.channels[i] = c;
             if self.attention.has_unsupported() {
                 self.mdma.pending = 0;
+                self.mdma.hardware = 0;
                 break;
             }
         }
@@ -225,11 +283,31 @@ impl Stm32h743Bus {
             return Err(Error::Fault((1 << 10) | ((write as u32) << 7)));
         }
         if let Some((i, pos)) = m::window(a, size) {
-            if i == 0 && (write || !self.flash_if.readable(pos, size as usize)) {
-                return Err(Error::Unsupported("FLASH write, busy or ECC error"));
+            if i == 0
+                && let Some(value) = data
+            {
+                if ahb {
+                    return Err(fault(a, true));
+                }
+                let bytes = value.to_le_bytes();
+                self.flash_write::<false>(
+                    a,
+                    crate::flash_interface::Write::Memory(pos, &bytes[..size as usize]),
+                )
+                .map_err(|_| fault(a, true))?;
+                return Ok(0);
+            }
+            if i == 0 && !self.flash_if.readable(pos, size as usize) {
+                return Err(Error::Unsupported("FLASH busy or ECC error"));
             }
             if (i == 6 && self.rtc.sram_locked) || ahb != matches!(i, 1 | 2) {
                 return Err(fault(a, write));
+            }
+            if i != 0 && !self.ram_checks.is_empty() {
+                let value = self.ecc_access(i, pos, size as usize, write);
+                if !write {
+                    return Ok(value);
+                }
             }
             let bytes = &mut self.memory[i][pos..pos + size as usize];
             if let Some(v) = data {
@@ -239,6 +317,26 @@ impl Stm32h743Bus {
             let mut buf = [0; 8];
             buf[..size as usize].copy_from_slice(bytes);
             return Ok(u64::from_le_bytes(buf));
+        }
+        if !ahb && !write && a >> 28 == 9 {
+            return self
+                .mapped_qspi(a, size as usize)
+                .ok_or_else(|| fault(a, false));
+        }
+        if !ahb && matches!(a >> 28, 6..=8 | 12 | 13) {
+            let width = match size {
+                1 => AccessWidth::Byte,
+                2 => AccessWidth::HalfWord,
+                _ => AccessWidth::Word,
+            };
+            let mut out = 0;
+            for pos in (0..size).step_by(4) {
+                let v = self
+                    .external_access(a + pos, width, data.map(|d| (d >> (pos * 8)) as u32))
+                    .map_err(|_| fault(a + pos, write))?;
+                out |= u64::from(v) << (pos * 8);
+            }
+            return Ok(out);
         }
         if ahb || !(0x40000000..0x60000000).contains(&a) {
             return Err(fault(a, write));
@@ -313,9 +411,6 @@ impl Channel {
             return Ok(mode >= 2);
         }
         self.reg[ISR] |= BRT;
-        if self.reg[MAR] != 0 {
-            return Err(Error::Unsupported("CxMAR/CxMDR mask data write"));
-        }
         let link = self.reg[LAR];
         if link == 0 {
             self.reg[ISR] |= CTC;
@@ -325,10 +420,11 @@ impl Channel {
         if mode == 3 && !visited.insert((channel, link)) {
             return Err(Error::Unsupported("CxLAR circular list"));
         }
+        let old = self.reg[TCR];
         self.load(bus, link)?;
-        if mode == 3 && (self.reg[TCR] >> 28) & 3 != mode {
+        if mode == 3 && (old ^ self.reg[TCR]) & (7 << 28) != 0 {
             return Err(Error::Unsupported(
-                "CxTCR.TRGM changed during whole-channel transfer",
+                "CxTCR.TRGM or SWRM changed during whole-channel transfer",
             ));
         }
         Ok(mode == 3)
@@ -344,8 +440,8 @@ impl Channel {
                 .map_err(|_| Error::Fault(1 << 8))? as u32
                 & MASK[r];
         }
-        if regs[TCR] & SWRM == 0 {
-            return Err(Error::Unsupported("CxTCR.SWRM=0 linked CxTBR.TSEL"));
+        if regs[TCR] & SWRM == 0 && regs[TBR] & 63 > 29 {
+            return Err(Error::Unsupported("reserved linked CxTBR.TSEL"));
         }
         self.reg = regs;
         self.reload = regs[BNDTR] & COUNT;
@@ -412,6 +508,9 @@ impl Channel {
     }
 
     fn copy(&mut self, bus: &mut Stm32h743Bus, n: u32, size: u32, sb: bool, db: bool) -> bool {
+        if !bus.ram_checks.is_empty() {
+            return false;
+        }
         let (s, d) = (self.reg[SAR], self.reg[DAR]);
         let (Some((i, x)), Some((j, y))) = (m::window(s, n), m::window(d, n)) else {
             return false;
@@ -450,7 +549,7 @@ mod tests {
     fn reject_impossible_saved_registers() {
         for (reg, value) in [
             (CR, SWRQ),
-            (CR, 1),
+            (CR, 1 << 9),
             (ISR, 1 << 16),
             (TBR, 1 << 20),
             (BNDTR, 1),

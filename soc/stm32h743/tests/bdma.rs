@@ -99,37 +99,19 @@ fn d3_only() {
             assert_eq!(r(&mut b, D), 9);
             assert_eq!(r(&mut b, D + 8) & 1, 0);
             assert!(b.irq_line(129));
-            if dst == 0x08000000 {
-                halt(&mut b, "FLASH");
-            } else {
-                assert_eq!(b.take_unsupported(), None);
-            }
+            assert_eq!(b.take_unsupported(), None);
         }
     }
 }
 #[test]
 fn mux_errors() {
-    for (id, name) in [
-        (1, "generator"),
-        (15, "SAI4"),
-        (17, "ADC3 BDMA requires ADC3_DR"),
-    ] {
+    for (id, name) in [(15, "SAI4"), (17, "ADC3 BDMA requires ADC3_DR")] {
         let mut b = bus();
         enable(&mut b);
         w(&mut b, M, id);
         assert_eq!(b.take_unsupported(), None);
         start(&mut b, 0, L + 36, S, 1, 0);
         halt(&mut b, name);
-    }
-    for (a, v, reason) in [
-        (M, 512, "event"),
-        (M + 28, 65536, "synchronization"),
-        (M + 0x11c, 65536, "generator"),
-    ] {
-        let mut b = bus();
-        enable(&mut b);
-        w(&mut b, a, v);
-        halt(&mut b, reason);
     }
 }
 #[test]
@@ -144,14 +126,14 @@ fn full_duplex_restore() {
     w(b, M + 4, 10);
     w(b, D + 24, B);
     w(b, S + 8, 0x44434241);
-    start(b, 0, L + 36, S, 2, 0x8082);
+    start(b, 0, L + 36, S, 2, 0x80a2);
     start(b, 1, L + 40, S + 8, 4, 0x92);
     assert!(s.inject_rx(Lpuart1, 1));
     for i in 2..=4 {
         assert!(s.push_rx(Lpuart1, i, Tick(60 * (i as u64 - 1))));
     }
     s.run_until(Tick(110));
-    assert_eq!(s.cpu_read32(D + 8), Ok(0x18083));
+    assert_eq!(s.cpu_read32(D + 8), Ok(0x180a3));
     let mut copy = program(&[0xe7fe]);
     copy.restore_state(&s.save_state().unwrap()).unwrap();
     s.run_until(Tick(300));
@@ -163,7 +145,7 @@ fn full_duplex_restore() {
     assert_eq!(s.save_state().unwrap(), copy.save_state().unwrap());
     assert_eq!(s.peek(S, 2), Some(0x201));
     assert_eq!(s.peek(B, 2), Some(0x403));
-    assert_eq!(s.cpu_read32(D + 8), Ok(0x8083));
+    assert_eq!(s.cpu_read32(D + 8), Ok(0x80a3));
     assert_eq!(
         s.take_tx(Lpuart1)
             .iter()
@@ -200,23 +182,20 @@ fn peripheral_request_with_d2_address_faults() {
 }
 
 #[test]
-fn unsupported_modes_halt_under_either_policy() {
-    use mimop::board::MmioPolicy;
-    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
-        for (addr, value) in [(M, 512), (M + 28, 1 << 16), (M + 0x11c, 1 << 16)] {
-            let mut s = program(&[0x6008]);
-            s.set_mmio_policy(policy);
-            enable(s.bus_mut());
-            s.cpu_mut().r[0] = value;
-            s.cpu_mut().r[1] = addr;
-            assert!(!s.step_one());
-            assert!(s.halt_reason().unwrap().contains("DMAMUX2"));
-        }
-    }
+fn generated_transfer() {
+    // RM0433 Tables 128–130. LPTIM2_OUT selects SIG_ID 10.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, M, 1);
+    w(&mut b, M + 256, 10 | 0x30000 | 3 << 19);
+    w(&mut b, S, 0x41);
+    start(&mut b, 0, S, S + 4, 4, 128);
+    b.dmamux_edge(true, Some(8), Some(10), true);
+    assert_eq!(r(&mut b, S + 4), 0x41414141);
 }
 
 #[test]
-fn flash_master_halts() {
+fn flash_outside_d3_signals_teif() {
     for (src, dst) in [(0x08000000, S), (S, 0x08000000)] {
         let mut b = bus();
         enable(&mut b);
@@ -224,7 +203,8 @@ fn flash_master_halts() {
             w(&mut b, F + o, v);
         }
         start(&mut b, 0, src, dst, 4, 0x40c6);
-        halt(&mut b, "FLASH");
+        assert_eq!(r(&mut b, D) & 8, 8);
+        assert_eq!(b.take_unsupported(), None);
     }
 }
 
@@ -239,4 +219,52 @@ fn bdma_apb4_write_widths() {
         assert_eq!(r(&mut b, L + 12), expected);
         assert_eq!(r(&mut b, D) & 0xa, 2);
     }
+}
+
+#[test]
+fn generated_double_buffer_requires_circular_and_retargets_idle_bank() {
+    // RM0433 §16.3.5 and BDMA_CCRx.DBM require CIRC, unlike DMA_SxCR.DBM.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, M, 1);
+    w(&mut b, M + 256, 10 | 0x30000);
+    w(&mut b, D + 24, S + 8);
+    start(&mut b, 0, S, S + 4, 1, 0x8000);
+    halt(&mut b, "CIRC");
+    start(&mut b, 0, S, S + 4, 1, 0x8020);
+    for (n, address) in [S + 4, S + 8, S + 12].into_iter().enumerate() {
+        w(&mut b, S, n as u32 + 1);
+        b.dmamux_edge(true, Some(8), Some(10), true);
+        assert_eq!(r(&mut b, address), n as u32 + 1);
+        if n == 0 {
+            w(&mut b, D + 20, S + 12);
+        }
+    }
+}
+
+#[test]
+fn ct_without_double_buffer_selects_cm1() {
+    // RM0433 §16.3.5, note following the double-buffer configuration steps.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, S, 0x55);
+    w(&mut b, D + 24, S + 8);
+    start(&mut b, 0, S, S + 4, 1, 1 << 16 | 1 << 14);
+    assert_eq!(r(&mut b, S + 4), 0);
+    assert_eq!(r(&mut b, S + 8), 0x55);
+}
+
+#[test]
+fn interrupt_edges_feed_generators() {
+    // RM0433 Tables 129–130. Both edges of BDMA_CH0_IT drive channel 1.
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, S, 0xab);
+    w(&mut b, M + 4, 1);
+    w(&mut b, M + 256, 28 | 0x70000);
+    start(&mut b, 1, S, S + 4, 2, 128);
+    start(&mut b, 0, S, S + 8, 1, 0x4002);
+    assert_eq!(r(&mut b, S + 4), 0xab);
+    w(&mut b, D + 4, 15);
+    assert_eq!(r(&mut b, S + 4), 0xabab);
 }

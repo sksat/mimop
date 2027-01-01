@@ -1,8 +1,9 @@
 //! Boundary-local wait, monitor, counter, and input state.
 #![allow(clippy::result_large_err)]
+use crate::can::CanFrame;
 use crate::record::input::Action;
 use crate::record::time::Timeline;
-pub use crate::scenario::frames::FramePattern;
+pub use crate::scenario::frames::{CanPattern, FramePattern};
 use crate::scenario::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
 use crate::scenario::rng::{Rng, Streams};
 use regex::Regex;
@@ -12,6 +13,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
     Frame(Rc<[u8]>),
+    Can(u8, CanFrame),
     Rise(u8),
     Fall(u8),
     Level(u8, bool),
@@ -22,6 +24,7 @@ impl EventKind {
     pub fn describe(&self) -> String {
         match self {
             Self::Frame(data) => format!("ethernet frame of {} bytes", data.len()),
+            Self::Can(n, f) => format!("can{n} frame 0x{:x}", f.id),
             Self::Rise(p) => format!("rise(gpio{p})"),
             Self::Fall(p) => format!("fall(gpio{p})"),
             Self::Level(p, high) => format!("gpio{p} {}", if *high { "high" } else { "low" }),
@@ -38,6 +41,7 @@ pub struct Event {
 #[derive(Clone, Debug)]
 pub enum Condition {
     Frame(FramePattern),
+    Can(u8, CanPattern),
     Rise(u8),
     Fall(u8),
     Edge(u8),
@@ -50,6 +54,7 @@ impl Condition {
     pub fn matches(&self, event: &Event) -> bool {
         match (self, &event.kind) {
             (Self::Frame(pattern), EventKind::Frame(data)) => pattern.matches(data),
+            (Self::Can(n, pattern), EventKind::Can(m, f)) => n == m && pattern.matches(f),
             (Self::Rise(p), EventKind::Rise(q))
             | (Self::Fall(p), EventKind::Fall(q))
             | (Self::Edge(p), EventKind::Rise(q) | EventKind::Fall(q)) => p == q,
@@ -64,6 +69,7 @@ impl Condition {
             Self::Rise(p) => format!("rise(gpio{p})"),
             Self::Fall(p) => format!("fall(gpio{p})"),
             Self::Frame(pattern) => pattern.describe(),
+            Self::Can(n, pattern) => format!("can{n} {}", pattern.describe()),
             Self::Edge(p) => format!("edge(gpio{p})"),
             Self::Level(p, high) => format!("gpio{p} {}", if *high { "high" } else { "low" }),
             Self::UartLine(p, s) => format!("uart{p} line {s:?}"),
@@ -88,9 +94,9 @@ impl State {
             Self::Not(a) => format!("not ({})", a.describe()),
         }
     }
-    pub fn test(&self, pads: u64) -> bool {
+    pub fn test(&self, pads: u128) -> bool {
         match self {
-            Self::Level(pin, high) => *pin < 64 && (pads & (1u64 << pin) != 0) == *high,
+            Self::Level(pin, high) => *pin < 128 && (pads & (1u128 << pin) != 0) == *high,
             Self::And(a, b) => a.test(pads) && b.test(pads),
             Self::Or(a, b) => a.test(pads) || b.test(pads),
             Self::Not(a) => !a.test(pads),
@@ -148,7 +154,7 @@ pub struct Engine {
     clock: Timeline,
     history: Vec<(u64, Timeline)>,
     pub now: u64,
-    pub pads: u64,
+    pub pads: u128,
     pub outcome: ScenarioOutcome,
     waiters: Vec<Waiter>,
     ready: VecDeque<Ready>,
@@ -290,7 +296,7 @@ impl Engine {
                 result: ReadyResult::Timeout(Box::new(failure)),
             });
         } else if let Condition::Level(pin, level) = condition {
-            if pin < 64 && (self.pads & (1u64 << pin) != 0) == level {
+            if pin < 128 && (self.pads & (1u128 << pin) != 0) == level {
                 self.enqueue(Ready {
                     id,
                     result: ReadyResult::Event(Event {
@@ -519,7 +525,7 @@ impl Engine {
             self.outcome.failure = Some(failure);
         }
     }
-    pub fn observe(&mut self, tick: u64, pads: u64, events: &[Event]) {
+    pub fn observe(&mut self, tick: u64, pads: u128, events: &[Event]) {
         let pads_changed = pads != self.pads;
         self.now = tick;
         self.pads = pads;
@@ -633,8 +639,8 @@ impl Engine {
             } else {
                 let match_event = waiter.condition.as_ref().and_then(|condition| {
                     if let Condition::Level(pin, level) = condition
-                        && *pin < 64
-                        && (pads & (1u64 << pin) != 0) == *level
+                        && *pin < 128
+                        && (pads & (1u128 << pin) != 0) == *level
                         && tick <= waiter.deadline
                     {
                         return Some(Event {

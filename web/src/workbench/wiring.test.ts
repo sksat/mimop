@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangedAbove, arrangedLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox } from "./wiring";
+import { arrangedAbove, arrangedLayout, facingSide, nearestRail, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox } from "./wiring";
 
 const board = { width: 400, height: 600 };
 const anchors = new Map<string, Anchor>([
@@ -17,6 +17,20 @@ it("puts components on the side of their pins, in pin order and clear of the boa
   expect(components[1].x - 140).toBeGreaterThan(scene.board.x + 200);
   expect(components[0].x - 90).toBe(-scene.width / 2);
   expect(components[1].x + 140).toBe(scene.width / 2);
+});
+
+it("puts a component level with its pins, as far as the board reaches", () => {
+  expect(wiredLayout(board, anchors, [box("GP2")]).components[0].y).toBe(-200);
+  const corner = new Map<string, Anchor>([["GP0", { side: "left", x: -200, y: -290 }]]);
+  expect(wiredLayout(board, corner, [box("GP0")]).components[0].y).toBe(-220);
+});
+
+it("uses the supply pin with the shortest wires", () => {
+  const rails: Anchor[] = [{ side: "right", x: 200, y: -200 }, { side: "left", x: -200, y: -150 }, { side: "left", x: -200, y: 100 }];
+  expect(nearestRail(rails, [anchors.get("GP2")!])).toBe(rails[1]);
+  expect(nearestRail(rails, [anchors.get("GP18")!])).toBe(rails[0]);
+  expect(nearestRail(rails, [])).toBeUndefined();
+  expect(nearestRail([], [anchors.get("GP2")!])).toBeUndefined();
 });
 
 it("keeps the board centred when there are no components", () => {

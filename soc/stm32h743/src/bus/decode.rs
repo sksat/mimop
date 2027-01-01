@@ -2,6 +2,9 @@
 //! can depend on device state and must be checked on each access.
 use super::*;
 use mimop::bus::width_bytes;
+use mimop_stm32_common::ip::fdcan::Fdcan;
+
+pub(super) const FDCAN_RAM: u32 = 0x4000_ac00;
 
 #[derive(Clone, Copy)]
 pub(super) enum Block {
@@ -22,6 +25,7 @@ pub(super) enum Block {
     Bdma,
     Mux2,
     Mdma,
+    Dma2d,
     Flash,
     Fmc,
     QuadSpi,
@@ -44,6 +48,8 @@ pub(super) enum Block {
     Iwdg,
     Lptim(usize),
     Usb(usize),
+    Fdcan(usize),
+    FdcanRam,
 }
 
 impl Block {
@@ -62,6 +68,7 @@ impl Block {
             0x4802_3000 => Ramecc(1),
             0x5802_7000 => Ramecc(2),
             0x5800_0000..=0x5803_ffff => D3[slot],
+            0x5200_1000 | 0x5200_1400 | 0x5200_1800 => Dma2d,
             0x5200_0000 | 0x5200_0400 => Mdma,
             m::FLASH_INTERFACE_BASE => Flash,
             m::FMC_BASE => Fmc,
@@ -102,6 +109,8 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4800 => Tim(TimId::Tim17),
             0x4001_7000 => Dfsdm,
             0x4000_7400 => Dac,
+            0x4000_a000 | 0x4000_a400 | 0x4000_a800 => Fdcan(((base - 0x4000_a000) >> 10) as usize),
+            FDCAN_RAM..0x4000_d400 => FdcanRam,
             0x4001_7400 => Hrtim,
             0x5802_4c00 => Crc,
             0x4000_2400 => Lptim(0),
@@ -171,6 +180,14 @@ impl Stm32h743Bus {
         if !address.is_multiple_of(len) {
             return Err(BusError::Alignment { address, width });
         }
+        // Naturally aligned accesses cannot straddle the end of the 128 KiB TCM.
+        let offset = address.wrapping_sub(m::DTCM_BASE);
+        if offset < 128 * 1024 {
+            return Ok(Some((m::DTCM, offset as usize)));
+        }
+        if address >= 0x4000_0000 {
+            return Ok(None);
+        }
         Ok(m::window(address, len))
     }
 
@@ -181,6 +198,8 @@ impl Stm32h743Bus {
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {
             Block::Usb(i) => Target::Usb(i, address & 65535),
+            Block::Fdcan(i) if Fdcan::implemented(i, offset) => Target::Fdcan(i),
+            Block::FdcanRam => Target::FdcanRam,
             Block::Wwdg if offset < 12 => Target::Wwdg,
             Block::Lptim(i) if offset < 32 || (36..40).contains(&offset) => Target::Lptim(i),
             Block::Iwdg if offset < 20 => Target::Iwdg,
@@ -189,6 +208,7 @@ impl Stm32h743Bus {
             Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
             Block::I2c(id) if offset <= crate::i2c::reg::TXDR => Target::I2c(id),
             Block::Usart(id) if offset <= usart::reg::PRESC => Target::Usart(id),
+            Block::Dma2d if address & 0xffc <= 0x4c || address & 0xc00 != 0 => Target::Dma2d,
             Block::Mdma if mdma::implemented(address & 0xffc) => Target::Mdma,
             Block::Bdma if offset <= 0xa4 => Target::Bdma,
             Block::Mux2 if matches!(offset, 0..=0x1c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
@@ -287,7 +307,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, COMP, CRC, DAC, DFSDM, OPAMP, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, COMP, CRC, DAC, DFSDM, DMA2D, OPAMP, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     // RM0433 §§2.1.3, 16.4.6, 46.3.8: narrow requests to the DAC
@@ -326,12 +346,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            7796747984880768031,
+            4509768992000257151,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
-            15560633511522575131,
-            630825672859262634,
+            8424855848800501790,
+            9533826815342430652,
             5475700978508926192
         ]
     );

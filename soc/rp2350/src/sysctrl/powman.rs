@@ -40,8 +40,30 @@ impl Default for Powman {
     fn default() -> Self {
         Self {
             config: [
-                0, 0x8050, 0, 0xb0, 0xb4, 0xb0, 0, 0xb1, 0xb0, 0xb1, 0x203, 0, 0, 0x1011f0, 0,
-                0x40, 0x2011, 63, 63, 0, 32, 0xc49c, 12000, 0,
+                0,
+                0x8050,
+                0,
+                0xb0,
+                0xb4,
+                0xb0,
+                0,
+                0xb1,
+                0xb0,
+                0xb1,
+                0x203,
+                1 << 16,
+                0,
+                0x1011f0,
+                0,
+                0x40,
+                0x2011,
+                63,
+                63,
+                0,
+                32,
+                0xc49c,
+                12000,
+                0,
             ],
             scratch: [0; 8],
             boot: [0; 4],
@@ -68,8 +90,8 @@ impl Default for Powman {
 }
 impl Powman {
     pub(crate) fn check_sources(&self, xosc: bool, low_power: bool) -> Option<&'static str> {
-        if self.config[19] & 16 != 0 {
-            return Some("POWMAN EXT_TIME_REF GPIO 32 kHz LPCK unsupported");
+        if self.config[19] & 16 != 0 && self.timer & 0x2000 != 0 {
+            return Some("POWMAN LPCK and 1 Hz sync share one pin");
         }
         if self.pwrup.iter().any(|w| w & 64 != 0 && w & 63 >= 48) {
             return Some("POWMAN PWRUP source outside GPIO 0..47");
@@ -79,9 +101,6 @@ impl Powman {
         }
         match self.source {
             Source::Xosc if !xosc || low_power => Some("POWMAN TIMER XOSC unavailable"),
-            Source::Lposc if low_power && self.config[13] & 256 == 0 => {
-                Some("POWMAN TIMER LPOSC disabled in P1")
-            }
             Source::Lposc if self.config[20] == 0 => Some("POWMAN LPOSC divider below one"),
             Source::Xosc if self.config[22] == 0 => Some("POWMAN XOSC divider below one"),
             Source::Gpio if self.timer & 0x2000 != 0 => {
@@ -93,9 +112,21 @@ impl Powman {
     pub(crate) fn ns_allowed(&self, address: u32, write: bool) -> bool {
         (0x4c..=0x8b).contains(&(address & 4095)) && (!write || self.timer & 1 != 0)
     }
+    fn switch_supply(&mut self, low: bool) {
+        let seq = self.config[13];
+        self.config[13] = (seq & !(1 << 20)) | if low { 0 } else { (seq & 0x1000) << 8 };
+        for (base, enable, status) in [(3, 4, 16), (7, 6, 17)] {
+            if seq & (1 << (enable + usize::from(!low))) != 0 {
+                self.config[base] = self.config[base + if low { 1 } else { 2 }]
+                    & if base == 3 { 0x1f2 } else { 0x1f1 };
+                self.config[13] = self.config[13] & !(1 << status) | (u32::from(low) << status);
+            }
+        }
+    }
     pub(crate) fn power_up(&mut self) -> [u32; 4] {
+        self.switch_supply(false);
         self.last = self.wake();
-        self.config[11] = 1 << 25;
+        self.record_reset(25);
         let remaining = self.state & self.config[13] & 3;
         self.state = remaining * 17;
         self.bootdis >>= 1;
@@ -132,6 +163,9 @@ impl Powman {
             return None;
         }
         let off = (self.state >> 4) & 15;
+        if off & 8 != 0 {
+            self.switch_supply(true);
+        }
         self.state = self.state & 0x3f0 | off;
         Some(off)
     }
@@ -145,7 +179,12 @@ impl Powman {
     pub(crate) fn sample(&mut self, pins: u64) {
         let pin = [12, 20, 14, 22][(self.config[19] & 3) as usize];
         if self.timer & 2 != 0 && pins & !self.pins & (1 << pin) != 0 {
-            if self.source == Source::Gpio {
+            if self.source == Source::Lposc && self.config[19] & 16 != 0 {
+                let den = self.rate().1;
+                let elapsed = self.phase as u128 + (MS << 16);
+                self.phase = (elapsed % den) as u64;
+                self.increment((elapsed / den) as u64);
+            } else if self.source == Source::Gpio {
                 self.increment(1);
             } else if self.timer & 0x2000 != 0 {
                 self.increment(1000 - self.ms % 1000);
@@ -190,8 +229,28 @@ impl Powman {
         self.bootdis = 1;
         self.state = 0;
     }
+    pub(crate) fn record_reset(&mut self, bit: u8) {
+        let flags = self.config[11] & 17;
+        self.config[11] = 1 << bit
+            | match bit {
+                16 | 17 => 0,
+                18 | 19 => flags & 1,
+                21 => flags | 16,
+                _ => flags,
+            };
+    }
+
+    pub(crate) fn reset_manager(&mut self, bit: u8, now: u64) {
+        let flags = self.config[11];
+        self.reset_keep_scratch_boot();
+        self.config[11] = flags;
+        self.record_reset(bit);
+        self.last = 1;
+        self.epoch = now;
+    }
+
     pub(crate) fn rescue(&mut self) {
-        self.config[11] |= 0x20_0010;
+        self.record_reset(21);
     }
     pub fn reset_keep_scratch_boot(&mut self) {
         *self = Self {
@@ -204,6 +263,7 @@ impl Powman {
     }
     fn rate(&self) -> (u128, u128) {
         let (i, freq) = match self.source {
+            Source::Lposc if self.config[19] & 16 != 0 => (20, 0),
             Source::Lposc => (20, LP),
             Source::Xosc => (22, XTAL),
             Source::Gpio => return (0, 1),
@@ -312,7 +372,7 @@ impl Powman {
         let old_irq = self.read(0xec);
         match off {
             0x2c => self.config[11] = self.config[11] & !(data & 16 | 1) | v & 1,
-            0x34 => self.config[13] = v & 0x11f3 | (v & 0x1000) << 8,
+            0x34 => self.config[13] = v & 0x11f3 | self.config[13] & 0x130000,
             0x38 => {
                 self.state &= !(data & 0x300);
                 if kind == WriteKind::Normal || data & 240 != 0 {
@@ -390,6 +450,34 @@ impl mimop::state::RestoreState for Powman {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // RP2350 §§6.3.3, 6.4 SEQ_CFG. The settings latch on actual power transitions.
+    #[test]
+    fn p1_switches_regulator_detector_and_clock() {
+        let mut p = Powman::default();
+        p.write(0x14, 0x5afe_00c0, WriteKind::Normal);
+        p.write(0x34, 0x5afe_00f0, WriteKind::Normal);
+        // SEQ_CFG.RUN_LPOSC_IN_LP was removed (§6.4).
+        p.write(0x88, 0x5afe_0102, WriteKind::Normal);
+        assert_eq!(p.check_sources(false, true), None);
+        assert_eq!(p.read(0x34) >> 16, 16);
+        p.request(8);
+        assert_eq!(p.transition(false), None);
+        assert_eq!(p.read(0x1c) & 1, 1);
+        assert_eq!(p.transition(true), Some(8));
+        assert_eq!(p.read(0x34) >> 16, 3);
+        assert_eq!(p.read(0x1c) & 1, 0);
+        p.power_up();
+        assert_eq!(p.read(0x34) >> 16, 0);
+        assert_eq!(p.read(0x0c), 0xc0);
+        assert_eq!(p.read(0x1c) & 1, 1);
+        p.write(0x34, 0x5afe_1000, WriteKind::Normal);
+        p.request(8);
+        p.transition(true);
+        assert_eq!(p.read(0x1c) & 1, 1);
+        p.power_up();
+        assert_eq!(p.read(0x34) >> 16, 16);
+    }
+
     #[test]
     fn password_and_boot_words() {
         let mut p = Powman::default();
@@ -419,6 +507,31 @@ mod tests {
         assert_eq!(p.read(0xe0), 2);
         p.write(0x88, 0x5afe0040, WriteKind::Clr);
         assert_eq!(p.read(0xe0), 0);
+    }
+    #[test]
+    fn external_lpck_drives_alarm_in_p1() {
+        // RP2350 §12.10.5.2 and Table 529.
+        let mut p = Powman::default();
+        for (off, v) in [
+            (0x4c, 17),
+            (0x50, 32),
+            (0x54, 0x8000),
+            (0x84, 2),
+            (0x88, 0x132),
+        ] {
+            p.write(off, 0x5afe0000 | v, WriteKind::Normal);
+        }
+        p.request(8);
+        assert_eq!(p.transition(true), Some(8));
+        p.advance(150000000);
+        assert_eq!(p.read(0x74), 0);
+        for i in 1..=65 {
+            p.sample(1 << 20);
+            p.sample(0);
+            assert_eq!(p.wake(), if i < 65 { 0 } else { 64 });
+        }
+        p.power_up();
+        assert_eq!(p.read(0xa0), 64);
     }
     #[test]
     fn gpio_clock_and_wake() {

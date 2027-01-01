@@ -32,6 +32,13 @@ describe("useIncomingShare", () => {
     expect(location.pathname + location.search + location.hash).toBe("/app?q=1");
   });
 
+  it("identifies a missing board in a copied workbench URL", () => {
+    history.replaceState(null, "", "/?board=panel");
+    const { result } = renderHook(() => useIncomingShare("pico"));
+    expect(result.current.error).toContain("Unknown board panel");
+    expect(result.current.stateToApply).toBeUndefined();
+  });
+
   it("leaves unrelated hashes untouched", () => {
     history.replaceState(null, "", "/app?q=1#section");
     expect(renderHook(() => useIncomingShare("pico")).result.current.gate).toBe(false);

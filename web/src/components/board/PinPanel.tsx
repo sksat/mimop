@@ -1,3 +1,4 @@
+import { pinLabel } from "../../nativeBoard";
 import { useState } from "react";
 import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
@@ -7,7 +8,7 @@ import type { Board } from "../../wasm";
 import type { GpioSnapshot } from "../../session/protocol";
 import { adcChannelGpio, adcChannelLabel, adcChannels } from "./adcInput";
 import { AnalogRow } from "./AnalogRow";
-import { pinLabel, readPinState } from "@sksat/mimop-component-view";
+import { readPinState } from "@sksat/mimop-component-view";
 import { pinEnabled, type BoardInputProps } from "./adapter";
 
 export interface Selection { pin: number; label: string; anchor: SVGGElement }
@@ -15,7 +16,7 @@ export interface Selection { pin: number; label: string; anchor: SVGGElement }
 function pinOptions(board: Board, input: BoardInputProps, channels: number[]) {
   const options = new Map<number, string>();
   const reserved = Object.values(BOARD_ART_BUTTONS[board] ?? {});
-  for (let pin = 0; pin < 64; pin++) {
+  for (let pin = 0; pin < 128; pin++) {
     const label = pinLabel(board, pin);
     if (label && pinEnabled(input, pin) && !reserved.includes(pin)) options.set(pin, label);
   }

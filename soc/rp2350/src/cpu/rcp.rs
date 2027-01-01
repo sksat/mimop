@@ -62,7 +62,7 @@
 //!   their assertion) step the PRNG; the executing core's salt must have
 //!   been valid when the instruction issued (so the `rcp_salt_core0` write
 //!   that validates core 0 does not step, it seeds).
-//! * The delay itself is **not** added to virtual time (0 extra cycles).
+//! * The system retries a delayed opcode until the countdown expires.
 //!
 //! # Faults
 //!
@@ -80,17 +80,11 @@
 //!
 //! # Known limitations
 //!
-//! * No pseudorandom delay cycles; no Non-secure behaviour (masking,
+//! * No Non-secure behaviour (masking,
 //!   no-op writes, UNDEFINSTR on invalid encodings).
-//! * The RCP NMI is modelled as a single pend on each core (ICSR.PENDNMISET)
-//!   rather than a line held asserted until reset: clearing it with
-//!   PENDNMICLR before it is taken drops it.
 //! * A salt write executed on core 1 is treated as an RCP fault
 //!   ([`RcpFaultKind::SaltWriteFromCore1`]) — the datasheet only says core
 //!   0's port writes the salts; HIL-unverified.
-//! * The "core 0 RISC-V → core 1 salt forced valid" rule is not modelled
-//!   (a RISC-V core 0 halts the emulator anyway).
-//! * `LDC`/`STC p7` are still decoded as the ungated `CoprocStub`.
 
 use super::coproc::{CoprocRequest, CoprocResponse};
 
@@ -109,6 +103,8 @@ pub const PRNG_OUTPUT_BEFORE_STEP: bool = true;
 /// Why the RCP raised a fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RcpFaultKind {
+    /// Retry before retirement. Never raises NMI.
+    Wait(u8),
     /// `rcp_panic`.
     Panic,
     /// Encoding fails §3.6.3.3 validation or is not in the listing.
@@ -158,6 +154,7 @@ pub struct RcpCoreState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rcp {
     pub cores: [RcpCoreState; 2],
+    pub until: [u64; 2],
     /// First RCP fault, latched by the system when it delivers the fault
     /// as NMI on both cores. While set, every RCP
     /// instruction on either core returns [`RcpFaultKind::PortStalled`]
@@ -387,13 +384,14 @@ pub fn execute(
     port: &mut RcpPort<'_>,
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
-    execute_on(port, port.core_id, request)
+    execute_on(port, port.core_id, None, request)
 }
 
 /// Execute using the core selected by the bus context.
 pub fn execute_on(
     port: &mut RcpPort<'_>,
     core_id: usize,
+    now: Option<u64>,
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
     if port.rcp.fault.is_some() {
@@ -411,6 +409,18 @@ pub fn execute_on(
         _ => (0, 0, 0),
     };
 
+    if let Some(now) = now {
+        let until = &mut port.rcp.until[core_id];
+        let delay = if me.salt_valid && op != RcpOp::RandomByte && !request_is_two(request) {
+            prng_output(me.prng) & 127
+        } else {
+            0
+        };
+        if *until > now || ((*until == 0 || *until < now) && delay != 0) {
+            return Err(RcpFaultKind::Wait(delay));
+        }
+        *until = 0;
+    }
     let response = match op {
         RcpOp::Salt { core } => {
             check(core_id == 0, RcpFaultKind::SaltWriteFromCore1)?;

@@ -288,6 +288,11 @@ pub trait DapTarget: Sized {
             .is_some_and(|core| core.write_memory(addr, data) == data.len())
     }
     fn reset(&mut self);
+    fn rescue_request(&mut self, asserted: bool) {
+        if !asserted {
+            self.reset();
+        }
+    }
 }
 
 /// Host scheduling and diagnostics during a debug session.

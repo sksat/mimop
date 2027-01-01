@@ -13,7 +13,7 @@ export function header(rows: string): HeaderPosition[] {
   return rows.trim().split(/\s+/).map((entry, index) => {
     const [label, signal] = entry.split("/");
     const pad = signal ?? (/^P[A-H]\d+$/.test(label) ? label : undefined);
-    const gpio = pad && /^P[A-D]/.test(pad)
+    const gpio = pad && /^P[A-H]/.test(pad)
       ? padIndex(pad) : undefined;
     return { pin: index + 1, label, pad, gpio };
   });

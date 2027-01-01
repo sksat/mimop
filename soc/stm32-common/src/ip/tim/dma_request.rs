@@ -165,6 +165,35 @@ impl<const N: usize> TimDmaRequests<N> {
         }
     }
 
+    /// Feed both edges through the same capture, DMA and cascade logic as TRGO.
+    pub fn usb_sof<I: TimInstance>(&mut self, timers: &mut [Tim<I>], now: Tick) -> bool {
+        self.pulse(timers, now, Tim::uses_sof)
+    }
+    /// The start of cycle pulse of a time-triggered CAN controller.
+    pub fn can_cycle<I: TimInstance>(&mut self, timers: &mut [Tim<I>], now: Tick) -> bool {
+        self.pulse(timers, now, Tim::uses_can_cycle)
+    }
+    fn pulse<I: TimInstance>(
+        &mut self,
+        timers: &mut [Tim<I>],
+        now: Tick,
+        listens: fn(&Tim<I>) -> bool,
+    ) -> bool {
+        let temporary = !self.linked();
+        let mut selected = false;
+        for (i, t) in timers.iter().enumerate() {
+            if t.enabled && listens(t) {
+                self.1.get_or_insert_with(Default::default).pending[i] |= 3;
+                selected = true;
+            }
+        }
+        let changed = selected && self.deliver(timers, now);
+        if temporary {
+            self.1 = None;
+        }
+        changed
+    }
+
     /// Resolve cascades at one scheduler tick, including synchronized masters.
     #[inline]
     pub fn propagate<I: TimInstance>(&mut self, timers: &mut [Tim<I>], now: Tick) -> bool {
@@ -271,7 +300,7 @@ impl<const N: usize> TimDmaRequests<N> {
         if matches!(offset, SMCR | BDTR | CCMR1 | CCMR2 | CCMR3 | 0x60 | 0x64) {
             self.cache_inputs(i, t);
         }
-        if matches!(offset, SMCR | CCMR1 | CCMR2 | CCER)
+        if matches!(offset, SMCR | CCMR1 | CCMR2 | CCER | OR)
             && (self.linked() || t.itr().is_some())
             && self
                 .1

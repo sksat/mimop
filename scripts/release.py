@@ -173,16 +173,25 @@ WEB_UI_FILES = {"web-ui/index.html", "web-ui/THIRD-PARTY-LICENSES.txt"}
 
 
 def check_package_files(name: str, files: list[str]) -> list[str]:
+    assets = ()
+    crate = name.removeprefix("mimop-")
+    if (ROOT / "board" / crate / "board.toml").is_file():
+        assets = ("board.toml", "board.svg", "src/generated.rs")
+    elif (ROOT / "soc" / crate / "pads.toml").is_file():
+        assets = ("pads.toml",)
+    elif name == "mimop":
+        assets = ("src/nucleo-64.toml", "src/rails.toml")
     problems = [
         f"{name}: unexpected file in package: {f}"
         for f in files
         if not ALLOWED_PACKAGE_FILE.match(f)
+        and f not in assets
         and not (name == "mimop-cli" and re.fullmatch(
             r"about\.toml|build\.rs|web-ui/(?:index\.html|THIRD-PARTY-LICENSES\.txt|firmware/manifest\.json|favicon\.(?:svg|ico)|apple-touch-icon\.png"
             r"|assets/[\w.-]+\.(?:js|css|svg|png|ttf|woff2))", f))
     ]
     required_files = REQUIRED_PACKAGE_FILES + (("about.toml",) if name == "mimop-cli" else ())
-    for required in required_files:
+    for required in required_files + assets:
         if required not in files:
             problems.append(f"{name}: package is missing {required}")
     return problems

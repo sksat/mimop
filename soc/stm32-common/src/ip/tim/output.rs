@@ -14,7 +14,8 @@ pub(super) struct Bridge {
     pub(super) triggered: bool,
     pub(super) cleared: u8,
     pub(super) aux: [bool; 3],
-    pub(super) break_drive: u8,
+    // Bit 0 holds system break. Bits 1 and 2 drive the bidirectional pads.
+    pub(super) breaks: u8,
     pub(super) pad_break: u8,
     pub(super) internal_break: u8,
     pub(super) etr_phase: u8,

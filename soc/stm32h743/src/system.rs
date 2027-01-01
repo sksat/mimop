@@ -363,6 +363,13 @@ impl Stm32h743System {
             resumed = match self.execution {
                 Execution::Plain => self.run_unchecked_batch::<DEBUG>(batch_limit),
                 Execution::Checked => self.run_checked_batch::<false, DEBUG>(batch_limit),
+                // FMC and ECC can cross a boundary on an instruction fetch alone.
+                Execution::Flash if self.bus.precise_memory => {
+                    if !self.execute::<true, true, DEBUG>() {
+                        break;
+                    }
+                    false
+                }
                 Execution::Flash => self.run_checked_batch::<true, DEBUG>(batch_limit),
             };
         }
@@ -426,7 +433,7 @@ impl Stm32h743System {
     where
         F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P, FLASH, SYNC_FROM>>,
     {
-        let before = self.executed;
+        let before = if FLASH { self.executed } else { self.tick.0 };
         let mut fused = FusedState::new();
         let peripheral_end = if SYNC_FROM == u32::MAX {
             self.bus.next_event().map_or(limit, |due| due.min(limit))
@@ -479,8 +486,8 @@ impl Stm32h743System {
                 self.tick = Tick(self.tick.0 + 1);
                 if FLASH {
                     self.tick = wrapper.bus.flash_if.retire(self.tick);
+                    self.executed += 1;
                 }
-                self.executed += 1;
                 if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs {
                     break (pc, Some(fused.finish(outcome)));
                 }
@@ -494,7 +501,14 @@ impl Stm32h743System {
             };
             (pc, cold, wrapper.poll_paused, wrapper.touched_mmio)
         };
-        let ran = self.executed - before;
+        // Only the timed memory path can retire an instruction in more than one tick.
+        let ran = if FLASH {
+            self.executed - before
+        } else {
+            let count = self.tick.0 - before;
+            self.executed += count;
+            count
+        };
         if polling && cold.is_none() && paused && self.tick < batch_end {
             self.poll_pause(batch_end);
             // Pure reads cannot affect arbitration before the proven deadline.
@@ -544,6 +558,9 @@ impl Stm32h743System {
     #[cold]
     #[inline(never)]
     fn poll_pause(&mut self, batch_end: Tick) {
+        if self.bus.exact_cache() {
+            return;
+        }
         let pc = self.cpu.pc();
         let skipped = poll_ff::fast_forward(
             &self.cpu,
@@ -591,6 +608,7 @@ impl Stm32h743System {
             self.bus.refresh_eth();
             self.bus.refresh_security();
             self.bus.refresh_qspi();
+            self.bus.refresh_fdcan();
             self.bus.refresh_adc();
         } else if self.bus.pwr().deep_mode().is_ok_and(|m| {
             self.bus.flash_if.options() & (64 << u32::from(m == PowerState::Standby)) == 0
@@ -633,6 +651,7 @@ impl Stm32h743System {
             self.bus.refresh_eth();
             self.bus.refresh_security();
             self.bus.refresh_qspi();
+            self.bus.refresh_fdcan();
             self.bus.refresh_adc();
             if self.bus.adc_changes_in_sleep() {
                 self.bus.service_dma();
@@ -654,6 +673,13 @@ impl Stm32h743System {
         self.halt.is_none()
     }
 
+    #[cold]
+    fn exception_halt(&mut self, reason: String) {
+        if reason.starts_with("lockup:") {
+            self.bus.core_lockup(self.tick);
+        }
+        self.halt = Some(reason);
+    }
     fn service_boundary(&mut self) {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
@@ -681,7 +707,7 @@ impl Stm32h743System {
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
             } else {
                 self.finish_exception();
                 self.sleep.event = true;
@@ -708,7 +734,7 @@ impl Stm32h743System {
             1 << 10,
             None,
         ) {
-            self.halt = Some(reason)
+            self.exception_halt(reason)
         } else {
             self.sleep.event = true;
             self.finish_exception();
@@ -755,7 +781,7 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
-            for i in 0..6 {
+            for i in 0..7 {
                 self.scs
                     .nvic
                     .set_line(103 + i, self.bus.hrtim.as_ref().is_some_and(|h| h.irq(i)));
@@ -789,7 +815,17 @@ impl Stm32h743System {
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }
+            if std::mem::take(&mut self.bus.fmc_line_dirty) {
+                self.scs.nvic.set_line(48, self.bus.fmc_irq());
+            }
             self.scs.nvic.set_line(145, self.bus.ramecc_irq);
+            self.scs
+                .nvic
+                .set_line(102, self.bus.mux.irq() && self.bus.rcc().dma_clocks() != 0);
+            self.scs
+                .nvic
+                .set_line(128, self.bus.mux2.irq() && self.bus.rcc().bdma_enabled());
+            self.scs.nvic.set_line(90, self.bus.dma2d_irq());
             self.scs.nvic.set_line(122, self.bus.mdma_line());
             if std::mem::take(&mut self.bus.bdma_lines_dirty) {
                 for i in 0..8 {
@@ -920,7 +956,7 @@ impl Stm32h743System {
                 if let Err(reason) =
                     exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
                 {
-                    self.halt = Some(reason);
+                    self.exception_halt(reason);
                 } else {
                     self.finish_exception();
                     self.sleep.event = true;
@@ -936,7 +972,7 @@ impl Stm32h743System {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
             {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
                 return;
             }
             self.finish_exception();
@@ -962,7 +998,7 @@ impl Stm32h743System {
                 }
             }
             None => {}
-            Some(Exit::Halt(reason)) => self.halt = Some(reason),
+            Some(Exit::Halt(reason)) => self.exception_halt(reason),
             Some(Exit::Reset) => {
                 if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software)
                 {

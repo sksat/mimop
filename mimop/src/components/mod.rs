@@ -7,6 +7,7 @@ pub mod external;
 pub mod gpio;
 pub mod i2c_bus;
 pub mod i2c_target;
+pub mod parallel;
 pub mod spi_nor;
 pub mod spi_target;
 pub mod st7789;

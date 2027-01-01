@@ -65,6 +65,7 @@ pub struct SysCtrl {
     pub io_qspi: IoQspi,
     pub bootram: Bootram,
     pub sysinfo: Sysinfo,
+    pub busctrl: mimop_rp_common::busctrl::BusCtrl<true>,
     pub syscfg: Syscfg,
     pub watchdog: Watchdog,
     pub psm: Psm,
@@ -113,6 +114,7 @@ impl mimop::state::RestoreState for SysCtrl {
             io_qspi,
             bootram,
             sysinfo,
+            busctrl: _,
             syscfg,
             watchdog,
             psm,
@@ -135,6 +137,7 @@ impl mimop::state::RestoreState for SysCtrl {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.refresh_bus();
         let Self {
             rom,
             clocks,
@@ -147,6 +150,7 @@ impl mimop::state::RestoreState for SysCtrl {
             io_qspi,
             bootram,
             sysinfo,
+            busctrl: _,
             syscfg,
             watchdog,
             psm,
@@ -164,6 +168,29 @@ impl mimop::state::RestoreState for SysCtrl {
     }
 }
 impl SysCtrl {
+    // Keep ordinary transfers independent of dormant bus monitors and power controls.
+    pub(crate) fn refresh_bus(&mut self) {
+        self.clocks.infra_off =
+            crate::system::gate::INFRA & (self.clocks.off | self.psm.held_gates());
+        self.clocks.bus_until = if self.busctrl.active() || self.clocks.infra_off != 0 {
+            u64::MAX
+        } else {
+            self.syscfg.memory.until.max(self.clocks.apb_until())
+        };
+        self.clocks.refresh_cpu();
+    }
+
+    pub(crate) fn restore_apb(&mut self, apb: clocks::Apb) {
+        self.clocks.apb = apb;
+        self.refresh_bus();
+    }
+
+    /// An access reaches an APB slave whose own clock is stopped.
+    pub(crate) fn crossing_stopped(&self, address: u32, now: u64) -> bool {
+        self.clocks
+            .crossing_stopped(address, &self.pll_sys, &self.pll_usb, &self.xosc, now)
+    }
+
     pub fn clk_peri_hz(&self, now: u64) -> Option<u64> {
         self.clocks
             .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
@@ -225,6 +252,8 @@ impl SysCtrl {
         let hz = self.clk_peri_hz(now).unwrap_or(UART_REF_CLK_HZ);
         uart0.set_ref_clk_hz(hz);
         uart1.set_ref_clk_hz(hz);
+        self.clocks
+            .refresh_hstx(&self.pll_sys, &self.pll_usb, &self.xosc, now);
     }
     pub(crate) fn uart_clock_refresh_due(&self, now: u64) -> bool {
         self.uart_clock_refresh_at.is_some_and(|tick| now >= tick)
@@ -243,6 +272,9 @@ impl SysCtrl {
 }
 
 pub fn contains(addr: u32) -> bool {
+    if addr == 0x4016_0000 {
+        return true;
+    }
     matches!(
         addr & !0xfff,
         pads::BANK0_BASE
@@ -250,6 +282,7 @@ pub fn contains(addr: u32) -> bool {
             | io_qspi::BASE
             | bootram::BASE
             | sysinfo::BASE
+            | 0x4006_8000
             | syscfg::BASE
             | watchdog::BASE
             | psm::BASE
@@ -280,6 +313,8 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         }
         bootram::BASE => s.bootram.read(off),
         sysinfo::BASE => s.sysinfo.read(off),
+        0x4016_0000 => 1,
+        0x4006_8000 => s.busctrl.read(off),
         syscfg::BASE => s.syscfg.read(off),
         watchdog::BASE => s.watchdog.read(off, now),
         psm::BASE => s.psm.read(off),
@@ -336,6 +371,30 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
     read(periph, addr, now)
 }
 impl Peripherals {
+    /// A source of `clk_sys` or `clk_ref` changed. Without a source the chip stops
+    /// until RESUS, the source or a reset brings the clock back (§8.1.5).
+    #[cold]
+    pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
+        use mimop_rp_common::Dormant;
+        let s = &mut self.sysctrl;
+        let rosc = s.rom.rosc.read(0) >> 12 & 0xfff != 0xd1e;
+        let (sys, reference) = s.clocks.running(&s.pll_sys, &s.pll_usb, &s.xosc, rosc, now);
+        let ctrl = s.clocks.read(0x84, now);
+        s.clocks
+            .resus
+            .watch(ctrl, now, crate::timer::SYS_CLK_HZ, sys, reference);
+        if matches!(s.xosc.power, Dormant::Running | Dormant::ClockLost(_)) {
+            s.xosc.power = if sys.is_some() {
+                Dormant::Running
+            } else {
+                let resus = s.clocks.resus.due.unwrap_or(u64::MAX);
+                let crystal = s.xosc.stable_at().filter(|&t| t > now);
+                Dormant::ClockLost(resus.min(crystal.unwrap_or(u64::MAX)))
+            };
+        }
+        self.refresh_irq_poll();
+    }
+
     pub(crate) fn qspi_source(&self) -> mimop_rp_common::io_bank::QspiSource {
         mimop_rp_common::io_bank::QspiSource {
             out: self.sio.gpio_hi.out() >> 24,
@@ -365,7 +424,35 @@ impl Peripherals {
         }
     }
 }
+const ROSC_BASE: u32 = 0x400e_8000;
+
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
+    let accepted = write_register(periph, addr, value, kind, now);
+    if matches!(
+        addr & !0xfff,
+        clocks::BASE
+            | resets::BASE
+            | psm::BASE
+            | xosc::BASE
+            | pll::SYS_BASE
+            | pll::USB_BASE
+            | ROSC_BASE
+    ) {
+        periph.refresh_sys_clock(now);
+    }
+    accepted
+}
+
+fn write_register(
+    periph: &mut Peripherals,
+    addr: u32,
+    value: u32,
+    kind: WriteKind,
+    now: u64,
+) -> bool {
+    if addr == 0x4016_0000 {
+        return true;
+    }
     if RomMmio::contains(addr) {
         if addr & !0xfff == 0x40100000 {
             periph.sysctrl.rom.powman.advance(now);
@@ -384,6 +471,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             if addr & !0xfff == 0x40100000 {
                 let s = &mut periph.sysctrl;
                 let pulse = kind.apply(0, value);
+                if value >> 16 == 0x5afe && matches!(addr & 0xfff, 4..=0x28 | 0x34..=0x40) {
+                    s.leniency.record(Leniency::PowmanTiming);
+                }
                 if value >> 16 == 0x5afe && addr == 0x40100088 && (pulse & 0x700).count_ones() > 1 {
                     s.rom
                         .schedule_halt("POWMAN TIMER multiple tick sources requested");
@@ -429,6 +519,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             | io_qspi::BASE
             | bootram::BASE
             | sysinfo::BASE
+            | 0x4006_8000
             | syscfg::BASE
             | watchdog::BASE
             | psm::BASE
@@ -467,12 +558,43 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             bootram::BASE => s.bootram.write(off, value, kind),
             sysinfo::BASE => {}
-            syscfg::BASE => s.syscfg.write(off, value, kind),
+            0x4006_8000 => {
+                s.busctrl.write(off, value, kind);
+                s.refresh_bus();
+                if s.busctrl.active() || s.busctrl.read(0) != 0 {
+                    s.leniency.record(crate::leniency::Leniency::BusTiming);
+                }
+            }
+            syscfg::BASE => {
+                let cfg = &mut s.syscfg;
+                let old = cfg.read(16);
+                cfg.write(off, value, kind);
+                cfg.memory.write(old, cfg.read(16), now);
+                if off == 0x14 && cfg.read(0x14) != 0 {
+                    s.leniency.record(Leniency::AuxCtrl);
+                }
+                if cfg.read(12) & 8 != 0 {
+                    s.leniency.record(Leniency::DebugPins);
+                }
+                s.refresh_bus();
+            }
             watchdog::BASE => s.watchdog.write(off, value, kind, now),
-            psm::BASE => s.psm.write(off, value, kind),
+            psm::BASE => {
+                let before = s.psm.held();
+                s.psm.write(off, value, kind);
+                let held = s.psm.held();
+                // A stage loses its state on entry. A processor boots when it leaves reset.
+                let entered = held & !before & !psm::PSM_PROCESSORS;
+                let released = before & !held & psm::PSM_PROCESSORS & !(1 << 24);
+                if entered | released != 0 {
+                    s.rom.schedule_psm_reset(entered | released);
+                }
+                s.refresh_bus();
+            }
             USB_REGS => {
                 if s.resets.reset & RESET_USBCTRL == 0 && s.usb.write(addr, value, kind).is_err() {
-                    s.rom.schedule_halt("unsupported: USBCTRL host mode");
+                    s.rom
+                        .schedule_halt("unsupported: USBCTRL host transfer direction");
                 }
                 if s.usb.needs_warning() {
                     s.leniency.record(Leniency::UsbPhy)
@@ -493,9 +615,6 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             _ => unreachable!(),
         }
-        if s.psm.forced_off {
-            s.leniency.record(Leniency::PsmNotModelled);
-        }
         return true;
     }
     let s = &mut periph.sysctrl;
@@ -512,21 +631,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 return false;
             }
             s.clocks.write(off, value, kind, now);
-            if (0xac..=0xb8).contains(&off) {
-                let shift = if matches!(off, 0xac | 0xb4) { 0 } else { 32 };
-                let mask = match off {
-                    0xac => !0x41,
-                    0xb4 => u32::MAX,
-                    _ => 0x7fff_ffff,
-                };
-                if !s.clocks.read(off, now)
-                    & mask
-                    & !((crate::system::gate::MODELLED >> shift) as u32)
-                    != 0
-                {
-                    s.leniency.record(crate::leniency::Leniency::ClockGate);
-                }
-            }
+            s.refresh_bus();
             if let Some(hz) = fc0_hz {
                 s.clocks.start_fc0(hz, now);
             }
@@ -890,16 +995,28 @@ mod tests {
         assert_eq!(read(p, 0x4000_8010, 0), Some(0x1fff));
     }
 
+    // RP2350 §6.4 POW_DELAY and LPOSC require analogue timing.
     #[test]
-    fn usb_psm_leniencies_follow_enable_writes() {
+    fn supply_timing_writes_report_nominal_model() {
         let mut sys = Rp2350System::new();
-        assert!(!sys.leniencies().contains(&Leniency::PsmNotModelled));
+        write(
+            &mut sys.periph,
+            0x4010_0040,
+            0x5afe_1022,
+            WriteKind::Normal,
+            0,
+        );
+        assert!(sys.leniencies().contains(&Leniency::PowmanTiming));
+    }
+
+    #[test]
+    fn usb_phy_writes_are_not_reported_as_approximate() {
+        let mut sys = Rp2350System::new();
+        assert!(!sys.leniencies().contains(&Leniency::PowmanTiming));
         write(&mut sys.periph, 0x5011_0040, 1, WriteKind::Set, 0);
         write(&mut sys.periph, 0x5011_0090, 0x20, WriteKind::Set, 0);
         write(&mut sys.periph, 0x5011_0094, 0x20, WriteKind::Set, 0);
         assert_eq!(read(&sys.periph, 0x5011_0098, 0), Some(0x20));
-        write(&mut sys.periph, 0x4001_8004, 1 << 20, WriteKind::Set, 0);
-        assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
     }
 
     fn stock_setup(p: &mut crate::system::Peripherals, now: u64) {

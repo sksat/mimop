@@ -754,9 +754,9 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 8_000_000, inputs: emptyInputs });
     simulateEvent({ type: "uart", port: 2, data: encoded("three"), epoch: 0 });
-    expect(result.current.terminals.uart.map(port => port.text())).toEqual(["", "", "three"]);
+    expect(result.current.terminals.uart.slice(0, 3).map(port => port.text())).toEqual(["", "", "three"]);
     act(() => result.current.loadElf(new Uint8Array([1])));
-    expect(result.current.terminals.uart.map(port => port.text())).toEqual(["", "", ""]);
+    expect(result.current.terminals.uart.slice(0, 3).map(port => port.text())).toEqual(["", "", ""]);
   });
 
   it("accumulates UART1 output in its own slot", () => {

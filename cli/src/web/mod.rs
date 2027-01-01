@@ -155,6 +155,9 @@ impl Web {
         let mut state = state(b, &self.meta, self.hub.paused, self.target, speed, end);
         if let Some(h) = b.usb() {
             state["usb"] = serde_json::from_str(&crate::web_json::usb_state_json(h)).unwrap();
+            if let Some(peer) = b.usb_peer_state() {
+                state["usb"]["peer"] = json!(peer);
+            }
         }
         for (&id, p) in &mut self.hub.peers {
             if !p.ended

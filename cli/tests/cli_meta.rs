@@ -94,7 +94,7 @@ fn run_help_marks_board_support_for_debug_options() {
                 "nucleo-h743zi2",
                 "nucleo-h753zi",
             ],
-            _ => &["every board except arduino-uno"],
+            _ => &["every board except arduino-nano and arduino-uno"],
         };
         for board in support {
             assert!(

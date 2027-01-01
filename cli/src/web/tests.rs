@@ -206,7 +206,7 @@ fn a_project_brings_its_controls_and_positions() {
     args.component = p.components.into_iter().map(|(_, c)| c).collect();
     let board = mimop_pico::Pico::new();
     let v = metadata(&board, "id", "rp-pico", None, &args);
-    let spec = "button,pin=GP2,name=Press,active=high";
+    let spec = "button,pin=GP2,name=Press";
     assert_eq!(v["config"]["controlPins"], json!({"GP2":2}));
     assert_eq!(v["project"]["name"], "Press a button on GP2");
     assert_eq!(v["project"]["at"][spec], json!({"x":9.0,"y":-4.0}));

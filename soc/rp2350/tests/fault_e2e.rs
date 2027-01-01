@@ -536,18 +536,15 @@ fn refused_dsp_encoding_is_delivered_as_undefinstr() {
 }
 
 #[test]
-fn dcp_unimplemented_op_halts_under_deliver() {
-    // mrrc p4, #7, r1, r2, c0 (RDDD: listed but not modelled).
+fn dcp_division_result_completes() {
     let mut sys = boot(&[0xEC52, 0x1470, B_DOT]);
     sys.scs0.write(0xD88, 0x00F0_CF03); // CPACR: every coprocessor full access
     sys.scs0.write(0xD24, shcsr::USGFAULTENA);
-    assert!(!sys.step_one());
-    let reason = sys.halt_reason().unwrap();
-    assert!(reason.contains("Unimplemented"), "{reason}");
+    assert!(sys.step_one());
     assert!(sys.lockup().is_none());
     assert_eq!(sys.scs0.cfsr(), 0);
     assert_eq!(sys.scs0.vectactive(), 0);
-    assert_eq!(arm(&sys).reg.pc(), CODE);
+    assert_eq!(arm(&sys).reg.pc(), CODE + 4);
 }
 
 #[test]

@@ -11,9 +11,18 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
+- <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
+  them as Markdown from <https://mimop.dev/llms.txt>, and `docs/agents.md` describes how to run
+  firmware from a coding agent.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).
-- CH32X035 adds one-pulse, encoder, external clock and complementary PWM modes,
+- The browser client draws both wires of a button, a joystick and an LED: one to the pin and one to
+  GND, or to the supply for the other active level. Components lie level with their pins, on the side
+  of the board where the pins are. After an update of mimop.dev, a page that is still open offers to reload.
+- The **Press a button** sample reports each press and release, and the EEPROM sample counts presses of
+  the USER button across resets.
+- CH32X035 uses the XIAO board definition for its digital pin names. It adds one-pulse, encoder, external clock and complementary PWM modes,
   dead time, synchronized and circular triggers, divided ETR gating, CSS break,
   commutation, timer DMA bursts and memory copies. ADC scans support hardware
   triggers and four analog watchdog windows. Measured touch responses, PGA, OPA
@@ -29,7 +38,8 @@ All crates in the workspace share one version and are released together.
   and per-bit RX flags and BMC frames with DMA. USBFS adds isochronous
   device transfers, EP1–3 double buffering and resume on host traffic.
   USBFS host mode supports DMA, SOF, a low-speed HID keyboard and a
-  full-speed CDC device. It also supports isochronous IN and OUT, hub PRE
+  full-speed CDC device. Attach writable mass storage, a hub or a second
+  CH32X035 with `--usb-peer`, a project, Rust or the browser. It also supports isochronous IN and OUT, hub PRE
   and forced SE0, J and K. GDB data watchpoints include XW and atomic accesses.
   USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes.
   They use the SIR transceiver pin polarities, time low-power pulses from PSC
@@ -39,7 +49,7 @@ All crates in the workspace share one version and are released together.
   registers or memory, which lets the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
-- nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
+- nRF52840 boards now define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
@@ -57,22 +67,42 @@ All crates in the workspace share one version and are released together.
   NRZ SWO, timed TX DMA, QSPI pins and XIP waits, NFC frame timing, PDM filtering
   and CryptoCell AES modes, chained AES and SHA, ChaCha20 and PKA arithmetic.
   Saved states now use schema 7.
-- ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
+- ATmega328P boards can now load wiring from a TOML file. Other changes include PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources and avr-gdb data watchpoints. DWEN and RSTDISBL gate external reset.
   BREAK halts the CPU when debugWIRE is enabled and lock bits are unprogrammed.
   Application SPM has no effect. Timer2 runs asynchronously
   with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including
   reset and sleep recovery. UNO supports revisions A, B and D and the oscillator, TWI and ACME errata. Saved states use schema 8.
-- RP2040 and RP2350 support GDB data watches on common Thumb transfers.
+- RP2040 and RP2350 can load board wiring from TOML and support GDB data watches on common Thumb transfers.
   RP2040 debugger writes reach the peripheral bus. RP2350 adds Arm probe
   watches, reset catch on both cores, local CTI events, ITM software
   packets and trace FIFO DMA for supplied samples. RP2350 saved states
-  use schema 30. Hazard3 gains atomic watches, group halt, SBA
+  use schema 31. Hazard3 gains atomic watches, group halt, SBA
   peripheral reads, execute triggers and a program buffer subset.
+  RP2040 adds sleep on exit, pending events, NMI routing, bus HardFaults,
+  ROM float and double calls, GPIN clock options and state schema 26.
+  RP2350 adds firmware access to CYCCNT, DCP division and square root,
+  RCP delays, the Non-secure SIO mirror, external LPCK and glitch injection.
+  Both chips model RUN and brownout events, PSM processor holds, memory
+  retention, GPIO input bypass, clock resuscitation, bus counters and
+  TBMAN.PLATFORM. RP2040 also measures clocks with FC0 and permits USBCTRL
+  reset in RomFlash.
+  Both chips support USB host transfers, periodic polling, virtual USB devices
+  and a second RP board on the same clock. RP2040 models E3 and E4.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
+- RP2040 and RP2350: every clock gate and PSM stage takes effect. Access to a block that is stopped or
+  in reset is a bus error. On the RP2350, ADC and `HSTX_CTRL` need `clk_adc` and `clk_hstx`: without
+  them the access times out after 65,535 cycles. Saved states use schema 29 (RP2040) and 35 (RP2350).
+- RP2040 and RP2350: the chip stops when `clk_sys` loses its source, and RESUS moves `clk_sys` to
+  `clk_ref` after the timeout.
+- RP2040: USB boot with a boot ROM image. BOOTSEL at reset or `reset_usb_boot` starts the UF2 drive
+  and PICOBOOT, and `--boot rom-usb` copies a UF2 file to that drive.
+- RP2350: an access that `ACCESSCTRL` refuses is a BusFault. It was a MemManage fault.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.
+- RP2350: TMDS encoders in the SIO and the HSTX, the clock of the HSTX and its coupled mode
+  with the PIO. Firmware has to start clk_hstx, as the SDK does.
 - RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
@@ -87,8 +117,9 @@ All crates in the workspace share one version and are released together.
   USB devices support isochronous transfers, remote wakeup and injected bus errors.
   Scenarios can exchange HID reports, read and write sectors and issue raw USB requests.
   Saved states have a new format.
-- STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
+- STM32 board definitions now describe the Blue Pill and Nucleo headers, including the Nucleo-144 D11 bridge. Other changes include SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
   hardware CRC. The H743 and H753 also send their underrun patterns.
+  F4, G0, L4 and H7 boards report and drive GPIOs above 63 on modelled ports.
   I2C adds slave mode, 10-bit addresses, arbitration, general calls, SMBus and PEC.
   Scenarios can drive a slave with `s.i2c()`. G0, L4 and H7 support wake-up on an
   I2C address match. USART adds RTS/CTS, half-duplex, synchronous clocks, LIN
@@ -105,31 +136,53 @@ All crates in the workspace share one version and are released together.
   Half-duplex receivers sample both local and external drives on the shared TX line.
   L476 UART4 and UART5 support DMA2, interrupts, Stop wakeup and alternate-function pins.
   F446 adds USART3 and UART4/5 with DMA1, interrupts and alternate-function pins.
+  F103 adds bxCAN with 14 filter banks and retains the USB packet memory conflict check.
+  F446 adds CAN1 and CAN2 with 28 shared filter banks.
+  L476 adds CAN1 with 14 filter banks. `mimop can` joins these boards to
+  one cable and records a VCD trace. Scenarios act as the other node with `s.can`.
+  H743 and H753 add FDCAN1 and FDCAN2 with CAN FD, the shared message RAM, clock calibration
+  and time-triggered CAN.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
   G071 adds three ADC watchdogs with delayed outputs to TIM1 ETR, VREFBUF,
   triggered DAC channels and comparators with EXTI and timer break outputs.
-  G071 adds bidirectional break, timer input selection, UIFREMAP and TIM1 grouped PWM with TRGO2.
+  G071 adds bidirectional break, timer input selection, UIFREMAP, TIM1 grouped PWM with TRGO2
+  and system breaks on core lockup and flash double errors.
   F411 and F446 support triggered and automatic injected ADC conversions and
   configurable internal voltages. F446 adds ADC2, ADC3, dual and triple
   conversion, and two DAC outputs with software, EXTI and timer triggers and DMA.
-  F411 and F446 capture internal triggers and route cyclic timer links. F446 adds
+  F411 and F446 capture internal triggers, route cyclic timer links and accept USB FS SOF
+  on TIM2. TIM11 distinguishes GPIO aliases from F446 SPDIFRX. F446 adds PB8 TIM2_ETR,
   TIM6–8 and TIM12–14 with interrupts, DMA where available, pins and debug freeze.
   L476 supports injected ADC queues, differential inputs, offsets, oversampling,
   discontinuous sequences, auto-delay, dual simultaneous conversion, three
   watchdogs, DAC, comparators, op-amps and DFSDM filters.
-  L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
+  L476 adds TIM1/8 grouped PWM, TRGO2, break input selection, LPTIM remapping,
+  TIM2 USB FS SOF and system breaks on core lockup and flash double errors.
   H743 and H753 support automatic injection, two queued ADC contexts, dual
   simultaneous conversion, internal voltages, VREFBUF, DAC waves and DMA,
   comparators, op-amps and DFSDM with direct ADC input.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
-  capture, complementary outputs, interrupts and DMA requests.
+  capture, complementary outputs, interrupts, burst DMA, burst mode with software,
+  HRTIM and external triggers, filtered fault pins,
+  external event capture, blanking, windowing, edge-driven set/reset and the
+  initial chopper pulse at zero carrier duty. TIM and HRTIM accept system breaks from
+  core lockup and RAM and flash double errors. TIM2 and TIM5 accept OTG2 FS SOF.
   F103 supports discontinuous sequences, dual ADC conversion and configurable internal inputs.
   F103 adds option halfword programming, write protection and readout regression.
+  F411 and F446 support stream FIFO packing, burst transfers and suspension.
+  G071 supports synchronized DMA requests and request generation from EXTI, LPTIM and TIM14.
+  F446 adds independent ADC2 and ADC3 conversions with DMA2 requests.
   F411 and F446 add OPTCR programming, RDP, PCROP and erase timing by parallelism.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
   L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
+  H743 and H753 support RAM data and check-bit fault injection with single-bit
+  correction and double-bit detection. Optional M7 caches expose stale memory
+  when firmware skips cache maintenance.
+  H743 and H753 map attached SRAM, NOR, NAND and SDRAM through FMC.
+  F446 exposes FMC bank, timing and SDRAM configuration registers on LQFP64.
+  L476 exposes NOR/SRAM and NAND configuration registers on LQFP64.
   G071 honors the IWDG Stop and Standby option bits.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
@@ -137,6 +190,12 @@ All crates in the workspace share one version and are released together.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
+  DMAMUX1 and DMAMUX2 gate requests, chain channel events and report overruns.
+  DMA streams buffer and pack transfers, arbitrate requests and flush on suspension.
+  MDMA accepts DMA completion, QUADSPI and DMA2D requests, follows hardware-triggered
+  lists and writes acknowledgement masks. BDMA supports double buffering in D3.
+  DMA2D fills, copies, converts and blends pixels with watermark interrupts.
+  DMA and MDMA read mapped QUADSPI NOR through the configured SDR protocol.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

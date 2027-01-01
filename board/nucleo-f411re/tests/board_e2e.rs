@@ -416,7 +416,7 @@ fn board_pins_button_and_fault_policy() {
         assert_eq!(board.pin_by_name(name), Some(pin));
         assert_eq!(board.pin_by_name(&board.pin_label(pin)), Some(pin));
     }
-    assert_eq!(board.pin_by_name("PE0"), None);
+    assert_eq!(board.pin_by_name("PE0"), Some(64));
     assert_eq!(board.gpio_output_state().pin_count, 64);
     assert_ne!(board.gpio_pad_levels().unwrap() & (1u64 << 45), 0);
     board.set_button("user", true).unwrap();

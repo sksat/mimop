@@ -18,6 +18,7 @@ use mimop::record::vcd::reader::VcdCapture;
 use mimop::record::{signal, stimulus};
 use mimop::state::SaveState;
 use mimop::time::Tick;
+use mimop_arduino_nano::ArduinoNano;
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
 use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
@@ -67,78 +68,16 @@ impl Board {
     }
 }
 
-/// Board selection for the emulator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Board {
-    #[value(skip)]
-    Custom(&'static str),
-    #[value(name = "nrf52840-dk")]
-    Nrf52840Dk,
-    #[value(name = "xiao-nrf52840")]
-    XiaoNrf52840,
-    /// Raspberry Pi Pico (RP2040)
-    Pico,
-    /// Seeed Studio XIAO RP2040
-    #[value(name = "xiao-rp2040")]
-    XiaoRp2040,
-    /// Raspberry Pi Pico 2 (RP2350)
-    Pico2,
-    /// Seeed Studio XIAO RP2350
-    #[value(name = "xiao-rp2350")]
-    XiaoRp2350,
-    /// Arduino UNO (ATmega328P)
-    #[value(name = "arduino-uno")]
-    ArduinoUno,
-    /// ST Nucleo-F411RE (STM32F411RE)
-    #[value(name = "nucleo-f411re")]
-    NucleoF411re,
-    /// ST Nucleo-F446RE (STM32F446RE)
-    #[value(name = "nucleo-f446re")]
-    NucleoF446re,
-    /// ST Nucleo-H743ZI2 (STM32H743ZI)
-    #[value(name = "nucleo-h743zi2")]
-    NucleoH743zi2,
-    /// ST Nucleo-H753ZI (STM32H753ZI)
-    #[value(name = "nucleo-h753zi")]
-    NucleoH753zi,
-    /// ST Nucleo-G071RB (STM32G071RB)
-    #[value(name = "nucleo-g071rb")]
-    NucleoG071rb,
-    /// ST Nucleo-L476RG (STM32L476RG)
-    #[value(name = "nucleo-l476rg")]
-    NucleoL476rg,
-    /// Blue Pill (STM32F103C8)
-    #[value(name = "blue-pill", alias = "bluepill")]
-    BluePill,
-    /// Seeed Studio XIAO CH32X035 (QingKe V4C)
-    #[value(name = "xiao-ch32x035")]
-    XiaoCh32x035,
-}
+pub use crate::boards::Board;
+pub(crate) use crate::boards::board_id;
 
 pub(crate) fn parse_board(name: &str) -> Result<Board, String> {
+    if name.ends_with(".toml") {
+        return crate::cli::definition::install(name.as_ref()).map(Board::Custom);
+    }
     crate::cli::registered(name)
         .map(Board::Custom)
         .map_or_else(|| Board::from_str(name, false), Ok)
-}
-pub(crate) fn board_id(board: Board) -> &'static str {
-    match board {
-        Board::Custom(name) => name,
-        Board::Pico => "rp-pico",
-        Board::XiaoRp2040 => "xiao-rp2040",
-        Board::Pico2 => "rp-pico2",
-        Board::XiaoRp2350 => "xiao-rp2350",
-        Board::ArduinoUno => "arduino-uno",
-        Board::NucleoF411re => "nucleo-f411re",
-        Board::NucleoF446re => "nucleo-f446re",
-        Board::NucleoH743zi2 => "nucleo-h743zi2",
-        Board::NucleoH753zi => "nucleo-h753zi",
-        Board::NucleoG071rb => "nucleo-g071rb",
-        Board::NucleoL476rg => "nucleo-l476rg",
-        Board::Nrf52840Dk => "nrf52840-dk",
-        Board::XiaoNrf52840 => "xiao-nrf52840",
-        Board::XiaoCh32x035 => "xiao-ch32x035",
-        Board::BluePill => "blue-pill",
-    }
 }
 
 /// RP2040 and RP2350 startup path.
@@ -147,6 +86,8 @@ pub enum BootArg {
     #[default]
     Direct,
     RomFlash,
+    /// Hold BOOTSEL and copy the UF2 file to the USB drive of the boot ROM (RP2040)
+    RomUsb,
 }
 
 /// `--fault-policy` values (boards with architectural fault delivery:
@@ -251,6 +192,13 @@ pub struct RunArgs {
     #[arg(long, conflicts_with = "load_state")]
     pub xip_strict: bool,
 
+    /// External RP2040 CLK_GPIN0 frequency in Hz.
+    #[arg(long, conflicts_with = "load_state")]
+    pub gpin0_hz: Option<std::num::NonZeroU32>,
+    /// External RP2040 CLK_GPIN1 frequency in Hz.
+    #[arg(long, conflicts_with = "load_state")]
+    pub gpin1_hz: Option<std::num::NonZeroU32>,
+
     /// Timer2 TOSC1 source on a modified UNO (crystal or external frequency in Hz)
     #[arg(long, conflicts_with = "load_state")]
     pub timer2_clock: Option<String>,
@@ -315,6 +263,9 @@ pub struct RunArgs {
     pub uart: Vec<crate::serial_link::Spec>,
     #[arg(long, value_name = "ENDPOINT", value_parser = crate::serial_link::Spec::usb, help = "Plug in the first USB CDC ACM port. Use pty[:LINK], tcp:PORT or file:PATH, with the same waiting rules as --uart")]
     pub usb: Option<crate::serial_link::Spec>,
+    /// USB host port: keyboard, cdc, storage, iso, hub:keyboard,cdc or board:FILE.
+    #[arg(long, conflicts_with_all=["usb","load_state"])]
+    pub usb_peer: Option<String>,
 
     /// Run a TypeScript scenario
     #[cfg(feature = "scenario")]
@@ -419,7 +370,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on arduino-uno, xiao-ch32x035, nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on arduino-nano, arduino-uno, xiao-ch32x035, nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -427,7 +378,7 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
-    /// Supported on every board except arduino-uno.
+    /// Supported on every board except arduino-nano and arduino-uno.
     #[arg(long)]
     pub rtt: bool,
 
@@ -731,7 +682,17 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
         let firmware_file = args.firmware.as_ref().ok_or("firmware file is required")?;
         let firmware_path = firmware_file.to_string_lossy();
         let soc = self.soc_mut();
-        if firmware_path.ends_with(".elf") || is_elf(data) {
+        if args.boot == Some(BootArg::RomUsb) {
+            soc.boot_from_usb_drive(data)
+                .map_err(|e| format!("--boot rom-usb: {e}"))?;
+            if args.verbose {
+                eprintln!(
+                    "UF2 copied over USB: {} blocks by tick {}",
+                    data.len() / 512,
+                    soc.current_tick.0
+                );
+            }
+        } else if firmware_path.ends_with(".elf") || is_elf(data) {
             let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
             if args.verbose {
                 eprintln!(
@@ -769,6 +730,11 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
                 "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
                 firmware_file.display()
             ));
+        }
+        for (index, hz) in [args.gpin0_hz, args.gpin1_hz].into_iter().enumerate() {
+            if let Some(hz) = hz {
+                soc.set_gpin_hz(index, hz.get());
+            }
         }
         soc.configure_xip_cache(args.xip_cache_exact, args.xip_strict);
         Ok(())
@@ -1072,6 +1038,9 @@ impl Board {
             };
         }
         match self {
+            Self::ArduinoNano => {
+                registered!(mimop_atmega328p, mimop_arduino_nano, ArduinoNano)
+            }
             Self::ArduinoUno => registered!(mimop_atmega328p, mimop_arduino_uno, ArduinoUno),
             Self::Pico => registered!(mimop_rp2040, mimop_pico, Pico),
             Self::Pico2 => registered!(mimop_rp2350, mimop_pico2, Pico2),
@@ -1118,18 +1087,22 @@ pub(crate) fn create_resolved(
 fn resolve_boot_mode(args: &RunArgs, board: &dyn CliBoard) -> Result<BootMode, String> {
     if args.boot.unwrap_or_default() == BootArg::Direct {
         if args.bootrom.is_some() {
-            return Err("--bootrom requires --boot rom-flash".into());
+            return Err("--bootrom requires --boot rom-flash or rom-usb".into());
         }
         return Ok(BootMode::DirectElf);
     }
     if board.as_rp2040().is_none() {
-        return Err("--boot rom-flash is not supported for this board".into());
+        let mode = match args.boot {
+            Some(BootArg::RomUsb) => "rom-usb",
+            _ => "rom-flash",
+        };
+        return Err(format!("--boot {mode} is not supported for this board"));
     }
     let path = args
         .bootrom
         .clone()
         .or_else(|| std::env::var_os("MIMOP_RP2040_BOOTROM").map(PathBuf::from))
-        .ok_or("--boot rom-flash requires --bootrom <file> or MIMOP_RP2040_BOOTROM")?;
+        .ok_or("booting through the ROM requires --bootrom <file> or MIMOP_RP2040_BOOTROM")?;
     Ok(BootMode::RomFlash(load_boot_rom(&path, args.verbose)?))
 }
 
@@ -1656,8 +1629,8 @@ fn execute_inner(
             .iter()
             .copied()
             .find(|board| board_id(*board) == header.id)
-            .or_else(|| crate::cli::registered(&header.id).map(Board::Custom))
-            .ok_or_else(|| format!("state file has unknown board '{}'", header.id))?;
+            .or_else(|| crate::cli::state_board(&header.id).map(Board::Custom))
+            .ok_or_else(|| crate::cli::definition::unknown_state(&header.id))?;
         if let Some(explicit) = args.board
             && explicit != from_file
         {
@@ -1679,15 +1652,24 @@ fn execute_inner(
     {
         return Err("XIP cache options require an RP2040 or RP2350".into());
     }
-    if board != Board::ArduinoUno && args.timer2_clock.is_some() {
-        return Err("--timer2-clock requires --board arduino-uno".into());
+    if (args.gpin0_hz.is_some() || args.gpin1_hz.is_some())
+        && !matches!(board, Board::Pico | Board::XiaoRp2040)
+    {
+        return Err("GPIN clocks require an RP2040".into());
     }
-    if board != Board::ArduinoUno
+    let avr = matches!(board, Board::ArduinoNano | Board::ArduinoUno);
+    if !avr && args.timer2_clock.is_some() {
+        return Err("--timer2-clock requires --board arduino-nano or arduino-uno".into());
+    }
+    if !avr
         && [args.lfuse, args.hfuse, args.efuse, args.lock_bits]
             .iter()
             .any(Option::is_some)
     {
-        return Err("--lfuse, --hfuse, --efuse and --lock-bits require --board arduino-uno".into());
+        return Err(
+            "--lfuse, --hfuse, --efuse and --lock-bits require --board arduino-nano or arduino-uno"
+                .into(),
+        );
     }
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
@@ -1696,7 +1678,20 @@ fn execute_inner(
     #[cfg(feature = "scenario")]
     let scenario_source = crate::scenario_cmd::source(args, &mut components)?;
     #[cfg(not(feature = "scenario"))]
-    let components = &args.component;
+    let mut components = args.component.clone();
+    for component in &mut components {
+        if let ComponentSpec::Memory(m) = component
+            && m.bytes.is_none()
+            && let Some(path) = &m.image
+            && args.load_state.is_none()
+        {
+            m.bytes = Some(
+                std::fs::read(path)
+                    .map_err(|e| format!("memory image {path}: {e}"))?
+                    .into(),
+            );
+        }
+    }
     let components = components.as_slice();
     if (args.gdb.is_some() || args.bmp.or(args.probe_port).is_some())
         && (args.vcd.is_some()
@@ -2049,6 +2044,13 @@ fn execute_inner(
     });
     if args.load_state.is_some() {
         session.resume_usb(sys.as_mut());
+    }
+    if let Some(spec) = &args.usb_peer {
+        if args.usb.is_some() {
+            return Err("--usb and --usb-peer share a connector".into());
+        }
+        let peer = crate::resolve_project::peer_input(spec)?;
+        session.push_host_input(sys.as_mut(), mimop::record::input::Action::Usb(peer))?;
     }
     let mut web_interrupt = None;
     if args.web.is_some()

@@ -126,6 +126,7 @@ jobs:
         with:
           targets: thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf
       - run: python3 scripts/gen_stm32_pin_functions.py --check
+      - run: python3 scripts/boards.py --check
       # The thumbv6m firmware crates are standalone workspaces with their own
       # target/; without listing them every run rebuilds their dependencies.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -359,6 +360,7 @@ jobs:
           cargo test --release --locked
           -p mimop-rp2040 -p mimop-rp2350 -p mimop-atmega328p
           -p mimop-pico -p mimop-pico2 -p mimop-xiao-rp2040 -p mimop-arduino-uno
+          -p mimop-arduino-nano
           --features mimop-rp2040/profile,mimop-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e --test pico_boot
           --test freertos_e2e --test freertos_smp_e2e
@@ -629,7 +631,13 @@ jobs:
         with:
           name: web-licenses
           path: web/dist
-      - run: npm ci && cp _headers ../dist/_headers && npm run check
+      - name: Build the documentation
+        run: |
+          npm ci
+          npm run build
+          cp -r dist/. ../../web/dist/
+        working-directory: docs/site
+      - run: npm ci && node headers.mjs ../dist && npm run check
         working-directory: web/deploy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -896,7 +904,7 @@ jobs:
         with:
           name: site
           path: web/dist
-      - run: cp web/deploy/_headers web/dist/_headers
+      - run: node web/deploy/headers.mjs web/dist
       # A run of an older commit can finish last, for example when it is run again.
       - name: Check that main has not moved on
         id: main
@@ -916,3 +924,6 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: web/deploy
           command: deploy --config wrangler.production.jsonc
+      - name: Wait until the site serves every file
+        if: steps.main.outputs.newest == 'true'
+        run: node web/deploy/verify.mjs web/dist https://mimop.dev

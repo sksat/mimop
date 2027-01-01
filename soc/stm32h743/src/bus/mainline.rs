@@ -17,7 +17,9 @@ impl PollBus for Stm32h743Bus {
         if !(1..=4).contains(&width) {
             return None;
         }
-        let (i, index) = m::window(address, width as u32)?;
+        let Some((i, index)) = m::window(address, width as u32) else {
+            return self.peek_external(address, width);
+        };
         if i == 0 && !self.flash_if.readable(index, width) {
             return None;
         }
@@ -115,6 +117,22 @@ impl V7mBus for Stm32h743Bus {
             || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
     }
 
+    fn exact_cache(&self) -> bool {
+        self.caches.is_some()
+    }
+    fn cache_access(
+        &mut self,
+        scs: &crate::scs::Scs,
+        a: u32,
+        w: AccessWidth,
+        store: Option<u32>,
+        instruction: bool,
+    ) -> Option<u32> {
+        self.cached(scs, a, w, store, instruction)
+    }
+    fn cache_maintenance(&mut self, op: u32, v: u32) {
+        self.maintain(op, v);
+    }
     fn cpu_load<const FLASH: bool>(
         &mut self,
         address: u32,
@@ -133,6 +151,9 @@ impl V7mBus for Stm32h743Bus {
             return None;
         }
         let (i, index) = m::window(a, 2)?;
+        if i != 0 && !self.ram_checks.is_empty() {
+            return None;
+        }
         Some(read_bytes(&self.memory[i], index, 2) as u16)
     }
     const TIMED_FLASH: bool = true;
@@ -144,7 +165,8 @@ impl V7mBus for Stm32h743Bus {
         }
     }
     fn flash_attention(&self) -> bool {
-        self.flash_if.attention()
+        // Both flash and FMC use the timed instruction retirement path.
+        self.flash_if.attention() | self.precise_memory
     }
 
     const FLASH_BASE: u32 = m::FLASH_BASE;
@@ -160,6 +182,12 @@ impl V7mBus for Stm32h743Bus {
         m::window(address, bytes).filter(|&(i, _)| i == m::AXI_SRAM)
     }
     fn sram_bank_mut(&mut self, window: usize) -> Option<&mut [u8]> {
+        if !self.ram_checks.is_empty() {
+            return None;
+        }
+        if self.caches.is_some() && window != m::DTCM {
+            return None;
+        }
         Some(&mut self.memory[window])
     }
     const FLASH_STORE_BASE: u32 = m::FLASH_BASE;
@@ -168,11 +196,12 @@ impl V7mBus for Stm32h743Bus {
     const BIT_BAND: bool = false;
     const BOOT_VECTOR_BASE: u32 = m::FLASH_BASE;
     fn ordinary_memory(address: u32) -> bool {
-        m::window(address, 1).is_some()
+        address < 0x4000_0000 && m::window(address, 1).is_some()
     }
 
     fn normal_memory(address: u32, n: u32) -> bool {
         m::window(address, n).is_some()
+            || (0x6000_0000..0x8000_0000).contains(&address) && n <= 0x8000_0000 - address
     }
 
     fn set_now(&mut self, now: Tick) {

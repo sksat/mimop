@@ -12,6 +12,8 @@ it("maps capability bits and board pins to channel labels", () => {
   expect(adcChannelLabel("xiao-rp2040", 0)).toBe("A0 (D0)");
   expect(adcChannelLabel("arduino-uno", 5)).toBe("A5");
   expect(adcChannelGpio("arduino-uno", 5)).toBe(13);
+  expect(adcChannelLabel("arduino-nano", 7)).toBe("A7");
+  expect(adcChannelGpio("arduino-nano", 7)).toBe(24);
   expect(adcFullScaleMillivolts("pico")).toBe(3300);
   expect(adcFullScaleMillivolts("arduino-uno")).toBe(5000);
   expect(formatMillivolts(1650)).toBe("1.650 V");

@@ -14,6 +14,7 @@ type NoticesProps = Pick<ReturnType<typeof useEmulatorWorker>,
   "retry"
 > & {
   board: Board;
+  updated: boolean;
   loadBusy: boolean;
   linkRomMissing: boolean;
   incomingError: string | undefined;
@@ -29,7 +30,7 @@ type NoticesProps = Pick<ReturnType<typeof useEmulatorWorker>,
 };
 
 export function Notices({
-  board, loadBusy, linkRomMissing, incomingError,
+  board, updated, loadBusy, linkRomMissing, incomingError,
   onDismissIncomingError, shareRef, shared, linkComponentsRejected,
   requiredRom, linkRomMismatch, bootDirect, romFileError,
   setRomFileError, setBootRomForRestore, bootSettingBusy, setBootRom,
@@ -52,7 +53,13 @@ export function Notices({
       {linkComponentsRejected && <div className="notice notice-info" role="status">The link&apos;s components were not connected: {linkComponentsRejected}</div>}
       {linkRomMissing && <div className="notice notice-info shared-rom-notice" role="status">This link requires boot ROM {requiredRom?.slice(0, 12)}. Select that ROM to load the firmware. <RomFilePicker label="Select boot ROM" inputLabel="Link boot ROM file" expectedSize={boardSoc(board) === "rp2040" ? 16384 : 32768} disabled={bootSettingBusy || loadBusy} onError={setRomFileError} onRom={(bytes) => { setRomFileError(null); setBootRom(bytes); }} /> {linkRomMismatch && <span>Selected ROM {linkRomMismatch.slice(0, 12)} does not match the link&apos;s {requiredRom?.slice(0, 12)}.</span>} <button type="button" disabled={bootSettingBusy || loadBusy} onClick={bootDirect}>Boot direct instead</button></div>}
       {romFileError && <p role="alert">{romFileError}</p>}
-      {sampleError && (
+      {updated && (
+        <div className="notice notice-error" role="alert">
+          <span>mimop has been updated, so this page can no longer load its files.</span>
+          <button type="button" onClick={() => location.reload()}>Reload</button>
+        </div>
+      )}
+      {sampleError && !updated && (
         <div className="notice notice-error" role="alert">
           <span>{sampleError}</span>
           <button

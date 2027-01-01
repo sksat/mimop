@@ -450,6 +450,7 @@ describe("App board routing", () => {
       "nrf52840-dk": "nrf52840-dk",
       "xiao-nrf52840": "xiao-nrf52840",
       "arduino-uno": "arduino-uno",
+      "arduino-nano": "arduino-nano",
       "nucleo-f411re": "nucleo-f411re",
       "nucleo-l476rg": "nucleo-l476rg",
       "nucleo-f446re": "nucleo-f446re",
@@ -678,6 +679,15 @@ describe("workbench notices", () => {
 });
 
 describe("App source and license links", () => {
+  // Absolute, because `mimop serve` has no documentation of its own.
+  it("links to the documentation on mimop.dev from the first screen and the settings", () => {
+    render(<App />);
+    document.querySelector("dialog")!.open = true;
+    const links = screen.getAllByRole("link", { name: "Documentation" });
+    expect(links).toHaveLength(2);
+    for (const link of links) expect(link).toHaveAttribute("href", "https://mimop.dev/docs/");
+  });
+
   // The deployed bundle ships third-party code (React, the Rust crates in
   // the wasm); their licenses require the notices to reach the user, and
   // MPL-2.0 requires telling them where the source is.

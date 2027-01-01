@@ -157,7 +157,9 @@ fn bus_faults_and_mask() {
     setup(&mut b, C, WORD | BLOCK, 4, A, S, 0);
     w(&mut b, C + 48, S + 8);
     w(&mut b, C + 12, GO);
-    halt(&mut b, "CxMAR");
+    // RM0433 §14.5.5: software requests do not acknowledge via MAR.
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(r(&mut b, S + 8), 0);
 }
 
 // Two SWRQ writes from one list become eligible together at channel release.
@@ -271,7 +273,7 @@ fn interrupt_masks_and_last_short_buffer() {
 }
 
 #[test]
-fn descriptor_mask_and_cycle_are_diagnostic() {
+fn software_descriptor_ignores_mask_and_diagnoses_unpaced_cycle() {
     for (next, mask, reason) in [(A + 64, 0, "CxLAR"), (0, S, "CxMAR")] {
         let mut b = bus();
         let t = WORD | (3 << 28);
@@ -284,6 +286,11 @@ fn descriptor_mask_and_cycle_are_diagnostic() {
             w(&mut b, A + 64 + 4 * i as u32, v)
         }
         w(&mut b, C + 12, GO);
+        if mask != 0 {
+            assert_eq!(b.take_unsupported(), None);
+            assert_eq!(r(&mut b, S), 0);
+            continue;
+        }
         let msg = b.take_unsupported().unwrap();
         assert!(
             msg.contains("MDMA channel 0") && msg.contains(reason),
@@ -339,7 +346,12 @@ fn flash_master_restrictions() {
         }
         setup(&mut b, C, WORD | BLOCK, 4, src, dst, 0);
         w(&mut b, C + 12, GO | 2);
-        halt(&mut b, "FLASH");
+        if dst == A {
+            halt(&mut b, "FLASH");
+        } else {
+            assert_eq!(b.take_unsupported(), None);
+            assert_ne!(r(&mut b, F + 16) & (1 << 18), 0);
+        }
     }
 }
 
@@ -353,4 +365,84 @@ fn mdma_apb4_byte_write() {
     setup(&mut b, C, 0x4000_0000 | BLOCK, 1, A, BRR, 0);
     w(&mut b, C + 12, GO);
     assert_eq!(r(&mut b, BRR), 0x53535);
+}
+
+#[test]
+fn dma_complete_ack_and_circular_descriptor() {
+    // RM0433 Table 106, §§14.3.13, 14.5.13–14. The mask rearms DMA1 stream zero.
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    let t = (WORD | BLOCK) & !(1 << 30);
+    setup(b, C, t, 4, S, D, 2);
+    let link = A + 64;
+    for (i, v) in [t, 4, S, D + 4, 0, link, 2 << 16, 0, 0x40020008, 0x3d]
+        .into_iter()
+        .enumerate()
+    {
+        w(b, link + 4 * i as u32, v);
+    }
+    w(b, C + 36, link);
+    w(b, C + 48, 0x40020008);
+    w(b, C + 52, 0x3d);
+    w(b, C + 12, 5);
+    w(b, R + 0xd8, 1);
+    assert_eq!(r(b, C), 0);
+    for (n, value) in [123, 456, 789].into_iter().enumerate() {
+        let mut resumed = program(&[0xe7fe]);
+        resumed.restore_state(&s.save_state().unwrap()).unwrap();
+        let b = resumed.bus_mut();
+        w(b, A, value);
+        for (a, v) in [
+            (0x40020014, 1),
+            (0x40020018, A),
+            (0x4002001c, S),
+            (0x40020010, 0x5081),
+        ] {
+            w(b, a, v);
+        }
+        assert_eq!(r(b, D + if n == 0 { 0 } else { 4 }), value);
+        assert_eq!(r(b, 0x40020000), 0);
+        assert_eq!(r(b, C + 20), 4);
+        assert_eq!(b.take_unsupported(), None);
+        s = resumed;
+    }
+}
+
+#[test]
+fn hardware_mask_fault_reports_temd() {
+    // RM0433 §14.5.4. A mask error is distinct from a data write fault.
+    let mut b = bus();
+    setup(&mut b, C, WORD & !(1 << 30), 4, A, S, 0);
+    w(&mut b, C + 48, 0xdead0000);
+    w(&mut b, C + 12, 3);
+    b.mdma_request(0);
+    assert_eq!(r(&mut b, C + 8), 1 << 9);
+    assert!(b.irq_line(122));
+}
+
+#[test]
+fn software_disable_signals_mdma_after_flush() {
+    // RM0433 §15.3.16 and Table 106. A partial FIFO reaches SRAM before TCIF.
+    let mut b = bus();
+    setup(&mut b, C, (WORD | BLOCK) & !(1 << 30), 4, A + 4, D, 2);
+    for (a, v) in [
+        (C + 12, 1),
+        (R + 0xd8, 1),
+        (R + 0xe8, 1),
+        (0x40020800, 22),
+        (0x4000000c, 256),
+        (A, 0x55),
+        (0x40020014, 4),
+        (0x40020018, A),
+        (0x4002001c, A + 4),
+        (0x40020024, 7),
+        (0x40020010, 0x4001),
+        (0x40000014, 1),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(1));
+    assert_eq!(r(&mut b, D), 0);
+    w(&mut b, 0x40020010, 0);
+    assert_eq!(r(&mut b, D), 0x55);
 }

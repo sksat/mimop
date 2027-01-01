@@ -1,0 +1,32 @@
+version = 1
+[identity]
+id = "status-board"
+name = "Status board"
+mcu = "atmega328p"
+
+[electrical]
+leds = [{ signal = "Status" }]
+buttons = [{ name = "Key", signal = "Input", pressed_low = true, pull = "none" }]
+clocks = { external_hz = 16_000_000 }
+flash = { bytes = 32_768 }
+serial_bridge = { peripheral = "USART0", tx = "TX", rx = "RX" }
+
+[electrical.aliases]
+Input = ["PB2"]
+Status = ["PB3", "lamp"]
+RX = ["PD0"]
+TX = ["PD1"]
+
+[[connectors]]
+id = "J1"
+side = "left"
+at = { x = 2, y = 4 }
+pitch = 5
+pins = ["Status", "RX", "TX", "GND"]
+
+[look]
+size = { width = 22, height = 24 }
+background = { kind = "outline", color = "#176b50" }
+leds = [{ index = 0, color = "#ff8030", shape = "circle", at = { x = 13, y = 7 } }]
+buttons = [{ name = "Key", at = { x = 10, y = 12 }, size = { width = 6, height = 6 } }]
+uarts = [{ port = 0, label = "Console" }]

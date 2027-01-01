@@ -38,7 +38,7 @@ impl Stm32h743Bus {
             && self.rtc.clear.iter().flatten().all(|t| *t > self.now)
             && self.rtc.phase < self.rtc.denominator.max(1)
     }
-    fn rtc_lines(&self) -> u32 {
+    pub(super) fn rtc_lines(&self) -> u32 {
         let [alarm, tamper, wake] = self.rtc.registers.interrupts();
         (u32::from(alarm) << 17) | (u32::from(tamper) << 18) | (u32::from(wake) << 19)
     }

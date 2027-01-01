@@ -4,12 +4,13 @@ Pinouts of the emulated boards, and how much of the hardware around the MCU mimo
 emulates: LEDs, buttons, flash chips, connectors, clocks and measured voltages. The
 pictures are the ones of the browser version. What is inside the chip is listed in
 [MCU support](mcu.md). The [debugging guide](debugging.md) lists commands for every
-board. Use avr-gdb for the UNO. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
+board. Use avr-gdb for the UNO and the Nano. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
 select Hazard3. Both nRF52840 boards use the same probe-rs chip name.
 
 | Board | `--board` | MCU | Clock after reset |
 |---|---|---|---|
 | [Arduino UNO](#arduino-uno) | `arduino-uno` | ATmega328P | 16 MHz |
+| [Arduino Nano](#arduino-nano) | `arduino-nano` | ATmega328P | 16 MHz |
 | [Raspberry Pi Pico](#raspberry-pi-pico) | `pico` | RP2040 | 125 MHz |
 | [Raspberry Pi Pico 2](#raspberry-pi-pico-2) | `pico2` | RP2350 | 150 MHz |
 | [Seeed Studio XIAO RP2040](#seeed-studio-xiao-rp2040) | `xiao-rp2040` | RP2040 | 125 MHz |
@@ -43,6 +44,22 @@ scenarios. An LED or button described as active low is on when its pin is low.
 | Bootloader | ❌ | A sketch starts at address 0. The [fuse options](mcu.md#atmega328p) can select the boot section for a bootloader of your own |
 | AREF pin | ❌ | The ADC reference is always 5 V |
 
+## Arduino Nano
+
+<img src="../assets/boards/arduino-nano.png" alt="Pinout of the Arduino Nano" width="420">
+
+The ATmega328P of this board comes in a 32-pin package (VQFN32). A6 and A7 are the two
+ADC inputs that the 28-pin chip of the UNO does not have. They have no digital function.
+
+| Part | | Details |
+|---|---|---|
+| LED `L` | ✅ | D13 |
+| Reset button | ✅ | |
+| UART 0 | ✅ | USART0 on D0 (RX) and D1 (TX) |
+| USB serial converter (FT232RL) | 🟡 | Serial data passes through. Opening the port does not reset the board, and the TX and RX LEDs stay dark |
+| Bootloader | ❌ | A sketch starts at address 0. The [fuse options](mcu.md#atmega328p) can select the boot section for a bootloader of your own |
+| AREF pin | ❌ | The ADC reference is always 5 V |
+
 ## Raspberry Pi Pico
 
 <img src="../assets/boards/pico.png" alt="Pinout of the Raspberry Pi Pico" width="420">
@@ -53,7 +70,7 @@ scenarios. An LED or button described as active low is on when its pin is low.
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 2 MB, identifies itself as a Winbond W25Q16JV |
-| BOOTSEL button | 🟡 | Firmware can read it in the command line version. It does not start the USB boot loader and is missing in the browser |
+| BOOTSEL button | 🟡 | Firmware can read it, and holding it during a reset starts the USB boot loader of the [boot ROM](debugging.md#boot-roms). Missing in the browser |
 | RUN pin | 🟡 | Resets the chip. It cannot be held low |
 | VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
 | 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
@@ -84,7 +101,7 @@ scenarios. An LED or button described as active low is on when its pin is low.
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
 | Flash | 🟡 | 2 MB. It identifies itself as a Winbond chip, while the board has a GigaDevice GD25Q16 |
-| BOOT button | 🟡 | Firmware can read it in the command line version. It does not start the USB boot loader and is missing in the browser |
+| BOOT button | 🟡 | Firmware can read it, and holding it during a reset starts the USB boot loader of the [boot ROM](debugging.md#boot-roms). Missing in the browser |
 | RESET button | ✅ | |
 
 ## Seeed Studio XIAO RP2350
@@ -189,7 +206,9 @@ These boards have no USB connector of the MCU. Rust tests can
 
 ## Nucleo-144
 
-Nucleo-H743ZI2. The H753ZI has the same pinout:
+The Nucleo-H743ZI2 and H753ZI have the same pinout. The default configuration
+closes SB35 and opens SB33, so D11 and D22 share PB5. The SB33 configuration
+routes D11 to PA7. The built-in runner uses the default configuration.
 
 <img src="../assets/boards/nucleo-h743zi2.png" alt="Pinout of the Nucleo-H743ZI2" width="420">
 
@@ -237,10 +256,133 @@ Pins are numbered as on the XIAO nRF52840.
 
 ## Run firmware on your own board
 
-A board is a small Rust type. Implement the `Wiring` trait of its MCU, for example
+### Start with a TOML file
+
+Copy [board.toml](../examples/custom-board/board.toml) and change the signal names
+and GPIO numbers to match your board. The example connects an active-high LED
+to PB3 on an ATmega328P. Run these commands from the repository root with your
+own firmware.
+
+```sh
+mimop run fw.elf --board ./examples/custom-board/board.toml --timeout 1s
+mimop serve fw.elf --board ./examples/custom-board/board.toml
+```
+
+In a project, set `type = "./board.toml"` in `[[boards]]`. The path is relative to
+`mimop.toml` and must stay inside the project. A Rust scenario can start the
+same board with `mimop_cli::Cli::new().emulator("./board.toml")?`. Pass the
+same file with `--board` when restoring a saved state. The file contents identify
+the wiring, so even a change to a comment invalidates an old state.
+
+The native runner accepts these MCU models. If you specify a clock, package or
+flash size, it must match the model.
+
+| `identity.mcu` | Package | External clock | Flash in bytes | GPIO numbers |
+|---|---|---|---|---|
+| `atmega328p` | PDIP28, TQFP32, VQFN32 | 16 MHz | 32768 | PB0–PB7 are 0–7, PC0–PC6 are 8–14 and PD0–PD7 are 15–22. ADC6 and ADC7 of the 32-lead packages are 23 and 24. |
+| `rp2040` | QFN56 | 12 MHz | 2097152 | GP0–GP29 are 0–29. |
+| `rp2350` | QFN60 | 12 MHz | 4194304 | GP0–GP29 are 0–29. |
+
+Save this complete file as `tiny.toml` and run
+`mimop run fw.elf --board ./tiny.toml`. It uses the default RP2040 package,
+clock and flash size. GP25 drives the LED.
+
+```toml
+version = 1
+
+[identity]
+id = "tiny"
+name = "Tiny RP2040"
+mcu = "rp2040"
+
+[electrical]
+aliases = { GP25 = ["LED"] }
+leds = [{ signal = "LED" }]
+
+[[connectors]]
+id = "J1"
+side = "left"
+at = { x = 2, y = 4 }
+pitch = 2.54
+pins = ["GP0", "GP1", "GND", "3V3"]
+
+[look]
+size = { width = 20, height = 16 }
+background = { kind = "outline", color = "#176b50" }
+leds = [{ index = 0, color = "#ff8030", shape = "circle", at = { x = 12, y = 8 } }]
+```
+
+Choose a unique `identity.id`. The MCU supplies the pin names and GPIO numbers.
+List any disconnected pins in `unused = ["GP23"]` under `[electrical]`.
+Each key in `[electrical.aliases]` is the primary label. If the board prints
+a different name, put the MCU pin first in the list. For example,
+`D13 = ["PB5", "SCK"]` on an UNO gives all three names to one signal.
+Names consist of letters, digits, `.`, `_`, `+` and `-`. Use exact spelling in the file.
+Input names are case insensitive.
+
+List `pins` in physical order. Positions start at 1 and count up. To count
+down from 40, set `first = 40` and `reverse = true` on the connector.
+Use `unnumbered = true` to hide the numbers. A token can be a rail such as
+`GND`, a signal, or several names for the same signal such as `"D13/SCK"`.
+Two contacts can refer to the same signal. For example, `"A4"` and `"SDA"`
+can appear on different headers. Built-in artwork uses the rail or the last
+function in the token for colour. Use a table for extra data, for example
+`{ pin = "A4/SDA", color = "adc" }` or a custom `label`.
+
+An entry in `electrical.leds` names a signal. Set `active_low = true` for an active-low LED. The pin must
+be an output to light the LED. RP2040 also accepts three active-low channels in
+red, green and blue order and an optional `usb.vbus` sense signal. On RP boards
+`pixel` names power and data signals. The runner reports the line levels but
+does not decode the colour. On the ATmega328P the serial bridge uses USART0
+on PD1 and PD0.
+
+Add up to four switches in `electrical.buttons`. Give each one a unique `name`,
+a separate `signal`, and a `pressed_low` flag. Set `pull = "none"` and configure
+the pull resistor in firmware. Releasing the switch stops driving the pin.
+Use a Rust board for external pull resistors, other MCUs or components that
+need their own behaviour.
+
+### Add a Rust board
+
+
+Implement the `Wiring` trait of its MCU, for example
 `mimop_stm32f4::Wiring` for an STM32F411, and register the board with the command line
-interface: `Cli::new().board(Panel::ID, Board::<Panel>::new).run()`. The result is your
+interface with `Cli::new().board(Panel::ID, Board::<Panel>::new).run()`. The result is your
 own mimop command with `--board panel`. The installed mimop binary keeps its own board list.
 
 [The custom board example](../examples/custom-board/README.md) explains each step, lists the
 crate for each MCU and shows how to test firmware on the board.
+
+Run `custom-board run blink.elf --board panel --web`. Without artwork the browser groups the
+reported GPIOs by port and draws the LEDs and buttons. To specify the layout, use
+[panel.toml](../examples/custom-board/src/panel.toml) alongside the Rust source.
+
+```rust
+Cli::new().board(Panel::ID, Board::<Panel>::new)
+    .view(include_str!("panel.toml"))
+    .run()
+```
+
+### Draw the board
+
+Use the same file format for either kind of board. When Rust supplies the wiring,
+omit `[electrical]` and give the MCU and display name in `[identity]`. In `[look]`, set `size = { width = 32, height = 45 }`.
+Distances are millimetres from the top left, increasing right and down. Use
+`background = { kind = "outline", color = "#176b50" }` or set `kind = "image"`
+and supply `data` as a base64 PNG or SVG data URL (up to 349524 base64 characters).
+The whole file must fit in 512 KiB. Colours use six hexadecimal digits after #.
+
+| Table | Fields |
+| --- | --- |
+| `[[connectors]]` | Give each header an `id` and set `side` to `left` or `right`. |
+| `pins` | For a vertical row, set the first centre `at` and spacing `pitch` on the connector. For irregular spacing, give each pin its own centre, e.g. `{ pin = "GP0", at = { x = 2, y = 5 } }`. |
+| `[[look.leds]]` | Set the zero-based `index`, `color`, `shape` (circle or square) and centre `at`. |
+| `[[look.buttons]]` | Set the input `name` or use `RESET`. Supply the top left `at` and `size`. |
+| `[[look.connectors]]` | Set `kind` to `usb` or `rj45` for a supported socket. Supply the top left `at` and `size`. |
+| `[[look.uarts]]` | Choose a numeric `port` and an optional terminal `label`. |
+
+Projects and links use the registered ID. Connect to a runner with that ID to open them.
+
+Use `custom-board serve blink.elf --board panel` for editing components, running
+TypeScript scenarios, opening projects and saving or restoring state. The live
+`run --web` session keeps control of the firmware and wiring in the CLI.

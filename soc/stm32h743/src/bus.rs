@@ -1,6 +1,7 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
 mod adc;
+mod cache;
 mod ramecc;
 pub use ramecc::RamError;
 mod bdma;
@@ -8,8 +9,10 @@ mod decode;
 mod usb;
 use decode::Block;
 pub(crate) mod dma;
+mod dma2d;
 pub mod eth;
 pub mod fmc;
+pub use fmc::ExternalMemory;
 mod mdma;
 pub mod rng;
 use mimop_stm32_common::ip::{dma::Dma, dmamux::Dmamux};
@@ -18,6 +21,7 @@ mod lifecycle;
 use crate::flash_interface::Write as FlashWrite;
 mod power;
 use crate::sleep::PowerState;
+mod fdcan;
 mod mainline;
 pub mod quadspi;
 pub use quadspi::QspiWiring;
@@ -40,6 +44,7 @@ use crate::{
     usart::{self, Usart, UsartId},
 };
 use crate::{i2c::I2cId, spi::SpiId};
+use decode::FDCAN_RAM;
 use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -72,6 +77,7 @@ enum Target {
     Mux,
     Bdma,
     Mdma,
+    Dma2d,
     Mux2,
     Fmc,
     Rng,
@@ -102,6 +108,8 @@ enum Target {
     I2c(I2cId),
     Usart(UsartId),
     Crc,
+    Fdcan(usize),
+    FdcanRam,
 }
 use mimop_stm32_common::bus::Register;
 impl Target {
@@ -118,7 +126,7 @@ impl Target {
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
             I2c(_) | Usart(_) | Spi(_) | Rtc | Opamp | Comp | Vref | Dfsdm | Dac | Hrtim
-            | Syscfg | Lptim(_) => Apb,
+            | Syscfg | Lptim(_) | Fdcan(_) | FdcanRam => Apb,
             _ => Native,
         }
     }
@@ -148,21 +156,35 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 pub struct Stm32h743Bus {
     adc: Box<adc::Port>,
     qspi: Box<quadspi::Port>,
+    can: Box<fdcan::Port>,
     // The Option tag is the part discriminator (H743=0, H753=1).
     security: Option<Box<Security>>,
     package: crate::Package,
     #[serde(with = "memory_state")]
     memory: CacheAligned<[Box<[u8]>; m::WINDOWS.len()]>,
     pub(crate) dma: [Dma; 2],
+    dma2d: Option<Box<dma2d::Engine>>,
     pub(crate) mdma: mdma::Mdma,
     pub(crate) bdma: bdma::Bdma,
     pub(crate) mux2: Dmamux<8, 8>,
     #[serde(skip)]
     servicing_bdma: bool,
+    #[serde(skip)]
+    mux2_inputs: Option<u32>,
     pub(crate) mux: Dmamux<16, 8>,
+    sdram: [Option<Vec<u8>>; 2],
+    sd: mimop_stm32_common::ip::fmc::Sdram,
+    nand: Option<Box<fmc::NandDevice>>,
+    external: [Option<ExternalMemory>; 4],
+    #[serde(skip)]
+    pub(crate) fmc_line_dirty: bool,
+    #[serde(skip)]
+    pub(crate) precise_memory: bool,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     pub(crate) hrtim: Option<Box<crate::hrtim::Hrtim>>,
+    pub(crate) caches: Option<Box<cache::Caches>>,
+    pub(crate) ram_checks: std::collections::BTreeMap<u32, u8>,
     ramecc: Box<[ramecc::Ramecc; 3]>,
     pub(crate) ramecc_irq: bool,
     rcc: Rcc,
@@ -179,6 +201,8 @@ pub struct Stm32h743Bus {
     pwr: Pwr,
     rtc: rtc::Domain,
     pub(crate) power: PowerState,
+    break_locks: u32,
+    lockup_break: bool,
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
     pub(crate) exti: Exti,
@@ -382,18 +406,29 @@ impl Stm32h743Bus {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             })),
             dma: Default::default(),
+            dma2d: None,
             mdma: Default::default(),
             bdma: Default::default(),
             mux2: Default::default(),
             servicing_bdma: false,
+            mux2_inputs: None,
             mux: Default::default(),
+            sd: Default::default(),
+            sdram: Default::default(),
+            nand: None,
+            external: Default::default(),
+            fmc_line_dirty: true,
+            precise_memory: false,
             fmc: Default::default(),
             package,
             adc: Box::default(),
             qspi: Box::default(),
+            can: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             hrtim: None,
+            caches: None,
+            ram_checks: Default::default(),
             ramecc: Default::default(),
             ramecc_irq: false,
             debug_hold: false,
@@ -407,6 +442,8 @@ impl Stm32h743Bus {
             pwr: Pwr::default(),
             rtc: Default::default(),
             power: PowerState::Run,
+            break_locks: 0,
+            lockup_break: false,
             cccsr: 0,
             exticr: [0; 4],
             exti: Exti::default(),
@@ -559,16 +596,25 @@ impl Stm32h743Bus {
     // Saving must not acknowledge a GPIO or EGR pulse ahead of its deadline.
     pub(crate) fn canonicalize_state(&mut self, now: Tick) {
         self.sync_inner(now, false);
+
         self.sync_rtc(now);
     }
 
     fn sync_inner(&mut self, now: Tick, service: bool) {
         assert!(now >= self.now);
+        if self.nand.is_some() {
+            self.complete_nand(now);
+        }
         if self.power.deep() {
             self.advance_stop(now);
             return;
         }
         self.deadline.set(None);
+        if self.rcc.fmc_enabled() && self.sd.deadline(&self.fmc).is_some_and(|t| t <= now.0) {
+            self.sd.advance(&mut self.fmc, now.0);
+            self.fmc_line_dirty = true;
+            self.lines_dirty = true;
+        }
         // Bulk advances must retain intermediate PWM edges and drain RXNE/TXE
         // before the following frame. Without DMA the USART can batch its frames.
         let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
@@ -576,6 +622,9 @@ impl Stm32h743Bus {
             let mut due = self.output_due().unwrap_or(now).min(now);
             if let Some(t) = self.adc_deadline() {
                 due = due.min(t)
+            }
+            if let Some(t) = self.dma2d_due() {
+                due = due.min(t);
             }
             if self.adc.lp_mask != 0
                 && let Some(t) = self.lptim.deadline()
@@ -600,6 +649,9 @@ impl Stm32h743Bus {
                 due = due.min(t);
             }
             if dma && let Some(t) = self.links.deadline() {
+                due = due.min(t);
+            }
+            if let Some(t) = self.can.due() {
                 due = due.min(t);
             }
             if let Some(t) = self.timer_requests.deadline(self.now) {
@@ -663,8 +715,13 @@ impl Stm32h743Bus {
 
     fn sync_run_step(&mut self, at: Tick, eth_due: bool, service: bool, serial: bool) {
         self.now = at;
+        if self.dma2d_due() == Some(at) {
+            self.step_dma2d();
+        }
         if self.usb[1].due == Some(at) {
-            self.usb[1].step();
+            if self.usb[1].step_with_sof() && self.timer_requests.usb_sof(&mut self.tim, at) {
+                self.invalidate_linked_timers();
+            }
             self.schedule_usb();
         }
         if eth_due {
@@ -672,6 +729,9 @@ impl Stm32h743Bus {
         }
         self.sync_due_links();
         self.sync_timers(at);
+        if self.can.due().is_some_and(|due| due <= at) {
+            self.sync_fdcan();
+        }
         if serial {
             for (i, u) in self.usart.iter_mut().enumerate() {
                 if u.sync_with_events(at) || self.usart_events.at(i).is_some_and(|due| due <= at) {
@@ -725,6 +785,9 @@ impl Stm32h743Bus {
             .check_hold_clock(self.rcc.read(crate::rcc::registers::CSR).unwrap_or(0) & 2 != 0)
     }
     fn hrtim_dac(&mut self, mask: u8, at: Tick) {
+        if mask & 1 != 0 {
+            self.fdcan_hrtim();
+        }
         if self.rcc.link_enabled(crate::dac::GATE) {
             for line in 0..2 {
                 if mask & (1 << line) != 0 {
@@ -743,9 +806,24 @@ impl Stm32h743Bus {
             self.rcc.timer_divider(true)
         }
     }
+    // Rebuild the dispatch hint on restore and changes to memory configuration.
+    fn refresh_memory_mode(&mut self) {
+        self.precise_memory = self.caches.is_some()
+            || !self.ram_checks.is_empty()
+            || self.fmc.read(0).unwrap() >> 31 != 0;
+    }
+    pub(crate) fn fmc_irq(&self) -> bool {
+        if !self.rcc.fmc_enabled() {
+            return false;
+        }
+        let sr = self.fmc.read(0x84).unwrap();
+        sr & (sr >> 3) & 7 != 0 || self.sd.irq(&self.fmc)
+    }
+
     pub fn irq_line(&self, irq: usize) -> bool {
         self.adc_irq(irq)
-            || ((103..=108).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
+            || ((103..=109).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
+            || (irq == 48 && self.fmc_irq())
             || (irq == 145 && self.ramecc_irq)
             || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
@@ -755,10 +833,14 @@ impl Stm32h743Bus {
                 .position(|n| n == irq)
                 .is_some_and(|i| self.lptim.irq(i))
             || (matches!(irq, 79 | 80) && self.security_line(irq))
+            || (irq == 90 && self.dma2d_irq())
             || (irq == 92 && self.qspi.line())
+            || self.can.line(irq)
             || (irq == 61 && self.eth_line())
             || (irq == 77 && self.usb_irq(0))
             || (irq == 101 && self.usb_irq(1))
+            || (irq == 102 && self.rcc.dma_clocks() != 0 && self.mux.irq())
+            || (irq == 128 && self.rcc.bdma_enabled() && self.mux2.irq())
             || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
             || dma::IRQS
@@ -883,8 +965,14 @@ impl Stm32h743Bus {
         }
         self.lptim.comparators(self.read_comp(0) & 3, at);
         for (i, pins) in levels.into_iter().enumerate().take(5) {
-            self.lptim
-                .route(i, outputs[i] || self.adc.lp_mask & (1 << i) != 0);
+            self.lptim.route(
+                i,
+                outputs[i]
+                    || (i < 3 && self.mux.listens(Some(i as u8 + 3), Some(i as u8 + 3)))
+                    || ((1..=2).contains(&i)
+                        && self.mux2.listens(Some(7 + i as u8), Some(8 + 2 * i as u8)))
+                    || self.adc.lp_mask & (1 << i) != 0,
+            );
             for (pin, high) in pins.into_iter().enumerate() {
                 self.lptim.input(i, pin, high, at);
             }
@@ -924,6 +1012,16 @@ impl Stm32h743Bus {
         self.route_lptim(at);
         for (i, old) in before.into_iter().enumerate() {
             let high = self.lptim.output(i) == Some(true);
+            if old != high {
+                if self.rcc.dma_clocks() != 0 {
+                    self.mux.edge(Some(i as u8 + 3), Some(i as u8 + 3), high);
+                }
+                if i != 0 && self.rcc.bdma_enabled() {
+                    self.mux2
+                        .edge(Some(i as u8 + 7), Some(8 + 2 * i as u8), high);
+                }
+                self.lines_dirty = true;
+            }
             if old != high && self.adc.lp_mask & (1 << i) != 0 {
                 self.adc.model.lptim_edge(i, if high { 1 } else { 2 }, at);
                 if high
@@ -1055,16 +1153,31 @@ impl Stm32h743Bus {
             return self.read_peripheral(address, width);
         };
         if CHECK && i == 0 && !self.flash_if.access(index) {
+            self.refresh_ecc_break();
             self.lines_dirty = true;
             return Err(BusError::Unmapped { address });
         }
         let n = access_lanes(address, width).0;
+        if i != 0 && !self.ram_checks.is_empty() {
+            return Ok(self.ecc_access(i, index, n, false) as u32);
+        }
         Ok(read_bytes(&self.memory[i], index, n))
     }
     /// Out of line with [`Self::write_peripheral`]: loads and stores to memory
     /// dominate, and the list of peripherals must not shape their code.
     #[inline(never)]
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        if address >> 28 == 9 {
+            return self
+                .mapped_qspi(address, access_lanes(address, width).0)
+                .map(|v| v as u32)
+                .ok_or(BusError::Unmapped { address });
+        }
+        if address >= 0x6000_0000 && m::fmc_external(address).is_some() {
+            let value = self.external_access(address, width, None)?;
+            self.wait_fmc(address, mimop::bus::width_bytes(width), false);
+            return Ok(value);
+        }
         match width {
             AccessWidth::Word => self.read_register::<true>(address, width),
             _ => self.read_register::<false>(address, width),
@@ -1105,12 +1218,26 @@ impl Stm32h743Bus {
                 v
             }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => self.dma[i].read(offset),
+            Target::Dma2d if self.rcc.link_enabled(dma2d::GATE) => {
+                if address & 0xc00 != 0 {
+                    self.lines_dirty = true;
+                }
+                self.dma2d
+                    .as_mut()
+                    .map_or(0, |d| d.access(address & 0xffc, None, self.now))
+            }
             Target::Mdma if self.rcc.mdma_enabled() => self.mdma.read(address & 0xffc),
             Target::Bdma if self.rcc.bdma_enabled() => self.bdma.read(offset),
             Target::Mux2 if self.rcc.bdma_enabled() => self.mux2.read(offset),
             Target::Mux if self.rcc.mux_enabled(offset) => self.mux.read(offset),
             Target::QuadSpi if self.rcc.link_enabled(quadspi::GATE) => {
                 self.access_qspi(offset, n, lanes, None)
+            }
+            Target::Fdcan(i) if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan(i, offset, None)
+            }
+            Target::FdcanRam if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan_ram(address - FDCAN_RAM, None)
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
@@ -1177,6 +1304,7 @@ impl Stm32h743Bus {
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
+            Target::Syscfg if self.rcc.syscfg_enabled() && offset == 0x18 => self.break_locks,
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
                 offset,
                 &self.exticr,
@@ -1239,6 +1367,21 @@ impl Stm32h743Bus {
                 return Ok(());
             }
         }
+        if !self.ram_checks.is_empty() {
+            return self.store_checked_ram(i, index, n, value);
+        }
+        self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
+        Ok(())
+    }
+    #[cold]
+    fn store_checked_ram(
+        &mut self,
+        i: usize,
+        index: usize,
+        n: usize,
+        value: u32,
+    ) -> Result<(), BusError> {
+        self.ecc_access(i, index, n, true);
         self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
         Ok(())
     }
@@ -1249,6 +1392,13 @@ impl Stm32h743Bus {
         width: AccessWidth,
         value: u32,
     ) -> Result<(), BusError> {
+        if address >= 0x6000_0000 && m::fmc_external(address).is_some() {
+            self.external_access(address, width, Some(value))?;
+            if CPU {
+                self.wait_fmc(address, mimop::bus::width_bytes(width), true);
+            }
+            return Ok(());
+        }
         match width {
             AccessWidth::Word => self.write_register::<CPU, true>(address, width, value),
             _ => self.write_register::<CPU, false>(address, width, value),
@@ -1305,6 +1455,16 @@ impl Stm32h743Bus {
                 self.write_dma(i, offset, shifted, lanes);
                 Ok(())
             }
+            Target::Dma2d if self.rcc.link_enabled(dma2d::GATE) => {
+                self.dma2d.get_or_insert_with(Default::default).access(
+                    address & 0xffc,
+                    Some((shifted, lanes)),
+                    self.now,
+                );
+                self.lines_dirty = true;
+                self.deadline.set(None);
+                Ok(())
+            }
             Target::Mdma if self.rcc.mdma_enabled() => {
                 self.write_mdma(address & 0xffc, shifted, lanes);
                 Ok(())
@@ -1328,7 +1488,15 @@ impl Stm32h743Bus {
                 self.access_qspi(offset, n, lanes, Some(shifted));
                 Ok(())
             }
-            Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
+            Target::Fdcan(i) if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan(i, offset, Some(shifted));
+                Ok(())
+            }
+            Target::FdcanRam if self.rcc.link_enabled(fdcan::GATE) => {
+                self.access_fdcan_ram(address - FDCAN_RAM, Some((shifted, lanes)));
+                Ok(())
+            }
+            Target::Fmc if self.rcc.fmc_enabled() => self.fmc_register(offset, shifted, lanes),
             Target::Security(bit) if self.security_div(bit) != 0 => {
                 self.write_security(bit, offset, shifted)
             }
@@ -1342,6 +1510,9 @@ impl Stm32h743Bus {
                 let dac = std::mem::take(&mut h.dac);
                 if dac != 0 {
                     self.hrtim_dac(dac, self.now);
+                }
+                if matches!(offset, 0x3b0..=0x3d4) || offset == 0 {
+                    self.sample_hrtim_inputs();
                 }
                 self.drive_hrtim();
                 result
@@ -1427,14 +1598,21 @@ impl Stm32h743Bus {
             }
             Target::Adc(_) if n != 4 => return Err(BusError::Unmapped { address }),
             Target::Adc(b) => self.write_adc(b, address, shifted),
-            Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {
-                self.schedule_usb();
-                self.refresh_adc();
-                if offset == 0x28 {
-                    self.pwr.sample_wakeup(&self.gpio, true);
-                }
-                self.check_limits()
-            }),
+            Target::Pwr => {
+                let lanes = if offset == 0 && self.break_locks & 4 != 0 {
+                    lanes & !0xf0
+                } else {
+                    lanes
+                };
+                self.pwr.write(offset, shifted, lanes).and_then(|_| {
+                    self.schedule_usb();
+                    self.refresh_adc();
+                    if offset == 0x28 {
+                        self.pwr.sample_wakeup(&self.gpio, true);
+                    }
+                    self.check_limits()
+                })
+            }
             Target::Flash => {
                 self.flash_write::<CPU>(address, FlashWrite::Register(offset, shifted, lanes))?;
                 self.check_limits()
@@ -1466,6 +1644,11 @@ impl Stm32h743Bus {
             }
             Target::Dbg => {
                 self.dbg.write(offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Syscfg if self.rcc.syscfg_enabled() && offset == 0x18 => {
+                self.break_locks |= shifted & lanes & 0xfecc;
+                self.refresh_ecc_break();
                 Ok(())
             }
             Target::Syscfg if self.rcc.syscfg_enabled() => {
@@ -1558,6 +1741,8 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn invalidate_groups(&mut self) {
+        self.refresh_memory_mode();
+        self.fmc_line_dirty = true;
         self.timer_events.invalidate_all();
         self.usart_events.invalidate_all();
         self.dma_lines_dirty = u16::MAX;
@@ -1579,18 +1764,24 @@ impl Stm32h743Bus {
                 }
             }
         }
+        if self.rcc.link_reset(dma2d::GATE) {
+            self.dma2d = None;
+        }
         if self.rcc.mdma_reset() {
             self.mdma = Default::default();
         }
         if self.rcc.bdma_reset() {
             self.bdma = Default::default();
             self.mux2 = Default::default();
+            self.mux2_inputs = None;
         }
         if self.rcc.dma_reset(0) && self.rcc.dma_reset(1) {
             self.mux = Default::default();
         }
         if self.rcc.fmc_reset() {
+            self.sd = Default::default();
             self.fmc = Default::default();
+            self.refresh_memory_mode();
         }
         if self.rcc.link_reset(crate::hrtim::GATE) {
             self.hrtim = None;
@@ -1647,10 +1838,12 @@ impl Stm32h743Bus {
             }
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
+        self.refresh_ecc_break();
         self.refresh_eth();
         self.schedule_usb();
         self.refresh_security();
         self.refresh_qspi();
+        self.refresh_fdcan();
         self.refresh_adc();
         self.bind_links();
         // RCC can change peripheral outputs, but only GPIO reset changes the mux.
@@ -1708,6 +1901,9 @@ impl BusAccessor<()> for Stm32h743Bus {
             return None;
         }
         let (i, pos) = m::window(address, 2)?;
+        if i != 0 && !self.ram_checks.is_empty() {
+            return None;
+        }
         if i == 0 && !self.flash_if.executable(pos, 2) {
             return None;
         }
@@ -1721,6 +1917,9 @@ impl BusAccessor<()> for Stm32h743Bus {
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
+        if m::fmc_external(address).is_some() {
+            return self.probe_fmc(address, width, kind);
+        }
         if kind == BusAccessKind::Read {
             return self.check(address, width).map(|_| ());
         }

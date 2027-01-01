@@ -190,7 +190,7 @@ impl TimId {
             Self::Five | Self::Five446 => TimCapabilities {
                 counter_bits: 32,
                 or: 0xc0,
-                ti_remap: Some((0xc0, 3)),
+                ti_remap: Some((6, 0b1110, 3)),
                 ..GENERAL
             },
             Self::Nine | Self::Twelve => TimCapabilities {
@@ -211,7 +211,7 @@ impl TimId {
             Self::Ten | Self::Thirteen | Self::Fourteen => ONE_CHANNEL,
             Self::Eleven => TimCapabilities {
                 or: 3,
-                ti_remap: Some((3, 0)),
+                ti_remap: Some((0, 0b0100, 0)),
                 ..ONE_CHANNEL
             },
         }
@@ -219,6 +219,16 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn usb_sof(self, ts: u32, options: u32) -> bool {
+        matches!(self, Self::Two | Self::Two446) && ts == 1 && options & 0xc00 == 0x800
+    }
+    fn unconnected_itr(self, ts: u32, options: u32) -> bool {
+        ts == 1
+            && matches!(
+                (self, options & 0xc00),
+                (Self::Two, 0x400 | 0xc00) | (Self::Two446, 0xc00)
+            )
+    }
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
         // RM0390 tables 108, 112 and 115.
         if matches!(

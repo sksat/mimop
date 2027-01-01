@@ -1,0 +1,45 @@
+version = 1
+
+[identity]
+id = "xiao-rp2350"
+name = "Seeed Studio XIAO RP2350"
+mcu = "rp2350"
+
+[electrical]
+unused = [
+  "GP8", "GP9", "GP10", "GP11", "GP12", "GP13", "GP14", "GP15", "GP16", "GP17", "GP18",
+  "GP19", "GP20", "GP21", "GP24", "GP29",
+]
+leds = [{ signal = "GP25", active_low = true }]
+flash = { bytes = 2_097_152 }
+clocks = { external_hz = 12_000_000 }
+usb = {}
+pixel = { power = "GP23", data = "GP22" }
+
+[electrical.aliases]
+D6 = ["GP0", "TX"]
+D7 = ["GP1", "RX"]
+D8 = ["GP2", "SCK"]
+D10 = ["GP3", "MOSI"]
+D9 = ["GP4", "MISO"]
+D3 = ["GP5", "A3"]
+D4 = ["GP6", "SDA"]
+D5 = ["GP7", "SCL"]
+D0 = ["GP26", "A0"]
+D1 = ["GP27", "A1"]
+D2 = ["GP28", "A2"]
+
+[[connectors]]
+id = "left"
+side = "left"
+pins = ["D0/A0", "D1/A1", "D2/A2", "D3", "D4/SDA", "D5/SCL", "D6/TX"]
+
+[[connectors]]
+id = "right"
+side = "right"
+first = 14
+reverse = true
+pins = ["5V", "GND", "3V3", "D10/MOSI", "D9/MISO", "D8/SCK", "D7/RX"]
+
+[look]
+art = "board.svg"

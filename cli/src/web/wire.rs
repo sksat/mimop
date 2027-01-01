@@ -17,6 +17,11 @@ pub const STREAMS: usize = USB + 1;
 
 pub fn usb_command(v: &Value) -> Result<UsbInput, String> {
     match v["type"].as_str() {
+        Some("usb_peer") => Ok(UsbInput::Peer {
+            spec: v["spec"].as_str().ok_or("missing USB peer spec")?.into(),
+            bytes: serde_json::from_value(v["bytes"].clone())
+                .map_err(|_| "invalid USB peer data")?,
+        }),
         Some("usb_cable") => Ok(UsbInput::Cable(
             v["plugged"].as_bool().ok_or("missing plugged")?,
         )),
@@ -82,7 +87,7 @@ pub fn action(v: &Value, b: &dyn CliBoard) -> Result<Action, String> {
     match v["kind"].as_str() {
         Some("gpio") => {
             let p = byte("pin")?;
-            if p < 64 && caps.gpio_drive_mask & (1 << p) != 0 {
+            if caps.can_drive(p) {
                 return Ok(Action::Gpio {
                     pin: PinRef::Number(p),
                     level: match v["level"].as_str() {
@@ -262,7 +267,7 @@ pub fn metadata(
     live["components"] = json!(components);
     json!({
     "sessionId":id, "firmware":firmware, "loaded":true,
-    "board":name.trim_start_matches("rp-"), "rtt":args.rtt, "project":project,
+    "board":if crate::cli::registered(name).is_some(){name}else{name.trim_start_matches("rp-")}, "rtt":args.rtt, "project":project,
     "config":{"components":components,"controlPins":control_pins,"bootRom":rom}, "live":live
     })
 }
@@ -279,9 +284,11 @@ pub fn state(
     let d = b.external_gpio_drive();
     let mut driven = json!({});
     let mut analog = json!({});
-    for i in 0..64 {
-        if d.drive & (1 << i) != 0 {
-            driven[i.to_string()] = json!(if d.level & (1 << i) != 0 {
+    let upper = b.external_gpio_upper();
+    for i in 0..128 {
+        let d = if i < 64 { d } else { upper };
+        if d.drive & (1 << (i % 64)) != 0 {
+            driven[i.to_string()] = json!(if d.level & (1 << (i % 64)) != 0 {
                 "high"
             } else {
                 "low"
@@ -308,7 +315,7 @@ pub fn state(
     v["driven"] = driven;
     v["analog"] = analog;
     v["ethernet"] = json!(false);
-    v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset,"pinFunctions":crate::web_json::pin_functions(b)});
+    v["inputs"] = json!({"gpioDriveUpper":[c.gpio_drive_upper as u32,c.gpio_drive_upper>>32],"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset,"pinFunctions":crate::web_json::pin_functions(b)});
     v["resetAvailable"] = json!(c.reset);
     v["componentStatus"] = json!(
         b.bus_components()
@@ -318,6 +325,11 @@ pub fn state(
     );
     v["supported"] = json!(b.bus_component_support());
     v["gpio"] = json!({"pinCount":g.pin_count,"outputLo":g.output as u32,"outputHi":g.output>>32,"outputEnableLo":g.output_enable as u32,"outputEnableHi":g.output_enable>>32});
+    if let Some(high) = b.gpio_upper_state() {
+        v["gpio"]["pinCount"] = json!(64 + high.pin_count);
+        v["gpio"]["upper"] = json!([high.output as u32, high.output >> 32]);
+        v["gpio"]["upperEnable"] = json!([high.output_enable as u32, high.output_enable >> 32]);
+    }
     let functions = crate::web_json::selected_pin_functions(b);
     if !functions.is_empty() {
         v["gpio"]["functions"] = json!(functions);
@@ -333,6 +345,8 @@ pub fn state(
     {
         v["gpio"]["padLo"] = json!(pads as u32);
         v["gpio"]["padHi"] = json!(pads >> 32);
+        let high = b.gpio_upper_levels();
+        v["gpio"]["padUpper"] = json!([high as u32, high >> 32]);
     }
     match b.led_states() {
         LedStates::Single { on } => v["ledOn"] = json!(on),
@@ -389,6 +403,14 @@ pub fn packet(
             state["display"] = json!({"width":f.width,"height":f.height,"flags":f.display_on as u8|((f.backlight as u8)<<1)});
             out.push(binary(IMAGE as u8, 1, seq, &rgba));
         }
+    }
+    if cut.snapshot
+        && let Some(name) = state["board"].as_str()
+        && let Some(factory) = crate::cli::web_board(name)
+    {
+        let view = json!(crate::cli::board_view(name));
+        state["inventory"] = super::native::inventory::inventory(b, factory.web_profile());
+        state["view"] = view;
     }
     state["type"] = json!(if cut.snapshot {
         "connect_snapshot"
@@ -504,7 +526,7 @@ impl Hub {
                     _ => {}
                 }
             }
-            "usb_cable" | "usb_dtr" | "usb_serial" => {
+            "usb_peer" | "usb_cable" | "usb_dtr" | "usb_serial" => {
                 let input = usb_command(v)?;
                 let total = if let UsbInput::Serial(bytes) = &input {
                     if s.usb_pending() {

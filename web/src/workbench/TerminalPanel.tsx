@@ -1,6 +1,7 @@
+import { isAvr, nativeBoard } from "../nativeBoard";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { UsbCommand, UsbState } from "../session/protocol";
-import { BOARD_UART_PORTS } from "../boards";
+import { uartPortsForBoard } from "../boards";
 import { Icon } from "../components/Icon";
 import { UartRxInput } from "../components/UartRxInput";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
@@ -20,6 +21,7 @@ type Props = Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvaila
 };
 
 interface Channel {
+  label?: string;
   name: string;
   port: TerminalPort;
   peer: string;
@@ -51,7 +53,7 @@ function PortLabel({ channel, active, select }: {
     };
   }, [port]);
   const title = unread ? peer + " · New output" : peer;
-  const content = <>{name}<span ref={dot} aria-hidden="true" className="tx-dot" /></>;
+  const content = <>{channel.label ?? name}<span ref={dot} aria-hidden="true" className="tx-dot" /></>;
   return select
     ? <button title={title} aria-pressed={active} data-unread={unread} onClick={select}>{content}</button>
     : <span title={title} data-unread={unread}>{content}</span>;
@@ -111,9 +113,10 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const actions = useRef<HTMLDetailsElement>(null);
   const raw = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasOutput);
   const decoded = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasOutput);
-  const channels: Channel[] = BOARD_UART_PORTS[board].map(uart => ({
+  const channels: Channel[] = uartPortsForBoard(board).map(uart => ({
+    label: nativeBoard(board)?.view?.uarts.find(u => u.port === uart)?.label,
     name: "UART" + uart, port: terminals.uart[uart], uart,
-    peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
+    peer: board.startsWith("nucleo-") ? "ST-LINK" : isAvr(board) ? "USB serial" : "Serial adapter",
   }));
   if (usb) channels.push({ name:"USB", port:terminals.usb, peer:"USB serial" });
   if (raw || ((rttAvailable || channels.length === 0) && !decoded)) channels.push({ name: "RTT", port: terminals.rtt, peer: "Debug probe" });
@@ -126,7 +129,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const visible = (mobileOpen ?? open) && !setup;
   // xterm.reset retains partial UTF-8 and escape sequences across resets.
   const revision = useSyncExternalStore(port.observe, port.revision);
-  const shown = usb ? Math.max(4, BOARD_UART_PORTS[board].length + 1) : 3;
+  const shown = usb ? Math.max(4, uartPortsForBoard(board).length + 1) : 3;
   const extras = channels.slice(shown);
   const extraUnread = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasUnread);
   const defmtUnread = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasUnread);
@@ -238,7 +241,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
     </header>
     <div id="ports" className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
-      {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>
+      {uartPortsForBoard(board).map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>
         <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy || !!inputReason} disabledReason={inputReason}
           onSend={data => pushUartRx(index, data)} />
       </div>)}

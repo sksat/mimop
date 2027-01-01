@@ -5,7 +5,7 @@ use crate::ethernet::{FRAME_LENGTH, PushError};
 use crate::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
 use crate::record::input::EthernetInput as EthernetAction;
 use crate::record::input::{Action, Level, PinRef};
-pub use crate::scenario::engine::FramePattern;
+pub use crate::scenario::engine::{CanPattern, FramePattern};
 use crate::scenario::engine::{Condition, Engine, Event, ReadyResult, State};
 use crate::scenario::report::{Failure, FailureKind, SourceSite};
 use crate::scenario::rng::Rng;
@@ -123,6 +123,13 @@ impl Scenario {
         failure
     }
     #[track_caller]
+    pub fn can(&self, controller: u8) -> Result<CanNode, Failure> {
+        if controller >= self.shared.borrow().caps.can {
+            return Err(self.error(format!("unsupported CAN controller {controller}")));
+        }
+        Ok(CanNode(self.clone(), controller))
+    }
+    #[track_caller]
     pub fn ethernet(&self) -> Result<EthernetInput, Failure> {
         if !self.shared.borrow().caps.ethernet {
             return Err(self.error("unsupported Ethernet"));
@@ -131,7 +138,7 @@ impl Scenario {
     }
     #[track_caller]
     pub fn gpio(&self, pin: u8) -> Result<GpioInput, Failure> {
-        let supported = pin < 64 && self.shared.borrow().caps.gpio_drive_mask & (1u64 << pin) != 0;
+        let supported = self.shared.borrow().caps.can_drive(pin);
         if !supported {
             return Err(self.error(format!("unsupported GPIO pin {pin}")));
         }
@@ -260,6 +267,9 @@ impl Scenario {
         let pin = match condition {
             Condition::Frame(_) if !self.shared.borrow().caps.ethernet => {
                 return Err(self.error("unsupported Ethernet"));
+            }
+            Condition::Can(n, _) if *n >= self.shared.borrow().caps.can => {
+                return Err(self.error(format!("unsupported CAN controller {n}")));
             }
             Condition::Rise(pin)
             | Condition::Fall(pin)
@@ -519,6 +529,40 @@ impl GpioInput {
                 level: Level::Release,
             });
         Ok(())
+    }
+}
+/// The other node on the cable of a CAN controller.
+pub struct CanNode(Scenario, u8);
+impl CanNode {
+    #[track_caller]
+    fn queue(&self, action: crate::can::Command) -> Result<(), Failure> {
+        let caller = std::panic::Location::caller();
+        let request = crate::can::CanInput {
+            controller: self.1.into(),
+            action,
+        };
+        request.validate().map_err(|e| self.0.error(e))?;
+        self.0.shared.borrow_mut().engine.queue_input_at(
+            Action::Can(request),
+            Some(SourceSite {
+                file: caller.file().into(),
+                line: caller.line(),
+                column: caller.column(),
+            }),
+        );
+        Ok(())
+    }
+    #[track_caller]
+    pub fn acknowledge(&self, on: bool) -> Result<(), Failure> {
+        self.queue(crate::can::Command::Ack(on))
+    }
+    #[track_caller]
+    pub fn send(&self, frame: crate::can::CanFrame) -> Result<(), Failure> {
+        self.queue(crate::can::Command::Send(frame))
+    }
+    /// Matches frames that the firmware has sent and another node has acknowledged.
+    pub fn frame(&self, pattern: CanPattern) -> Condition {
+        Condition::Can(self.1, pattern)
     }
 }
 pub struct EthernetInput(Scenario);

@@ -23,6 +23,9 @@ impl Stm32h743Bus {
             lse_hz: self.rcc.lse_hz,
         });
         fresh.adc.comp.pads = self.adc.comp.pads;
+        if self.caches.is_some() {
+            fresh.enable_exact_cache();
+        }
         fresh.adc.model.inherit_pads(&self.adc.model);
         fresh
     }
@@ -33,11 +36,16 @@ impl Stm32h743Bus {
         self.sync(now);
         self.sync_rtc(now);
         self.rcc.system_reset(cause);
+        self.sd = Default::default();
+        if self.caches.take().is_some() {
+            self.enable_exact_cache();
+        }
         self.reset_usb();
         self.crc = Default::default();
         self.iwdg = mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7);
         self.wwdg = mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7);
         self.qspi.reset();
+        self.reset_fdcan();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         let swapped = self.flash_if.swapped();
         self.flash_if.reset();
@@ -52,15 +60,19 @@ impl Stm32h743Bus {
         self.power = PowerState::Run;
         self.reset_rtc();
         self.pwr.system_reset(standby);
+        self.break_locks = 0;
+        self.lockup_break = false;
         self.cccsr = 0;
         self.pmcr = syscfg::pmcr_reset(self.package);
         self.reset_adc();
         self.axi = Default::default();
         self.exticr = [0; 4];
         self.dma = Default::default();
+        self.dma2d = None;
         self.mdma = Default::default();
         self.bdma = Default::default();
         self.mux2 = Default::default();
+        self.mux2_inputs = None;
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();
@@ -140,7 +152,10 @@ impl Stm32h743Bus {
             self.deadline.set(Some(t));
             return t;
         }
-        let other = self.non_adc_deadline();
+        let mut other = self.non_adc_deadline();
+        if let Some(nand) = &self.nand {
+            other = mimop_stm32_common::boundary::earliest(other, nand.deadline());
+        }
         if self.adc.next.is_some() {
             self.adc
                 .batch_end
@@ -173,13 +188,21 @@ impl Stm32h743Bus {
             .chain(self.hrtim.as_ref().and_then(|h| h.deadline()))
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
+            .chain(self.can.due())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.lptim.deadline())
             .chain(self.rtc.next)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.usb[1].due)
+            .chain(self.dma2d_due())
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
+            .chain(
+                self.sd
+                    .deadline(&self.fmc)
+                    .filter(|_| self.rcc.fmc_enabled())
+                    .map(Tick),
+            )
             .min()
     }
 
@@ -203,7 +226,18 @@ impl Stm32h743Bus {
             || !self.valid_rtc()
             || self.now != tick
             || !self.valid_qspi(tick)
+            || !self.can.valid()
             || !self.eth.valid(tick)
+            || self.caches.as_ref().is_some_and(|c| !c.valid())
+            || !self.sd.valid()
+            || self
+                .sdram
+                .iter()
+                .flatten()
+                .any(|d| !d.len().is_power_of_two() || !(1 << 20..=1 << 28).contains(&d.len()))
+            || self.nand.as_ref().is_some_and(|d| !d.valid())
+            || self.external.iter().flatten().any(|d| !d.valid())
+            || !self.valid_checks()
             || self.ramecc_irq != self.ramecc.iter().any(ramecc::Ramecc::irq)
             || self
                 .ramecc
@@ -211,6 +245,7 @@ impl Stm32h743Bus {
                 .zip(ramecc::COUNTS)
                 .any(|(r, n)| !r.valid(n))
             || !self.axi.valid()
+            || self.break_locks & !0xfecc != 0
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0
             || self
                 .memory
@@ -224,6 +259,7 @@ impl Stm32h743Bus {
                 .any(|(t, id)| !t.valid_saved_state(id))
             || !self.timer_requests.valid_for(TimId::ALL)
             || !self.valid_dma()
+            || self.dma2d.as_ref().is_some_and(|d| !d.valid())
             || !self.mdma.valid()
             || !self.valid_bdma()
             || !self.rcc.valid_saved_state()

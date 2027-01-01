@@ -2,6 +2,7 @@
 use mimop::time::Tick;
 mod state;
 pub trait Wiring: Sized {
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const STATE_ID: &'static str = Self::ID;
     const SCHEMA_VERSION: u32 = crate::state::RP2040_STATE_SCHEMA_VERSION;
@@ -15,16 +16,30 @@ pub trait Wiring: Sized {
     const RGB: Option<[u8; 3]> = None;
 }
 impl<W: Wiring> Board<W> {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
     pub fn neopixel_power_on(&self) -> bool {
-        W::PIXEL.is_some_and(|(pin, _)| self.system.resolved_gpio.is_output_high(pin))
+        self.config
+            .as_ref()
+            .map_or(W::PIXEL, |c| c.pixel)
+            .is_some_and(|(pin, _)| self.system.resolved_gpio.is_output_high(pin))
     }
     pub fn neopixel_data_high(&self) -> bool {
-        W::PIXEL.is_some_and(|(_, pin)| self.system.resolved_gpio.is_output_high(pin))
+        self.config
+            .as_ref()
+            .map_or(W::PIXEL, |c| c.pixel)
+            .is_some_and(|(_, pin)| self.system.resolved_gpio.is_output_high(pin))
     }
 
     fn rgb(&self, n: usize) -> bool {
         let gpio = &self.system.resolved_gpio;
-        W::RGB.is_some_and(|pins| gpio.pin_oe(pins[n]) && !gpio.pin_out(pins[n]))
+        self.config
+            .as_ref()
+            .map_or(W::RGB, |c| c.rgb())
+            .is_some_and(|pins| gpio.pin_oe(pins[n]) && !gpio.pin_out(pins[n]))
     }
     pub fn led_red_on(&self) -> bool {
         self.rgb(0)
@@ -76,7 +91,9 @@ impl From<RuntimeError> for ComponentError {
 /// Uses explicit delegation (not `Deref`) to maintain board-level boundary.
 /// `soc()` / `soc_mut()` provide escape hatches for direct SoC access.
 pub struct Board<W: Wiring> {
+    companion: Option<Box<mimop_rp_common::usb::Companion<125, Rp2040System>>>,
     wiring: std::marker::PhantomData<W>,
+    config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Rp2040System,
     bootsel_pressed: bool,
     circuit: Option<GpioComponents>,
@@ -92,6 +109,18 @@ pub struct Board<W: Wiring> {
 pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant = crate::errata::REGISTRY.default;
 
 impl<W: Wiring> Board<W> {
+    fn step_usb_pair<R: Default>(&mut self, step: impl FnOnce(&mut Rp2040System) -> R) -> R {
+        let Some(c) = self.companion.as_mut() else {
+            return step(&mut self.system);
+        };
+        match c.step(&mut self.system, step) {
+            Ok(value) => value,
+            Err(msg) => {
+                self.system.usb_pair_failed(msg);
+                R::default()
+            }
+        }
+    }
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -122,7 +151,9 @@ impl<W: Wiring> Board<W> {
     }
     pub fn new() -> Self {
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
+            config: None,
             system: Rp2040System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
             ))
@@ -143,7 +174,9 @@ impl<W: Wiring> Board<W> {
     /// temporarily and need to return it to a board wrapper afterwards.
     pub fn from_soc(system: Rp2040System) -> Self {
         let mut board = Self {
+            companion: None,
             wiring: std::marker::PhantomData,
+            config: None,
             firmware_fingerprint: None,
             system,
             bootsel_pressed: false,
@@ -159,6 +192,11 @@ impl<W: Wiring> Board<W> {
     /// Query LED state. On Pico, the LED is directly connected to GPIO25.
     /// Returns post-step observation (may be stale between steps).
     pub fn led_on(&self) -> bool {
+        if let Some(c) = &self.config {
+            let gpio = &self.system.resolved_gpio;
+            return c.leds[0]
+                .is_some_and(|(pin, low)| gpio.pin_oe(pin) && gpio.pin_out(pin) != low);
+        }
         self.system.resolved_gpio.is_output_high(W::LED)
     }
 
@@ -183,7 +221,9 @@ impl<W: Wiring> Board<W> {
     /// Eagerly propagates to SoC via board GPIO input injection.
     pub fn set_usb_attached(&mut self, attached: bool) {
         self.system.set_cable(attached);
-        let Some(pin) = W::VBUS else { return };
+        let Some(pin) = self.config.as_ref().map_or(W::VBUS, |c| c.vbus) else {
+            return;
+        };
         let mask = 1u32 << pin;
         let value = if attached { mask } else { 0 };
         self.system.update_board_gpio_input(mask, value);
@@ -271,7 +311,7 @@ impl<W: Wiring> Board<W> {
     }
 
     pub fn step_one(&mut self) -> Option<Tick> {
-        let tick = self.system.step_one();
+        let tick = self.step_usb_pair(Rp2040System::step_one);
         if let Some(circuit) = &mut self.circuit {
             circuit.propagate_output(u64::from(self.system.pin_levels()));
         }
@@ -281,7 +321,7 @@ impl<W: Wiring> Board<W> {
     pub fn run_until(&mut self, limit: Tick) {
         // Fast path: no circuit to propagate — run the tight SoC loop
         // without per-step circuit checks and Option construction.
-        if self.circuit.is_none() {
+        if self.circuit.is_none() && self.companion.is_none() {
             self.system.run_until(limit);
             return;
         }
@@ -359,7 +399,7 @@ impl<W: Wiring> mimop::board::Board for Board<W> {
         &mut self,
         obs: &mut dyn mimop::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
-        let tick = self.system.step_one_observed(obs);
+        let tick = self.step_usb_pair(|sys| sys.step_one_observed(obs));
         if let Some(circuit) = &mut self.circuit {
             circuit.propagate_output(u64::from(self.system.pin_levels()));
         }
@@ -431,11 +471,11 @@ impl<W: Wiring> mimop::board::Board for Board<W> {
         Self::firmware_fingerprint(self)
     }
     fn state_id(&self) -> &'static str {
-        W::STATE_ID
+        self.config.as_ref().map_or(W::STATE_ID, |c| c.state_id)
     }
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
-        W::ID
+        self.config.as_ref().map_or(W::ID, |c| c.id)
     }
 
     fn rtt_capability(&mut self) -> Option<mimop::rtt_poller::RttCapability<'_>> {
@@ -566,8 +606,35 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         self.system.periph.i2c_bus.result()
     }
 
+    fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError::InvalidArgument;
+        if spec == "board" && bytes.len() <= 4194304 {
+            let mut device = Self::new();
+            mimop::board::Board::load_elf(&mut device, bytes).map_err(InvalidArgument)?;
+            let c = mimop_rp_common::usb::Companion::new(&mut self.system, device.system)
+                .map_err(|e| InvalidArgument(e.into()))?;
+            self.companion = Some(Box::new(c));
+            return Ok(());
+        }
+        if spec == "detach"
+            && bytes.is_empty()
+            && let Some(c) = self.companion.take()
+        {
+            c.detach(&mut self.system);
+            return Ok(());
+        }
+        self.system
+            .usb_peer_input(spec, bytes)
+            .map_err(mimop::board_io::InputError::InvalidArgument)
+    }
+    fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.companion.as_ref().map_or_else(
+            || self.system.usb_peer_state(),
+            |c| c.device.usb_peer_state(),
+        )
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
-        if W::VBUS.is_some() {
+        if self.config.as_ref().map_or(W::VBUS, |c| c.vbus).is_some() {
             Some(self)
         } else {
             Some(&mut self.system)
@@ -629,13 +696,16 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 30) - 1,
+            gpio_drive_upper: 0,
             buttons: std::iter::once("bootsel".to_string())
+                .chain(self.config.iter().flat_map(|c| c.button_names()))
                 .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
                 .collect(),
             adc_channels: 0b1111,
             paced_uart_ports: 0b11,
             ethernet: false,
             usb: true,
+            can: 0,
             reset: true,
         }
     }
@@ -676,6 +746,13 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         Ok(())
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), mimop::board_io::InputError> {
+        if let Some((pin, level)) = self
+            .config
+            .as_ref()
+            .and_then(|c| c.button_drive(name, pressed))
+        {
+            return self.drive_gpio(pin, level);
+        }
         if name.eq_ignore_ascii_case("bootsel") {
             self.set_bootsel(pressed);
             return Ok(());
@@ -720,7 +797,10 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
     }
     fn led_states(&self) -> mimop::board::LedStates {
         use mimop::board::LedStates;
-        if W::RGB.is_some() {
+        if self.config.as_ref().is_some_and(|c| c.leds[0].is_none()) {
+            return LedStates::None;
+        }
+        if self.config.as_ref().map_or(W::RGB, |c| c.rgb()).is_some() {
             LedStates::Rgb {
                 red: self.led_red_on(),
                 green: self.led_green_on(),
@@ -787,7 +867,28 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
             _ => None,
         }
     }
+    fn pin_label(&self, pin: u8) -> String {
+        self.config
+            .as_ref()
+            .map_or_else(|| format!("gpio{pin}"), |c| c.label(pin))
+    }
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        self.config.as_ref().map_or_else(
+            || W::SIGNALS.to_vec(),
+            |c| {
+                c.names
+                    .iter()
+                    .map(|(name, pin)| (name.as_str(), *pin))
+                    .collect()
+            },
+        )
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(c) = &self.config {
+            return c
+                .pin(name)
+                .or_else(|| mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30));
+        }
         W::pin_by_name(name)
     }
 }
@@ -827,5 +928,20 @@ impl<W: Wiring> mimop::components::i2c_target::I2cHost for Board<W> {
         target: Box<dyn mimop::components::i2c_target::I2cTarget>,
     ) -> Result<usize, String> {
         self.soc_mut().periph.attach_i2c_target(target)
+    }
+}
+
+impl<W: Wiring> mimop_rp_common::usb::Participant<125> for Board<W> {
+    fn link(&mut self) -> &mut mimop_rp_common::usb::Link<125> {
+        self.system.link()
+    }
+    fn schedule_link(&mut self) {
+        self.system.schedule_link();
+    }
+    fn ticks(&self) -> u64 {
+        self.system.current_tick.0
+    }
+    fn step_tick(&mut self) {
+        mimop::board::Board::step_one(self);
     }
 }

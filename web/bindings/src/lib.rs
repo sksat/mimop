@@ -243,6 +243,16 @@ impl EmulatorBridge {
             .map_err(|e| input_js_error(&e))
     }
 
+    pub fn set_components_with_image(&mut self, specs: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .set_components_with_image(specs, bytes)
+            .map_err(|e| input_js_error(&e))
+    }
+
     pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
         self.system.changed_frame()
     }
@@ -328,6 +338,19 @@ impl EmulatorBridge {
         true
     }
 
+    pub fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .usb_input(mimop::record::input::UsbInput::Peer {
+                spec: spec.into(),
+                bytes: bytes.into(),
+            })
+            .map(|_| ())
+            .map_err(|e| input_js_error(&e))
+    }
     pub fn usb_cable(&mut self, plugged: bool) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
@@ -1081,5 +1104,37 @@ fn usb_actions_and_recording() {
         let mut other = EmulatorBridge::new(name).unwrap();
         assert!(other.usb_state_json().is_none());
         assert!(other.usb_cable(true).is_err());
+    }
+}
+
+/// A scenario cable independent of the single-board UI.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct CanBridge {
+    session: mimop::can::CanSession,
+}
+
+#[wasm_bindgen]
+impl CanBridge {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add_board(
+        &mut self,
+        board: &str,
+        controllers: &[u8],
+        firmware: &[u8],
+    ) -> Result<(), JsValue> {
+        let indices: Vec<_> = controllers.iter().copied().map(usize::from).collect();
+        bridge::can::add(&mut self.session, board, &indices, firmware)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn run_scenario(&mut self, json: &str, with_vcd: bool) -> Result<String, JsValue> {
+        let events = bridge::can::run(&mut self.session, json).map_err(|e| input_js_error(&e))?;
+        let trace = with_vcd.then(|| mimop::can::vcd(&events));
+        Ok(serde_json::json!({"events": events,"vcd":trace}).to_string())
     }
 }

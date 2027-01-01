@@ -12,8 +12,9 @@ impl Stm32l476Bus {
     pub fn usb_connector(&mut self) -> Option<&mut dyn UsbHost> {
         self.usb.wired.then_some(self)
     }
-    pub(crate) fn inherit_usb(&mut self, old: &mut Self) {
+    pub(crate) fn inherit_cables(&mut self, old: &mut Self) {
         self.usb.inherit(&mut old.usb);
+        self.can.inherit(&mut old.can);
     }
     pub(super) fn usb_enabled(&self) -> bool {
         self.rcc.gate(AHB2ENR, OTGFS)

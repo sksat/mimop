@@ -129,6 +129,10 @@ pub enum Clock {
     Hstx,
 }
 
+/// Nominal; the ring oscillator varies with voltage and temperature.
+const ROSC_HZ: u64 = 6_000_000;
+const LPOSC_HZ: u64 = 32_768;
+
 pub const FC0_RUNNING: u32 = 1 << 8;
 pub const FC0_DONE: u32 = 1 << 4;
 pub const FC0_PASS: u32 = 1;
@@ -136,39 +140,203 @@ pub const FC0_FAIL: u32 = 1 << 16;
 pub const FC0_FAST: u32 = 1 << 24;
 pub const FC0_SLOW: u32 = 1 << 20;
 
+/// Transfers stalled in the APB bridge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Apb {
+    /// End of the transfer that the bridge is going to abandon.
+    pub(crate) busy: u64,
+    /// When core 0, core 1 and DMA leave their transfers.
+    wait: [u64; 3],
+    /// The DMA channel that owns the stalled transfer, and whether the write stalled.
+    pub(crate) dma: Option<(u8, bool)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     pub(crate) off: u64,
+    /// INFRA blocks without a clock or held in reset by the PSM.
+    #[serde(skip)]
+    pub(crate) infra_off: u64,
+    pub(crate) apb: Apb,
+    #[serde(skip)]
+    pub(crate) bus_until: u64,
+    #[serde(skip)]
+    pub(crate) cpu_until: u64,
     pub(crate) asleep: bool,
+    restart: [u8; 2],
     pub(crate) dispatch: crate::system::gate::Dispatch,
     #[serde(with = "mimop::state::array")]
     regs: [u32; 53],
     fc0_started_at: Option<u64>,
     fc0_result: u32,
     fc0_flags: u32,
+    hstx: HstxRate,
+    hstx_nudges: u8,
 }
+
+/// `source / sys / div` cycles of clk_hstx per cycle of clk_sys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct HstxRate {
+    source: u64,
+    sys: u64,
+    div: u64,
+    /// Input cycles by which the divider runs ahead.
+    lead: u64,
+}
+impl Default for HstxRate {
+    fn default() -> Self {
+        Self {
+            source: 0,
+            sys: 1,
+            div: 1,
+            lead: 0,
+        }
+    }
+}
+
 impl Default for Clocks {
     fn default() -> Self {
         Self {
             regs: RESET,
+            resus: Default::default(),
             off: 0,
+            infra_off: 0,
+            apb: Default::default(),
+            bus_until: 0,
+            cpu_until: 0,
             asleep: false,
+            restart: [0; 2],
             dispatch: false.into(),
             fc0_started_at: None,
             fc0_result: 0,
             fc0_flags: 0,
+            hstx: HstxRate::default(),
+            hstx_nudges: 0,
         }
     }
 }
 impl Clocks {
+    pub(crate) fn refresh_cpu(&mut self) {
+        self.cpu_until = if self.restart == [0; 2] {
+            self.bus_until.max(self.apb.wait[0]).max(self.apb.wait[1])
+        } else {
+            u64::MAX
+        };
+    }
+
+    /// §2.1.4: the bridge abandons a transfer after 65,535 cycles.
+    pub(crate) fn stall_apb(&mut self, now: u64) {
+        self.apb.busy = self.apb.busy.max(now).saturating_add(65_535);
+        self.bus_until = self.bus_until.max(self.apb_until());
+    }
+
+    /// Includes the tick at which the master takes the error.
+    pub(crate) fn apb_until(&self) -> u64 {
+        self.apb.busy.saturating_add((self.apb.busy != 0).into())
+    }
+
+    pub(crate) fn wait_apb(&mut self, master: usize) {
+        self.apb.wait[master] = self.apb.busy;
+        self.refresh_cpu();
+    }
+
+    pub(crate) fn waits_apb(&self, master: usize, now: u64) -> bool {
+        self.apb.wait[master] > now
+    }
+
+    pub(crate) fn leave_apb(&mut self, master: usize) {
+        self.apb.wait[master] = 0;
+        self.refresh_cpu();
+    }
+
+    /// Whether the clock on the far side of an asynchronous bus crossing is stopped
+    /// (§2.1.4). clk_ref always has a source.
+    pub(crate) fn crossing_stopped(
+        &self,
+        address: u32,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) -> bool {
+        let stable = xosc.stable(now);
+        let generator = |offset: u32, sources: [bool; 4]| {
+            let ctrl = self.read(offset, now);
+            let source = (ctrl >> 5 & 7) as usize;
+            !clock_enabled(ctrl) || !sources.get(source).copied().unwrap_or(true)
+        };
+        let usb = usb.output_hz(stable).is_some();
+        let sys = sys.output_hz(stable).is_some();
+        match address & 0xffff_8000 {
+            0x400a_0000 => self.off & 1 << 2 != 0 || generator(0x6c, [usb, sys, true, stable]),
+            0x400c_0000 => self.off & 1 << 9 != 0 || generator(0x54, [true, sys, usb, true]),
+            0x4010_0000 => self.off & crate::system::gate::REF_POWMAN != 0,
+            0x4012_0000..=0x4013_8000 => self.off & 1 << 15 != 0,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn restart(&self, id: usize) -> u8 {
+        self.restart[id]
+    }
+
+    pub(crate) fn set_restart(&mut self, id: usize, ticks: u8) {
+        self.restart[id] = ticks;
+        self.refresh_cpu();
+    }
+
+    /// Frequencies of `clk_sys` and `clk_ref`, without those whose source is stopped.
+    pub(crate) fn running(
+        &self,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        rosc: bool,
+        now: u64,
+    ) -> (Option<u64>, Option<u64>) {
+        let stable = xosc.stable(now);
+        let crystal = stable.then_some(XOSC_HZ);
+        let ring = rosc.then_some(ROSC_HZ);
+        let auxiliary = |offset| self.read(offset, now) >> 5 & 7;
+        // GPIN pins carry no clock.
+        let reference = match self.read(0x30, now) & 3 {
+            0 => ring,
+            1 => match auxiliary(0x30) & 3 {
+                0 => usb.output_hz(stable),
+                3 => crystal,
+                _ => None,
+            },
+            2 => crystal,
+            _ => Some(LPOSC_HZ),
+        }
+        .map(|hz| div_int(hz, (self.read(0x34, now) >> 16) & 0xff, 256));
+        let sys = if self.resus.latched || self.read(0x3c, now) & 1 == 0 {
+            reference
+        } else {
+            match auxiliary(0x3c) {
+                0 => sys.output_hz(stable),
+                1 => usb.output_hz(stable),
+                2 => ring,
+                3 => crystal,
+                _ => None,
+            }
+        }
+        .map(|hz| div_frac16(hz, self.read(0x40, now)));
+        (sys, reference)
+    }
+
     pub fn read(&self, offset: u32, now: u64) -> u32 {
         if offset > 0xd0 || offset & 3 != 0 {
             return 0;
         }
         match offset {
             0x38 => 1 << (self.regs[12] & 3),
+            0x44 if self.resus.latched => 1,
+            0x88 | 0xc4 => u32::from(self.resus.latched),
             0x44 => 1 << (self.regs[15] & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
+            // §8.1.3.5.1: the fabric and CLOCKS keep their clocks in wake mode.
             0xbc if !self.asleep => self.regs[43] | 0x41,
             0xbc | 0xc0 => self.regs[((offset - if self.asleep { 8 } else { 16 }) / 4) as usize],
             0xa4 => match self.fc0_started_at {
@@ -177,7 +345,7 @@ impl Clocks {
                 Some(_) => self.fc0_flags | FC0_DONE,
             },
             0xa8 => self.fc0_result,
-            0xd0 => (self.regs[49] | self.regs[51]) & self.regs[50],
+            0xd0 => (u32::from(self.resus.latched) | self.regs[51]) & self.regs[50],
             o if o <= 0x74 && o % 12 == 0 && o != 0x30 && o != 0x3c => {
                 let v = self.regs[(o / 4) as usize];
                 v | (u32::from(v & (1 << 11) != 0 && v & (1 << 10) == 0) << 28)
@@ -190,7 +358,14 @@ impl Clocks {
             return;
         }
         let i = (offset / 4) as usize;
+        let before = self.regs[i];
         self.regs[i] = (self.regs[i] & !MASKS[i]) | (kind.apply(self.regs[i], value) & MASKS[i]);
+        if offset == 0x54 && (before ^ self.regs[i]) & 1 << 20 != 0 {
+            self.hstx_nudges = (self.hstx_nudges + 1) % 12;
+        }
+        if offset == 0x84 {
+            self.resus.control(self.regs[i]);
+        }
         if (0xac..=0xb8).contains(&offset) {
             self.dispatch = (self.regs[43..47] != RESET[43..47]).into();
             self.select(self.asleep && self.dispatch.configured);
@@ -207,7 +382,7 @@ impl Clocks {
     }
     pub(crate) fn select(&mut self, asleep: bool) {
         self.asleep = asleep;
-        self.off = crate::system::gate::MODELLED
+        self.off = 0x7fff_ffff_ffff_ffff
             & !(u64::from(self.read(0xbc, 0)) | u64::from(self.read(0xc0, 0)) << 32);
     }
     fn fc0_src(&self) -> u8 {
@@ -243,8 +418,8 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            3 | 4 => Some(6_000_000),
-            14 => Some(32_768),
+            3 | 4 => Some(ROSC_HZ),
+            14 => Some(LPOSC_HZ),
             5 => stable.then_some(XOSC_HZ),
             8 => self.frequency_hz(Clock::Ref, sys, usb, xosc, now),
             9 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
@@ -291,14 +466,14 @@ impl Clocks {
                         0 => usb.output_hz(stable),
                         _ => None, // GPIN, pll_usb primary ref OPCG
                     },
-                    3 => Some(32_768),
+                    3 => Some(LPOSC_HZ),
                     _ => None, // ROSC
                 }?;
                 Some(div_int(source, (self.read(0x34, now) >> 16) & 0xff, 256))
             }
             Clock::Sys => {
                 let ctrl = self.read(0x3c, now);
-                let source = if ctrl & 1 == 0 {
+                let source = if self.resus.latched || ctrl & 1 == 0 {
                     self.frequency_hz(Clock::Ref, sys, usb, xosc, now)
                 } else {
                     match (ctrl >> 5) & 7 {
@@ -366,6 +541,57 @@ impl Clocks {
         }
     }
 
+    /// The rate that [`Self::hstx_cycles`] uses. A clk_sys source of unknown
+    /// frequency counts as 150 MHz.
+    pub(crate) fn refresh_hstx(&mut self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) {
+        let ctrl = self.read(0x54, now);
+        let stable = xosc.stable(now);
+        let clk_sys = self
+            .frequency_hz(Clock::Sys, sys, usb, xosc, now)
+            .unwrap_or(SYS_CLK_HZ)
+            .max(1);
+        let source = match (ctrl >> 5) & 7 {
+            _ if !clock_enabled(ctrl) => None,
+            0 => Some(clk_sys),
+            1 => sys.output_hz(stable),
+            2 => usb.output_hz(stable),
+            _ => None, // GPIN
+        };
+        let div = match (self.read(0x58, now) >> 16) & 3 {
+            0 => 4,
+            n => n.into(),
+        };
+        let delay = (ctrl >> 16 & 3) + u32::from(self.hstx_nudges);
+        self.hstx = HstxRate {
+            source: source.unwrap_or(0),
+            sys: clk_sys,
+            div,
+            lead: (div - u64::from(delay) % div) % div,
+        };
+    }
+
+    /// clk_hstx edges during the clk_sys cycle `now`.
+    pub(crate) fn hstx_cycles(&self, now: u64) -> u64 {
+        let HstxRate {
+            source,
+            sys,
+            div,
+            lead,
+        } = self.hstx;
+        if source == sys && div == 1 {
+            return 1;
+        }
+        // Output cycles repeat every `sys * div` cycles of clk_sys.
+        let inputs =
+            |ticks: u64| (u128::from(ticks) * u128::from(source) / u128::from(sys)) as u64 + lead;
+        let start = now % (sys * div);
+        inputs(start + 1) / div - inputs(start) / div
+    }
+
+    pub(crate) fn hstx_valid(&self) -> bool {
+        self.hstx.sys != 0 && (1..=4).contains(&self.hstx.div) && self.hstx.lead < 4
+    }
+
     /// CPU/timers stay at the emulator's fixed 150 MHz; PL011 follows clk_peri.
     pub fn clk_peri_hz(&self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
         let ctrl = self.read(0x48, now);
@@ -398,6 +624,70 @@ fn div_frac16(source: u64, div: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hstx_cycles_follow_source_and_divider() {
+        let (pll, xosc) = (Pll::default(), Xosc::default());
+        let count = |c: &mut Clocks| {
+            c.refresh_hstx(&pll, &pll, &xosc, 0);
+            (0..120).map(|t| c.hstx_cycles(t)).sum::<u64>()
+        };
+        let mut c = Clocks::default();
+        assert_eq!(count(&mut c), 0, "off after reset");
+        c.write(0x54, 1 << 11, WriteKind::Normal, 0);
+        assert_eq!(count(&mut c), 120);
+        for (int, want) in [(2, 60), (3, 40), (0, 30)] {
+            c.write(0x58, int << 16, WriteKind::Normal, 0);
+            assert_eq!(count(&mut c), want);
+        }
+        c.hstx = HstxRate {
+            source: 150,
+            sys: 60,
+            div: 2,
+            lead: 0,
+        };
+        let cycles: Vec<u64> = (0..8).map(|t| c.hstx_cycles(t)).collect();
+        assert_eq!(cycles, [1, 1, 1, 2, 1, 1, 1, 2]);
+    }
+
+    #[test]
+    fn hstx_cycles_with_the_fastest_pll_do_not_overflow() {
+        let c = Clocks {
+            hstx: HstxRate {
+                source: 3_840_000_000,
+                sys: 3_840_000_000,
+                div: 4,
+                lead: 0,
+            },
+            ..Clocks::default()
+        };
+        let last = 4 * 3_840_000_000 - 1;
+        assert_eq!(
+            [last - 1, last, last + 1].map(|t| c.hstx_cycles(t)),
+            [0, 1, 0]
+        );
+    }
+
+    #[test]
+    fn hstx_phase_and_nudge_delay_by_input_cycles() {
+        let (pll, xosc) = (Pll::default(), Xosc::default());
+        let edges = |c: &mut Clocks| {
+            c.refresh_hstx(&pll, &pll, &xosc, 0);
+            (0..8)
+                .filter(|&t| c.hstx_cycles(t) == 1)
+                .collect::<Vec<_>>()
+        };
+        let mut c = Clocks::default();
+        c.write(0x58, 0, WriteKind::Normal, 0);
+        c.write(0x54, 1 << 11, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [3, 7]);
+        c.write(0x54, 1 << 11 | 2 << 16, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [1, 5]);
+        c.write(0x54, 1 << 11 | 2 << 16 | 1 << 20, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [2, 6]);
+        c.write(0x54, 1 << 11 | 2 << 16, WriteKind::Normal, 0);
+        assert_eq!(edges(&mut c), [3, 7], "a falling edge counts too");
+    }
     #[test]
     fn resets_masks_selected_and_divider() {
         let mut c = Clocks::default();
@@ -565,4 +855,16 @@ mod tests {
             );
         }
     }
+}
+
+// RP2350 §8.1.5
+#[test]
+fn forced_resus() {
+    let mut c = Clocks::default();
+    for (off, val) in [(0x3c, 1), (0xc8, 1), (0x84, 0x1000)] {
+        c.write(off, val, WriteKind::Normal, 0);
+    }
+    assert_eq!((c.read(0x44, 0), c.read(0xd0, 0)), (1, 1));
+    c.write(0x84, 1 << 16, WriteKind::Normal, 0);
+    assert_eq!((c.read(0x44, 0), c.read(0xd0, 0)), (2, 0));
 }

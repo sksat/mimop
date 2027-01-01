@@ -22,13 +22,19 @@ pub trait F4Chip:
     const STATE_SCHEMA_VERSION: u32;
     const FLASH_SIZE: u32;
     const SRAM_SIZE: u32;
-    /// ADC1 window excluding any other ADCs. The common bank is decoded separately.
-    const ADC1_SIZE: u32;
+    const EXTRA_ADCS: usize;
     /// Sparse reset words for unmodelled MMIO.
     const RESET_VALUES: &'static [(u32, u32)];
     /// Strict halts also distinguish non-device silicon from bus holes.
     fn unmodelled_silicon(address: u32) -> bool;
 
+    type Fmc: Default
+        + Clone
+        + std::fmt::Debug
+        + serde::Serialize
+        + serde::de::DeserializeOwned
+        + AsRef<[mimop_stm32_common::ip::fmc::Fmc]>
+        + AsMut<[mimop_stm32_common::ip::fmc::Fmc]>;
     /// Use [`rcc::Registers`] with the die’s register count.
     type RccRegisters: std::ops::DerefMut<Target = [u32]>
         + Clone

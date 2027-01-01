@@ -10,6 +10,7 @@ use mimop::{
 struct NucleoL476rgState {
     components: Vec<(crate::board::BusComponentSpec, u8)>,
     soc: Stm32l476State,
+    upper_drive: GpioDrive,
     host_drive_mask: u64,
     host_adc: [Option<u32>; 16],
     host_drive_level: u64,
@@ -30,6 +31,7 @@ impl<W: Wiring> SaveState for Board<W> {
                 soc: self.system.to_state()?,
                 components: self.components.clone(),
                 host_adc: self.host_adc,
+                upper_drive: self.upper_drive,
                 host_drive_mask: self.host_drive.drive,
                 host_drive_level: self.host_drive.level,
                 button_pressed: self.button_pressed,
@@ -41,6 +43,12 @@ impl<W: Wiring> SaveState for Board<W> {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoL476rgState) =
             decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
+        if state.upper_drive.drive & !super::UPPER != 0
+            || state.upper_drive.level & !state.upper_drive.drive != 0
+        {
+            return Err(StateError::InvalidState("Invalid upper GPIO drive".into()));
+        }
+
         if !header.variant.is_empty()
             || !state.soc.lse_present()
             || !matches!(state.soc.hse_hz(), None | Some(crate::board::HSE_HZ))
@@ -63,6 +71,7 @@ impl<W: Wiring> SaveState for Board<W> {
             components: state.components,
             system,
             host_adc: state.host_adc,
+            upper_drive: state.upper_drive,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,

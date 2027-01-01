@@ -22,7 +22,8 @@ impl<
         _: &(),
         addr: u32,
     ) -> Option<u32> {
-        if addr & 1 != 0
+        if FLASH && bus.bus.caches.is_some()
+            || addr & 1 != 0
             || CHECK && !bus.fetch_permitted(addr)
             || FLASH && !bus.bus.flash_fetch_ready(addr)
         {

@@ -525,12 +525,13 @@ impl ArbitratedBus {
         }
     }
 
+    pub(crate) fn contention_enabled(&self) -> bool {
+        self.contention_enabled
+    }
+
     /// Enable or disable SRAM write contention suppression.
     /// When disabled, all writes proceed without bank checking.
-    /// Reserved for tooling/loaders that need to bypass the contention
-    /// model. The emulator lifted the exception-entry workaround; stacking
-    /// writes now flow through contention with the pre-check + defer policy
-    /// in `system.rs::enter_pending_exception`.
+    /// Single-master windows restore this before exception stacking.
     pub fn set_contention_enabled(&mut self, enabled: bool) {
         self.contention_enabled = enabled;
     }

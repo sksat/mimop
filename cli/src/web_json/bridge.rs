@@ -4,6 +4,7 @@ use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom};
 use super::{pin_functions, selected_pin_functions};
 use mimop::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
 use mimop::record::input::{Action, At, InputEvent, InputScript, UsbInput};
+use mimop_arduino_nano::ArduinoNano;
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
 
@@ -48,6 +49,12 @@ use mimop_xiao_rp2350::XiaoRp2350;
 
 /// Operations shared by type-erased native and web sessions.
 pub trait WebBoard: mimop::SessionBoard {
+    fn web_profile(&self) -> &'static str {
+        ""
+    }
+    fn memory_image(&self, _kind: &str, _bank: usize) -> Option<&[u8]> {
+        None
+    }
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -55,9 +62,21 @@ pub trait WebBoard: mimop::SessionBoard {
         None
     }
 }
-impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {}
-impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {}
+impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-f411re"
+    }
+}
+impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nrf52840-dk"
+    }
+}
 impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "pico"
+    }
+
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         match self.soc().boot_mode() {
             mimop_rp2040::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2040(rom.clone())),
@@ -66,6 +85,10 @@ impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
     }
 }
 impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "pico2"
+    }
+
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
@@ -77,13 +100,40 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
     }
 }
 
-impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {}
-impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {}
+impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-g071rb"
+    }
+}
+impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-h743zi2"
+    }
+    fn memory_image(&self, kind: &str, bank: usize) -> Option<&[u8]> {
+        self.soc().bus().memory_image(kind, bank)
+    }
+}
 
-impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {}
-impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {}
-impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {}
-impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {}
+impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-l476rg"
+    }
+}
+impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "blue-pill"
+    }
+}
+impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "arduino-uno"
+    }
+}
+impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "xiao-ch32x035"
+    }
+}
 
 // The largest measured board state (RP2350) is about 4.76 MB raw.
 const MAX_WEB_STATE_BYTES: usize = 8 * 1024 * 1024;
@@ -285,6 +335,7 @@ impl Emulator {
             "xiao-rp2350" => {
                 return rp_board!(XiaoRp2350, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
+            "arduino-nano" => Box::new(ArduinoNano::new()),
             "arduino-uno" => Box::new(ArduinoUno::new()),
             "nucleo-f411re" => Box::new(NucleoF411re::new()),
             "nucleo-f446re" => Box::new(NucleoF446re::new()),
@@ -298,8 +349,8 @@ impl Emulator {
             "blue-pill" => Box::new(BluePill::new()),
             _ => {
                 return Err(crate::BuildError::Configuration(format!(
-                    "unknown board: \"{0}\". supported boards: \"nrf52840-dk\", \"xiao-nrf52840\", \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\"",
-                    name
+                    "unknown board: {name:?}. supported boards: {}",
+                    crate::boards::BUILTINS.map(|s| format!("{s:?}")).join(", ")
                 )));
             }
         };
@@ -350,11 +401,7 @@ impl Emulator {
         if header.decompressed_len > MAX_WEB_STATE_BYTES as u64 {
             return Err("web state exceeds 8 MiB decompressed limit".into());
         }
-        let expected = match self.name.as_str() {
-            "pico" => "rp-pico",
-            "pico2" => "rp-pico2",
-            other => other,
-        };
+        let expected = self.board.state_id();
         if header.id != expected {
             return Err(format!(
                 "state board '{}' does not match current board '{}' ({})",
@@ -369,7 +416,24 @@ impl Emulator {
         self.checked_state_header(bytes)?;
         let mut target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         target.restore_state(bytes).map_err(|e| e.to_string())?;
-        let components = restore_controls(target.as_mut(), layout)?;
+        let mut components = restore_controls(target.as_mut(), layout)?;
+        let mut seen = std::collections::HashSet::new();
+        for component in &mut components {
+            let ComponentSpec::Memory(m) = component else {
+                continue;
+            };
+            let image = target
+                .memory_image(&m.kind, m.bank)
+                .ok_or("missing saved memory bank")?;
+            if !seen.insert((m.kind.clone(), m.bank))
+                || m.size.is_some_and(|size| size != image.len())
+            {
+                return Err("invalid saved memory layout".into());
+            }
+            if m.image.is_some() {
+                m.bytes = Some(image.into());
+            }
+        }
         // Reset and scenario reloads rebuild from the config, so it must
         // describe the restored session rather than an earlier selection.
         if let Some(mmio) = target.mmio_policy() {
@@ -462,6 +526,19 @@ impl Emulator {
         changed_frame(&self.board.framebuffer()?, &mut self.last_frame)
     }
     pub fn set_components(&mut self, specs: &str) -> Result<(), String> {
+        self.configure_components(specs, None)
+    }
+
+    /// An uploaded image belongs to the last (newly added) component.
+    pub fn set_components_with_image(&mut self, specs: &str, image: &[u8]) -> Result<(), String> {
+        self.configure_components(specs, Some(image))
+    }
+
+    fn configure_components(
+        &mut self,
+        specs: &str,
+        mut image: Option<&[u8]>,
+    ) -> Result<(), String> {
         let mut components = Vec::new();
         for (index, line) in specs.lines().enumerate() {
             if line.trim().is_empty() {
@@ -484,6 +561,32 @@ impl Emulator {
                 line.parse::<ComponentSpec>()
                     .map_err(|e| format!("line {}: {e}", index + 1))?,
             );
+        }
+        let count = components.len();
+        for (i, component) in components.iter_mut().enumerate() {
+            let ComponentSpec::Memory(m) = component else {
+                continue;
+            };
+            let Some(key) = &m.image else { continue };
+            if *key != format!("upload-{}-{}", m.kind, m.bank) {
+                return Err("Select an image in the memory component form".into());
+            }
+            if i + 1 == count
+                && let Some(bytes) = image.take()
+            {
+                if bytes.len() > 1 << 28 {
+                    return Err("Memory image exceeds 256 MiB".into());
+                }
+                m.bytes = Some(bytes.into());
+            } else {
+                m.bytes = self.config.components.iter().find_map(|old| match old {
+                    ComponentSpec::Memory(prev) if prev.image == m.image => prev.bytes.clone(),
+                    _ => None,
+                });
+            }
+        }
+        if image.is_some() {
+            return Err("Expected an uploaded memory component".into());
         }
         if components
             .iter()
@@ -611,7 +714,7 @@ impl Emulator {
                 &mimop_rp2350::errata::REGISTRY
             };
             format!("\"{}\"", registry.decode(&header.variant)?.0.revision)
-        } else if self.name == "arduino-uno" {
+        } else if matches!(&*self.name, "arduino-nano" | "arduino-uno") {
             format!(
                 "\"{}\"",
                 mimop_atmega328p::errata::REGISTRY
@@ -658,6 +761,14 @@ impl Emulator {
     pub fn input_capabilities_json(&self) -> String {
         let caps = self.board.input_capabilities();
         let mut json = format!("{{\"adcChannels\":{},\"buttons\":[", caps.adc_channels);
+        if caps.gpio_drive_upper != 0 {
+            json = format!(
+                r#"{{"adcChannels":{},"gpioDriveUpper":[{},{}],"buttons":["#,
+                caps.adc_channels,
+                caps.gpio_drive_upper as u32,
+                caps.gpio_drive_upper >> 32
+            );
+        }
         for (index, button) in caps
             .buttons
             .iter()
@@ -683,7 +794,14 @@ impl Emulator {
     }
 
     pub fn usb_state_json(&mut self) -> Option<String> {
-        self.board.usb().map(|host| usb_state_json(host))
+        let mut s = self.board.usb().map(|host| usb_state_json(host))?;
+        if let Some(state) = self.board.usb_peer_state() {
+            s.pop();
+            s.push_str(",\"peer\":");
+            s.push_str(&serde_json::to_string(&state).ok()?);
+            s.push('}')
+        }
+        Some(s)
     }
     pub fn drain_usb_tx(&mut self) -> Vec<u8> {
         self.board
@@ -704,9 +822,20 @@ impl Emulator {
     }
     pub fn usb_input(&mut self, mut input: UsbInput) -> Result<usize, String> {
         let tick = self.current_tick();
+        if let UsbInput::Peer { spec, bytes } = &input {
+            self.board
+                .usb_peer(spec, bytes)
+                .map_err(|e| e.to_string())?;
+            self.usb_events.push(InputEvent {
+                at: At::Tick(tick),
+                action: Action::Usb(input),
+            });
+            return Ok(0);
+        }
         let host = self.board.usb().ok_or("no USB connector")?;
         let mut accepted = 0;
         match &mut input {
+            UsbInput::Peer { .. } => unreachable!(),
             UsbInput::Cable(v) => host.set_cable(*v),
             UsbInput::Dtr(v) => host.set_dtr(*v),
             UsbInput::Event(_) | UsbInput::Transfer(_) | UsbInput::Expect(_) => {
@@ -738,8 +867,7 @@ impl Emulator {
     }
 
     pub fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), String> {
-        let mask = self.board.input_capabilities().gpio_drive_mask;
-        if pin >= 64 || mask & (1u64 << pin) == 0 {
+        if !self.board.input_capabilities().can_drive(pin) {
             return Err(format!("GPIO pin {pin} cannot be driven"));
         }
         self.board.drive_gpio(pin, level).map_err(|e| e.to_string())
@@ -790,8 +918,10 @@ impl Emulator {
     pub fn host_gpio_drives_json(&self) -> String {
         let drives = self.board.external_gpio_drive();
         let mut result = String::from("{");
-        for pin in 0..64 {
-            let bit = 1u64 << pin;
+        let upper = self.board.external_gpio_upper();
+        for pin in 0..128 {
+            let drives = if pin < 64 { drives } else { upper };
+            let bit = 1u64 << (pin % 64);
             if drives.drive & bit == 0 {
                 continue;
             }
@@ -1010,7 +1140,8 @@ impl Emulator {
     /// build cost stays negligible even in unlimited speed mode.
     pub fn gpio_snapshot_json(&self) -> String {
         let snap = self.board.gpio_output_state();
-        let pin_count = snap.pin_count;
+        let high = self.board.gpio_upper_state();
+        let pin_count = high.as_ref().map_or(snap.pin_count, |h| 64 + h.pin_count);
         let output_lo = (snap.output & 0xFFFF_FFFF) as u32;
         let oe_lo = (snap.output_enable & 0xFFFF_FFFF) as u32;
         let mut s = String::with_capacity(96);
@@ -1040,6 +1171,15 @@ impl Emulator {
         }
         s.push_str(",\"pinCount\":");
         s.push_str(&pin_count.to_string());
+        if let Some(ref h) = high {
+            s.push_str(&format!(
+                r#","upper":[{},{}],"upperEnable":[{},{}]"#,
+                h.output as u32,
+                h.output >> 32,
+                h.output_enable as u32,
+                h.output_enable >> 32
+            ));
+        }
         if self
             .config
             .components
@@ -1052,6 +1192,14 @@ impl Emulator {
                 pads as u32,
                 pads >> 32
             ));
+            if high.is_some() {
+                let upper = self.board.gpio_upper_levels();
+                s.push_str(&format!(
+                    r#","padUpper":[{},{}]"#,
+                    upper as u32,
+                    upper >> 32
+                ));
+            }
         }
         s.push('}');
         s
@@ -1238,7 +1386,7 @@ mod tests {
         elf[92..94].copy_from_slice(&0x4901u16.to_le_bytes());
         elf[94..96].copy_from_slice(&0x6008u16.to_le_bytes());
         elf[96..98].copy_from_slice(&0xe7feu16.to_le_bytes());
-        elf[100..104].copy_from_slice(&0x4006_c000u32.to_le_bytes());
+        elf[100..104].copy_from_slice(&0x4006_c100u32.to_le_bytes());
         let mut web = Emulator::new("pico").unwrap();
         web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         web.load_elf(&elf).unwrap();
@@ -1246,7 +1394,7 @@ mod tests {
             web.step_one();
         }
         assert!(web.lenient_mmio_warning_count() > 0);
-        assert!(web.lenient_mmio_warnings_json(0).contains("4006c000"));
+        assert!(web.lenient_mmio_warnings_json(0).contains("4006c100"));
     }
 
     fn stm32_elf() -> Vec<u8> {
@@ -1265,6 +1413,36 @@ mod tests {
 
     const EEPROM: &str = "24c02@0x50,scl=PB8,sda=PB9";
     const SPI: &str = "spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA0";
+
+    #[test]
+    fn fmc_upload_survives_wiring_changes() {
+        let mut web = Emulator::new("nucleo-h743zi2").unwrap();
+        let spec = "sram,bank=1,image=upload-sram-1";
+        assert!(web.set_components(spec).is_err());
+        web.set_components_with_image(spec, &[1, 2, 3, 4]).unwrap();
+        web.set_components(&format!("{spec}\nsram,bank=2,size=4096"))
+            .unwrap();
+        let ComponentSpec::Memory(m) = &web.config.components[0] else {
+            panic!()
+        };
+        assert_eq!(m.contents().unwrap(), [1, 2, 3, 4]);
+        assert!(
+            web.set_components_with_image("sram,bank=2,image=host.bin", &[0; 4])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn memory_counts_as_a_bus_component() {
+        let mut web = Emulator::new("nucleo-h743zi2").unwrap();
+        let mut specs: String = (0x50..0x58)
+            .map(|a| format!("24c02@{a:#x},scl=PB8,sda=PB9,i2c=1\n"))
+            .collect();
+        web.set_components(&specs).unwrap();
+        specs += "sram,bank=1,size=4096";
+        let error = web.set_components(&specs).unwrap_err();
+        assert!(error.contains("bus components allowed"), "{error}");
+    }
 
     #[test]
     fn uno_requires_twi_pins() {
@@ -1382,8 +1560,11 @@ mod tests {
     }
 
     #[test]
-    fn lenient_mmio_warning_for_blue_pill_can1() {
-        check_stm32_warning("blue-pill", 0x4000_6400);
+    fn blue_pill_can1_is_a_modelled_peripheral() {
+        let web = stm32_store("blue-pill", 0x4000_6400);
+        assert_eq!(web.halt_reason(), None);
+        assert_eq!(web.lenient_mmio_warning_count(), 0);
+        assert_eq!(web.lenient_mmio_warnings_json(0), "[]");
     }
 
     #[test]
@@ -1392,8 +1573,8 @@ mod tests {
     }
 
     #[test]
-    fn lenient_mmio_warning_for_f446_can1() {
-        check_stm32_warning("nucleo-f446re", 0x4000_6400);
+    fn lenient_mmio_warning_for_f446_fmpi2c1() {
+        check_stm32_warning("nucleo-f446re", 0x4000_6000);
     }
 
     #[test]
@@ -1634,6 +1815,31 @@ mod tests {
     }
 
     #[test]
+    fn usb_peer_survives_restore() {
+        let mut b = Emulator::new("xiao-ch32x035").unwrap();
+        b.usb_input(UsbInput::Peer {
+            spec: "hub:keyboard,storage".into(),
+            bytes: vec![],
+        })
+        .unwrap();
+        b.usb_input(UsbInput::Peer {
+            spec: "input:1".into(),
+            bytes: vec![0; 8],
+        })
+        .unwrap();
+        assert!(b.drain_usb_recording().unwrap().contains("input:1"));
+        let state = b.save_state(false).unwrap();
+        let before = b.usb_state_json().unwrap();
+        assert!(before.contains("keyboard"));
+        b.usb_input(UsbInput::Peer {
+            spec: "detach".into(),
+            bytes: vec![],
+        })
+        .unwrap();
+        b.restore_state(&state).unwrap();
+        assert_eq!(b.usb_state_json().unwrap(), before);
+    }
+    #[test]
     fn usb_restore_preserves_the_host_but_not_the_recording() {
         let mut b = Emulator::new("pico").unwrap();
         b.load_elf(&flash_elf()).unwrap();
@@ -1738,9 +1944,9 @@ mod tests {
     fn input_capabilities_match_board_contracts() {
         for (name, mask, reset) in [
             ("pico", (1u64 << 30) - 1, true),
-            ("pico2", (1u64 << 30) - 1, false),
+            ("pico2", (1u64 << 30) - 1, true),
             ("xiao-rp2040", (1u64 << 30) - 1, true),
-            ("xiao-rp2350", (1u64 << 30) - 1, false),
+            ("xiao-rp2350", (1u64 << 30) - 1, true),
             ("arduino-uno", (1u64 << 23) - 1, true),
             ("nucleo-f411re", u64::MAX, true),
             ("nucleo-f446re", u64::MAX, true),
@@ -1905,7 +2111,7 @@ mod tests {
         ] {
             assert!(Emulator::new(name).unwrap().board_reset().is_ok(), "{name}");
         }
-        assert!(Emulator::new("pico2").unwrap().board_reset().is_err());
+        assert!(Emulator::new("pico2").unwrap().board_reset().is_ok());
         for name in [
             "nucleo-f411re",
             "nucleo-f446re",
@@ -2429,6 +2635,32 @@ mod tests {
     }
 
     #[test]
+    fn h743_uploaded_memory_restore() {
+        let mut source = Emulator::new("nucleo-h743zi2").unwrap();
+        let spec = "sram,bank=1,image=upload-sram-1";
+        source
+            .set_components_with_image(spec, &[1, 2, 3, 4])
+            .unwrap();
+        source.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
+        let snapshot = source.save_state(false).unwrap();
+        let mut target = Emulator::new("nucleo-h743zi2").unwrap();
+        target.restore_state(&snapshot).unwrap();
+        target.set_components(spec).unwrap();
+        target.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
+        let ComponentSpec::Memory(m) = &target.config.components[0] else {
+            panic!()
+        };
+        assert_eq!(m.contents().unwrap(), [1, 2, 3, 4]);
+        let mut corrupt = snapshot;
+        let start = corrupt
+            .windows(spec.len())
+            .position(|w| w == spec.as_bytes())
+            .unwrap();
+        corrupt[start + "sram,bank=".len()] = b'2';
+        assert!(target.restore_state(&corrupt).is_err());
+    }
+
+    #[test]
     fn h743_vcp_b1_and_independent_leds() {
         let mut sys = Emulator::new("nucleo-h743zi2").unwrap();
         sys.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
@@ -2708,10 +2940,11 @@ mod tests {
             let json = sys.gpio_snapshot_json();
             let (functions, levels) = json.split_once("],").unwrap();
             assert!(functions.starts_with(r#"{"functions":["#), "{name}: {json}");
-            assert_eq!(
-                levels,
-                r#""outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
+            assert!(
+                levels
+                    .contains(r#""outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0"#)
             );
+            assert!(levels.contains(r#""upper":[0,0]"#));
         }
     }
 
@@ -3396,5 +3629,39 @@ mod snapshot_tests {
             "Pico CPU register schema must not be empty"
         );
         assert!(v["profile"]["total_steps"].is_number());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn upper_gpio_round_trip() {
+    // RM0433 §11.4 GPIO registers, UM2407 Table 14 (MB1364 headers).
+    for (id, pins) in [
+        ("nucleo-h743zi2", &[63, 64, 97, 113][..]),
+        ("nucleo-f411re", &[64, 112]),
+        ("nucleo-l476rg", &[113]),
+        ("nucleo-g071rb", &[82]),
+    ] {
+        let mut b = Emulator::new(id).unwrap();
+        if id == "nucleo-h743zi2" {
+            let caps: serde_json::Value =
+                serde_json::from_str(&b.input_capabilities_json()).unwrap();
+            assert_eq!(caps["pinFunctions"][64][0], "GPIO");
+            let state: serde_json::Value = serde_json::from_str(&b.gpio_snapshot_json()).unwrap();
+            assert_eq!(state["functions"][64], 2);
+        }
+        for &pin in pins {
+            b.drive_gpio(pin, Some(true)).unwrap();
+        }
+        let state = b.save_state(false).unwrap();
+        for &pin in pins {
+            b.drive_gpio(pin, None).unwrap();
+        }
+        b.restore_state(&state).unwrap();
+        let drives: serde_json::Value = serde_json::from_str(&b.host_gpio_drives_json()).unwrap();
+        for &pin in pins {
+            assert_eq!(drives[pin.to_string()], "high");
+        }
+        assert!(b.drive_gpio(128, Some(true)).is_err());
     }
 }

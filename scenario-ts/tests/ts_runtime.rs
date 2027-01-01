@@ -156,18 +156,23 @@ fn pico_scenario_reset_applies_at_boundary() {
             .any(|input| input.action.contains("Reset"))
     );
     assert!(board.soc().current_tick.0 >= 10);
-    let mut unsupported = mimop_pico2::Pico2::new();
-    let result = run_ts(
-        &mut unsupported,
+    let outcome = run_ts(
+        &mut mimop_pico2::Pico2::new(),
         RunConfig {
             seed: 1,
             limit_ticks: Some(100),
         },
-        "export default async function(s) { s.reset(); }",
+        "export default function(s) { s.reset(); }",
         "reset.ts",
     )
     .unwrap();
-    assert_eq!(result.failure.unwrap().kind, FailureKind::ScriptError);
+    assert!(outcome.passed, "{outcome}");
+    assert!(
+        outcome
+            .inputs
+            .iter()
+            .any(|input| input.action.contains("Reset"))
+    );
 }
 
 #[test]

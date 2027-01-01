@@ -1,10 +1,7 @@
 //! nucleo-l476rg board profile.
 pub use mimop_stm32l476::board::*;
 pub struct NucleoL476rgWiring;
-impl Wiring for NucleoL476rgWiring {
-    const ID: &'static str = "nucleo-l476rg";
-    const LED_PIN: u8 = 5;
-}
+include!("generated.rs");
 pub type NucleoL476rg = Board<NucleoL476rgWiring>;
 #[cfg(test)]
 mod tests {

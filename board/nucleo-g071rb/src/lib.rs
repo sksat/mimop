@@ -1,10 +1,7 @@
 //! nucleo-g071rb board profile.
 pub use mimop_stm32g071::board::*;
 pub struct NucleoG071rbWiring;
-impl Wiring for NucleoG071rbWiring {
-    const ID: &'static str = "nucleo-g071rb";
-    const LED_PIN: u8 = 5;
-}
+include!("generated.rs");
 pub type NucleoG071rb = Board<NucleoG071rbWiring>;
 #[cfg(test)]
 mod tests {

@@ -30,12 +30,15 @@ const stm32h7: Region[] = [
 /** AVR toolchains put data addresses above this offset in ELF files. */
 export const AVR_DATA = 0x80_0000;
 
+const atmega328p: Region[] = [flash(0, 32), { name: "SRAM", base: AVR_DATA + 0x100, size: 2 * KB }];
+
 export const BOARD_MEMORY: Record<Board, Region[]> = {
   pico: rp2040,
   "xiao-rp2040": rp2040,
   pico2: rp2350(4096),
   "xiao-rp2350": rp2350(2048),
-  "arduino-uno": [flash(0, 32), { name: "SRAM", base: AVR_DATA + 0x100, size: 2 * KB }],
+  "arduino-nano": atmega328p,
+  "arduino-uno": atmega328p,
   "blue-pill": stm32(64, 20),
   "xiao-ch32x035": [{ ...flash(0, 62), alias: 0x0800_0000 }, sram(0x2000_0000, 20)],
   "nrf52840-dk": [flash(0, 1024), sram(0x2000_0000, 256)],

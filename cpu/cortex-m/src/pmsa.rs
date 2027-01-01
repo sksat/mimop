@@ -251,6 +251,18 @@ impl<const N: usize, A: Arch> Default for Pmsa<N, A> {
     }
 }
 impl<const N: usize, A: Arch> Pmsa<N, A> {
+    /// Return RASR from the highest priority matching region.
+    pub fn region_attributes(&self, address: u32) -> Option<u32> {
+        if !self.enabled() {
+            return None;
+        }
+        self.regs
+            .regions
+            .iter()
+            .rev()
+            .find(|r| r.hit(address))
+            .map(|r| r.attr)
+    }
     /// ENABLE is the cached decision for dispatch, independent of region contents.
     pub fn enabled(&self) -> bool {
         self.regs.enabled()

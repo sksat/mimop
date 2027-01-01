@@ -1,0 +1,83 @@
+version = 1
+layout = "nucleo-64"
+
+[identity]
+id = "nucleo-f411re"
+name = "ST Nucleo-F411RE"
+mcu = "stm32f411re"
+
+[electrical]
+leds = [{ signal = "PA5" }]
+buttons = [{ name = "B1", signal = "PC13", pressed_low = true, pull = "up" }]
+serial_bridge = { peripheral = "USART2", tx = "PA2", rx = "PA3" }
+clocks = { external_hz = 8_000_000 }
+
+[electrical.aliases]
+PA0 = ["A0"]
+PA1 = ["A1"]
+PA2 = ["TX", "VCP_TX"]
+PA3 = ["RX", "VCP_RX"]
+PA4 = ["A2"]
+PA5 = ["D13", "LD2", "LED"]
+PA6 = ["D12"]
+PA7 = ["D11"]
+PA8 = ["D7"]
+PA9 = ["D8"]
+PA10 = ["D2"]
+PB0 = ["A3"]
+PB3 = ["D3"]
+PB4 = ["D5"]
+PB5 = ["D4"]
+PB6 = ["D10"]
+PB8 = ["D15"]
+PB9 = ["D14"]
+PB10 = ["D6"]
+PC0 = ["A5"]
+PC1 = ["A4"]
+PC7 = ["D9"]
+PC13 = ["B1", "USER"]
+
+[[connectors]]
+id = "CN6"
+pins = ["NC", "IOREF", "NRST", "3V3", "5V", "GND", "GND", "VIN"]
+
+[[connectors]]
+id = "CN8"
+pins = ["A0", "A1", "A2", "A3", "A4", "A5"]
+
+[[connectors]]
+id = "CN5"
+first = 10
+reverse = true
+pins = [
+  { pin = "D15", color = "i2c" }, { pin = "D14", color = "i2c" }, "AVDD", "GND",
+  { pin = "D13", color = "spi" }, { pin = "D12", color = "spi" },
+  { pin = "D11", color = "spi" }, { pin = "D10", color = "spi" }, "D9", "D8",
+]
+
+[[connectors]]
+id = "CN9"
+first = 8
+reverse = true
+pins = ["D7", "D6", "D5", "D4", "D3", "D2", "D1 (NC)", "D0 (NC)"]
+
+[[connectors]]
+id = "CN7"
+pins = [
+  "PC10", "PC11", "PC12", "PD2", "VDD", "E5V", "BOOT0", "GND", "NC", "NC", "NC", "IOREF",
+  "PA13", "NRST", "PA14", "3V3", "PA15", "5V", "GND", "GND", "PB7", "GND", "PC13", "VIN",
+  "PC14", "NC", "PC15", "PA0", "PH0", "PA1", "PH1", "PA4", "VBAT", "PB0", "PC2", "PC1",
+  "PC3", "PC0",
+]
+
+[[connectors]]
+id = "CN10"
+pins = [
+  "PC9", "PC8", "PB8", "PC6", "PB9", "PC5", "AVDD", "U5V", "GND", "NC", "PA5", "PA12",
+  "PA6", "PA11", "PA7", "PB12", "PB6", "NC", "PC7", "GND", "PA9", "PB2", "PA8", "PB1",
+  "PB10", "PB15", "PB4", "PB14", "PB5", "PB13", "PB3", "AGND", "PA10", "PC4", "PA2", "NC",
+  "PA3", "NC",
+]
+
+[look]
+art = "board.svg"

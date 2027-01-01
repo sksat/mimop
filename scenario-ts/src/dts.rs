@@ -12,6 +12,7 @@ pub struct BoardTypeInfo {
     pub uart_ports: Vec<u8>,
     pub buttons: Vec<String>,
     pub ethernet: bool,
+    pub can: u8,
     pub fault: FaultCapabilities,
 }
 
@@ -21,7 +22,10 @@ impl BoardTypeInfo {
         board: &B,
     ) -> Self {
         let caps = board.input_capabilities();
-        let gpio_count = board.gpio_output_state().pin_count;
+        let gpio_count = board.gpio_upper_state().map_or_else(
+            || board.gpio_output_state().pin_count,
+            |upper| 64 + upper.pin_count,
+        );
         let pins = mimop::scenario::runner::pin_aliases(name, board);
         Self {
             name: name.into(),
@@ -41,6 +45,7 @@ impl BoardTypeInfo {
                 .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
                 .collect(),
             ethernet: caps.ethernet,
+            can: caps.can,
             fault: board.fault_capabilities(),
         }
     }
@@ -82,7 +87,9 @@ fn pin_union(pins: &[(String, u8)], gpio_count: u8) -> String {
         .filter(|(_, pin)| *pin < gpio_count)
         .map(|(alias, _)| alias.as_str())
         .collect();
-    let families = ["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"];
+    let families = [
+        "GP", "gpio", "D", "A", "PA", "PB", "PC", "PD", "PE", "PF", "PG", "PH",
+    ];
     aliases.sort_by_key(|alias| {
         let family = families
             .iter()
@@ -175,6 +182,13 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
                         ),
                     )
                 })
+                .collect(),
+        ),
+        (
+            "CanMap",
+            boards
+                .iter()
+                .map(|b| (b.name.as_str(), union((0..b.can).map(|n| n.to_string()))))
                 .collect(),
         ),
         (
@@ -275,6 +289,29 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
   /** Boards without an Ethernet port. `never` would be accepted wherever `Ethernet` is. */
   export interface NoEthernet { readonly __noEthernet: unique symbol }
+  export type CanOf<B extends BoardName> = CanMap[B];
+  export interface CanFrame {
+    /** 11 bits, or 29 bits if extended. */
+    id: number; extended?: boolean; data?: Bytes;
+    /** A remote frame has no data and asks for dlc bytes. */
+    remote?: boolean; dlc?: number;
+    /** A CAN FD frame has up to 64 bytes: 0 to 8, 12, 16, 20, 24, 32, 48 or 64. */
+    fd?: boolean;
+    /** Sends the data of a CAN FD frame at the data bit rate of the firmware. */
+    brs?: boolean;
+    /** Marks the sender of a CAN FD frame as error passive. */
+    esi?: boolean;
+  }
+  export interface CanEvent extends ScenarioEvent { readonly kind: "can"; readonly controller: number; readonly id: number; readonly extended: boolean; readonly remote: boolean; readonly fd: boolean; readonly brs: boolean; readonly esi: boolean; readonly dlc: number; readonly data: Uint8Array }
+  /** The other node on the cable of a CAN controller. */
+  export interface Can {
+    /** Starts off. Without a node that acknowledges, the firmware gets an error and retries. */
+    acknowledge(on?: boolean): void;
+    /** Needs a firmware that has set up its bit timing and pins. */
+    send(frame: CanFrame): void;
+    /** Matches only acknowledged firmware frames that finish after registration. */
+    frame(match?: { id?: number; extended?: boolean; remote?: boolean; fd?: boolean; brs?: boolean; data?: Bytes }): Cond<CanEvent>;
+  }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
   export interface FrameMatch {
@@ -353,6 +390,8 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
+    /** Counts from 0: CAN1 is 0. */
+    can(controller: CanOf<B>): Can;
     ethernet: EthernetOf<B>;
     net: Net;
     fault: FaultMap[B];

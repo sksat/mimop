@@ -41,27 +41,10 @@ fn direct_elf_maps_flash_hardware_for_sdk_boot2() {
             Some(value)
         );
     }
-    for addr in [0x4000_4000, 0x4006_c000] {
-        assert_eq!(sysctrl::read(&sys.periph, addr, 0), None, "{addr:#x}");
-        assert_eq!(
-            sysctrl::read_timed(&mut sys.periph, &mut sys.bus, addr, 0),
-            None,
-            "{addr:#x}"
-        );
-        assert!(
-            !sysctrl::write(
-                &mut sys.periph,
-                &mut sys.bus,
-                &mut sys.effects,
-                addr,
-                0x55,
-                WriteKind::Normal,
-                0
-            ),
-            "{addr:#x}"
-        );
-        assert!(!sys.effects.batch_break);
-    }
+    // RP2040 §§2.21–2.22. PLATFORM is read-only in either boot mode.
+    write(&mut sys, 0x4006_c000, 0);
+    assert_eq!(sysctrl::read(&sys.periph, 0x4006_c000, 0), Some(1));
+    assert_eq!(sysctrl::read(&sys.periph, 0x4000_4000, 0), Some(0));
     assert_eq!(sys.periph.sio.debug_read(0, 0x008), 2);
 }
 
@@ -212,6 +195,8 @@ fn bootsel_and_cs_override_change_ss_input() {
     let mut sys = rom_system();
     assert_eq!(sysctrl::read(&sys.periph, 0x4001_800c, 0), Some(0x1f));
     assert!(sys.periph.qspi.ss_level(false));
+    // RP2040 Table 366. Bypass CSn synchronization for first-cycle sampling.
+    write(&mut sys, 0x4000_4010, 2);
     sys.set_bootsel(true);
     assert!(!sys.periph.qspi.ss_level(sys.periph.bootsel));
     assert_eq!(sys.periph.qspi.hi_in(sys.periph.bootsel) & 2, 0);
@@ -296,20 +281,19 @@ fn boot2_helper_requires_crc_and_preserves_rom_vector() {
 }
 
 #[test]
-fn rom_usb_reset_event_has_specific_halt_reason() {
+fn rom_usb_reset_allows_execution_to_continue() {
     let mut sys = rom_system();
     write(&mut sys, 0x4000_c000, 1 << 24);
     let flags = sys.effects.cpu_flags;
     sys.handle_step_effects(flags);
-    assert!(sys.is_halted());
-    assert!(sys.halt_reason().unwrap().contains("USB mass-storage boot"));
+    assert!(!sys.is_halted());
 }
 
 #[test]
 fn unrelated_qspi_writes_do_not_dirty_direct_elf_code() {
     let mut sys = Rp2040System::new();
     let flushes = sys.code_cache_flushes();
-    for (addr, mapped) in [(0x4001_800c, true), (0x4000_4014, false)] {
+    for (addr, mapped) in [(0x4001_800c, true), (0x4000_4014, true)] {
         assert_eq!(
             sysctrl::write(
                 &mut sys.periph,
@@ -602,4 +586,15 @@ fn dma_wait_survives_restore() {
         assert_eq!(sys.periph.qspi.counter(16), 2);
         assert_eq!(sys.bus.sram().read32(SRAM + 20), Some(0x08070605));
     }
+}
+
+// RP2040 §2.14. USBCTRL reset must leave the ROM instruction stream running.
+#[test]
+fn rom_can_assert_usb_reset() {
+    let mut sys = rom_system();
+    write(&mut sys, 0x4000_c000, 0);
+    write(&mut sys, 0x4000_c000, 1 << 24);
+    sys.handle_step_effects(sys.effects.cpu_flags);
+    assert!(!sys.is_halted());
+    assert_eq!(sys.periph.resets.read(8) & (1 << 24), 0);
 }

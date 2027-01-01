@@ -26,10 +26,12 @@ enum Target {
     Acr,
     FlashIf,
     Rtc,
+    Fmc,
     Crc,
     Iwdg,
     Lptim(usize),
     Wwdg,
+    Can(u32),
     Usb(u32),
     Dbg(usize),
     Gpio(PortId),
@@ -49,7 +51,7 @@ impl Target {
         let off = address & 0x3fc;
         match self {
             // RM0351 §§5.4, 11.6, 14.5, 30–38, 39.9, 40.8, 42.6.
-            Dma(_) => WordOnly,
+            Dma(_) | Can(_) => WordOnly,
             // RM0351 §3.7.3 requires one word per key.
             FlashIf if off == 8 => WordOnly,
             Gpio(_) => Register::gpio(address),
@@ -70,6 +72,9 @@ impl Stm32l476Bus {
     }
 
     fn decode(a: u32) -> Option<Target> {
+        if a.wrapping_sub(0x40006400) < 1024 {
+            return Some(Target::Can(a - 0x40006400));
+        }
         if a.wrapping_sub(m::OTG_FS_GLOBAL_BASE) < 65536 {
             return Some(Target::Usb(a - m::OTG_FS_GLOBAL_BASE));
         }
@@ -77,6 +82,7 @@ impl Stm32l476Bus {
         Some(match a & !1023 {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
             m::RTC_BASE => Target::Rtc,
+            m::FMC_BASE if mimop_stm32_common::ip::fmc::Fmc::implemented(off, false) => Target::Fmc,
             m::CRC_BASE => Target::Crc,
             m::LPTIM1_BASE | m::LPTIM2_BASE if off < 36 => {
                 Target::Lptim(usize::from(a >= m::LPTIM2_BASE))
@@ -125,6 +131,7 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Fmc => self.rcc.gate(AHB3ENR, 0),
             Target::Rtc => self.rcc.read(APB1ENR1) & 1024 != 0,
             Target::Usb(_) => self.usb_enabled(),
             Target::Spi(id) => self.clocked(id.gate()),
@@ -248,6 +255,7 @@ impl Stm32l476Bus {
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
             Target::Rtc => self.rtc_access(address, lanes, None),
+            Target::Fmc => self.fmc.read(off).unwrap(),
             Target::Crc => {
                 if self.rcc.gate(AHB1ENR, 12) {
                     self.crc
@@ -269,6 +277,7 @@ impl Stm32l476Bus {
                 self.lptim.read(i, off, self.now)
             }
             Target::Iwdg => self.iwdg.read(off),
+            Target::Can(o) => self.can_access(o, None),
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
             Target::Rcc => self.rcc.read(off),
@@ -415,6 +424,12 @@ impl Stm32l476Bus {
             Target::Rtc => {
                 self.rtc_access(address, lanes, Some(v));
             }
+            Target::Fmc => {
+                if let Err(reason) = self.fmc.write_unbonded(off, v, lanes) {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32L476 {reason} at {address:#x}"));
+                }
+            }
             Target::Crc => {
                 if self.rcc.gate(AHB1ENR, 12)
                     && let Err(reason) =
@@ -427,13 +442,19 @@ impl Stm32l476Bus {
             }
             Target::Lptim(i) => self.write_lptim(i, off, v, lanes),
             Target::Iwdg => self.write_iwdg(off, v, lanes),
+            Target::Can(o) => {
+                self.can_access(o, Some(v));
+            }
             Target::Usb(a) => {
                 self.usb_access(a, lanes, Some(v));
             }
             Target::Wwdg => self.write_wwdg(off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
             Target::Dbg(0) => {}
-            Target::Dbg(i) => self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]),
+            Target::Dbg(i) => {
+                self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]);
+                self.schedule_can();
+            }
             Target::FlashIf => {
                 self.dirty.flash = true;
                 if let Some(reason) = self.programmer.write(
@@ -446,6 +467,9 @@ impl Stm32l476Bus {
                 ) {
                     self.attention.set_unsupported(reason.into())
                 }
+                if off == 24 {
+                    self.flash_break(self.now);
+                }
             }
             Target::Acr => {
                 let old = self.acr;
@@ -456,6 +480,11 @@ impl Stm32l476Bus {
             }
             Target::Pwr => {
                 let old = self.pwr.read(CR1);
+                let lanes = if off == crate::pwr::reg::CR2 && self.syscfg.read(0x1c) & 4 != 0 {
+                    lanes & !15
+                } else {
+                    lanes
+                };
                 self.pwr.write(off, v, lanes, self.now);
                 if (self.pwr.read(CR1) ^ old) & (LPR | VOS) != 0 {
                     self.check_limits();
@@ -474,6 +503,9 @@ impl Stm32l476Bus {
                         .set_unsupported("STM32L476RG VREF+ is bonded to VDDA".into());
                 }
                 self.syscfg.write(off, v, lanes);
+                if off == 0x1c {
+                    self.flash_break(self.now);
+                }
                 if off == MEMRMP && self.programmer.deadline().is_some() {
                     self.attention
                         .set_unsupported("STM32L476 MEMRMP during flash operation".into());
@@ -519,6 +551,9 @@ impl Stm32l476Bus {
         }
         if matches!(target, Target::Rcc | Target::Pwr | Target::Gpio(_)) {
             self.schedule_usb();
+            if !matches!(target, Target::Gpio(_)) || matches!(off, 0 | 0x20 | 0x24) {
+                self.schedule_can();
+            }
         }
         self.deadline.set(None);
         Ok(())

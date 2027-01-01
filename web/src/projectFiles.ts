@@ -1,3 +1,5 @@
+import { nativeBoard } from "./nativeBoard";
+import { parseBoardView } from "@sksat/mimop-component-view";
 import { parseSeed } from "./scenario/options";
 import { readProject, getSamplesForBoard, loadSample, loadSampleScenario } from "./samples";
 import { hasZipMagic, readZip, writeZip } from "./projectZip";
@@ -15,10 +17,19 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
     return file;
   }
   const project = await readProject(decoder.decode(files ? get("mimop.toml") : bytes));
+  const spec = project.usbPeer;
+  const peer = spec?.startsWith("board:")
+    ? { spec:"board", bytes:get(spec.slice(6)) }
+    : spec ? { spec, bytes:new Uint8Array() } : undefined;
   const target = project.boards.includes(board) ? board : project.boards[0];
+  if (project.view) {
+    const bytes=get(project.view);
+    if(bytes.length>512*1024) throw Error("Board view is too large.");
+    parseBoardView(JSON.parse(decoder.decode(bytes)));
+  }
   if (files)
     return {
-      project,
+      project: {...project, peer},
       bytes: get(project.file),
       draft: project.scenario ? decoder.decode(get(project.scenario)) : undefined,
     };
@@ -27,7 +38,7 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
   );
   if (!sample) throw Error("Open a sample manifest or a ZIP containing the firmware.");
   return {
-    project,
+    project: {...project, peer},
     bytes: await loadSample(sample),
     draft: sample.scenario ? await loadSampleScenario(sample.scenario) : undefined,
   };
@@ -60,6 +71,8 @@ export async function projectArchive(
     "type = " + quote(board),
     "firmware = " + quote(file),
   ];
+  const view=nativeBoard(board)?.view;
+  if(view) lines.push('view = "board-view.json"');
   const positions = arrangement.exportPositions();
   function place(key: string) {
     const at = positions[key];
@@ -83,6 +96,11 @@ export async function projectArchive(
     place(spec);
   });
   const files = new Map([[file, bytes]]);
+  if(view) {
+    const data=encoder.encode(JSON.stringify(parseBoardView(view)));
+    if(data.length>512*1024) throw Error("Board view is too large.");
+    files.set("board-view.json",data);
+  }
   if (draft || seed !== "0") {
     const validSeed = parseSeed(seed);
     if (validSeed === null) throw Error("Enter a valid scenario seed.");

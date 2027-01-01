@@ -33,6 +33,27 @@ pub const RMII: Rmii = Rmii {
     rx: [(PortId::A, 7), (PortId::C, 4), (PortId::C, 5)],
 };
 
+const UPPER: u64 = 0x0003_ffff_ffff_ffff;
+const LOW_PORTS: &[(usize, PortId)] = &[
+    (0, PortId::A),
+    (1, PortId::B),
+    (2, PortId::C),
+    (3, PortId::D),
+];
+const HIGH_PORTS: &[(usize, PortId)] = &[
+    (4, PortId::E),
+    (5, PortId::F),
+    (6, PortId::G),
+    (7, PortId::H),
+];
+fn port_at(index: usize) -> Option<PortId> {
+    PORTS.get(index).copied().or_else(|| {
+        HIGH_PORTS
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, p)| *p)
+    })
+}
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 pub const LSE_HZ: u32 = 32_768;
 pub const HSE_HZ: u32 = 8_000_000;
@@ -52,6 +73,9 @@ pub const FIXED_PINS: &[(&str, u8, &str, &str)] = &[
 
 pub trait Model: Sized + Send + Sync + 'static {
     const PART: Part;
+    const LEDS: [u8; 3] = [16, 65, 30];
+    const BUTTON: u8 = BUTTON_PIN;
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const BOARD_ID: &'static str;
     fn connect(_board: &mut Mb1364<Self>) {}
 }
@@ -60,6 +84,7 @@ pub struct Mb1364<M: Model> {
     components: Vec<(BusComponentSpec, u8)>,
     system: Stm32h743System,
     host_drive: GpioDrive,
+    upper_drive: GpioDrive,
     host_adc: [Option<u32>; ADC_PADS.len()],
     button_pressed: bool,
     next_rx_start: u64,
@@ -79,6 +104,10 @@ impl<M: Model> Mb1364<M> {
     pub fn dfsdm_pins(&mut self, ch: u8, clock: bool, data: bool) -> Result<(), &'static str> {
         self.system.bus_mut().dfsdm_pins(ch, clock, data)
     }
+    /// Flip data and check bits at the current virtual tick.
+    pub fn inject_ram_fault(&mut self, address: u32, data: u64, check: u8) -> bool {
+        self.system.bus_mut().inject_ram_fault(address, data, check)
+    }
 
     /// Latch an ECC diagnostic for mapped RAM without modifying its contents.
     pub fn report_ram_error(&mut self, address: u32, error: RamError) -> bool {
@@ -86,7 +115,7 @@ impl<M: Model> Mb1364<M> {
     }
 
     fn bonded(pin: u8) -> bool {
-        let Some(&port) = PORTS.get((pin / 16) as usize) else {
+        let Some(port) = port_at((pin / 16) as usize) else {
             return false;
         };
         Package::Lqfp144.pads(port) & (1 << (pin % 16)) != 0
@@ -107,6 +136,7 @@ impl<M: Model> Mb1364<M> {
                 LSE_HZ,
             ),
             host_drive: GpioDrive::default(),
+            upper_drive: GpioDrive::default(),
             host_adc: [None; ADC_PADS.len()],
             button_pressed: false,
             next_rx_start: 0,
@@ -172,15 +202,29 @@ impl<M: Model> Mb1364<M> {
         self.firmware_fingerprint = value;
     }
     fn apply_inputs(&mut self) {
+        for &(index, port) in HIGH_PORTS {
+            for pin in 0..16 {
+                let bit = 1u64 << ((index - 4) * 16 + pin);
+                if UPPER & bit == 0 {
+                    continue;
+                }
+                let level = (self.upper_drive.drive & bit != 0)
+                    .then_some(self.upper_drive.level & bit != 0);
+                self.system
+                    .bus_mut()
+                    .gpio_mut(port)
+                    .set_external(pin, level);
+            }
+        }
         for (index, port) in PORTS.into_iter().enumerate() {
             for pin in 0..16 {
                 let linear = index * 16 + pin;
                 let bit = 1u64 << linear;
-                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                let level = if linear == usize::from(M::BUTTON) && self.button_pressed {
                     Some(true)
                 } else if self.host_drive.drive & bit != 0 {
                     Some(self.host_drive.level & bit != 0)
-                } else if linear == usize::from(BUTTON_PIN) {
+                } else if linear == usize::from(M::BUTTON) {
                     Some(false)
                 } else {
                     None
@@ -193,9 +237,11 @@ impl<M: Model> Mb1364<M> {
         }
         self.system.sample_gpio_inputs();
     }
-    /// LD1 green, LD2 yellow and LD3 red. PE1 lies outside the 64-bit GPIO view.
+    /// LD1 green, LD2 yellow and LD3 red.
     pub fn leds(&self) -> [bool; 3] {
-        [(PortId::B, 0), (PortId::E, 1), (PortId::B, 14)].map(|(port, pin)| {
+        M::LEDS.map(|gpio| {
+            let port = port_at(usize::from(gpio / 16)).expect("LED port");
+            let pin = gpio % 16;
             let gpio = self.system.bus().gpio(port);
             gpio.config(gpio_reg::MODER) >> (pin * 2) & 3 == 1
                 && gpio.pad_levels() & (1 << pin) != 0
@@ -275,6 +321,7 @@ impl<M: Model> Board for Mb1364<M> {
         // The SoC carries its ports over a load; the board drops them so a
         // reload starts unwired, as on the boards that rebuild their SoC.
         self.system.detach_bus_components();
+        self.system.bus_mut().detach_memory();
         self.components.clear();
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         M::connect(self);
@@ -550,6 +597,9 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         Some(self.system.bus_mut())
     }
@@ -591,11 +641,13 @@ impl<M: Model> BoardInput for Mb1364<M> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,
+            gpio_drive_upper: UPPER,
             buttons: vec!["B1".into()],
             adc_channels: ADC_PADS.iter().fold(0, |mask, &(ch, _)| mask | (1 << ch)),
             paced_uart_ports: 1,
             ethernet: self.system.bus().ethernet_pads().is_some(),
             usb: true,
+            can: 2,
             reset: true,
         }
     }
@@ -617,29 +669,34 @@ impl<M: Model> BoardInput for Mb1364<M> {
         Ok(())
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
-        if pin >= 64 {
+        if !self.input_capabilities().can_drive(pin) {
             return Err(InputError::InvalidArgument(format!("GPIO {pin}")));
         }
-        let bit = 1u64 << pin;
+        let drive = if pin < 64 {
+            &mut self.host_drive
+        } else {
+            &mut self.upper_drive
+        };
+        let bit = 1u64 << (pin % 64);
         match level {
             Some(high) => {
-                self.host_drive.drive |= bit;
+                drive.drive |= bit;
                 if high {
-                    self.host_drive.level |= bit;
+                    drive.level |= bit;
                 } else {
-                    self.host_drive.level &= !bit;
+                    drive.level &= !bit;
                 }
             }
             None => {
-                self.host_drive.drive &= !bit;
-                self.host_drive.level &= !bit;
+                drive.drive &= !bit;
+                drive.level &= !bit;
             }
         }
         self.apply_inputs();
         Ok(())
     }
     fn button_gpio_mask(&self) -> u64 {
-        1 << BUTTON_PIN
+        1 << M::BUTTON
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
@@ -648,6 +705,22 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.button_pressed = pressed;
         self.apply_inputs();
         Ok(())
+    }
+    fn attach_memory(
+        &mut self,
+        m: &mimop::components::component::MemorySpec,
+    ) -> Result<(), InputError> {
+        use crate::bus::ExternalMemory;
+        let image = m.contents().map_err(InputError::InvalidArgument)?;
+        let bus = self.system.bus_mut();
+        match m.kind.as_str() {
+            "sram" => bus.attach_fmc(m.bank, ExternalMemory::sram(image)),
+            "nor" => bus.attach_fmc(m.bank, ExternalMemory::nor(image)),
+            "nand" if m.bank == 1 => bus.attach_nand(image),
+            "sdram" => bus.attach_sdram(m.bank, image),
+            _ => Err("unsupported external memory or bank"),
+        }
+        .map_err(|e| InputError::InvalidArgument(e.into()))
     }
     fn bus_component_support(&self) -> bool {
         true
@@ -660,6 +733,56 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.system.reset().map_err(InputError::InvalidArgument)?;
         self.apply_inputs();
         Ok(())
+    }
+}
+impl<M: Model> Mb1364<M> {
+    fn pad_bank(&self, ports: &[(usize, PortId)]) -> u64 {
+        let bus = self.system.bus();
+        let mut levels = 0;
+        for &(index, port) in ports {
+            let pads = bus
+                .gpio(port)
+                .pad_levels_with(|pin| bus.serial_output(port, pin));
+            levels |= u64::from(pads) << ((index % 4) * 16);
+        }
+        levels
+    }
+    fn bank(&self, upper: bool) -> GpioSnapshot {
+        let mut output = 0;
+        let mut output_enable = 0;
+        let ports = if upper { HIGH_PORTS } else { LOW_PORTS };
+        for &(index, port) in ports {
+            let gpio = &self.system.bus().gpio(port);
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                let mode = moder >> (pin * 2) & 3;
+                let high = match mode {
+                    1 => Some(odr & (1 << pin) != 0),
+                    2 => self.system.bus().serial_output(port, pin),
+                    _ => None,
+                };
+                if let Some(high) = high {
+                    let bit = 1u64 << ((index % 4) * 16 + pin);
+                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
+                        output_enable |= bit;
+                    }
+                    if high {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        let mask = if upper { UPPER } else { u64::MAX };
+        GpioSnapshot {
+            output: output & mask,
+            output_enable: output_enable & mask,
+            pin_count: if upper {
+                (64 - UPPER.leading_zeros()) as u8
+            } else {
+                64
+            },
+        }
     }
 }
 impl<M: Model> BoardSignals for Mb1364<M> {
@@ -679,7 +802,7 @@ impl<M: Model> BoardSignals for Mb1364<M> {
         mimop_stm32_common::pin_functions::functions(crate::pin_functions::SIGNALS, pin)
     }
     fn selected_pin_functions(&self, pin: u8) -> u32 {
-        PORTS.get(usize::from(pin / 16)).map_or(0, |&port| {
+        port_at(usize::from(pin / 16)).map_or(0, |port| {
             mimop_stm32_common::pin_functions::selected(
                 crate::pin_functions::SIGNALS,
                 self.system.bus().gpio(port),
@@ -687,37 +810,16 @@ impl<M: Model> BoardSignals for Mb1364<M> {
             )
         })
     }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let mut output = 0;
-        let mut output_enable = 0;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let gpio = &self.system.bus().gpio(port);
-            let moder = gpio.config(gpio_reg::MODER);
-            let odr = gpio.config(gpio_reg::ODR);
-            for pin in 0..16 {
-                let mode = moder >> (pin * 2) & 3;
-                let high = match mode {
-                    1 => Some(odr & (1 << pin) != 0),
-                    2 => self.system.bus().serial_output(port, pin),
-                    _ => None,
-                };
-                if let Some(high) = high {
-                    let bit = 1u64 << (index * 16 + pin);
-                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
-                        output_enable |= bit;
-                    }
-                    if high {
-                        output |= bit;
-                    }
-                }
-            }
-        }
-        GpioSnapshot {
-            output,
-            output_enable,
-            pin_count: 64,
-        }
+    fn external_gpio_upper(&self) -> GpioDrive {
+        self.upper_drive
     }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        self.bank(false)
+    }
+    fn gpio_upper_state(&self) -> Option<GpioSnapshot> {
+        Some(self.bank(true))
+    }
+
     fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
@@ -732,18 +834,10 @@ impl<M: Model> BoardSignals for Mb1364<M> {
         self.host_adc[adc::index(channel)?]
     }
     fn gpio_pad_levels(&self) -> Option<u64> {
-        let bus = self.system.bus();
-        let mut levels = 0;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let mut gpio = bus.gpio(port).clone();
-            for pin in 0..16 {
-                if let Some(high) = bus.serial_output(port, pin) {
-                    gpio.set_af_output(pin, Some(high));
-                }
-            }
-            levels |= u64::from(gpio.pad_levels()) << (index * 16);
-        }
-        Some(levels)
+        Some(self.pad_bank(LOW_PORTS))
+    }
+    fn gpio_upper_levels(&self) -> u64 {
+        self.pad_bank(HIGH_PORTS) & UPPER
     }
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
@@ -754,16 +848,26 @@ impl<M: Model> BoardSignals for Mb1364<M> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config(9)).flatten()
     }
-    /// Resolves bonded PA–PD pads; PE–PH pads are outside this board's 64-pin API.
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        M::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some((_, pin)) = M::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LD1" | "LED" => return Some(LED_PIN),
-            "LD3" => return Some(30),
-            "B1" | "USER" => return Some(BUTTON_PIN),
-            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
-            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
-            _ => {}
+        if M::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LD1" | "LED" => return Some(M::LEDS[0]),
+                "LD3" => return Some(M::LEDS[2]),
+                "B1" | "USER" => return Some(M::BUTTON),
+                "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+                "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
+                _ => {}
+            }
         }
         let lower = name.trim().to_ascii_lowercase();
         let digits = lower
@@ -782,13 +886,17 @@ impl<M: Model> BoardSignals for Mb1364<M> {
             b'B' => 16,
             b'C' => 32,
             b'D' => 48,
+            b'E' => 64,
+            b'F' => 80,
+            b'G' => 96,
+            b'H' => 112,
             _ => return None,
         };
         let pin = n.get(2..)?.parse::<u8>().ok()?;
         (pin < 16 && Self::bonded(base + pin)).then_some(base + pin)
     }
     fn pin_label(&self, pin: u8) -> String {
-        if pin < 64 {
+        if pin < 64 || pin < 128 && UPPER & (1 << (pin - 64)) != 0 {
             format!("P{}{}", (b'A' + pin / 16) as char, pin % 16)
         } else {
             format!("gpio{pin}")

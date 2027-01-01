@@ -6,7 +6,7 @@ use crate::{
     time::Tick,
     usb::{Status, UsbDevicePort, UsbHost},
 };
-pub use peer::Peer;
+pub use peer::{Peer, PeerState};
 const BIT_HZ: u128 = 12_000_000;
 
 /// CPU ticks to USB bit times. The host counts bits, so a clock change restarts the
@@ -81,6 +81,12 @@ impl<D: UsbDevicePort> Link<D> {
     /// Keep the host at the same USB bit across a bus suspend. Reschedule after resume.
     pub fn pause_for(&mut self, ticks: u64) {
         self.time.tick = self.time.tick.saturating_add(ticks);
+    }
+    /// Dispatch a scheduled transaction and report a start-of-frame pulse.
+    pub fn step_with_sof(&mut self) -> bool {
+        self.next
+            .take()
+            .is_some_and(|bit| self.host.step_with_sof(&mut self.device, bit))
     }
     pub fn step(&mut self) {
         if let Some(bit) = self.next.take() {

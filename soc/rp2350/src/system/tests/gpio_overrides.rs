@@ -23,6 +23,7 @@ fn relocated_pio_and_hstx_overrides_survive_splits() {
         IO_BANK0_BASE + 12 * 8 + 4,
         u32::from(FUNCSEL_HSTX) | OUTOVER_INVERT,
     );
+    start_clk_hstx(&mut sys, 1);
     sysbus_write32(&mut sys, hstx_bit(0), 8 << 8);
     sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 16, 2));
     sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x100);

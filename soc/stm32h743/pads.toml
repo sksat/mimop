@@ -1,0 +1,12 @@
+# ADC entries are linear GPIO numbers. -1 denotes an internal or unavailable channel.
+[stm32h743zi]
+family = "STM32"
+ports = [0]
+adc = [-1, -1, 91, 6, 36, 17, 92, 7, 37, 16, 32, 33, 34, 35, 2, 3, 0, 1, 4, 5, -1, -1, 89, 87, 85, 83, 90, 88, 86, 84, 93, 94]
+bonded = [[0, 113]]
+
+[stm32h753zi]
+family = "STM32"
+ports = [0]
+adc = [-1, -1, 91, 6, 36, 17, 92, 7, 37, 16, 32, 33, 34, 35, 2, 3, 0, 1, 4, 5, -1, -1, 89, 87, 85, 83, 90, 88, 86, 84, 93, 94]
+bonded = [[0, 113]]

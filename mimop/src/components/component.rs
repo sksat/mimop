@@ -15,6 +15,7 @@ pub const MAX_CONTROLS: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentSpec {
     Bus(BusComponentSpec),
+    Memory(MemorySpec),
     Led(Control),
     Button(Control),
     Joystick(Control),
@@ -26,12 +27,77 @@ pub struct Control {
     pub pins: Vec<(&'static str, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemorySpec {
+    pub kind: String,
+    pub bank: usize,
+    pub size: Option<usize>,
+    pub image: Option<String>,
+    pub bytes: Option<std::sync::Arc<[u8]>>,
+}
+impl MemorySpec {
+    fn parse(kind: &str, fields: std::str::Split<'_, char>) -> Result<Self, String> {
+        let mut m = Self {
+            kind: kind.into(),
+            bank: 1,
+            size: None,
+            image: None,
+            bytes: None,
+        };
+        let mut keys = HashSet::new();
+        for field in fields {
+            let (key, v) = field.split_once('=').ok_or("expected key=value")?;
+            if !keys.insert(key) {
+                return Err(format!("duplicate {key}"));
+            }
+            match key {
+                "bank" => m.bank = v.parse().map_err(|_| "invalid memory bank")?,
+                "size" => m.size = Some(v.parse().map_err(|_| "invalid image size")?),
+                "image" if !v.is_empty() && !v.contains(['\n', '\r']) => m.image = Some(v.into()),
+                _ => return Err(format!("invalid memory field {key}")),
+            }
+        }
+        let max = match kind {
+            "nand" => 1,
+            "sdram" => 2,
+            _ => 4,
+        };
+        if !(1..=max).contains(&m.bank)
+            || m.size.is_some() == m.image.is_some()
+            || m.size.is_some_and(|n| !n.is_power_of_two() || n > 1 << 28)
+        {
+            return Err("expected valid bank and either size in bytes or image".into());
+        }
+        Ok(m)
+    }
+    pub fn contents(&self) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = &self.bytes {
+            return Ok(bytes.to_vec());
+        }
+        let size = self
+            .size
+            .filter(|&n| n <= 1 << 28)
+            .ok_or("memory image bytes required")?;
+        Ok(vec![
+            if matches!(self.kind.as_str(), "nor" | "nand") {
+                255
+            } else {
+                0
+            };
+            size
+        ])
+    }
+}
+
 impl FromStr for ComponentSpec {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
         let mut fields = s.split(',');
         let kind = fields.next().unwrap();
         let keys: &[&str] = match kind {
+            "sram" | "nor" | "nand" | "sdram" => {
+                return MemorySpec::parse(kind, fields).map(Self::Memory);
+            }
             "button" | "led" => &["pin"],
             "joystick" => &["up", "down", "left", "right", "press"],
             _ => return s.parse().map(Self::Bus),
@@ -95,6 +161,14 @@ impl FromStr for ComponentSpec {
 impl fmt::Display for ComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, c) = match self {
+            Self::Memory(m) => {
+                write!(f, "{},bank={},", m.kind, m.bank)?;
+                return if let Some(path) = &m.image {
+                    write!(f, "image={path}")
+                } else {
+                    write!(f, "size={}", m.size.unwrap_or_default())
+                };
+            }
             Self::Bus(b) => return b.fmt(f),
             Self::Led(c) => ("led", c),
             Self::Button(c) => ("button", c),
@@ -122,17 +196,21 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
 ) -> Result<(), String> {
     let mut buses = 0;
     for component in components {
-        if let ComponentSpec::Bus(spec) = component {
-            buses += 1;
-            if buses > MAX_BUS_COMPONENTS {
-                return Err(format!(
-                    "at most {MAX_BUS_COMPONENTS} bus components allowed"
-                ));
-            }
-            board
-                .attach_bus_component(spec)
-                .map_err(|e| format!("component {spec}: {e}"))?;
+        if !matches!(component, ComponentSpec::Memory(_) | ComponentSpec::Bus(_)) {
+            continue;
         }
+        buses += 1;
+        if buses > MAX_BUS_COMPONENTS {
+            return Err(format!(
+                "at most {MAX_BUS_COMPONENTS} bus components allowed"
+            ));
+        }
+        match component {
+            ComponentSpec::Memory(m) => board.attach_memory(m),
+            ComponentSpec::Bus(spec) => board.attach_bus_component(spec).map(drop),
+            _ => unreachable!(),
+        }
+        .map_err(|e| format!("component {component}: {e}"))?;
     }
     if buses == components.len() {
         return Ok(());
@@ -164,15 +242,15 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
                 // Observers can share a pad with a driver or other LEDs.
                 board
                     .pin_by_name(pin)
-                    .filter(|&n| n < 64 && n < board.gpio_output_state().pin_count)
+                    .filter(|&n| n < board.gpio_output_state().pin_count || caps.can_drive(n))
                     .ok_or_else(|| format!("cannot observe {pin}"))?;
                 continue;
             }
             let n = board
                 .pin_by_name(pin)
-                .filter(|&n| n < 64 && caps.gpio_drive_mask & (1 << n) != 0)
+                .filter(|&n| caps.can_drive(n))
                 .ok_or_else(|| format!("cannot drive {pin}"))?;
-            if board.button_gpio_mask() & (1 << n) != 0 {
+            if n < 64 && board.button_gpio_mask() & (1 << n) != 0 {
                 return Err(format!("{pin} used by board button"));
             }
             if !used.insert(n) {
@@ -192,17 +270,25 @@ impl ComponentSpec {
             return None;
         };
         let pin = board.pin_by_name(&c.pins.first()?.1)?;
-        let mask = 1u64.checked_shl(pin.into())?;
+        let mask = 1u64 << (pin % 64);
         let state = if matches!(self, Self::Led(_)) {
-            let levels = board.gpio_pad_levels().unwrap_or_else(|| {
-                let g = board.gpio_output_state();
-                g.output & g.output_enable
-            });
+            let levels = if pin >= 64 {
+                board.gpio_upper_levels()
+            } else {
+                board.gpio_pad_levels().unwrap_or_else(|| {
+                    let g = board.gpio_output_state();
+                    g.output & g.output_enable
+                })
+            };
             ComponentState::Led {
                 on: (levels & mask != 0) == c.high,
             }
         } else {
-            let d = board.external_gpio_drive();
+            let d = if pin >= 64 {
+                board.external_gpio_upper()
+            } else {
+                board.external_gpio_drive()
+            };
             ComponentState::PushButton {
                 pressed: d.drive & mask != 0 && (d.level & mask != 0) == c.high,
             }
@@ -237,4 +323,20 @@ mod tests {
             assert!(raw.parse::<ComponentSpec>().is_err(), "{raw}");
         }
     }
+}
+
+#[test]
+fn fmc_spec_round_trip() {
+    use crate::components::component::ComponentSpec;
+    for kind in ["sram", "nor", "nand", "sdram"] {
+        let text = format!("{kind},bank=1,size=1048576");
+        let parsed = text.parse::<ComponentSpec>().unwrap();
+        assert_eq!(parsed.to_string(), text);
+    }
+    assert!("sram,bank=5,size=2048".parse::<ComponentSpec>().is_err());
+    assert!(
+        "sdram,size=4096,image=data.bin"
+            .parse::<ComponentSpec>()
+            .is_err()
+    );
 }

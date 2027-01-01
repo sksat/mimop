@@ -318,8 +318,8 @@ mod board_io_contract_tests {
             board.drive_gpio(48, Some(true)),
             Err(InputError::InvalidArgument(_))
         ));
-        assert!(!board.input_capabilities().reset);
-        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+        assert!(board.input_capabilities().reset);
+        board.reset().unwrap();
     }
 
     #[test]
@@ -339,11 +339,11 @@ mod board_io_detail_tests {
     use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
-    fn firmware_samples_host_input_on_next_instruction() {
+    fn firmware_samples_host_input_after_synchronization() {
         let mut board = Pico2::new();
         let pc = 0x2000_0000;
         // RP2350 §9.7: enable GPIO2 input and release pad isolation first.
-        let code = [0x601au16, 0x4801, 0x6801, 0xe7fe];
+        let code = [0x601au16, 0x4801, 0x6801, 0x6801];
         for (i, instruction) in code.iter().enumerate() {
             board
                 .soc_mut()
@@ -365,6 +365,7 @@ mod board_io_detail_tests {
         core.reg.r[3] = 0x4003_800c;
         Board::step_one(&mut board);
         board.drive_gpio(2, Some(true)).unwrap();
+        Board::step_one(&mut board);
         Board::step_one(&mut board);
         Board::step_one(&mut board);
         let mimop_rp2350::system::CpuCore::Arm(core) = &board.soc().core0 else {
@@ -498,7 +499,7 @@ mod incremental_mmio_warning_tests {
             .load(0x2000_0000, &0x6008u16.to_le_bytes());
         if let CpuCore::Arm(cpu) = &mut board.system.core0 {
             cpu.set_pc(0x2000_0000);
-            cpu.reg.r[1] = 0x4016_0000;
+            cpu.reg.r[1] = 0x4016_0100;
         }
         board.step_one();
         let all = board.lenient_mmio_warnings();
@@ -507,4 +508,14 @@ mod incremental_mmio_warning_tests {
         assert_eq!(board.lenient_mmio_warnings_from(0), all);
         assert!(board.lenient_mmio_warnings_from(2).is_empty());
     }
+}
+
+// RP2350 §12.7.3.9. A board snapshot must own both ends of a paired bus.
+#[test]
+fn missing_usb_companion() {
+    use mimop::state::SaveState;
+    let mut host = Pico2::new();
+    let _peer = mimop_rp_common::usb::Companion::new(&mut host.system, rp2350::system::Rp2350System::new()).unwrap();
+    let bytes = host.save_state().unwrap();
+    assert!(Pico2::new().restore_state(&bytes).is_err());
 }

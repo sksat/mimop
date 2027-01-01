@@ -18,6 +18,10 @@ pub enum BusError {
     Timeout,
     Sequence,
 }
+pub mod boot;
+mod host;
+mod pair;
+pub use pair::{Companion, Pair, Participant};
 mod phy;
 mod transfer;
 use transfer::Pending;
@@ -227,6 +231,14 @@ impl Controller {
         ] {
             bits |= if self.registers[reg] != 0 { dst } else { 0 };
         }
+        if self.registers[NAK_POLL] & STOPPED != 0 {
+            bits |= INTR_EPX_STOPPED_ON_NAK;
+        }
+        if self.registers[MAIN_CTRL] & MAIN_CTRL_HOST_NDEVICE != 0
+            && bits & INTR_DEV_RESUME_FROM_HOST != 0
+        {
+            bits = bits & !INTR_DEV_RESUME_FROM_HOST | INTR_HOST_RESUME;
+        }
         bits
     }
     fn ints(&self) -> u32 {
@@ -253,7 +265,7 @@ impl Controller {
             }
             SM_STATE if self.is_rp2350() => u32::from(self.pending.is_some()),
             SOF_RD => {
-                self.edges &= !(INTR_DEV_SOF);
+                self.edges &= !(INTR_DEV_SOF | INTR_HOST_SOF);
                 self.registers[SOF_RD]
             }
             INTR => self.raw(),
@@ -446,7 +458,11 @@ impl Controller {
         let old = self.registers[i];
         let x = kind.apply(old, value) & self.mask(offset);
         match offset / 4 {
-            MAIN_CTRL if x & HOST_ENABLED == HOST_ENABLED => return Err(UnsupportedHostMode),
+            SOF_WR => {
+                self.registers[SOF_RD] = kind.apply(self.registers[SOF_RD], value) & FRAME_NUMBER
+            }
+            NAK_POLL if self.is_rp2350() => self.registers[i] = x | (old & STOPPED & !value),
+
             SIE_STATUS => {
                 self.registers[SIE_STATUS] &= !(value
                     & (SIE_STATUS_DATA_SEQ_ERROR
@@ -463,6 +479,9 @@ impl Controller {
                         | SIE_STATUS_SETUP_REC
                         | SIE_STATUS_RX_SHORT_PACKET
                         | SIE_STATUS_RESUME));
+                if value & SPEED != 0 {
+                    self.edges &= !INTR_HOST_CONN_DIS;
+                }
                 if value & SIE_STATUS_CONNECTED != 0 {
                     self.edges &= !(INTR_DEV_CONN_DIS)
                 }
@@ -477,6 +496,7 @@ impl Controller {
                     (self.registers[BUFF_CPU_SHOULD_HANDLE] ^ next) & self.registers[BUFF_STATUS];
                 self.queued &= !value;
             }
+            EP_ABORT | EP_STALL_ARM if self.hosting() => {}
             EP_ABORT => {
                 // Abort wins over a pending handshake. Ownership is safe at this write.
                 if self.pending.is_some_and(|p| p.aborted(x)) {
@@ -534,8 +554,10 @@ impl RestoreState for Controller {
         let valid = self.registers.iter().enumerate().all(|(i, &x)| {
             x & !match i {
                 SOF_RD => FRAME_NUMBER,
+                NAK_POLL if self.is_rp2350() => self.mask(i * 4) | STOPPED,
                 SIE_STATUS => {
-                    SIE_STATUS_DATA_SEQ_ERROR
+                    SPEED
+                        | SIE_STATUS_DATA_SEQ_ERROR
                         | SIE_STATUS_ACK_REC
                         | SIE_STATUS_STALL_REC
                         | SIE_STATUS_NAK_REC
@@ -575,8 +597,7 @@ impl RestoreState for Controller {
                 && (self.pending.is_none()
                     || self.registers[DEV_SM_WATCHDOG] & DEV_SM_WATCHDOG_ENABLE == 0)
             || check != *self
-            || self.registers[MAIN_CTRL] & HOST_ENABLED == HOST_ENABLED
-            || self.edges & !(INTR_DEV_SOF | INTR_DEV_SUSPEND | INTR_DEV_CONN_DIS) != 0
+            || self.edges & !(HOST_EDGES | INTR_DEV_SOF | INTR_DEV_SUSPEND | INTR_DEV_CONN_DIS) != 0
             || (self.queued | self.registers[BUFF_CPU_SHOULD_HANDLE]) & !self.registers[BUFF_STATUS]
                 != 0
             || self

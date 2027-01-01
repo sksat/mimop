@@ -10,7 +10,7 @@ fn strict_and_lenient() {
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
     assert_eq!(p.read(&mut m, 0x5100800c, 4, 0, 0), Some(0));
-    for a in [0x58000418, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc] {
+    for a in [0x5800041c, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
         assert!(p.write(&mut m, a, 4, 123, 0, 0));
@@ -82,7 +82,7 @@ fn named_strict_diagnostics() {
     assert!(!p.claims(0x40003808));
     assert!(!p.claims(0x40005418));
     for (a, name) in [
-        (0x58000418, "SYSCFG"),
+        (0x5800041c, "SYSCFG"),
         (0x1ff00000, "System memory"),
         (0x58004000, "RTC"),
     ] {
@@ -105,12 +105,14 @@ fn firmware_spi2_access() {
 }
 
 #[test]
-fn mdma_hardware_requests_halt_in_both_modes() {
+fn reserved_mdma_hardware_requests_halt_in_both_modes() {
     use mimop::board::MmioPolicy;
     for mode in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         let mut s = program(&[0x7008]);
         s.set_mmio_policy(mode);
         s.cpu_write32(R + 0xd4, 1).unwrap();
+        // RM0433 Table 106. TSEL 30 is reserved.
+        s.cpu_write32(0x52000428, 30).unwrap();
         s.cpu_mut().r[0] = 1;
         s.cpu_mut().r[1] = 0x5200040c;
         assert!(!s.step_one());

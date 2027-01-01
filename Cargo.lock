@@ -2157,6 +2157,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-arduino-nano"
+version = "0.1.0"
+dependencies = [
+ "mimop",
+ "mimop-atmega328p",
+ "mimop-testkit",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mimop-arduino-uno"
 version = "0.1.0"
 dependencies = [
@@ -2222,6 +2234,7 @@ dependencies = [
  "libc",
  "libtest-mimic",
  "mimop",
+ "mimop-arduino-nano",
  "mimop-arduino-uno",
  "mimop-atmega328p",
  "mimop-blue-pill",

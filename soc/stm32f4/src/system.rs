@@ -178,7 +178,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         let op_limit_policy = self.op_limit_policy;
         let mut staged = Stm32f4Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
-        staged.inherit_usb(&mut self.bus);
+        staged.inherit_cables(&mut self.bus);
         staged.inherit_analog(&self.bus);
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
@@ -446,7 +446,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         limit: Tick,
         context: P,
     ) -> bool {
-        let before = self.executed;
+        let before = self.tick.0;
         let mut fused = FusedState::new();
         let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
         let mut batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
@@ -486,7 +486,6 @@ impl<C: F4Chip> Stm32f4System<C> {
                     &mut fused,
                 );
                 self.tick = Tick(self.tick.0 + 1);
-                self.executed += 1;
                 if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs {
                     break Some((pc, fused.finish(outcome)));
                 }
@@ -499,7 +498,9 @@ impl<C: F4Chip> Stm32f4System<C> {
             };
             (cold, wrapper.poll_paused)
         };
-        let ran = self.executed - before;
+        // F4 batches retire exactly one instruction per tick before any poll skip.
+        let ran = self.tick.0 - before;
+        self.executed += ran;
         if !CHECK && cold.is_none() && paused && self.tick < batch_end {
             self.poll_pause(batch_end);
             // The paused read changed no boundary-visible state and a
@@ -657,6 +658,16 @@ impl<C: F4Chip> Stm32f4System<C> {
                 match source {
                     crate::bus::IRQ_USB => {
                         let level = self.bus.usb_irq();
+                        if C::NAME == "Stm32f446" {
+                            for (n, base) in [19, 63].into_iter().enumerate() {
+                                for (i, high) in self.bus.can.irqs(n).into_iter().enumerate() {
+                                    self.scs.nvic.set_line(base + i, high);
+                                    if high {
+                                        rearm |= source;
+                                    }
+                                }
+                            }
+                        }
                         self.scs.nvic.set_line(67, level);
                         if level {
                             rearm |= source;

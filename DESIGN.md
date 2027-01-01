@@ -4,6 +4,9 @@
 
 ## 1. 背景と問題設定
 
+外部ボードの端子と UART は接続時に本体から受け取る。表示用の TOML は登録時に検証し、未指定ならポート別に描画する。
+STM32 の GPIO は 64 端子ごとに分け、上位ポートの入力も保存する。
+
 本プロジェクトの目的は、RP2040 を対象としたブラウザベースのエミュレーション環境を構築し、簡易的な回路 CAD ライクな UI、波形観測、ファームウェア実行、将来的な実機連携とデバッグまで一貫して扱える開発環境を実現することである。初期は Raspberry Pi Pico を対象とし、他の RP2040 ボードや将来的には他の SoC への拡張も視野に入れる。
 
 RP2040 向けのエミュレーション環境に求められる再現度は、簡単なロジック確認から、CPU・ペリフェラル・PIO を含む SoC 全体の模擬、実機デバッグとの接続まで幅広い。本件ではエミュレーションの fidelity にグラデーションを持たせ、これらを一つの環境でカバーすることを目指す。
@@ -110,6 +113,11 @@ Stage 1 (メインスレッド) ではリングバッファへの直接参照で
 
 ### 6.1 CPU / メモリ / 割り込み
 
+BUSCTRL はバス取引を数え、競合時は低優先度側を次の tick で待たせる。メモリの復電から 20 ns はアクセスを拒否する。RP2350 の DCP は CP4 と CP5 の状態を別々に保存し、RCP の待ち時間はコア別の期限で管理する。
+RP の一括実行では、BUSCTRL とメモリの停止・復電をまとめた期限を入口で確認する。レジスタ書き込みと復元時に期限を更新し、複数ワード書き込みでは後続の MMIO にも新しい設定を適用する。RP2350 はコアの再起動待ちも命令フェッチの判定に含める。
+
+RP2040 の SEVONPEND は pending への遷移をラッチし、例外復帰時のスリープでは復帰先 PC を保持する。RP2350 の CYCCNT はコアごとに経過 tick を読み出し時と設定変更時に加算する。
+
 CPU コアは、最初はインタプリタ方式を前提とする。通常メモリアクセスと命令実行ループは WebAssembly 側に閉じ込め、MMIO や外部イベントだけをスケジューラ経由で扱う。
 
 優先するのは、まず 1 命令ごとの正しさ、仮想時間の単調性、割り込み受付順序の一貫性であり、初期から cycle perfect な最適化を目指す必要はない。
@@ -122,7 +130,9 @@ RP2040 のブートは多段階であり、内蔵 ROM ブートローダ → フ
 
 RomFlash の起動コストは、公式 B2 image と改変なしの pico-sdk 2.3.1 `hello_serial` で、boot2 の入口 (0x20041f00) に 34,175 tick、最初の UART 出力に 801,046 tick (DirectElf との差は ROM と boot2 の実行分)、flash が空の場合の USB boot 停止に 3,101,470 tick (`_flash_boot` の CPOL/CPHA 4 通りの再試行を含む) かかる。release build の CLI ではどちらも wall time 0.02 s 以下である。
 
-RP2040 の DirectElf では §2.8.3.1 に従い、0x14、0x16、0x18 の halfword に関数表、データ表、Thumb の検索関数へのポインタを置く。未知のコードは 0 を返す。memcpy・memset とその 4 バイト版、popcount・reverse・clz・ctz は Thumb 命令で実行する。flash の消去・書き込みは配列に直接反映し、cache flush で変更後のデータを公開する。USB BOOTSEL への移行と SF・SD の浮動小数点演算は未実装で、呼ぶと関数名または表名と番号を示して停止する。実 ROM を指定した場合はこの表を使わない。
+RP2040 の DirectElf では §2.8.3.1 に従い、0x14、0x16、0x18 の halfword に関数表、データ表、Thumb の検索関数へのポインタを置く。未知のコードは 0 を返す。memcpy・memset とその 4 バイト版、popcount・reverse・clz・ctz は Thumb 命令で実行する。flash の消去・書き込みは配列に直接反映し、cache flush で変更後のデータを公開する。SF・SD は ROM の版に応じてホストの浮動小数点演算を呼ぶ。`reset_usb_boot` を呼ぶと停止する。実 ROM を指定した場合はこの表を使わない。
+
+実 ROM の USB boot (§2.8.4、§2.8.5) は ROM の命令をそのまま実行する。この間の stack は USB の DPRAM にあるため、例外の stacking と unstacking は `FrameBus` を通し、DPRAM への word アクセスを USB に、それ以外を SRAM などの bus に渡す。host 側の手順 (UF2 の block を 1 つずつ書く) は `mimop-rp-common` の `usb::boot::copy_uf2` にあり、CLI の `--boot rom-usb` とテストが使う。
 
 DirectElf の RP2040 ELF / UF2 / Intel HEX ロードでは、XIP 先頭 256 バイトのうち最初の 252 バイトに対する CRC-32/MPEG-2 が末尾 4 バイト（リトルエンディアン）と一致すると boot2 と判定し、標準的な boot2 イメージの規約に従って 0x10000100 のアプリケーションベクタテーブルから起動する。この経路では boot2 自体は実行しない。
 
@@ -303,7 +313,8 @@ UART、SPI、PWM、タイマ、ADC、DMA などは、CPU に従属する if 文�
   - target は IC_SAR が一致すると受信または送信を始める。RX_FULL は IC_RX_TL 超過で立ち、RX_FIFO_FULL_HLD_CTRL による停止は 16 段が埋まったときに限る。読み出しでは RD_REQ の解除と送信データが揃うまで SCL を low に保つ。末尾の NACK で RX_DONE を立て、余った送信データは TX_ABRT とともに破棄する。RESTART_DET はアドレスが一致している間、STOP_DET は STOP_DET_IFADDRESSED に従って通知する。DMA の閾値は IC_DMA_TDLR / IC_DMA_RDLR である (RP2040 §§4.3.10.1, 4.3.17、RP2350 §§12.2.10.1, 12.2.17)。
   - 次の期限は既存の実行上限に含める。Rust 部品の stretch は指定された cycle 数だけ期限を延ばす。内蔵 target の stretch 中は期限を外し、CPU または DMA による FIFO 操作や割り込み解除で再開する。所有者、進行中の phase、期限、端数、配線、外部要求と結果を SoC と基板の schema 20 (RP2040) / 23 (RP2350) に保存し、復元時に最短期限を再計算する。両 SoC の `i2c_timed` で分割実行と復元を検査し、Pico / Pico 2 で無変更の `slave_mem_i2c` (GP4–6、GP5–7 の接続) と `bus_scan` (0x50 に EEPROM) の UART 出力を確認する。
 - DMA は RP2040 (§2.5) で 12 チャネル・2 IRQ、RP2350 (§12.6) で 16 チャネル・4 IRQ。各 tick で CPU の後、PIO の前に 1 転送を選ぶ。通常の転送では CPU と同じ SystemBus で APB、AHB、DMA 自身のレジスタを扱い、atomic alias と狭い書き込みの規則も共有する。SIO、PPB、アクセス拒否、バス上の穴は DMA のエラーとする。読出し失敗時は書き込まない。実在する未実装領域は strict では名前付きで停止し、lenient では lenient_mmio の規則に従う。RP2350 は SECCFG_CHx の設定を最初のチャネルレジスタ書き込みで固定する。DMA MPU は 32 バイト単位で番号が最小の一致領域を選び、一致しなければ MPU_CTRL を使う。読み書きごとにチャネルのレベルを MPU の下限および ACCESSCTRL の許可と照合する。IRQ・チェイン・タイマ・sniffer の判定には SP > SU > NSP > NSU の順序を使う。CPU の Non-secure 実行は対象外。
-- USB デバイス (RP2040 §4.1、RP2350 §12.7) は `rp-common::usb` のコントローラと `components::usb_host` の仮想ホストを接続する。初期状態は未接続で、`BoardInput::usb()` からケーブルを挿すと、48 MHz の clk_usb、PHY、プルアップがそろった時点で接続確認を始める。複数の CDC ACM があれば最初のポートを使う。USB ホストモードは理由を示して停止する。
+- USB デバイス (RP2040 §4.1、RP2350 §12.7) は `rp-common::usb` のコントローラと `components::usb_host` の仮想ホストを接続する。初期状態は未接続で、`BoardInput::usb()` からケーブルを挿すと、48 MHz の clk_usb、PHY、プルアップがそろった時点で接続確認を始める。複数の CDC ACM があれば最初のポートを使う。ホストモードでは `mimop::usb::link::Peer` または別の RP のデバイスコントローラを接続する。
+- RP の USB ホストは 12 MHz のビット時刻で接続変化、フレーム、転送、DPRAM 更新、IRQ の順に処理する。SOF 後は EPx を優先し、空き時間に割り込み枠を番号順に調べる。低速では 8 倍の時間を使う。2 台接続時は同じ tick のデバイスを先に進め、ホストだけがトークンを発行する。
 
 ### 6.3 PIO
 
@@ -344,7 +355,7 @@ RP2350 の 3 ブロックは PIO version 1 である。命令と register が増
 
 **時刻と保存。** 入力の変化時刻と直前の値を保存し、同期器の 2 クロック分の遅れをサンプル時に求める。SM 停止中の分周位相と強制命令の待ちも復元する。
 
-**再現しないもの。** HSTX の coupled mode も無い。DMA が届く PIO の register は FIFO と PUTGET だけである。Appendix D に PIO 固有のエラッタは無い。
+**再現しないもの。**DMA が届く PIO の register は FIFO と PUTGET だけである。Appendix D に PIO 固有のエラッタは無い。
 
 **検証。** 1 命令ずつの単体テストのほか、proptest で次の一致を調べる。ランダムなプログラムと設定での `step` と `step_reference`、3 ブロックの処理順を入れ替えた参照実装との一致、CPU と DMA の FIFO access と PIO の IRQ を混ぜて `run_until` をランダムに区切った場合と `step_one` の一致である。`tests/pio_sdk.rs` は、無改変の pico-examples の `uart_rx_intr` (Pico 2)、pioasm で組み立てた version 1 のプログラム、RP2350B の board header で build した GPIO 32〜47 のプログラムを動かす。UART の TX は pad の波形を作らないので、`uart_rx_intr` のテストは UART1 が送った byte を GPIO3 の波形として与える。
 
@@ -401,7 +412,7 @@ RP2040 (§2.11) では両コアが SCR.SLEEPDEEP を設定して WFI または W
 
 両 SoC の DORMANT ではコアの待機状態を保存したまま仮想時刻を進める。GPIO と QSPI の入力変化、RP2040 では外部クロックで動く RTC の割り込みが発振再開の条件になる。XOSC は STARTUP の設定、ROSC は公称 6 MHz の 1 周期で復帰する。ウォッチドッグも停止する。RP2350 では POWMAN のアラームでも復帰する。USB の停止時間は TIMER0 と独立に記録し、復帰時に停止中の転送をまとめて実行しない。
 
-RP2350 の POWMAN (§6.4) は時刻、端数、最後に反映した仮想 tick を保持する。LPOSC と XOSC は公称周波数と設定した固定小数点の分周比から経過ミリ秒を求める。GPIO の 1 kHz は立ち上がりを数え、1 Hz は秒境界を合わせる。割り込みマスクと電源復帰の許可は独立している。電源 IRQ 44 とタイマ IRQ 45 を両コアに配線し、次のアラーム期限を切り上げて USB と共通の期限に含める。復元時に期限を再計算する。
+RP2350 の POWMAN (§6.4) は時刻、端数、最後に反映した仮想 tick を保持する。LPOSC と XOSC は公称周波数と設定した固定小数点の分周比から経過ミリ秒を求める。外部 LPCK は GPIO の立ち上がりごとに分周器を進める。GPIO の 1 kHz は立ち上がりを数え、1 Hz は秒境界を合わせる。割り込みマスクと電源復帰の許可は独立している。電源 IRQ 44 とタイマ IRQ 45 を両コアに配線し、次のアラーム期限を切り上げて USB と共通の期限に含める。復元時に期限を再計算する。
 
 P0 では通電中の SRAM だけをバスに割り当てる。下位 256 KiB と残りの領域 (scratch X/Y を含む) を独立に扱い、再通電時は失われた部分をゼロにする。P1 は起動済みの全コアが WFI に入るか発振器が DORMANT に入るまで待つ。WFE では遷移しない。デバッグ接続を電源要求とし、DBG_PWRCFG で無視できる。切り替えは tick 境界で完了し、電圧変化やアナログ遅延は再現しない。
 
@@ -441,11 +452,13 @@ CPU と TIMER は固定の仮想クロック (clk_sys 125 MHz、TIMER 1 MHz) で
 
 - XOSC (§2.16): CTRL.ENABLE=0xfab の書き込みから STARTUP.DELAY×256 (X4 なら ×4) 個の 12 MHz 周期が仮想時間で経過すると STATUS.STABLE が立つ (§2.16.3)。DORMANT は発振を止め、WAKE で起動待ちをやり直す。
 - PLL_SYS / PLL_USB (§2.18): CS.LOCK は PWR.PD と PWR.VCOPD が 0、REFDIV ≥ 1、FBDIV_INT が 16〜320、かつ XOSC が安定している間だけ 1 を読む。lock までの遅延は扱わない。出力周波数は 12 MHz / REFDIV × FBDIV / (POSTDIV1 × POSTDIV2) とする。
-- CLOCKS (§2.15): glitchless mux を持つ clk_ref (SRC 1:0) と clk_sys (SRC bit 0) の SELECTED は選択元の one-hot を返し、それ以外の clock の SELECTED は 1 を返す。CLK_PERI_CTRL の ENABLE と AUXSRC (clk_sys、PLL_SYS、PLL_USB、XOSC) から clk_peri を求め、PL011 の baud 基準に使う。clk_sys は固定値 125 MHz とみなし、ROSC と GPIN は未対応である。clk_peri が止まっているか未対応の元を選んでいる間 (CLOCKS に触れない既存の bare-metal fixture はこれに当たる) は 48 MHz (`UART_REF_CLK_HZ`) を使い、leniency として記録する。XOSC の安定前に XOSC や PLL を clk_peri に選んだ場合は、firmware が STATUS.STABLE を読むだけでシステム制御レジスタに書かなくても安定した時点の clk_peri に切り替わるよう、安定する tick を覚えておき、その tick 以降の最初の UART レジスタアクセス (host からの RX 投入を含む) で clk_peri を求め直す。安定した tick にすでに送受信中の frame は次の UART アクセスまで 48 MHz の時間で進む。実機では clk_peri が止まっている間は送受信自体が進まないので、どちらも実機と一致しない leniency の範囲であり、tick ごとに判定する版は icount gate で RP2040 の `step_one` が +2 Ir / tick (arith_loop 279.79 → 281.79) 増えたので、アクセス時だけで求め直す。
+- CLOCKS (§2.15): glitchless mux を持つ clk_ref (SRC 1:0) と clk_sys (SRC bit 0) の SELECTED は選択元の one-hot を返し、それ以外の clock の SELECTED は 1 を返す。CLK_PERI_CTRL の ENABLE と AUXSRC (clk_sys、PLL_SYS、PLL_USB、XOSC) から clk_peri を求め、PL011 の baud 基準に使う。clk_sys は固定値 125 MHz とみなし、GPIN はボードごとに指定した周波数を使う。clk_peri が止まっているか未対応の元を選んでいる間 (CLOCKS に触れない既存の bare-metal fixture はこれに当たる) は 48 MHz (`UART_REF_CLK_HZ`) を使い、leniency として記録する。XOSC の安定前に XOSC や PLL を clk_peri に選んだ場合は、firmware が STATUS.STABLE を読むだけでシステム制御レジスタに書かなくても安定した時点の clk_peri に切り替わるよう、安定する tick を覚えておき、その tick 以降の最初の UART レジスタアクセス (host からの RX 投入を含む) で clk_peri を求め直す。安定した tick にすでに送受信中の frame は次の UART アクセスまで 48 MHz の時間で進む。実機では clk_peri が止まっている間は送受信自体が進まないので、どちらも実機と一致しない leniency の範囲であり、tick ごとに判定する版は icount gate で RP2040 の `step_one` が +2 Ir / tick (arith_loop 279.79 → 281.79) 増えたので、アクセス時だけで求め直す。
 - WATCHDOG (§4.7): CTRL、LOAD、REASON、SCRATCH0〜7、TICK を持つ。TICK のリセット値は 0x200 で、RUNNING は ENABLE に従う。1 µs のグローバル grid で countdown し、RP2040-E1 により 1 grid ごとに 2 減算する。残り C、減算幅 dec の期限は n=max(1,ceil(C/dec)) 個目の grid とする。期限の tick の実行後にリセットし、TRIGGER は書き込み tick の末尾で発火する。発火時は ENABLE を消す。PAUSE_DBG0/1 が有効な core が debugger で停止すると、残りの count を固定し、再開時に期限を更新する。CTRL の PAUSE bit の変更も即時反映する。PAUSE_JTAG は JTAG/DAP access モデルがないため効果を持たない。TICK.CYCLES は使わない。TIMER は TICK の設定に関わらず 1 MHz で進み、未設定でも動く leniency とする。
 - 上記のレジスタ読み書きは MMIO の cold path だけで行う。tick ごとの処理は、WATCHDOG の期限 (`Watchdog::deadline`、書き込みとリセットの時だけ求め直す) と両 core の SysTick の期限の最小値 (`next_system_deadline`) と現在の tick の比較 1 回だけである (§6「システム例外と FreeRTOS」)。
 
 モデルが実機より寛容に振る舞った箇所は `Rp2040System::leniencies()` が返し、CLI の `run --verbose` が終了時に `model leniency:` として出力する。対象は clk_peri 不在時の UART 48 MHz fallback、watchdog tick 未設定のままの TIMER、時限送信できない UART からの host drain (FIFO とシフトレジスタの内容をそのまま返す)、PSM DONE.PROC0 の立ち下がりの無視、RESETS によるアクセス非制限である。記録は MMIO 書き込みなどの cold path か、問い合わせ時点の状態からの導出で行う。
+
+clk_sys の供給源が止まったときは、供給源、分周、RESETS などを変える書き込みの時点で `refresh_sys_clock` が周波数を求め直し、`Dormant::ClockLost` として両 core と周辺を止める。RESUS は、その時点の clk_sys と clk_ref の周波数から期限を決め、期限の tick で clk_sys を clk_ref に切り替えて IRQ を出す (RP2040 §2.15.5、RP2350 §8.1.5)。tick ごとの監視はしない。ROSC の状態は CTRL から導出し、状態の復元時にも読み直す。tick は clk_sys の公称周波数で数えるため、切り替え後の実行速度の低下はまだ反映しない。
 
 embassy-rp 0.10.0 の初期化で使う電源・リセット系は専用モデルとする。PSM (`0x40010000`、RP2040 データシート §2.13) は 17 段の FRCE_ON、FRCE_OFF、WDSEL と、前段の状態および強制設定から導出する読み出し専用 DONE を持つ。FRCE_OFF.SIO の立ち上がりで SIO の GPIO 出力・出力許可、スピンロック、コア間 FIFO、除算器を初期化し、DONE.PROC1 の立ち下がりでコア 1 を停止して boot ROM の FIFO 起動待ち状態へ戻し、DONE.PROC1 の立ち上がり (と power-on、RUN pin・WATCHDOG・debugger のリセットでコア 1 を作り直したとき) に ROM がコア 1 の RX FIFO を空にしてコア 0 へ 0 を送り SEV する動作 (`bootrom_rt0.S` の `wait_for_vector`) をその tick で即座に行い (実 ROM はその前に数命令を実行する)、コア 0 の RX FIFO が満杯なら空きができるまで送信を保留する。pico-sdk 2.3.0 の `multicore_reset_core1()` はこの 0 を待つ。DONE.PROC1 が落ちている間は FIFO による起動手順とコア 1 の起動を進めない。副作用と起動の判定を FRCE_OFF ではなく DONE で行うのは、FRCE_ON が立っていない段は前段 (SIO など) が落ちるだけでリセットに入るためである。DONE は FRCE_ON / FRCE_OFF の書き込み時に求めて保持する。FIFO の書き込みごとに DONE.PROC1 を見るため、読むたびに 17 段を辿ると dualcore_fifo_wait の `run_until` が icount gate で +1.8% 増えた。DONE.PROC0 の立ち下がり (コア 0 のリセット) は扱わず、leniency として記録する。外部パッド入力と他のペリフェラルはこの SIO リセットで初期化しない。RESETS (`0x4000C000`、§2.14) は RESET の値 (リセット値 `0x01ffffff` から、boot ROM の flash boot が boot2 に入る前に解除する IO_QSPI (bit 6) と PADS_QSPI (bit 9) を除いた `0x01fffdbf` から始める)、WDSEL、RESET の解除から直ちに導出する読み出し専用 RESET_DONE を実装する。現段階ではリセット中のペリフェラルレジスタへのアクセス制限は行わない。VREG_AND_CHIP_RESET (`0x40064000`、§2.10.6、§2.11) は VREG `0xb1`、BOD `0x91` のリセット値、power-on reset 後の CHIP_RESET.HAD_POR (bit 8) = 1、VREG.ROK の読み出し専用属性、CHIP_RESET.PSM_RESTART_FLAG の write-clear 属性を扱う。いずれも APB の XOR/SET/CLR エイリアスを解釈する。電圧安定までの遅延とリセット中のクロック停止はまだ扱わない。
 
@@ -513,6 +526,17 @@ IWDG は KR に 0xCCCC を書くと起動し、LSI を強制的に有効にす�
 時計の変更時は旧周波数で経過分を精算し、端数と分周器の位相を引き継ぐ。読み出しと次の期限は同じ位相から算出する。期限はバスの次イベントに含める。保存時は両カウンタを現在時刻に揃え、復元時はバスの期限キャッシュを再構築する。
 
 デバッガがコアを止めたまま仮想時刻を進めなければ満了しない。停止中に SoC の `run_until` で時刻を進める場合は DBGMCU で指定した側だけを凍結する。F103 は CR、F4 は APB1FZ、G071 は APB_FZ1、L476 は APB1_FZR1、H7 は APB3FZ1 と APB4FZ1 を使う。Stop 中は WWDG が停止する。STM32 の IWDG は既定で Stop と Standby でも進み、Standby の満了はリセットになる。L476 の凍結設定はホストの `set_watchdog_options`、H7 は FLASH_OPTSR のビット 17、18 で指定する。
+
+### サポート状況のデータ
+
+README と docs/mcu.md の対応表は、手で書かずにデータから作る。
+
+- `docs/support.toml`：機能の名前、docs/mcu.md のどの表に載せるか、README のどの行に数えるか
+- SoC crate の `support.toml` (STM32F4 は `support-f411.toml` と `support-f446.toml`)：その MCU での状態。`full`、`partial`、`missing`、`absent` (チップにない) のどれかで、`note` に説明を書ける
+
+README の印は、その行に数える機能をまとめて決める。すべて `full` なら ✅、すべて `missing` なら ❌、混ざっていれば 🟡 になる。機能の書き忘れ、存在しない名前、どの機能も `absent` もない README の行はエラーになる。
+
+変更したら `python3 scripts/support.py` で表を作り直す。古いままの表は `scripts/tests/test_support.py` が見つける。errata は次の registry が状態を持つので、このデータには入れない。
 
 ### MCU の errata registry
 
@@ -1710,7 +1734,7 @@ instance の情報は SoC crate に残す。`TimId` / `UsartId` / `PortId` の�
 | G071 | `gpio` (reset 値・AF 数は能力表) | `usart_v2` (ISR / ICR / RDR / TDR、FIFO、LPUART も同じ型で能力差を持つ)。共有するのは frame の時刻計算と host transcript | `tim` + G0 の能力表 (TIM6 / 7、TIM14〜17 を追加) | `dma_channel` + `dmamux` (別 block) | G0 型 EXTI (RPR / FPR、EXTICR) と RCC は SoC |
 | F103 | `gpio_f1` (実装済み)。AFIO は SoC 側 (`soc/stm32f103/src/afio.rs`) | `usart` (実装済み、OVER8 / ONEBIT は SoC 側で RAZ/WI) | `tim` + F1 の能力表 (TIM1〜4 実装済み) | `dma_channel` (DMA1 の 7 channel 実装済み、固定の request 表、DMAMUX なし) | F4 と同じ register 配置の EXTI (選択は AFIO_EXTICR)、RCC は SoC |
 | L476 | `gpio` (ASCR は SoC 側) | `usart_v2` (USART1〜3 / LPUART1、FIFO と PRESC なし) | `tim` + L4 の能力表 (TIM2〜7) | `dma_channel` + `dma_cselr`、要求表は SoC | 2 bank の EXTI、RCC / PWR と Stop0〜2 は SoC |
-| H7 | `gpio` | `usart_v2` (FIFO・prescaler 付き) + LPUART | `tim` + H7 の能力表、LPTIM | DMA1 / 2 は `dma` (stream) を DMAMUX1 経由で使う。BDMA は `dma_channel` + DMAMUX2 を候補とし、MDMA は新規 | CPU ごとの mask と D1〜D3 domain を持つ EXTI / RCC は SoC。CPU は Cortex-M7 |
+| H7 | `gpio` | `usart_v2` (FIFO・prescaler 付き) + LPUART | `tim` + H7 の能力表、LPTIM | DMA1 / 2 は `dma` (stream) を DMAMUX1 経由で使う。BDMA は `dma_channel` + DMAMUX2、MDMA は SoC 側 | CPU ごとの mask と D1〜D3 domain を持つ EXTI / RCC は SoC。CPU は Cortex-M7 |
 
 DMA は `dma.rs` が register bank、開始時の検査と level-driven の転送 engine を持ち、bus の機能 (controller の clock gate、request の level、1 item の転送、IRQ の dirty) は `DmaPort` trait 越しに使う。F411 固有の request 対応表 (RM0383 Table 27 / 28) は SoC glue の `dma_map.rs` に置き、bus が `DmaPort` を実装する。PWR は F411 の電源制御 block なので `soc/stm32f4` に残す。
 
@@ -1764,7 +1788,7 @@ RP 系の外部 master と target は §6.2 を参照。STM32 では引き続き
 - L476 / H7 では交互変換の開始を親の標本化時間と DELAY でずらし、注入群の交互トリガは ADC1 から始める。DMA の結合転送では両方の EOC を待つ。H7 の DAMDF=10 では転送元が CDR2 なら親、子の順に 32 bit ずつ読み、次の転送元も保存する (RM0433 §25.4.32)。COMP の変化は同じ tick に EXTI、タイマ入力、ブレークに伝える。定格外のクロックは G071、F103、L476 で停止し、F4 と H7 は動作条件違反の設定に従う。
 - F446 の ADC2 / ADC3 は別々にクロックを制御し、共通レジスタで ADC1 の開始を配る。交互変換は DELAY と直前の標本化時間でずらす。DAC の直接書込みとソフトウェアトリガは APB1 の 1 周期後、タイマトリガは 3 周期後に反映する。
 - ADC1: RM0383 §11 の regular group を `adc.rs` に置き、ADC_Common.CCR の ADCPRE と RCC.APB2 の分周から ADCCLK を HCLK tick に換算する。サンプリング終了時の電圧を `round(mV×4095/VDDA)` (VDDA=3300 mV) で 12 bit code にし、低解像度は下位 bit を捨てる。t_STAB=0、浮遊 pad=0 mV は決定性のための近似である。SWSTART で ADCCLK 位相を再開し、実機の prescaler 同期遅延は再現しない。PA0〜7、PB0〜1、PC0〜5 の host 電圧は GPIO mode に優先し、次に digital drive と pull-up の rail 電圧を使う。pull-down と浮遊 pad は 0 mV。IN16 は無接続で 0 mV、VREFINT は IN17=1210 mV、温度センサは IN18=760 mV とし、VBATE 有効時は IN18 を VBAT/4=825 mV とする。EOC/OVR/AWD (低解像度の AWD は変換結果を 12 bit に左シフトして閾値と比較)、IRQ18、DMA2 stream 0/4 channel 0、DDS、CONT/SCAN、ALIGN/RES、polling の deadline を扱う。DMA 使用時の OVR は未処理の DMA request が次の変換完了まで残った場合に発生し、DDS=0 で最終転送後に request を止めた場合は発生しない。DMA 不使用時は EOCS=1 で未読 EOC が残った場合に発生する。regular discontinuous mode は DISCNUM+1 個ずつ変換し、短い末尾 subgroup の後に先頭へ戻る。位置は SWSTART 間で保持し、ADON off と SQR 書込みで先頭へ戻す。ADON=1 で CR2.EXTEN[29:28] を有効にしたときの EXTSEL[27:24] は 0〜2=TIM1_CC1〜3、3〜5=TIM2_CC2〜4、6=TIM2_TRGO、7=TIM3_CC1、8=TIM3_TRGO、9=TIM4_CC4、10〜12=TIM5_CC1〜3、15=EXTI11。13 / 14 は F411 では予約。注入群は JSWSTART、JAUTO、TIM、EXTI15 で開始する。通常群を中断した場合は注入群終了後に同じ順位から再変換する。CONT と DISCEN の併用は停止する。変換完了は bus の event で、`service_due_events` は ADC・TIM・USART の期限を仮想時刻順に処理し、同じ tick では TIM 出力と EXTI、USART と DMA、ADC の順とする。サンプル対象の pad が TIM の AF 出力に route されているときだけ、サンプル時刻 (SMP の終了) も期限に入れ、その前の TIM edge を反映してから電圧を読む。それ以外は完了時刻だけを期限にして、CONT 変換で batch の終了が倍にならないようにする。
-- DMA: DMA1 / DMA2 の各 8 stream の status / clear / CR / NDTR / PAR / M0AR / M1AR / FCR をモデル化し、USART1 / 2 / 6、SPI1〜5、I2C1〜3 の TX・RX request、DMA2 の memory-to-memory、direct / FIFO (同一データ幅)、circular、double buffer と HT / TC / TE flag を扱う。direct mode (FCR.DMDIS=0) では EN=1 の時点で MSIZE を PSIZE に揃え MBURST / PBURST を 0 にし (RM0383 §9.5.5)、memory-to-memory では FCR.DMDIS を立てる (§9.5.10)。software が動作中の stream の EN を 0 にすると、転送中の item は無い (遅延 0) ので NDTR を保ったまま TCIF を立てる (§9.3 transfer suspension)。double buffer で使用中の memory address register に書くと TEIF を立てて stream を止める (§9.3.9)。flag が残ったまま EN を書くと stream は始まらず EN は 0 のまま読める (§9.3.17 は flag の clear を求めるが、その場合の読み値は定義していない)。embassy の `clear_irqs` と HAL の Start は先に clear するので、この選択は再開経路に影響しない。FIFO mode でも FIFO の蓄積と FTH の閾値はモデル化せず、各 item を即座に転送元から転送先へ動かす (silicon では M2P の memory read が EN 時に先行する)。遅延 0 の転送は overrun / underrun を起こさないので FEIF / DMEIF は立たない。FIFO mode の packing と burst (TIM の要求に対する memory 側の burst は除く。遅延 0 の転送では FIFO の補充単位を観測できず、embassy の `waveform_up` が Incr8 を使う)、PFCTRL、PINCOS、DMA1 memory-to-memory、予約の DIR=11 と未対応 request、およびレベル型 request の stream で PAR が対象の DR でない場合か PINC=1 の場合は unsupported halt とする。DR へのアクセスで解除する request が下がらないと、遅延 0 の転送では circular が終わらないためである。TIM1〜5 の UP / CH1〜4 は RM0383 Tables 27–28 と stm32f4xx-hal の `dma_map!` に従い、同じ stream / channel の要求を OR する。TIM4_CH4 に要求線はない。パルスの扱いは §10.18 と同じで、PAR は要求元に依存しない。TIM9〜11 の DMA 要求は停止する。未処理の要求は schema 4 から SoC / board の保存形式に含める。転送遅延は 0 tick とし、USART、SPI、I2C を各 event の発生 tick まで同期してから DMA request を処理する。I2C 受信の LAST は最後の byte の完了時に NACK を返すため、ADDR の解除前と DMA 転送後に NDTR を渡す。DMA IRQ は DMA1 stream 0〜6 が 11〜17、stream 7 が 47、DMA2 stream 0〜4 が 56〜60、stream 5〜7 が 68〜70 である (RM0383 §9、Table 27 / 28 / 37)。
+- DMA: F4 と H7 の各 stream は 16 byte FIFO を持ち、PSIZE 単位で NDTR を減らし、MSIZE 単位でメモリを読み書きする。FTH 到達時と停止時に受信データを排出し、途中のバイト列と転送位置も保存する。direct mode は PSIZE に揃える。要求は PL 順、同順位は stream 番号順に同一 tick で処理する。バス競合による遅延は扱わない。TIM1〜5 の UP / CH1〜4 は RM0383 Tables 27–28 と stm32f4xx-hal の `dma_map!` に従い、同じ stream / channel の要求を OR する。TIM4_CH4 に要求線はない。パルスの扱いは §10.18 と同じで、PAR は要求元に依存しない。TIM9〜11 の DMA 要求は停止する。未処理の要求は schema 4 から SoC / board の保存形式に含める。転送遅延は 0 tick とし、USART、SPI、I2C を各 event の発生 tick まで同期してから DMA request を処理する。I2C 受信の LAST は最後の byte の完了時に NACK を返すため、ADDR の解除前と DMA 転送後に NDTR を渡す。DMA IRQ は DMA1 stream 0〜6 が 11〜17、stream 7 が 47、DMA2 stream 0〜4 が 56〜60、stream 5〜7 が 68〜70 である (RM0383 §9、Table 27 / 28 / 37)。
 - `irq_demo` E2E は SysTick interrupt による LD2 blink、USART2 RX ISR の echo、B1 の EXTI15_10 を確認する。入力 tick で区切る window を含め、`step_one` と複数の `run_until` 分割で snapshot、UART frame、pad edge を比較する。
 - `dma_demo` E2E は DMA2 stream 0 の memory-to-memory (TCIE) で flash の表を SRAM に写し、DMA1 stream 6 channel 4 で USART2 から文字列を送る (HTIE | TCIE)。写した内容、PA2 の byte 列、handler の回数と SysTick で測った入口の tick を確かめ、`step_one` と固定・混合の `run_until` 分割で snapshot が一致することを比べる。`dma_contract` の proptest は同じ firmware を任意の分割で走らせ、handler の入口を `step_one` と比べる。
 - DBGMCU: IDCODE は 0x1000_6431 (DEV_ID 0x431、rev A) を返す。
@@ -1788,7 +1812,7 @@ G071、L476、H743/H753 の USART v2 は受信終了から RTOR.RTO ビット後
 
 追加の時刻付きイベントは必要なポートだけが保持する。push_timed_rx の送信側周期と先頭語から BRR を求め、push_break の low 幅から LIN の 10 / 11 ビット検出を行う。半二重では TX 端子を受信にも使い、重なる語を論理積で近似する。RS-485 の DE は RTS 端子を使い、前後の遅延はサンプル周期で指定する。同期マスターは CPOL、CPHA、LBCL に従って CK を出し、標本化エッジで相手を呼ぶ。スマートカードは NACK、再送、ガード時間、ブロック長を扱い、連続クロックは生成しない。IrDA はレジスタとフレームのみで光パルスを生成しない。observe_wire で記録を開始し take_wire_events で取り出す。端末バイトから合成する VCD は端子の検証には使えない。保存時にはイベント期限と送受信の進行を含め、観測ログとコールバックを除く。スキーマは G071 が 12、L476 が 11、H743/H753 が 24。
 - SPI1 / 2 と I2C1 / 2 は共有の `spi_v2` と `i2c_v2` を使う。外部部品は instance に直接接続し、AF 設定を検査しない。SPI の CS は §10.14 の共通規則に従う。SPI1 の I2S を有効にすると停止する。SPI1 / 2 と I2C2 の clock は PCLK、I2C1 は CCIPR.I2C1SEL で PCLK / SYSCLK / HSI16 から選ぶ。I2C の event と error は instance ごとに 1 本の IRQ にまとめる。
-- DMA: `dma_channel::ChannelDma<N>` は request の解決を `ChannelDmaPort::request` に任せ、DMAMUX を知らない。G0 では `dmamux::Dmamux` が返す DMAREQ_ID を SoC が周辺の request 線に引き、DMAMUX channel n を DMA1 channel n+1 につなぐ。F103 の固定表や L4 の CSELR も同じ口で解決できる。1 回の service は channel ごとに最大 1 item を運ぶので、request を出し続ける circular 転送でも 1 tick の仕事は有界である。非 circular の転送が終わっても EN は hardware が下げない (RM0444: 再設定には software が EN を下げる)。CNDTR=0 の channel は service 対象から外し、残った request や MEM2MEM 設定で毎 tick の batch exit を起こさない。DMAMUX の EGE は DMA request を通し、event の接続先である同期と request generator を有効にした場合は unsupported として停止する。TIM1/2/3/15/16/17 の UP / CH1〜4、TIM6/7 の UP を RM0444 Table 59 の request ID (TIM1=20〜25、TIM2=26〜31、TIM3=32〜37、TIM6/7=38/39、TIM15=40〜43、TIM16=44〜46、TIM17=47〜49) で扱う。request ID は同表に従う (ADC1 5、I2C1 10 / 11、I2C2 12 / 13、LPUART1 14 / 15、SPI1 16 / 17、SPI2 18 / 19、USART1 50 / 51、USART2 52 / 53)。
+- DMA: `dma_channel::ChannelDma<N>` は request の解決を `ChannelDmaPort::request` に任せ、DMAMUX を知らない。G0 では `dmamux::Dmamux` が返す DMAREQ_ID を SoC が周辺の request 線に引き、DMAMUX channel n を DMA1 channel n+1 につなぐ。F103 の固定表や L4 の CSELR も同じ口で解決できる。1 回の service は channel ごとに最大 1 item を運ぶので、request を出し続ける circular 転送でも 1 tick の仕事は有界である。非 circular の転送が終わっても EN は hardware が下げない (RM0444: 再設定には software が EN を下げる)。CNDTR=0 の channel は service 対象から外し、残った request や MEM2MEM 設定で毎 tick の batch exit を起こさない。DMAMUX は同期と要求生成の残数を応答ごとに減らし、EGE で次のチャネルにイベントを渡す。TIM1/2/3/15/16/17 の UP / CH1〜4、TIM6/7 の UP を RM0444 Table 59 の request ID (TIM1=20〜25、TIM2=26〜31、TIM3=32〜37、TIM6/7=38/39、TIM15=40〜43、TIM16=44〜46、TIM17=47〜49) で扱う。request ID は同表に従う (ADC1 5、I2C1 10 / 11、I2C2 12 / 13、LPUART1 14 / 15、SPI1 16 / 17、SPI2 18 / 19、USART1 50 / 51、USART2 52 / 53)。
 - ADC1: `soc/stm32g071/src/adc.rs` に G0 の register と event engine を持つ。ADVREGEN の 20 µs、ADCAL の 82 ADC clock、SMPR と RES ごとの conversion 時間を HCLK tick に変換する。bitmap CHSELR の昇順/降順、8 slot の sequence mode、12/10/8/6 bit、ALIGN、2〜256 倍の oversampling、WAIT、CONT、AUTOFF、DISCEN、EOC/EOS/OVR と IRQ12 を扱う。TOVS=1 は software ADSTART または外部 trigger ごとに 1 回の sub-conversion を実行し、指定回数まで蓄積する。DR は 16 bit に切り詰める。外部入力は board `BoardInput::set_adc_voltage` の 0〜11、15〜18 channel で、無駆動 pad は 0 mV とする。内部は VDDA=3300 mV、VREFINT=1212 mV、温度=760 mV、VBAT/3=1100 mV の既定値で、CCR で有効化する。factory 半語は 0x1FFF75A8=959 (TS_CAL1)、0x1FFF75AA=1504 (VREFINT_CAL)、0x1FFF75CA=1207 (TS_CAL2) で読み出し専用。CFGR1.EXTEN[11:10] が有効なら ADSTART で待機し、ADSTP まで繰り返し受け付ける。EXTSEL[8:6] は 1=TIM1_CC4、2〜5=TIM2 / 3 / 15 / 6 の TRGO、7=EXTI11。0 (TIM1_TRGO2)、6 (TIM4 なし)、DISCEN と CONT の併用、ADCSEL=PLL P や予約 source、LFTRIG は停止する。AWD1〜3 は整列前の値（積算時は結果の上位 12 bit）を比較し、閾値を書き換えた変換だけ判定を休む。TIM1 の ETR にはフラグとは独立に 2 ADC クロック後の判定結果を送る。WAIT で DR 読み出し待ちの間は trigger を無視する。外部 trigger 時の AUTOFF は待機中も ADEN を保持し、再起動遅延を省く。clock と設定の変更は ADSTART/ADEN の制約に従い無視する。
 - 未実装の block (RTC、CRC、UCPD、TAMP、CEC、USART3 / 4 など) へのアクセスは strict では `unimplemented STM32G071 peripheral <NAME>` で停止し、どの block にも属さない address (`BusError::Unmapped`) と区別する。lenient では SVD の reset 値から始まる register store に読み書きし、初回アクセスを警告する。reset 値表は `scripts/gen_lenient_reset_values.py --target stm32g071` で STM32G071.svd から生成し、test で再生成結果を比較する。SVD の全 peripheral base が「実装済み」か「未実装の一覧」のどちらかにあることを test で確かめる。
 - 状態保存は SoC `mimop-stm32g071` に schema 12 (動作条件の policy と警告、SCS の中の MPU を含む)、board `nucleo-g071rb` に schema 12 を割り当てる。CPU / SCS / MPU、tick、halt、実行命令数、周辺と host 入力、SPI / I2C の接続とデバイス状態、flash / SRAM、lenient MMIO の値と警告、firmware fingerprint を保存する。decode cache と event deadline cache は復元時に作り直し、不正な周辺状態は元の instance を変えずに拒否する。board の fault capability は ARM register、128 KiB flash、36 KiB SRAM、USART2 RX line error (FE / PE / NE / break) である。watchdog reset と DMA fault injection は model が無いため非対応として報告する。
@@ -1933,10 +1957,10 @@ F446 の値 (RM0390、`third_party/cmsis-svd-stm32/stm32f4/STM32F446.svd`、STM3
 - RCC は 0x94 までの 38 word (PLLSAICFGR、CKGATENR、DCKCFGR2 を追加)。PLLCFGR.PLLR (2〜7) と SW=0b11 の PLL_R 選択、PLLSAI の lock、SYSCLK 上限 180 MHz を扱う。PLL の設定誤りは F411 と同じく「lock しない / 切り替わらない」で表し、firmware は ready bit や SWS の polling で止まる: PLLR が 0 / 1 でも PLL_P は lock できる。PLL_P の 180 MHz 上限は SW の選択によらず lock 時に検査し、PLLR が 0 / 1 または PLL_R が 180 MHz を超える場合の SW=0b11 は無視されて SWS が変わらない。PLLSAI と F446 の PLLI2S は Q = 0 / 1 (§6.3.23〜24 で禁止) でも lock しない。HAL / CubeMX が出す設定では起きないので、診断付きの halt にはしていない。SVD と RM0390 で reset 値が違う register (AHB1ENR、各 LPENR、PLLI2SCFGR、PLLSAICFGR) は RM0390 に従い、照合テストに差を記録した。
 - PWR は CR reset 0x0000_C000、over-drive の ODEN / ODSWEN と CSR の ODRDY / ODSWRDY を §5.1.3 の手順どおり即時に追従させる (PLL を SYSCLK に選んでいる間は ODEN / ODSWEN を変えられず、ODSWEN は ODEN が立っているときだけ立つ)。電圧 scale 1 / 2 / 3 の HCLK 上限は 168 / 144 / 120 MHz、over-drive 切替後は 180 / 168 MHz。flash wait state 0〜5 の上限は 30 / 60 / 90 / 120 / 150 / 180 MHz (2.7〜3.6 V)。超過は F411 と同じ unsupported halt にする。
 - SYSCFG は F411 の mask のままで、F446 だけの field (MEMRMP の MEM_MODE[2] と SWP_FMC、PMC の ADCxDC2、FMPI2C 用の CFGR 0x2C) は読み 0・書き無視になり、未モデル警告も出ない。
-- ADC1 の decode 窓は 0x100 で、ADC2 (0x4001_2100) / ADC3 (0x4001_2200) は ADC1 に alias しない (未モデル)。ADC common (0x4001_2300) は従来どおり decode する。TIM の TRGO と regular ADC の外部 trigger は §10.14 と共通。
+- ADC1〜3 (0x4001_2000 から 0x100 ごと) と ADC common (0x4001_2300) を decode する。F411 の ADC1 の窓は 0x300 のままで、数は `F4Chip::EXTRA_ADCS` で決める。TIM の TRGO と regular ADC の外部 trigger は §10.14 と共通。
 - SPI1〜4 と I2C1〜3 を実装する。SPI の CS は §10.14 の共通規則に従う。SPI4 は I2S レジスタを持たない。SPI5 は存在せず、FMPI2C1 (0x4000_6000) は未モデルで strict では停止する。
 - DMA 要求は F411 の表から SPI5 と、DMA1 の stream/channel 7/6 (USART2_RX)、1/0 (I2C1_TX)、5/6 (I2C3_TX)、DMA2 の 2/2 (SPI1_TX)、4/4 (SPI4_RX) を除く (Tables 28–29)。TIM1〜5 の UP / CHx は RM0390 Tables 28–29 と stm32f4xx-hal の F446 用 `dma_map!` に従い、§10.14 と同じ経路を使う。パルスは §10.18 に従う。TIM9〜11 の DMA 要求は停止する。AF は F446 の GPIO IP data に合わせ、F411 だけの USART 経路 (PA11 / PA12 / PA15 / PB3) を除き、TIM2 の PB2 / PB8 / PB9 / PB11 を加える。
-- F446 だけの周辺 (TIM6/7/8/12〜14、USART3、UART4/5、CAN、SAI、QSPI、FMC、SPDIF、CEC、FMPI2C、DCMI、OTG_HS、GPIOF/G、BKPSRAM) は silicon map に載せて未モデルとする。strict は停止、lenient は SVD 由来の reset 値を持つ副作用のない register になる。`scripts/gen_lenient_reset_values.py` は chip を引数に取り、F411 の生成物は byte 一致のまま。
+- F446 だけの周辺 (SAI、QSPI、SPDIF、CEC、FMPI2C、DCMI、OTG_HS、GPIOF/G、BKPSRAM) は silicon map に載せて未モデルとする。strict は停止、lenient は SVD 由来の reset 値を持つ副作用のない register になる。`scripts/gen_lenient_reset_values.py` は chip を引数に取り、F411 の生成物は byte 一致のまま。
 
 `board/nucleo-f446re` (`mimop-nucleo-f446re`) は F411 と同じ Nucleo-64 の配線 (UM1724: LD2 PA5、B1 PC13、VCP USART2 PA2/PA3 AF7、HSE は MB1136 C-02 以降の ST-LINK MCO 8 MHz、`--st-link-mco off` で切断可能) で、`mimop_stm32f4::nucleo` の `Nucleo64F4<B: NucleoProfile>` の profile だけを持つ (board id `nucleo-f446re`、schema 7、RTT 窓 128 KiB)。CLI は `--board nucleo-f446re` を受け付ける。Web UI の対応は下の「Web UI (2026-12-13)」の段落に記す。E2E (`board/nucleo-f446re/tests/board_e2e.rs`) は F411 の bare-metal (hello、irq、dma、adc を f446.ld で link)、HSI → PLL 180 MHz・VOS 1・over-drive・5 WS・APB1 /4・APB2 /2 で USART2 の frame tick を検査する `pll180.s` と over-drive なしで停止する `no_overdrive.s`、stm32f4xx-hal (feature `stm32f446`) の blinky / serial、embassy-stm32 (`stm32f446re`) の blinky / usart をいずれも 180 MHz で動かす。HAL の serial は、180 MHz の APB2 timer clock では 1 kHz の TIM1 時間基準が 16 bit prescaler を超えるため 10 kHz にした。`hal_examples.rs` は upstream そのままの delay-syst-blinky、blinky-timer-irq (TIM2 IRQ)、pwm (TIM1 PA8) を F411 と共通の検査 (`board/nucleo-f411re/tests/common/hal.rs`) で動かす。FreeRTOS ARM_CM4F (`freertos_e2e.rs`) は F411 の fixture を共有し、BASEPRI 検査の低優先 IRQ だけを `spare_irq.h` で選ぶ (F411 は SPI5 = 85、F446 は modelled な周辺が上げない I2C3_EV = 72)。F411 の firmware の byte は変わらない。SoC 側は step_one / run_until の等価性 (`batch_equivalence.rs`、IRQ 96、PLL_R 180 MHz)、保存 payload hash (`state_format.rs`、SoC と board は schema 7)、途中保存からの継続 (`state_restore.rs`)、lenient reset 表の再生成照合を持ち、board は AF 経路と LD2 / B1 / VCP を STM32_open_pin_data (`STM32F446R(C-E)Tx.xml`、GPIO IP、NUCLEO-F446RE の .ioc) と照合する。
 
@@ -2052,9 +2076,9 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 24 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 30 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
-ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。タンパー検出時を除き backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、電源投入に当たる ELF の読み込み時に全 RAM を 0 で埋める。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
+ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の初期値は 0 とし、対応する ECC 符号を暗黙に持つ。タンパー検出時を除き backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、電源投入に当たる ELF の読み込み時に全 RAM を 0 で埋める。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。通常モードでは書き込みが直接 RAM に残り、厳密モードでは未書き戻しのラインをリセット時に破棄する。
 
 **時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む (RM0433 Rev 9 §8.5.6 Figure 49 p.351)。PM0253 Rev 6 §4.4.4 Table 75 p.215 は TENMS を 10 ms 用と定義するが、H743 の SYST_CALIB は RM0433 Rev 9 §19.1.1 p.752 に従い 0x3E8 固定 (1 MHz で 1 ms、NOREF = SKEW = 0)。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
 
@@ -2125,11 +2149,19 @@ RTCAPBEN が 0 の間は読み出し値を 0 とし、書き込みを無視す�
 
 PC13、PI8 (端子のある品種のみ)、PC1 でエッジまたは連続サンプルを判定する。PC13 はタイムスタンプにも使う。マスクと NOERASE がともに 0 の場合、タンパー検出で BKP 全語を消去し、§46.3.1 に従い backup SRAM を保護する。保護中は読み値を 0 とし、0 のワード書き込みで全消去と保護解除を即時に完了する。プルアップの充電時間、VBAT への切り替え、電圧と温度による内部入力は再現しない。RTC_OUT、校正クロック出力、外部基準クロック検出の有効化は診断を出して停止する。
 
+**外部メモリ** (RM0390 §11、RM0351 §16、RM0433 §22)
+
+F446 と L476 の LQFP64 では PD0、PD1 等が未結線のため外部メモリを接続できない。AHB3 のゲートとリセットは各 SoC で処理し、バンク設定レジスタを共通化する。RM0390 表 42 に従い NAND はバンク 3 のみとし、SVD の PCR2 は採用しない。L476 に SDRAM レジスタは設けない。H7 は AF12 の固定配線を使い、NE1〜4、NAND、SDRAM ごとにイメージを所有する。SDRAM は電源投入後 100 µs とし、競合なしでコマンド発行時のクロックから期限を求める。リフレッシュ回数はまとめて進める。入力ファイルには書き戻さない。
+
+**キャッシュ** (PM0253 §4.8)
+
+`enable_exact_cache` を選んだ場合に限り、命令とデータを各 16 KiB、32 バイト単位で保持する。置換はラウンドロビンとし、投機的な補充とキャッシュ自体の待ち時間は再現しない。FMC の通常メモリ領域は 32 バイト単位で補充し、書き戻し時にバンク設定を検査する。DMA は主記憶に直接アクセスする。通常は従来のコヒーレントな経路を使う。
+
 **RAMECC** (RM0433 Rev 9 §§3.2〜3.4、Table 11、Table 147)
 
 D1、D2、D3 にそれぞれ 5、5、2 個のモニタを置く。専用の RCC ゲートはなく、システムリセットでレジスタを初期化する。各モニタの割り込み許可と、GIE で有効にした全体の許可の論理和を MxSR に適用し、3 系統を IRQ 145 にまとめる。MxSR は 0 を書いたビットだけを消す。§3.4.6 に従い、上位データレジスタは AXI SRAM と ITCM に限る。両品種の SVD にこの IRQ はなく、M2〜M4 の FECR の位置にも誤りがある。照合試験では §3.4.7 の 0x20 間隔と Table 147 を採用した。
 
-基板の `report_ram_error` は RAM の内容を変えずに単一誤りまたは二重誤りを通知する。ECCELEN が有効なら、フラグが残っていないときに限り、ワード番号と現在のデータを記録する。AXI SRAM と ITCM は 8 バイト単位、DTCM は交互に並ぶ二つの 32 bit ポートごとに 8 バイト刻み、ほかは 4 バイト単位である。通常のメモリアクセスには処理を加えない。ETM RAM への注入、不完全書き込み時の二重誤り、訂正処理は扱わず、FECR は 0 とする。基板試験では復元後の NVIC の保留ビットとリセット後の状態を確認した。
+基板の `report_ram_error` は RAM の内容を変えずに単一誤りまたは二重誤りを通知する。ECCELEN が有効なら、フラグが残っていないときに限り、ワード番号と現在のデータを記録する。AXI SRAM と ITCM は 8 バイト単位、DTCM は交互に並ぶ二つの 32 bit ポートごとに 8 バイト刻み、ほかは 4 バイト単位である。`inject_ram_fault` は整列した RAM ワードのデータと検査ビットを反転する。RM0433 §2.4 に従い 32 / 64 bit に 7 / 8 bit の検査符号を用い、正常時は符号を暗黙に表す。検査行列は非公開のため奇数重みの列を使い、FECR にはシンドロームを記録する。読み出しで単一誤りを訂正し、二重誤りでは生データを返す。ETM RAM は対象外。基板試験では復元後の NVIC の保留ビットとリセット後の状態を確認した。
 
 **DAC** (RM0433 Rev 9 §§25.4.4、26.4、26.7)
 
@@ -2200,21 +2232,23 @@ RTC 対応後、最適化前の dev ビルド (opt-level=3、debug=1) に一時�
 
 検証は、IP 単体の契約テストと SVD との照合、SoC のクロック・pad・低電力・保存と復元、`tests/firmware-hal-eth` (stm32h7xx-hal の example を変更せずに使う) の link 検出、`tests/firmware-embassy-eth` (embassy-net 0.8) の ARP と UDP echo、Hubris (「Tock / Hubris test layer」) で行う。bare-metal の `tests/firmware/eth_ping.c` は 64 MHz のまま ARP の要求、UDP の ping、echo を行う。`arm-none-eabi-gcc` だけで作れ、7M tick 以内に link が上がるので、scenario の例 `nucleo_eth_udp.ts`、web のサンプル、CLI のテスト、CLI と WASM の比較 (`pnpm test:scenario-equivalence`) に使う。embassy-net の firmware は、scenario の例 `nucleo_embassy_udp.ts` で reset から動かし、H743 と H753 の両方で CLI と WASM の結果を比較する。Rust の fixture 2 つを既存の crate と分けたのは、feature と lock file の変更で既存の pin 済み firmware が変わるのを避けるためである。
 
-**DMA1 / 2 と DMAMUX1** (RM0433 Rev 9 §2.1 Table 3 pp.104–105、§17.3.1 Table 123 p.696): F4 と共有する stream engine を各 8 本使う。SxCR[27:25] は予約で、書き込みを無視し 0 を返す。M2M は両 controller で可能とし、flash は読み出しのみ、AXI SRAM と SRAM1〜4 は読み書きを許す。ITCM / DTCM への読み書きでは TEIF を立て EN を落とし、TEIE があれば割り込みを出す。DMA1 の IRQ は 11〜17、47、DMA2 は 56〜60、68〜70。AHB1ENR と AHB1RSTR で個別に制御する。バス競合や転送時間は再現せず、要求が続く間は同一 tick で処理する。burst、FIFO の詰め替え、周辺側のフロー制御は対象外。
+**DMA1 / 2 と DMAMUX1** (RM0433 Rev 9 §2.1 Table 3 pp.104–105、§17.3.1 Table 123 p.696): F4 と共有する stream engine を各 8 本使う。SxCR[27:25] は予約で、書き込みを無視し 0 を返す。M2M は両 controller で可能とし、flash、AXI SRAM と SRAM1〜4 は読み書きを許す。ITCM / DTCM への読み書きでは TEIF を立て EN を落とし、TEIE があれば割り込みを出す。DMA1 の IRQ は 11〜17、47、DMA2 は 56〜60、68〜70。AHB1ENR と AHB1RSTR で個別に制御する。バス競合や転送時間は再現せず、要求が続く間は同一 tick で処理する。PFCTRL の最終要求は SoC の dma_last_request で受ける。SDIO との接続と TRBUFF による時間差は未実装。
 
-DMAMUX1 は C0〜7 を DMA1、C8〜15 を DMA2 に直結する。通過モードのみで、同期と RG0〜7 の有効化では停止する。同期を使わないため SOF は立たず DMAMUX1_OVR (IRQ 102) は発生しない。USART1、2、3、UART4、5、USART6、UART7、8 の RX 要求番号は順に 41、43、45、63、65、71、79、81、TX はそれぞれ +1。CR3.DMAR / DMAT と RXNE / TXE に従い、RDR / TDR と方向を照合する。SPI1〜5 と I2C1〜3 の要求は §10.14 の「SPI と I2C」の表で同じように照合する。TIM1〜4、8、5、6 / 7、15〜17 の要求番号は順に 11〜32、47〜53、55〜60、69 / 70、105〜112 で、UP と CHx を §10.18 と同じパルスとして扱う。PAR は要求元に依存しない。TIM6 / 7 は UP のみで、TIM4_CH4、TIM15_CH2 に要求線はない。TRIG / COM の要求も転送する (RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699、stm32-metapac 21 の STM32H743ZI と照合)。DMAREQ_ID、SYNC_ID、SIG_ID はそれぞれ 7、3、3 bit (同 §§17.6.1、17.6.7 pp.708–709、712)。
+DMAMUX1 は C0〜7 を DMA1、C8〜15 を DMA2 に直結する。同期と要求生成の超過を IRQ 102 に出す。USART1、2、3、UART4、5、USART6、UART7、8 の RX 要求番号は順に 41、43、45、63、65、71、79、81、TX はそれぞれ +1。CR3.DMAR / DMAT と RXNE / TXE に従い、方向を照合する。SPI1〜5 と I2C1〜3 の要求は §10.14 の「SPI と I2C」の表で同じように照合する。TIM1〜4、8、5、6 / 7、15〜17 の要求番号は順に 11〜32、47〜53、55〜60、69 / 70、105〜112 で、UP と CHx を §10.18 と同じパルスとして扱う。PAR は要求元に依存しない。TIM6 / 7 は UP のみで、TIM4_CH4、TIM15_CH2 に要求線はない。TRIG / COM の要求も転送する (RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699、stm32-metapac 21 の STM32H743ZI と照合)。DMAREQ_ID、SYNC_ID、SIG_ID はそれぞれ 7、3、3 bit (同 §§17.6.1、17.6.7 pp.708–709、712)。
 
 **MDMA** (RM0433 Rev 9 §14.2 p.611、§14.3.9 Table 106 pp.617–618、§§8.7.28、8.7.40 pp.431、453) は 0x5200_0000 に 16 channel を持ち、AHB3ENR.MDMAEN と AHB3RSTR.MDMARST で制御する。SWRM=1 で EN を立て、SWRQ で転送する。TRGM により 1 要求の範囲をバッファ (TLEN+1 byte)、ブロック、反復を含むブロック、連結リスト全体から選ぶ。BRC 回の反復では BRUR の値を転送元と転送先のアドレスに個別に加減する。CxLAR が 0 でなければ AXI 経由で次の CxTCR〜CxMDR を読み込む。データ幅は 1 / 2 / 4 / 8 byte で、アドレスの固定・増減と増減幅、詰め替え、拡張・切り捨て、byte / halfword / word の入れ替えを扱う。CxTCR の SINC または DINC が予約値 01 なら停止する。
 
-転送元は SBUS、転送先は DBUS でポートを選ぶ。1 は AHBS 経由の ITCM / DTCM (最大 4 byte)、0 は AXI SRAM、flash (読み出しのみ)、SRAM1〜4、backup SRAM と D1〜D3 の実装済み周辺に届く。ポート違い、到達不能、非整列などは CxESR に記録し、TEIF を立てて EN を落とす。TC / BT / BRT / CTC / TE の各フラグは CxIFCR で消去する。割り込みを許可したフラグの論理和を channel ごとに GISR0 に示し、全 channel の論理和を IRQ 122 に出す。要求が競合した場合は PL が高い順、同じなら channel 番号の小さい順とし、バッファ境界で再調停する。バス競合と burst 長による時間差は扱わず、要求を同一 tick 内で処理し、次の命令境界で割り込みを反映する。
+転送元は SBUS、転送先は DBUS でポートを選ぶ。1 は AHBS 経由の ITCM / DTCM (最大 4 byte)、0 は AXI SRAM、flash、SRAM1〜4、backup SRAM と D1〜D3 の実装済み周辺に届く。ポート違い、到達不能、非整列などは CxESR に記録し、TEIF を立てて EN を落とす。TC / BT / BRT / CTC / TE の各フラグは CxIFCR で消去する。割り込みを許可したフラグの論理和を channel ごとに GISR0 に示し、全 channel の論理和を IRQ 122 に出す。要求が競合した場合は PL が高い順、同じなら channel 番号の小さい順とし、バッファ境界で再調停する。バス競合と burst 長による時間差は扱わず、要求を同一 tick 内で処理し、次の命令境界で割り込みを反映する。
 
-ハードウェア要求 (SWRM=0、TSEL)、CxMAR / CxMDR による転送後の書き込み、リスト全体の転送中の循環や TRGM の変更、65536 byte を超えるブロック、同一要求内の同じ channel の再起動、転送中の自 channel や RCC の AHB3ENR / AHB3RSTR への書き込みでは strict / lenient ともに channel 番号と対象フィールドを示して停止する。
+DMA の TC、QUADSPI、DMA2D の要求は TSEL で選び、ハードウェア要求の完了時に CxMAR / CxMDR で応答する。リスト全体の転送中の循環や TRGM の変更、65536 byte を超えるブロック、同一要求内の同じ channel の再起動、転送中の自 channel や RCC の AHB3ENR / AHB3RSTR への書き込みでは strict / lenient ともに channel 番号と対象フィールドを示して停止する。
 
-**BDMA と DMAMUX2** (RM0433 Rev 9 §§8.7.31、8.7.43 pp.435、458、§16.3 Table 118 p.673、§17.3.3 Table 128 p.700) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10、SPI6 は 11 / 12、I2C4 は 13 / 14 (§10.14 の「SPI と I2C」)。I2C4 は PSIZE が 8 bit、どちらも PINC = 0 のときだけ受け付ける。要求 1〜8 (要求生成器)、15 / 16 (SAI4) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期 (SE)、イベント生成 (EGE)、要求生成 (GE) は strict / lenient ともに停止し、DMAMUX2_OVR (IRQ 128) は発生しない。
+**BDMA と DMAMUX2** (RM0433 Rev 9 §§8.7.31、8.7.43 pp.435、458、§16.3 Table 118 p.673、§17.3.3 Table 128 p.700) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10、SPI6 は 11 / 12、I2C4 は 13 / 14 (§10.14 の「SPI と I2C」)。I2C4 は PSIZE が 8 bit、どちらも PINC = 0 のときだけ受け付ける。要求 1〜8 は要求生成器。15 / 16 (SAI4) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期と要求生成の超過を IRQ 128 に出す。
 
 BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る。通常モードでは CNDTR が 0 になると EN を立てたまま要求の処理を止める。CNDTR の再設定にはソフトウェアで EN を落とす必要があり、ハードウェアが EN を落とすのは転送エラー時だけである (RM0433 Rev 9 §16.3.5)。範囲外では TEIF を立てて EN を落とし、TEIE があれば割り込みを出す。バス競合は扱わず、要求が続く間と MEM2MEM の転送中は同一 tick で処理する。DBM では各バッファの完了時に CT を反転して転送数を再ロードする。EN が立っている間、CM0AR / CM1AR は DBM の非選択側だけ更新できる。MEM2MEM と CIRC または DBM の併用では停止する。
 
-**FMC** (RM0433 §22): AHB3ENR.FMCEN で register 窓を開く。BCR / BTR / BWTR、NAND と SDRAM の register は SVD の初期値を持つ。BCR1 は初期値 0x30DB で MBKEN が立っており、ST の SystemInit による 0x30D2 への変更を許す。MBKEN の 0 → 1、BCR1.FMCEN、NAND の有効化、SDRAM の動作指示、外部メモリ (0x6000_0000〜0x8FFF_FFFF、0xC000_0000〜0xDFFF_FFFF) のアクセスでは停止する。rev V では SystemInit の 0x5100_8108 への回避処理は実行されない。RCC_CIER は割り込み無効化のみ許す。
+**DMA2D** (RM0433 §18) は画素または CLUT の一項目ごとに 1 tick と設定した待ち時間を使う。途中の位置とパレットを保存し、行到達と完了を IRQ 90 と MDMA に伝える。
+
+**FMC** (RM0433 §22) では AHB3ENR.FMCEN でレジスタ窓を開く。CPU の静的バンクへの要求は一取引とし、非同期では ADDSET、ADDHLD、DATAST と取引内のバス切替、同期では CLKDIV、DATLAT とデータ幅から所要時間を求める。別取引間の競合と NWAIT による延長は含めない。NAND は既定で即時完了し、`attach_timed_nand` では読み出し・書き込み・消去の時間を tick で指定する。完了時に PG7 の FMC_INT を更新する。rev V では SystemInit の 0x5100_8108 への回避処理は実行されない。RCC_CIER は割り込み無効化のみ許す。
 
 **package**: SoC の構成 `Config` は `Part`、`Package` (`Lqfp144` と `Tfbga240`)、発振器を持つ。package で変わるのは、GPIO の bonded な pad、SYSCFG_PKGR (LQFP144 は 2、TFBGA240 は 8)、SYSCFG_PMCR の reset 値である。RM0433 Rev 9 §12.3.1 では、PXn_C だけが出ていて PXn が出ていない対の PXnSO が 0 (switch は閉)、それ以外は 1 (開) から始まる。TFBGA240 は 4 組の対を両方とも出しているので、PMCR は 0x0F00_0000 である。pad の一覧は `STM32H753XIHx.xml` と照合する。基板は Nucleo (LQFP144) だけで、TFBGA240 は後述の Gimlet の試験が SoC を直接組み立てて使う。
 
@@ -2227,7 +2261,7 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 - 内容は操作を受け付けた時点で最終値に変える。その bank を CPU が読む経路 (命令、データ、vector) は、queue が空になる時刻まで命令の完了を遅らせるので、途中の値は見えない。遅れは 1 命令の中で一度に進むため、`run_until` は指定した tick を超えて返ることがある。もう一方の bank は止まらずに読める。I-cache を模擬しないので、実機なら cache から動き続ける code も止まる。
 - 消去していない word に違う値を書くと、内容は AND になり、その word に 2 bit の ECC error を記録する。§4.3.9 は ECC が合わなくなる可能性を述べるだけで、ST は符号を公開していないので、最も悪い場合に固定した近似である。CPU が読むと BusFault になり、DBECCERR と ECC_FAR を残す。消去、ELF の読み込み、debugger の書き込みで消える。
 - sector の書き込み保護 (WPSN) は option byte の変更手順ごと扱う。変更にかかる時間は ST の資料に無いので 100 ms とした。ほかの option byte の変更、bank swap、CRC unit は停止する。bank swap と CRC は ES0392 が使わないよう求めている (§2.2.9、§2.2.18)。
-- DMA、BDMA、MDMA、Ethernet による flash への書き込みと、操作中の bank や ECC error のある word の読み出しは停止する。
+- DMA1・2 と MDMA の flash 書き込みは CPU と同じ書き込みバッファを使う。DMA1・2 の読み出しは対象 bank の処理完了まで待つ。D3 外の flash に対する BDMA は TEIF を立てる。
 - 操作中に Stop / Standby に入る命令は、完了まで待つ (§4.6.2)。書きかけの buffer (WBNE) が残っていると実機は低電力に入れないので、停止して知らせる。
 - system reset は register と queue を初期化し、受け付けた書き込みと消去は完了したものとして残す。RM は中断した word や sector の内容を保証しない。中断した option byte の変更は元の値に戻る。
 
@@ -2249,11 +2283,11 @@ flash に書かない firmware を遅くしないために、flash の検査を�
 
 減ったのは、同時に行った、timer と MDMA の処理での不要な IRQ の走査の削除と、`step_one` の命令取得の変更による。共通の crate を使う F411 と F103 では、F411 の busy_loop の `step_one` が +0.36% で、ほかの増加は 0.1% 未満である。
 
-**QUADSPI** (RM0433 §23): `mimop-stm32-common` の `quadspi.rs` が indirect mode の read と write、32 byte の FIFO、clock の停止と再開、割り込みを扱う。auto-polling、memory-mapped、DDR、dual flash、alternate byte、SIOO、timeout counter、DMA (DMAEN) は、設定した時点で理由を付けて停止する。実機なら bus が待たされる DR のアクセス (転送中に FIFO の byte 数が足りない読み出しと、FIFO に入りきらない書き込み) も停止する。待ち時間を CPU に反映しないので、値を作って続けると実機と違う結果になるためである。転送の完了後 (BUSY = 0) の読み出しは、RM0433 の QUADSPI_DR の記述では FIFO が空でも待たされないので、停止しない。足りない byte の値は RM0433 に規定がなく、0 を返す。FIFO が満杯になった read は 4 byte 空くと再開する。期限は HASH / CRYP と同じく SPI / I2C の期限の cache に合流させ、1 命令ごとの経路には項を足していない。package と QUADSPI を加える前 (87808fc5) と比べた Callgrind の Ir / tick は、stm32h743 の 14 workload のうち 11 個で同じ値、spi_loop で +0.35% (45.18 → 45.34)、mdma_loop で +0.21%、i2c_loop で −0.12% である (同じ firmware を ubuntu:24.04 の container で計測)。他の SoC の変化は 0.05% 以内だった。`attach_qspi_flash` は flash を pad につなぐ。AF が合っていない pad では応答せず、外付けの mux、reset、chip の選択は、GPIO の level の条件 (`gates`) として表す。転送の途中で条件が外れた flash は、そこで選択から外れる。
+**QUADSPI** (RM0433 §23): `mimop-stm32-common` の `quadspi.rs` が indirect mode の read と write、32 byte の FIFO、clock の停止と再開、割り込みを扱う。メモリマップ読み出しはアクセスごとに端子経由で SDR コマンドを発行し、FSIZE の範囲を検査する。先読みと待ち時間は扱わない。auto-polling、DDR、dual flash、alternate byte、SIOO、timeout counter、DMA (DMAEN) は、設定した時点で理由を付けて停止する。実機なら bus が待たされる DR のアクセス (転送中に FIFO の byte 数が足りない読み出しと、FIFO に入りきらない書き込み) も停止する。待ち時間を CPU に反映しないので、値を作って続けると実機と違う結果になるためである。転送の完了後 (BUSY = 0) の読み出しは、RM0433 の QUADSPI_DR の記述では FIFO が空でも待たされないので、停止しない。足りない byte の値は RM0433 に規定がなく、0 を返す。FIFO が満杯になった read は 4 byte 空くと再開する。期限は HASH / CRYP と同じく SPI / I2C の期限の cache に合流させ、1 命令ごとの経路には項を足していない。package と QUADSPI を加える前 (87808fc5) と比べた Callgrind の Ir / tick は、stm32h743 の 14 workload のうち 11 個で同じ値、spi_loop で +0.35% (45.18 → 45.34)、mdma_loop で +0.21%、i2c_loop で −0.12% である (同じ firmware を ubuntu:24.04 の container で計測)。他の SoC の変化は 0.05% 以内だった。`attach_qspi_flash` は flash を pad につなぐ。AF が合っていない pad では応答せず、外付けの mux、reset、chip の選択は、GPIO の level の条件 (`gates`) として表す。転送の途中で条件が外れた flash は、そこで選択から外れる。
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。HRTIM、DMA2D、SAI、FDCAN、SDMMC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。SAI、SDMMC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` と `mimop-nucleo-h753zi` は `mimop_stm32h743::mb1364` で共有する MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -2292,13 +2326,13 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 
 **rev V エラッタ** (ES0392 Rev 16 §1 Table 3 pp.2–6 の V 欄と各節の発生条件による。今回のエラッタ動作の追加はない。)
 
-- §§2.1.1–5 の write-through 破損、MPU 違反先への PLD、MBIST、ECC、invalidate 後の不整合は、実 cache と投機的な読み込みがないため再現しない。
+- §§2.1.1–5 の write-through 破損、MPU 違反先への PLD、MBIST、ECC、invalidate 後の不整合は、シリコン固有の不具合としては再現しない。
 - §2.1.6 の FPU IRQ 81 欠落は、FPU から割り込みを出さない現状と一致する。
 - §§2.2.1、2.2.17、2.2.23–24 のリセット停止、RDP 連続解除、低電圧時の WWDG、改ざん時の RAM 消去は watchdog、保護変更、tamper が対象外。
 - §2.2.21 本文の 400 MHz 制限は Y / W 用。V では VOS0 の 480 MHz を許す。§§2.2.20、2.2.25、2.2.30–33 の LSI / LSE、CSS、PC13 干渉、バックアップ電源の異常は発振と電源を理想化しており再現しない。
 - §§2.3.1、2.4.1 の MDMA 予約 ITCM 書き込み時のエラー欠落、BDMA のエラーとフラグ消去の競合は、範囲外をエラーとし転送を逐次処理するため再現しない。
 - §§2.5.1–4 の DMAMUX オーバーランフラグ欠落と誤配送は同期・要求生成が対象外。§2.5.5 の記載訂正には対応済み (RGCFR は書き込み専用、読み値 0)。
-- §§2.6.1–2、2.6.4–5 の FMC 同期読み出し、NAND、非整列読み出し、PSRAM クロックは外部メモリが対象外。
+- §§2.6.1–2、2.6.4–5 の FMC 同期読み出し、NAND、非整列読み出し、PSRAM クロックの不具合は対象外。
 - §§2.16.1–4 の TIM トリガ、連続比較の取りこぼし、OCREF_CLR と PWM の異常は、外部リセットや比較回路内部のタイミングを扱わないため再現しない。
 - §§2.20.4、2.21.1 の USART / LPUART と DMA の競合停止は同時要求を逐次処理するため再現しない。§§2.20.2–3、2.20.5–6、2.21.2 の同期通信、雑音、自動ボーレート、低 BRR のジッタもバイト単位の通信では対象外。
 - §§2.18.2、2.18.4 の共有 EXTI 線での割り込み消失とデバッグ停止中のアラーム再発は再現しない。§§2.2.4、2.2.6–7 の SysTick 分周と flash ECC アドレス異常は V 非該当。PLL と EXTI 本体の固有項目は同表にない。
@@ -2322,13 +2356,19 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 
 **stage 2 以降**:
 
-- DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
+- DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC のバス競合、RNG の割り込みと異常検出。
 - MDMA のハードウェア要求と転送後のマスクデータ書き込み。
 - 版を固定した stm32h7xx-hal と embassy の例には MPU または BDMA を検証するものがない。stm32h7xx-hal で MPU を使う例は、未モデルの FMC の SDRAM か、別の基板 (STM32H747I-DISCO) の表示器を必要とする。Ethernet の例は MPU を使わない。BDMA の例 (`i2c4_bdma`) は I2C4 につないだ touch panel の応答を前提とし、まだ fixture にしていない。MPU は CMSIS の C と asm、BDMA は asm のみで検証する。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
 - rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
 
 ### 10.20 STM32 の USB フルスピードデバイス
+
+`mimop::usb::bus` は 12 MHz 単位で LS / FS / HS の転送を扱う。最大 1024 バイトで、
+同時刻は接続・ポート変化、フレーム、転送、DMA、IRQ の順。HS のマイクロフレームは
+1500 単位。ハブの下流リセットは 10 ms。変換器はポートごとに 1 件を保持する。
+CH32X035 同士ではホスト側が両方を進め、同時刻はデバイス側の CPU を先に実行する。
+保存時は転送途中の応答と変更済みセクタを含め、復元時に期日を再計算する。
 
 仮想ホストは RP 系と共通の `mimop::components::usb_host::Host` を使う。
 `UsbDevicePort` の token と handshake を別の時刻に処理する。IN はホストの ACK で
@@ -2719,6 +2759,14 @@ VCD stimulus は board の `pin_by_name` で信号名を自動対応する。mim
 
 デバイスからの出力は UART と同じ実行境界で Session が一度だけ取り出す。端末とブラウザは各自の読み取り位置を持つ。USB 未使用時は出力を取り出すために基板の端子を照会しない。RP2040 の Embassy `usb_serial` を使い、列挙前の入力、抜き差し、再生、送信待ちでの保存と復元について適用 tick と出力の一致を検査した。CLI では PTY の往復とファイルへの出力を検査した。
 
+#### CAN の接続
+
+`CanSession` は 1 本の仮想バスと各ボードの HCLK の端数を保持し、同時刻ではバスのイベント、ボードの登録順に処理する。時刻は ps 単位で、既定の伝搬遅延は 0。ホストの CAN デバイスには接続しない。
+`CanBus` は識別子、SRR、IDE、RTR を送信順に比較し、CRC とスタッフビットを含むフレーム長から完了時刻を求める。受信フィルタと ACK は独立で、監視だけのノードは ACK を返さない。
+CAN FD では BRS から CRC delimiter までを data bit rate で送り、各ノードの sample point のずれを再同期を含めてビットごとに積算する。読み違えるノードがあれば、その位置でエラーにする。
+STM32 のメールボックス、フィルタ RAM、FIFO、割り込みは共通の bxCAN モデルが持つ。H743 の FDCAN は、message RAM を共有する 2 つの controller、較正器、TTCAN を 1 つのモデルにまとめ、kernel clock の周期で時刻を数える。ボードの状態とバスの送信中のフレーム、入力待ち行列を一緒に保存する。
+`mimop can file.json --vcd bus.vcd` は複数のボードを 1 本のバスにつなぐ (docs/connecting.md)。`inject` のフレームはビット時間と sample point の組ごとに 1 つの送信元のノードから送る。フレームごとにノードを作ると、先に注入したノードが後のフレームに ACK を返してしまう。1 台のボードでは、シナリオの `s.can(n)` が相手のノードになる。ファームウェアが送り、ACK を受けたフレームは、ステップの境界で UART の行、Ethernet のフレームに続いて観測する。
+
 #### Ethernet の接続
 
 `--ethernet` は起動時にケーブルをつなぎ、`--pcap FILE` は両方向の frame を記録し、`--pcap-in FILE --pcap-in-at TIME` は pcap の frame を基板に送る。基板は `BoardInput::ethernet()` で port (`EthernetHost`) を渡し、`Session` が時刻と順序を管理する。CLI は基板の型を知らない。
@@ -2843,7 +2891,7 @@ release の CLI で `--steps` の 100k と 300k の差から求めた Ir/step (C
 
 #### Next stages
 
-ブラウザでは `mimop.toml` に部品またはシナリオがあるものを全基板共通のプロジェクト一覧に、それ以外を選択中の基板のファームウェア一覧に載せる。`examples/press` は同じディレクトリの定義とシナリオを読み、配布済みの `scenario-s1.elf` を使う。共有リンク、`?project=`、`?board=` の順で開く対象を決める。
+ブラウザでは `mimop.toml` に部品またはシナリオがあるものを全基板共通のプロジェクト一覧に、それ以外を選択中の基板のファームウェア一覧に載せる。`examples/press` だけは CLI の例と共用で、`web/samples` の外にある定義、firmware、シナリオをそのまま読む。共有リンク、`?project=`、`?board=` の順で開く対象を決める。
 
 ### 11.10 ブラウザからのネイティブ実行の観測と操作
 
@@ -4500,7 +4548,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - ATmega328P 側は GPIO / USART0 (TX/RX) / Timer0/1/2 / ADC / SPI / TWI / EEPROM / 外部割込 (INT0/1) / ピンチェンジ割込 (PCINT0/1/2) / アナログコンパレータ / ウォッチドッグ までを実装済み (§10.7)。Arduino UNO で標準的に使われる主要ペリフェラルが揃っており、外部 SPI/I2C/UART/GPIO 部品に対応するファームウェアが動かせる状態にある。
 - 統合検証: ATmega328P については (1) ハンドアセンブリ firmware E2E と (2) 本物の Arduino C++ sketch を PlatformIO でビルドする E2E の二層で固定している (§13.2)。後者は uv 管理の PlatformIO で `[env:<sketch>]` ごとに sketch を分離し、Intel HEX を経由してエミュレータにロードする。これにより Arduino core / avr-libc / Arduino ライブラリ (Wire、EEPROM、`<avr/wdt.h>` 等) のパスまで含めて動作することを CI で継続的に検証する。
 - Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため先行可能。S-3 完了後に S-1 (Layer 1 runner) に進むと、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットがある**。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
-- 公開とリリース: 全 crate は同一 version で同時にリリースし、`mimop-testkit` (テスト専用) と `mimop-wasm` (Web 版専用) は crates.io に publish しない。crates.io の package には `src/`・README・LICENSE だけを入れ、テストと fixture は入れない (兄弟 crate の firmware を相対 path で参照し、pico-sdk 由来の BSD-3-Clause ファイルを含むため。`THIRD_PARTY_NOTICES.md`)。publish 順序の計算、package 内容の検査、tag 検査は `scripts/release.py` に置き、tag push で動く `.github/workflows/release.yml` が CLI バイナリ (Linux x86_64/aarch64、macOS aarch64、Windows x86_64) の GitHub Release と crates.io publish を行う。Web 版は `.github/workflows/pages.yml` が `main` から GitHub Pages (`/mimop/`) へ deploy する。手順は `docs/RELEASING.md`。RP2350 の Hazard3 (RISC-V) は R-3 段階 A まで実装済みである (§10.12)。
+- 公開とリリース: 全 crate は同一 version で同時にリリースし、`mimop-testkit` (テスト専用) と `mimop-wasm` (Web 版専用) は crates.io に publish しない。crates.io の package には `src/`・README・LICENSE だけを入れ、テストと fixture は入れない (兄弟 crate の firmware を相対 path で参照し、pico-sdk 由来の BSD-3-Clause ファイルを含むため。`THIRD_PARTY_NOTICES.md`)。publish 順序の計算、package 内容の検査、tag 検査は `scripts/release.py` に置き、tag push で動く `.github/workflows/release.yml` が CLI バイナリ (Linux x86_64/aarch64、macOS aarch64、Windows x86_64) の GitHub Release と crates.io publish を行う。Web 版と文書は `ci.yml` の `deploy` job が `main` から <https://mimop.dev> へ deploy する。文書は `docs/site` の Starlight が README と `docs/*.md` をそのまま変換したもので、Markdown は GitHub とサイトで共有する。手順は `docs/RELEASING.md`。RP2350 の Hazard3 (RISC-V) は R-3 段階 A まで実装済みである (§10.12)。
 
 重要なのは、性能最適化より先に、正しさを検証できるループを閉じることである。テスト基盤が整えば、AI Agent による実装も小さな差分に分解しやすくなる。
 
@@ -4753,6 +4801,8 @@ PL022 は通常の Motorola マスターのフレーム単位の期限を維持�
 
 循環する ITR は同じ時刻に各経路の立ち上がりと立ち下がりを各 1 回まで、インスタンス順に伝える。TRC はリセット前の値を取り込む。H7 の HRTIM はマスタと A〜E の次の比較、一周、デッドタイム終了のうち最も早い時刻に進み、同時刻のイベントをまとめて出力と取り込みに渡す。
 
+STM32 のシステムブレークはロック設定と異常信号が変化した時に反映する。USB の SOF はホストがフレームを開始した時に ITR に渡す。HRTIM の故障入力と外部イベントは遷移中だけ次の標本化時刻を予約する。外部イベントは各タイマでマスクする前に ADC へ渡す。バーストモードでは休止と動作の切り替え時刻を計算する。バースト DMA は選択したレジスタと転送位置を保存する。
+
 ### CH32X035 の USART
 
 半二重では TX 端子の解決後の値を 3 回標本化する。LIN のブレーク終了と SIR パルスの終端は期限で処理する。
@@ -4787,3 +4837,10 @@ FNC_RETURN と例外の入退場では遷移先とスタックフレームを検
 Secure 専用の従来経路はブロック入口で選ぶ。属性変更や状態遷移でブロックを
 終了し、デコード済み命令の再利用時も実行権限を確認する。保存状態には
 両バンク、例外の復帰情報、遅延保存中の FP 状態を含める。
+
+## ボード定義
+
+配線と外観は各クレートの board.toml に置く。端子はコネクタ名と位置で識別し、複数の端子から同じ信号を参照できる。GPIO 番号とパッケージの端子を各ボードに転記すると、数え間違いや SoC 定義とのずれが生じる。そこで SoC の pads.toml から対応表を生成し、ボードには別名と未使用端子だけを記す。
+コネクタは実物の順に端子名を並べ、開始番号と向きから位置を、信号の用途や電源名から色を決める。Rust で配線する場合は電気情報を省略できる。
+
+Nucleo-64 の配置は mimop に同梱し、端子の割り当ては各ボードで指定する。ブリッジは構成名で切り替える。組み込み用の定数とブラウザの表は `python3 scripts/boards.py` で生成する。外部ファイルは起動時に解決し、保存データには定義のハッシュを含める。

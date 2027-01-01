@@ -91,11 +91,11 @@ impl Stm32h743Bus {
             self.gpio[port].set_af_output(pin, None);
             self.dirty_ports |= 1 << port;
         }
-        for line in 0..8 {
-            let (port, pin, af) = if line < 3 {
-                (PortId::C, 6 + line, 1)
-            } else {
-                (PortId::A, 5 + line, 2)
+        for line in 0..10 {
+            let (port, pin, af) = match line {
+                0..=2 => (PortId::C, 6 + line, 1),
+                3..=7 => (PortId::A, 5 + line, 2),
+                _ => (PortId::G, line - 2, 2),
             };
             if self.alternate(port, pin, af) {
                 self.routes.hr.push((port as usize, pin, line));
@@ -269,9 +269,36 @@ impl Stm32h743Bus {
         }
     }
 
+    pub(crate) fn core_lockup(&mut self, now: Tick) {
+        if self.break_locks & 64 != 0 {
+            self.lockup_break = true;
+            self.system_break(true, now);
+        }
+    }
+    pub(super) fn system_break(&mut self, memory_fault: bool, now: Tick) {
+        // Clearing an ECC flag must not release a break that lockup still holds.
+        let active = memory_fault || self.lockup_break;
+        for id in [
+            TimId::Tim1,
+            TimId::Tim8,
+            TimId::Tim15,
+            TimId::Tim16,
+            TimId::Tim17,
+        ] {
+            self.tim[id as usize].system_break(active, now);
+        }
+        if self.rcc.link_enabled(crate::hrtim::GATE) {
+            let clock = self.hrtim_clock();
+            let h = self.hrtim.get_or_insert_with(Default::default);
+            h.configure(now, clock);
+            h.system_fault(active);
+        }
+        self.invalidate_linked_timers();
+        self.drive_timers();
+    }
     pub(super) fn drive_hrtim(&mut self) {
         for &(port, pin, line) in &self.routes.hr {
-            self.gpio[port].set_af_output(pin, self.hrtim.as_ref().map(|h| h.pad(line)));
+            self.gpio[port].set_af_output(pin, self.hrtim.as_ref().and_then(|h| h.drive(line)));
             self.dirty_ports |= 1 << port;
         }
     }
@@ -295,15 +322,32 @@ impl Stm32h743Bus {
             .filter_map(|(t, mask)| t.output_deadline(mask).or_else(|| t.auto_enable_deadline()))
             .min()
     }
+    pub(super) fn invalidate_linked_timers(&mut self) {
+        self.timer_events.invalidate_all();
+        self.lines_dirty = true;
+        self.deadline.set(None);
+        for id in TimId::ALL {
+            self.timer_lines_dirty |= id.irq_mask();
+        }
+    }
     pub(super) fn sync_timers(&mut self, now: Tick) {
         let mut dac = 0u16;
+        let mut can = [0u8; 14];
         for (i, t) in self.tim.iter_mut().enumerate() {
             let changed = if self.adc.watched & (1 << i) != 0 {
                 let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
+                if i == TimId::Tim12 as usize {
+                    for edge in [1, 2] {
+                        if edges.trgo() & edge != 0 {
+                            self.mux.edge(Some(7), Some(7), edge == 1);
+                        }
+                    }
+                }
                 self.adc.model.timer_edges(i, edges, now);
                 if edges.trgo() & 1 != 0 {
                     dac |= self.adc.dac_mask & (1 << i);
                 }
+                can[i] = (edges.trgo() & 3) as u8;
                 changed
             } else {
                 self.timer_requests.sync(i, t, now)
@@ -320,13 +364,11 @@ impl Stm32h743Bus {
             self.dac_edge(crate::dac::Trigger::Tim(dac.trailing_zeros() as usize), now);
             dac &= dac - 1;
         }
+        for i in mimop_stm32_common::boundary::indices(self.can.watched.into()) {
+            self.fdcan_timer(i, can[i]);
+        }
         if self.timer_requests.propagate(&mut self.tim, now) {
-            self.timer_events.invalidate_all();
-            self.lines_dirty = true;
-            self.deadline.set(None);
-            for id in TimId::ALL {
-                self.timer_lines_dirty |= id.irq_mask();
-            }
+            self.invalidate_linked_timers();
         }
         if self.adc.watched != 0 {
             self.adc_changed();
@@ -334,7 +376,72 @@ impl Stm32h743Bus {
         self.drive_timers();
         self.sample_ports();
     }
+    pub(super) fn sample_hrtim_inputs(&mut self) {
+        if self
+            .hrtim
+            .as_ref()
+            .is_none_or(|h| h.flt == [0; 2] && !h.events_used())
+            || !self.rcc.link_enabled(crate::hrtim::GATE)
+        {
+            return;
+        }
+        use PortId::*;
+        let pins = [(A, 15), (C, 11), (D, 4), (B, 3), (G, 10)].map(|(port, pin)| {
+            self.alternate(port, pin, 2)
+                .then(|| self.gpio(port).pad_levels() & (1 << pin) != 0)
+        });
+        self.hrtim.as_mut().unwrap().fault_inputs(self.now, pins);
+        if self.hrtim.as_ref().unwrap().events_used() {
+            let pads = [
+                (C, 10, 2),
+                (C, 12, 2),
+                (D, 5, 2),
+                (G, 11, 2),
+                (G, 12, 2),
+                (B, 4, 3),
+                (B, 5, 3),
+                (B, 6, 3),
+                (B, 7, 3),
+                (G, 13, 2),
+            ]
+            .map(|(port, pin, af)| {
+                self.alternate(port, pin, af)
+                    .then(|| self.gpio(port).pad_levels() & (1 << pin) != 0)
+            });
+            let h = self.hrtim.as_mut().unwrap();
+            h.event_inputs(pads);
+            let pulses = std::mem::take(&mut h.pulses);
+            if pulses != 0 {
+                self.adc.model.hrtim_edges(pulses, self.now);
+                self.update_adc_deadlines(self.now);
+            }
+        }
+        self.deadline.set(None);
+        self.lines_dirty = true;
+        self.drive_hrtim();
+    }
+    /// Pulses on the internal signals that `source` selects, one for each external event.
+    pub(super) fn hrtim_events(&mut self, source: u32, pulses: [bool; 10]) {
+        if !self.rcc.link_enabled(crate::hrtim::GATE) {
+            return;
+        }
+        let now = self.now;
+        let Some(h) = self.hrtim.as_mut().filter(|h| h.events_used()) else {
+            return;
+        };
+        h.sync(now);
+        h.internal_events(source, pulses);
+        let pulses = std::mem::take(&mut h.pulses);
+        if pulses != 0 {
+            self.adc.model.hrtim_edges(pulses, now);
+            self.update_adc_deadlines(now);
+        }
+        self.deadline.set(None);
+        self.lines_dirty = true;
+        self.drive_hrtim();
+    }
     pub(super) fn timer_aux(&mut self) {
+        self.sample_hrtim_inputs();
         if !self.timer_requests.auxiliary_inputs() {
             return;
         }
@@ -415,6 +522,19 @@ impl Stm32h743Bus {
             {
                 self.dac_edge(crate::dac::Trigger::Exti9, self.now);
                 self.adc_changed();
+            }
+            for line in [0, 2] {
+                if changed & (1 << line) != 0 && (self.exticr[0] >> (line * 4)) & 15 == port as u32
+                {
+                    let high = levels & (1 << line) != 0;
+                    if line == 0 && self.rcc.dma_clocks() != 0 {
+                        self.mux.edge(Some(6), Some(6), high);
+                    }
+                    if self.rcc.bdma_enabled() {
+                        let n = (line / 2) as u8;
+                        self.mux2.edge(Some(14 + n), Some(20 + n), high);
+                    }
+                }
             }
             if self.adc.pads {
                 for line in [11, 15] {
@@ -520,10 +640,18 @@ impl Stm32h743Bus {
         }
         if let Some(before) = before {
             let e = self.tim[i].write_edges(before, offset, value & lanes);
+            if i == TimId::Tim12 as usize {
+                for edge in [1, 2] {
+                    if e.trgo() & edge != 0 {
+                        self.mux.edge(Some(7), Some(7), edge == 1);
+                    }
+                }
+            }
             self.adc.model.timer_edges(i, e, self.now);
             if self.adc.dac_mask & (1 << i) != 0 && e.trgo() & 1 != 0 {
                 self.dac_edge(crate::dac::Trigger::Tim(i), self.now);
             }
+            self.fdcan_timer(i, (e.trgo() & 3) as u8);
             self.adc_changed();
         }
         self.drive_timers();

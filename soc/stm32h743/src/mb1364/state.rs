@@ -6,12 +6,13 @@ use mimop::{
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
-const SCHEMA_VERSION: u32 = 32;
+const SCHEMA_VERSION: u32 = 36;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {
     components: Vec<(super::BusComponentSpec, u8)>,
     soc: Stm32h743State,
+    upper_drive: GpioDrive,
     host_drive_mask: u64,
     host_adc: [Option<u32>; super::ADC_PADS.len()],
     host_drive_level: u64,
@@ -31,6 +32,7 @@ impl<M: Model> SaveState for Mb1364<M> {
             &Mb1364State {
                 components: self.components.clone(),
                 soc: self.system.to_state()?,
+                upper_drive: self.upper_drive,
                 host_drive_mask: self.host_drive.drive,
                 host_adc: self.host_adc,
                 host_drive_level: self.host_drive.level,
@@ -42,6 +44,12 @@ impl<M: Model> SaveState for Mb1364<M> {
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, Mb1364State) = decode_state(bytes, M::BOARD_ID, SCHEMA_VERSION)?;
+        if state.upper_drive.drive & !super::UPPER != 0
+            || state.upper_drive.level & !state.upper_drive.drive != 0
+        {
+            return Err(StateError::InvalidState("Invalid upper GPIO drive".into()));
+        }
+
         if state.soc.part() != M::PART || header.variant != mimop::state::variant_bytes(&M::PART)? {
             return Err(StateError::InvalidState(format!(
                 "STM32 part mismatch for {}",
@@ -68,6 +76,7 @@ impl<M: Model> SaveState for Mb1364<M> {
             components: state.components,
             system,
             host_adc: state.host_adc,
+            upper_drive: state.upper_drive,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,

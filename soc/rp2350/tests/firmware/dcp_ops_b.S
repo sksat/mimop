@@ -275,6 +275,18 @@ reset_handler:
     PCMP r15
     mrs  r0, apsr
     out1 208
+    args_ab
+    dcp_ddiv_m r0,r1,r0,r1,r2,r3,r4,r5,r6,r7,r12
+    out2 216
+    args_ab
+    dcp_dsqrt_m r0,r1,r0,r1,r4,r5,r6,r7,r12
+    out2 224
+    args_f
+    dcp_fdiv_m r0,r0,r1,r4,r5,r6,r7
+    out1 232
+    args_f
+    dcp_fsqrt_m r0,r0,r4,r5,r6,r7
+    out1 236
 
     add  r8, r8, #REC_IN
     add  r9, r9, #REC_OUT

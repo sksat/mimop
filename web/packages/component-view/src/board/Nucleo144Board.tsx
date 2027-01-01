@@ -5,7 +5,7 @@ import { LedStatus } from "./BoardParts";
 import { Nucleo144Art, type JackProps } from "./Nucleo144Art";
 import { Header, Silk } from "./nucleoArt";
 import { NucleoFrame, NucleoPinNames } from "./NucleoPinout";
-import { connectors, MB1364 } from "./nucleo144";
+import { headersFor, MB1364 } from "./nucleo144";
 import type { BoardInput } from "./pinInput";
 
 interface Props {
@@ -35,6 +35,7 @@ const GAP = 11;
 
 export function Nucleo144Board({ jack, id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
   const board = MB1364[id];
+  const connectors = headersFor(id);
   const on = (i: number) => Boolean(ledMask & (1 << i));
   return (
     <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} input={input}
@@ -58,7 +59,7 @@ export function Nucleo144Board({ jack, id = "nucleo-h743zi2", ledMask = 0, gpio,
               const top = TOP + y * SCALE;
               // The Zio captions go over the inner names, clear of the hole above CN7.
               const captionX = view === "morpho" ? (left + right + NAME_WIDTH) / 2 : (x < 35 ? right : left) + NAME_WIDTH / 2;
-              return <NucleoPinNames key={name} name={name} pins={connectors[name]} buttonGpio={board.buttonGpio}
+              return <NucleoPinNames key={name} name={name} half={x < 35 ? "left" : "right"} pins={connectors[name]} buttonGpio={board.buttonGpio}
                 columns={[{ x: left }, { x: right }]} width={NAME_WIDTH} top={top} pitch={PITCH} height={18.4} fontSize={19.5}
                 caption={[captionX, top - 13]} gpio={gpio} input={input} />;
             })}

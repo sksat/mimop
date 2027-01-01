@@ -10,7 +10,7 @@ readme.workspace = true
 documentation = "https://docs.rs/mimop-nrf52840"
 description = "Emulator for the Nordic nRF52840 microcontroller"
 categories = ["emulators", "embedded"]
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/pads.toml", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 mimop = { path = "../../mimop", version = "0.1.0" }

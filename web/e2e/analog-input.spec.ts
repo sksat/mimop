@@ -93,9 +93,10 @@ test("shared sample restores analog level at tick zero", async ({ page, context,
   }
 });
 
-test("UNO, Pico 2 and XIAO RP2350 expose their analog channels", async ({ page }) => {
+test("UNO, Nano, Pico 2 and XIAO RP2350 expose their analog channels", async ({ page }) => {
   for (const [board, sample, first, labels] of [
     ["arduino-uno", "blink", 8, ["A0","A1","A2","A3","A4","A5"]],
+    ["arduino-nano", "blink", 8, ["A0","A1","A2","A3","A4","A5"]],
     ["pico2", "blink", 26, ["ADC0 (GP26)", "ADC1 (GP27)", "ADC2 (GP28)", "ADC3 (VSYS/3)"]],
     ["xiao-rp2350", "blink", 26, ["A0 (D0)", "A1 (D1)", "A2 (D2)"]],
   ] as const) {

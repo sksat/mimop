@@ -191,8 +191,14 @@ fn gpio_irq_wfe_restores_latch_and_previous_level() {
 #[test]
 fn thumb_pull_up_button_and_gpio_irq() {
     let mut s = Rp2040System::new();
-    // STR r0,[r1] sets GPIO2 IE + PUE, then LDR r3,[r2] three times.
-    load_instructions(&mut s, 0x20000100, &[0x6008, 0x6813, 0x6813, 0x6813]);
+    // STR r0,[r1] sets GPIO2 IE + PUE, then poll GPIO_IN through the two-stage synchronizer.
+    load_instructions(
+        &mut s,
+        0x20000100,
+        &[
+            0x6008, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813, 0x6813,
+        ],
+    );
     s.core0.cpu.r[0] = 0x48;
     s.core0.cpu.r[1] = 0x4001_c00c;
     s.core0.cpu.r[2] = 0xd000_0004;
@@ -204,8 +210,13 @@ fn thumb_pull_up_button_and_gpio_irq() {
     s.set_gpio_drive(4, 0);
     let mut s = s.fork().unwrap();
     s.step_one();
+    assert_eq!(s.core0.cpu.r[3], 4);
+    s.step_one();
+    s.step_one();
     assert_eq!(s.core0.cpu.r[3], 0);
     s.set_gpio_drive(0, 0);
+    s.step_one();
+    s.step_one();
     s.step_one();
     assert_eq!(s.core0.cpu.r[3], 4);
 }

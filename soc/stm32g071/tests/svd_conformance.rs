@@ -647,6 +647,10 @@ fn syscfg_and_dbg_registers_match_svd() {
                 mask |= (((1u64 << bit("bitWidth")) - 1) << bit("bitOffset")) as u32;
             }
             let actual = if name == "SYSCFG" {
+                // RM0444 §8.1.2 includes PVD_LOCK, missing from this SVD.
+                if offset == 0x18 {
+                    mask |= 4;
+                }
                 Stm32g071Bus::syscfg_writable_mask(offset)
             } else {
                 Stm32g071Bus::dbg_writable_mask(offset)

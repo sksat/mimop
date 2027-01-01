@@ -554,7 +554,7 @@ impl Stm32g071Bus {
                 ));
             }
         } else if dma_map::timer_request(req).is_none()
-            && req != 5
+            && req > 5
             && dma_map::usart_request(req).is_none()
         {
             self.attention

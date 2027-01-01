@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 268" width="400" height="268">
+  <!-- Drawn to the outline of the real board: 21 x 17.8 mm, 2.54 mm header pitch. -->
+  <defs>
+    <linearGradient id="shell" x1="0" x2="1">
+      <stop offset="0" stop-color="#8f9194"/><stop offset=".08" stop-color="#d9dadb"/>
+      <stop offset=".5" stop-color="#b9bbbd"/><stop offset=".92" stop-color="#d9dadb"/><stop offset="1" stop-color="#8f9194"/>
+    </linearGradient>
+    <g id="pad">
+      <path d="M0-9.5H14A9.5 9.5 0 0 1 14 9.5H0V4A4 4 0 0 0 0-4Z" fill="#cda04c"/>
+      <circle cx="13.5" r="4.6" fill="#17181a"/>
+    </g>
+    <g id="button">
+      <rect x="-20" y="-9" width="40" height="18" rx="1.5" fill="#a9acae"/>
+      <rect x="-16.5" y="-14" width="33" height="28" rx="1.5" fill="#83868a" stroke="#c9cbcd"/>
+      <circle r="9" fill="#26282b"/>
+    </g>
+    <g id="usb">
+      <path d="M-55 26h110v22h-110zM-55 74h110v22h-110z" fill="#cda04c"/>
+      <path d="M-40 90V99M-34 90V99M-22 90V99M-17 90V99M-12 90V99M-7 90V99M-2 90V99M3 90V99M8 90V99M13 90V99M18 90V99M34 90V99M40 90V99" stroke="#cda04c" stroke-width="3"/>
+      <rect x="-50" y="2" width="100" height="89" rx="3" fill="url(#shell)" stroke="#77797c"/>
+      <rect x="-26" y="57" width="12" height="6" rx="3" fill="#85878a"/><rect x="14" y="57" width="12" height="6" rx="3" fill="#85878a"/>
+      <path d="M-20 70h16v10h-16zM4 70h16v10H4zM-38 91v-6h11v6zM27 91v-6h11v6z" fill="#45484f"/>
+    </g>
+    <g id="marks" fill="none" stroke="#111" stroke-width="4.6">
+      <path d="M-51 20V-16H-34M-51 3H-37M-6-10A16 16 0 1 0-6 12M-13-4A7 7 0 1 0-13 6"/>
+      <path d="M27-17A18 18 0 0 0 27 19M56-17A18 18 0 0 0 56 19M39 1H54"/>
+    </g>
+  </defs>
+
+  <rect x="100" y="26" width="200" height="236" rx="22" fill="#212320" stroke="#4b4e4c"/>
+  <g id="left-pads"><use href="#pad" x="100" y="58"/><use href="#pad" x="100" y="86.75"/><use href="#pad" x="100" y="115.5"/><use href="#pad" x="100" y="144.25"/><use href="#pad" x="100" y="173"/><use href="#pad" x="100" y="201.75"/><use href="#pad" x="100" y="230.5"/></g>
+  <g id="right-pads" transform="matrix(-1 0 0 1 400 0)"><use href="#pad" x="100" y="58"/><use href="#pad" x="100" y="86.75"/><use href="#pad" x="100" y="115.5"/><use href="#pad" x="100" y="144.25"/><use href="#pad" x="100" y="173"/><use href="#pad" x="100" y="201.75"/><use href="#pad" x="100" y="230.5"/></g>
+  <use href="#usb" x="200" y="1"/>
+
+  <!-- User LED (GPIO25, active-low) beside the power LED -->
+  <rect x="126" y="30" width="16" height="17" rx="1" fill="#e9eae6" stroke="#9b9ea1"/>
+  <path d="M134 31V46" stroke="#9b9ea1" stroke-width=".6"/>
+  <circle class="xiao-user-led" cx="130" cy="38.5" r="3.5" fill="#3a3320" stroke="#4a4230" stroke-width="0.5"/>
+  <circle cx="138" cy="38.5" r="3" fill="#4d3030"/>
+  <text transform="rotate(-90 133 51)" x="133" y="51" font-size="7.5" text-anchor="end" font-family="sans-serif" fill="#e8eaea">USR</text>
+  <text transform="rotate(-90 142 51)" x="142" y="51" font-size="7.5" text-anchor="end" font-family="sans-serif" fill="#e8eaea">PWR</text>
+
+  <!-- WS2812: data on GPIO22, power switch on GPIO23 -->
+  <rect x="258" y="30" width="16" height="17" rx="1" fill="#e9eae6" stroke="#9b9ea1"/>
+  <circle cx="266" cy="38.5" r="5" fill="#c3c5bf" stroke="#fff"/><circle cx="266" cy="38.5" r="1.7" fill="#4a4d50"/>
+  <text transform="rotate(-90 269 51)" x="269" y="51" font-size="7.5" text-anchor="end" font-family="sans-serif" fill="#e8eaea">RGB</text>
+
+  <!-- RF shield, which reaches the board edge between the buttons -->
+  <path d="M130 102H270V222H218.5V260H182V222H130Z" fill="#e6e7e4" stroke="#9b9ea1" stroke-width="2" stroke-linejoin="round"/>
+  <text x="200" y="127" font-size="20" font-weight="700" text-anchor="middle" textLength="126" lengthAdjust="spacingAndGlyphs" font-family="sans-serif" fill="#111">seeed studio</text>
+  <text x="137" y="145" font-size="11.5" textLength="112" lengthAdjust="spacingAndGlyphs" font-family="sans-serif" fill="#111">Model: XIAO-RP2350</text>
+  <use href="#marks" x="200" y="182"/>
+
+  <!-- RESET and BOOT -->
+  <use href="#button" x="154" y="243"/>
+  <use href="#button" x="246" y="243"/>
+  <text x="125" y="253" font-size="13" text-anchor="middle" font-family="sans-serif" fill="#e8eaea">R</text>
+  <text x="275" y="253" font-size="13" text-anchor="middle" font-family="sans-serif" fill="#e8eaea">B</text>
+</svg>

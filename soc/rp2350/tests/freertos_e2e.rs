@@ -12,10 +12,10 @@ const DONE_VALUE: u32 = 0x444f_4e45;
 const LIMIT: u64 = 6_000_000;
 const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
     KnownBuild {
-        fingerprint: "17311ead26bdf219",
+        fingerprint: "b60d27cb0e534c22",
         toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
         values: &[
-            ("done", 3_956_086),
+            ("done", 3_956_091),
             ("systick_phase", 193_809),
             ("first_systick_edge", 343_809),
             ("timer0_entry", 421_350),
@@ -30,7 +30,7 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
         fingerprint: "c871b8b220ff5ff1",
         toolchain: "arm-none-eabi-gcc 13.2.1 (ubuntu-24.04 15:13.2.rel1-2, CI)",
         values: &[
-            ("done", 3_956_255),
+            ("done", 3_956_260),
             ("systick_phase", 193_944),
             ("first_systick_edge", 343_944),
             ("timer0_entry", 421_650),
@@ -45,7 +45,7 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
         fingerprint: "148ba703db43d68e",
         toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
         values: &[
-            ("done", 3_956_173),
+            ("done", 3_956_178),
             ("systick_phase", 193_894),
             ("first_systick_edge", 343_894),
             ("timer0_entry", 421_500),

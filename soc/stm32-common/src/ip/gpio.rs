@@ -72,6 +72,15 @@ pub enum PinDrive {
     PullDown,
 }
 
+/// Gathers bits 0, 2, 4, … of a register with two bits for each pin.
+fn even_bits(value: u32) -> u16 {
+    let mut bits = value & 0x5555_5555;
+    bits = (bits | bits >> 1) & 0x3333_3333;
+    bits = (bits | bits >> 2) & 0x0f0f_0f0f;
+    bits = (bits | bits >> 4) & 0x00ff_00ff;
+    (bits | bits >> 8) as u16
+}
+
 /// GPIO registers, lock state, and external pad hooks.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GpioPort<P> {
@@ -299,24 +308,38 @@ impl<P: GpioPortInstance> GpioPort<P> {
 
     /// Resolved Schmitt-trigger input levels (RM0383 §8.3).
     pub fn pad_levels(&self) -> u16 {
-        let mut out = 0;
-        let drive = self.drive();
-        for (pin, level) in drive.iter().enumerate() {
-            let mode = (self.regs[reg::MODER as usize / 4] >> (pin * 2)) & 3;
-            if mode == 3 {
-                continue;
-            }
-            let high = match level {
-                PinDrive::High => true,
-                PinDrive::Low => false,
-                PinDrive::PullUp => self.external[pin].unwrap_or(true),
-                PinDrive::PullDown | PinDrive::Undriven => self.external[pin].unwrap_or(false),
-            };
-            if high {
-                out |= 1 << pin
+        self.pad_levels_with(|_| None)
+    }
+
+    /// [`Self::pad_levels`] with the present level of alternate-function outputs
+    /// that the caller derives instead of storing. Callers sample every
+    /// instruction, so `output` is asked only for pins in that mode.
+    pub fn pad_levels_with(&self, output: impl Fn(usize) -> Option<bool>) -> u16 {
+        let config = |offset: u32| self.regs[offset as usize / 4];
+        let (moder, pupdr) = (config(reg::MODER), config(reg::PUPDR));
+        let (low, high) = (even_bits(moder), even_bits(moder >> 1));
+        let bonded = self.id.capabilities().pads;
+        let mut driven = low & !high & bonded;
+        let mut level = config(reg::ODR) as u16 & driven;
+        let mut alternate = high & !low & bonded;
+        while alternate != 0 {
+            let pin = alternate.trailing_zeros() as usize;
+            alternate &= alternate - 1;
+            if let Some(high) = output(pin).or(self.af[pin]) {
+                driven |= 1 << pin;
+                level |= u16::from(high) << pin;
             }
         }
-        out
+        // A high open-drain output releases the pad.
+        driven &= !(level & config(reg::OTYPER) as u16);
+        let pull_up = even_bits(pupdr) & !even_bits(pupdr >> 1) & bonded;
+        let (mut wired, mut wire) = (0, 0);
+        for (pin, external) in self.external.iter().enumerate() {
+            wired |= u16::from(external.is_some()) << pin;
+            wire |= u16::from(*external == Some(true)) << pin;
+        }
+        let released = wire | (pull_up & !wired);
+        ((level & driven) | (released & !driven)) & !(low & high)
     }
 }
 

@@ -18,7 +18,7 @@ fn host_inputs_and_failed_restore() {
         .unwrap();
     board
         .soc_mut()
-        .cpu_write32(0x4000_6400, 0x1234_5678)
+        .cpu_write32(0x4000_6000, 0x1234_5678)
         .unwrap();
     board.set_firmware_fingerprint(Some([7; 32]));
     let bytes = board.save_state().unwrap();
@@ -31,7 +31,7 @@ fn host_inputs_and_failed_restore() {
         Some(mimop::board::MmioPolicy::Lenient)
     );
     assert_eq!(
-        restored.soc_mut().cpu_read32(0x4000_6400).unwrap(),
+        restored.soc_mut().cpu_read32(0x4000_6000).unwrap(),
         0x1234_5678
     );
     assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));

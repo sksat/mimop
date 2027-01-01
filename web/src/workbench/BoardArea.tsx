@@ -1,3 +1,4 @@
+import { drawingFor } from "../nativeBoard";
 import { Board as BoardDrawing } from "@sksat/mimop-component-view";
 import { drawingInput, drawingState, type BoardInputProps } from "../components/board/adapter";
 import { BoardPanel } from "../components/board/BoardPanel";
@@ -22,17 +23,18 @@ interface BoardAreaProps {
 
 export function BoardArea(props: BoardAreaProps) {
   const { board, input, specs, componentStatus, ethernet, gpio } = props;
+  const drawing = drawingFor(board);
   const [selection, setSelection] = useState<Selection | { anchor: SVGGElement }>();
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
-      <BoardDrawing id={board} marks={componentPins(specs, componentStatus, board)} state={drawingState(props)}
+      {drawing && <BoardDrawing {...drawing} marks={componentPins(specs, componentStatus, board)} state={drawingState(props)}
         jack={ethernet && {
           plugged: ethernet.plugged, mbps: ethernet.linkMbps,
           frames: ethernet.capture.count + ethernet.capture.dropped,
           open: anchor => setSelection({ anchor }),
         }}
-        input={input && drawingInput(input, (pin, label, anchor) => setSelection({ pin, label, anchor }))} />
+        input={input && drawingInput(input, (pin, label, anchor) => setSelection({ pin, label, anchor }))} />}
       {selection && !("pin" in selection) && ethernet &&
         <BoardPanel target={selection.anchor} label="Ethernet" close={close}>
           <EthernetPanel {...ethernet} />

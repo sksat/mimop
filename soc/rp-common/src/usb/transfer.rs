@@ -1,21 +1,21 @@
 use super::*;
 
-const EP_ENABLE: u32 = 1 << 31;
-const EP0_BUFFER: u32 = 0x100;
-const BUFFER_ADDRESS: usize = 0xffc0;
-const BUFFER_CONTROL: usize = 0x80;
-const INT_STALL: u32 = 1 << 17;
-const INT_NAK: u32 = 1 << 16;
-const LENGTH: u16 = 0x3ff;
-const STALL: u16 = 1 << 11;
-const DOUBLE_BUFFERED: u32 = 1 << 30;
-const INT_PER_BUFFER: u32 = 1 << 29;
-const INT_PER_DOUBLE_BUFFER: u32 = 1 << 28;
-const AVAILABLE: u16 = 1 << 10;
-const RESET_BUFF: u16 = 1 << 12;
-const FULL: u16 = 1 << 15;
-const LAST: u16 = 1 << 14;
-const PID: u16 = 1 << 13;
+pub(super) const EP_ENABLE: u32 = 1 << 31;
+pub(super) const EP0_BUFFER: u32 = 0x100;
+pub(super) const BUFFER_ADDRESS: usize = 0xffc0;
+pub(super) const BUFFER_CONTROL: usize = 0x80;
+pub(super) const INT_STALL: u32 = 1 << 17;
+pub(super) const INT_NAK: u32 = 1 << 16;
+pub(super) const LENGTH: u16 = 0x3ff;
+pub(super) const STALL: u16 = 1 << 11;
+pub(super) const DOUBLE_BUFFERED: u32 = 1 << 30;
+pub(super) const INT_PER_BUFFER: u32 = 1 << 29;
+pub(super) const INT_PER_DOUBLE_BUFFER: u32 = 1 << 28;
+pub(super) const AVAILABLE: u16 = 1 << 10;
+pub(super) const RESET_BUFF: u16 = 1 << 12;
+pub(super) const FULL: u16 = 1 << 15;
+pub(super) const LAST: u16 = 1 << 14;
+pub(super) const PID: u16 = 1 << 13;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Pending {
@@ -62,7 +62,7 @@ impl Pending {
 fn data_offset(control: u32, second: bool) -> usize {
     (control as usize & BUFFER_ADDRESS) + 64 * usize::from(second)
 }
-fn is_iso(control: u32) -> bool {
+pub(super) fn is_iso(control: u32) -> bool {
     (control >> 26) & 3 == 1
 }
 enum Decision {
@@ -256,7 +256,7 @@ impl Controller {
             }
         }
     }
-    fn error(&mut self, ep: u8, flag: u32) {
+    pub(super) fn error(&mut self, ep: u8, flag: u32) {
         self.registers[SIE_STATUS] |= flag;
         if self.is_rp2350() {
             self.registers[SIE_STATUS] |= SIE_STATUS_ENDPOINT_ERROR;
@@ -277,6 +277,9 @@ impl Controller {
     }
 }
 impl UsbDevicePort for Controller {
+    fn remote_wake(&self) -> bool {
+        self.remote_wake
+    }
     fn iso(&mut self, at: u64, address: u8, endpoint: u8, data: &mut [u8]) -> Option<usize> {
         let ep = endpoint & 127;
         let input = endpoint & 128 != 0;

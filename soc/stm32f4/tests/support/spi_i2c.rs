@@ -165,15 +165,18 @@ fn dma_routes() {
     }
 }
 #[test]
-fn dma_requires_the_matching_dr() {
-    for (base, ch, wrong) in [(0x40026410, 3, SPI + 8), (0x40026010, 1, 0x40005810)] {
+fn serial_request_and_peripheral_address_are_independent() {
+    // RM0383 and RM0390 §9.3. A gated source holds its request low regardless of PAR.
+    for (base, ch, address) in [(0x40026410, 3, SPI + 8), (0x40026010, 1, 0x40005810)] {
         let mut b = Bus::new(None);
         w(&mut b, RCC + 48, 0x600000);
         w(&mut b, base + 4, 4);
-        w(&mut b, base + 8, wrong);
+        w(&mut b, base + 8, address);
         w(&mut b, base + 12, 0x20000000);
         w(&mut b, base, ch << 25 | 1);
-        assert!(b.take_unsupported().unwrap().contains("peripheral address"));
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, base) & 1, 1);
+        assert_eq!(r(&mut b, base + 4), 4);
     }
 }
 

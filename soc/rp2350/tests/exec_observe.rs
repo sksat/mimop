@@ -304,6 +304,7 @@ fn sev_wakes_core1_and_both_retire_on_same_tick() {
     sys.bus.sram_mut().load(c1, &0xbf20u16.to_le_bytes());
     sys.bus.sram_mut().load(c1 + 2, &0xbf00u16.to_le_bytes());
     sys.launch_core1(c1 | 1, 0x2007_0000, 0x2000_2000);
+    sys.scs1.eppb_write(8, 1); // Table 371 LIGHT_SLEEP
     let mut obs = RecordingObserver::default();
     assert!(sys.step_one_observed(&mut obs));
     assert!(sys.is_wfe_sleeping(1));

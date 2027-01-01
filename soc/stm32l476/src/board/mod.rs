@@ -27,14 +27,32 @@ const SRAM: RttScanRange = RttScanRange {
 };
 /// PH0/PH1 lie outside the PA0..PD15 snapshot. Only PD2 is bonded on D.
 const PADS: u64 = ((1 << 48) - 1) | (1 << 50);
+const UPPER: u64 = 0x0003_0000_0000_0000;
+const LOW_PORTS: &[(usize, PortId)] = &[
+    (0, PortId::A),
+    (1, PortId::B),
+    (2, PortId::C),
+    (3, PortId::D),
+];
+const HIGH_PORTS: &[(usize, PortId)] = &[(7, PortId::H)];
+fn port_at(index: usize) -> Option<PortId> {
+    PORTS.get(index).copied().or_else(|| {
+        HIGH_PORTS
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, p)| *p)
+    })
+}
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
 const HSE_HZ: u32 = 8_000_000;
 
 pub trait Wiring: Sized {
+    const BUTTON: u8 = BUTTON_PIN;
+    const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 21;
+    const SCHEMA_VERSION: u32 = 23;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -45,6 +63,7 @@ pub struct Board<W> {
     components: Vec<(BusComponentSpec, u8)>,
     system: Stm32l476System,
     host_drive: GpioDrive,
+    upper_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
@@ -65,7 +84,11 @@ impl<W: Wiring> Board<W> {
     }
 
     fn bonded(pin: u8) -> bool {
-        pin < 64 && PADS & (1 << pin) != 0
+        if pin < 64 {
+            PADS & (1 << pin) != 0
+        } else {
+            pin < 128 && UPPER & (1 << (pin - 64)) != 0
+        }
     }
     pub fn new() -> Self {
         Self::with_st_link_mco(true)
@@ -78,6 +101,7 @@ impl<W: Wiring> Board<W> {
             components: Vec::new(),
             system: Stm32l476System::with_oscillators(true, enabled.then_some(HSE_HZ)),
             host_drive: GpioDrive::default(),
+            upper_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,
             next_rx_start: 0,
@@ -116,6 +140,17 @@ impl<W: Wiring> Board<W> {
         for (i, mv) in self.host_adc.into_iter().enumerate() {
             self.system.bus_mut().set_analog_input(i as u8 + 1, mv);
         }
+        for &(index, port) in HIGH_PORTS {
+            for pin in 0..16 {
+                let bit = 1u64 << ((index - 4) * 16 + pin);
+                if UPPER & bit == 0 {
+                    continue;
+                }
+                let level = (self.upper_drive.drive & bit != 0)
+                    .then_some(self.upper_drive.level & bit != 0);
+                self.system.bus_mut().set_external(port, pin, level);
+            }
+        }
         for (index, port) in PORTS.into_iter().enumerate() {
             for pin in 0..16 {
                 let linear = index * 16 + pin;
@@ -123,11 +158,11 @@ impl<W: Wiring> Board<W> {
                     continue;
                 }
                 let bit = 1u64 << linear;
-                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                let level = if linear == usize::from(W::BUTTON) && self.button_pressed {
                     Some(false)
                 } else if self.host_drive.drive & bit != 0 {
                     Some(self.host_drive.level & bit != 0)
-                } else if linear == usize::from(BUTTON_PIN) {
+                } else if linear == usize::from(W::BUTTON) {
                     Some(true)
                 } else {
                     None
@@ -346,6 +381,9 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         self.system.bus_mut().usb_connector()
     }
@@ -406,38 +444,45 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: PADS,
+            gpio_drive_upper: UPPER,
             buttons: vec!["B1".into()],
             adc_channels: 0x1_fffe,
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
+            can: 1,
             reset: true,
         }
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
-        if !Self::bonded(pin) {
+        if !self.input_capabilities().can_drive(pin) {
             return Err(InputError::InvalidArgument(format!("GPIO {pin}")));
         }
-        let bit = 1u64 << pin;
+        let drive = if pin < 64 {
+            &mut self.host_drive
+        } else {
+            &mut self.upper_drive
+        };
+        let bit = 1u64 << (pin % 64);
         match level {
             Some(high) => {
-                self.host_drive.drive |= bit;
+                drive.drive |= bit;
                 if high {
-                    self.host_drive.level |= bit;
+                    drive.level |= bit;
                 } else {
-                    self.host_drive.level &= !bit;
+                    drive.level &= !bit;
                 }
             }
             None => {
-                self.host_drive.drive &= !bit;
-                self.host_drive.level &= !bit;
+                drive.drive &= !bit;
+                drive.level &= !bit;
             }
         }
         self.apply_inputs();
         Ok(())
     }
     fn button_gpio_mask(&self) -> u64 {
-        1 << BUTTON_PIN
+        1 << W::BUTTON
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
@@ -471,6 +516,56 @@ impl<W: Wiring> BoardInput for Board<W> {
         Ok(())
     }
 }
+impl<W: Wiring> Board<W> {
+    fn pad_bank(&self, ports: &[(usize, PortId)]) -> u64 {
+        let bus = self.system.bus();
+        let mut levels = 0;
+        for &(index, port) in ports {
+            let pads = bus
+                .gpio(port)
+                .pad_levels_with(|pin| bus.serial_output(port, pin));
+            levels |= u64::from(pads) << ((index % 4) * 16);
+        }
+        levels
+    }
+    fn bank(&self, upper: bool) -> GpioSnapshot {
+        let mut output = 0;
+        let mut output_enable = 0;
+        let ports = if upper { HIGH_PORTS } else { LOW_PORTS };
+        for &(index, port) in ports {
+            let gpio = self.system.bus().gpio(port);
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                let mode = moder >> (pin * 2) & 3;
+                let high = match mode {
+                    1 => Some(odr & (1 << pin) != 0),
+                    2 => self.system.bus().serial_output(port, pin),
+                    _ => None,
+                };
+                if let Some(high) = high {
+                    let bit = 1u64 << ((index % 4) * 16 + pin);
+                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
+                        output_enable |= bit;
+                    }
+                    if high {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        let mask = if upper { UPPER } else { PADS };
+        GpioSnapshot {
+            output: output & mask,
+            output_enable: output_enable & mask,
+            pin_count: if upper {
+                (64 - UPPER.leading_zeros()) as u8
+            } else {
+                64
+            },
+        }
+    }
+}
 impl<W: Wiring> BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         if index != 0 {
@@ -490,7 +585,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
         mimop_stm32_common::pin_functions::functions(crate::pin_functions::SIGNALS, pin)
     }
     fn selected_pin_functions(&self, pin: u8) -> u32 {
-        PORTS.get(usize::from(pin / 16)).map_or(0, |&port| {
+        port_at(usize::from(pin / 16)).map_or(0, |port| {
             mimop_stm32_common::pin_functions::selected(
                 crate::pin_functions::SIGNALS,
                 self.system.bus().gpio(port),
@@ -498,37 +593,16 @@ impl<W: Wiring> BoardSignals for Board<W> {
             )
         })
     }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let mut output = 0;
-        let mut output_enable = 0;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let gpio = self.system.bus().gpio(port);
-            let moder = gpio.config(gpio_reg::MODER);
-            let odr = gpio.config(gpio_reg::ODR);
-            for pin in 0..16 {
-                let mode = moder >> (pin * 2) & 3;
-                let high = match mode {
-                    1 => Some(odr & (1 << pin) != 0),
-                    2 => self.system.bus().serial_output(port, pin),
-                    _ => None,
-                };
-                if let Some(high) = high {
-                    let bit = 1u64 << (index * 16 + pin);
-                    if mode == 1 || !high || gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
-                        output_enable |= bit;
-                    }
-                    if high {
-                        output |= bit;
-                    }
-                }
-            }
-        }
-        GpioSnapshot {
-            output: output & PADS,
-            output_enable: output_enable & PADS,
-            pin_count: 64,
-        }
+    fn external_gpio_upper(&self) -> GpioDrive {
+        self.upper_drive
     }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        self.bank(false)
+    }
+    fn gpio_upper_state(&self) -> Option<GpioSnapshot> {
+        Some(self.bank(true))
+    }
+
     fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
@@ -546,18 +620,10 @@ impl<W: Wiring> BoardSignals for Board<W> {
             .flatten()
     }
     fn gpio_pad_levels(&self) -> Option<u64> {
-        let bus = self.system.bus();
-        let mut levels = 0;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let mut gpio = bus.gpio(port).clone();
-            for pin in 0..16 {
-                if let Some(high) = bus.serial_output(port, pin) {
-                    gpio.set_af_output(pin, Some(high));
-                }
-            }
-            levels |= u64::from(gpio.pad_levels()) << (index * 16);
-        }
-        Some(levels)
+        Some(self.pad_bank(LOW_PORTS) & PADS)
+    }
+    fn gpio_upper_levels(&self) -> u64 {
+        self.pad_bank(HIGH_PORTS) & UPPER
     }
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
@@ -568,15 +634,25 @@ impl<W: Wiring> BoardSignals for Board<W> {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
-    /// Resolves bonded PA–PD pads; PH pads are outside this board's 64-pin API.
+    fn signal_names(&self) -> Vec<(&str, u8)> {
+        W::SIGNALS.to_vec()
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some((_, pin)) = W::SIGNALS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        {
+            return Some(*pin);
+        }
         let n = name.trim().to_ascii_uppercase();
-        match n.as_str() {
-            "LD2" | "LED" => return Some(W::LED_PIN),
-            "B1" | "USER" => return Some(BUTTON_PIN),
-            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
-            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
-            _ => {}
+        if W::SIGNALS.is_empty() {
+            match n.as_str() {
+                "LD2" | "LED" => return Some(W::LED_PIN),
+                "B1" | "USER" => return Some(W::BUTTON),
+                "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+                "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
+                _ => {}
+            }
         }
         let digits = n
             .strip_prefix("GPIO_")
@@ -594,6 +670,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
             b'B' => 16,
             b'C' => 32,
             b'D' => 48,
+            b'H' => 112,
             _ => return None,
         };
         let pin = n.get(2..)?.parse::<u8>().ok()?;

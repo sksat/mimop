@@ -1,4 +1,5 @@
 import { memo, useRef, useState } from "react";
+import { drawingFor } from "../nativeBoard";
 import { getBoardInfo } from "../boards";
 import { BoardPicture } from "@sksat/mimop-component-view";
 import { ComponentIcon } from "../components/ComponentIcon";
@@ -7,8 +8,9 @@ import { componentTitle, kindOf } from "../connected/components";
 import type { Sample } from "../samples";
 
 const ProjectDetails = memo(function ProjectDetails({sample}: {sample: Sample}) {
+  const drawing = drawingFor(sample.boards[0]);
   return <>
-    <span className="project-heading"><BoardPicture id={sample.boards[0]}/>
+    <span className="project-heading">{drawing && <BoardPicture {...drawing}/>}
       <span><span className="elf-sample-title">{sample.title}</span><br/>{getBoardInfo(sample.boards[0]).displayName}</span>
     </span>
     <span className="elf-sample-description">{sample.description}</span>

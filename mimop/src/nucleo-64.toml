@@ -1,0 +1,8 @@
+# First contact in drawing order, in millimetres. Right Arduino headers count down.
+[headers]
+CN7 = { x = 3.25, y = 31.7, cols = 2, rows = 19 }
+CN10 = { x = 64.21, y = 31.7, cols = 2, rows = 19 }
+CN6 = { x = 10.87, y = 41.9, cols = 1, rows = 8, side = "left" }
+CN8 = { x = 10.87, y = 64.76, cols = 1, rows = 6, side = "left" }
+CN5 = { x = 59.13, y = 32.8, cols = 1, rows = 10, side = "right" }
+CN9 = { x = 59.13, y = 59.68, cols = 1, rows = 8, side = "right" }

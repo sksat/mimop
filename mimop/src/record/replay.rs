@@ -43,7 +43,7 @@ impl InputSchedule {
                 Action::Gpio {
                     pin: PinRef::Number(pin),
                     ..
-                } => *pin >= 64 || caps.gpio_drive_mask & (1u64 << pin) == 0,
+                } => !caps.can_drive(*pin),
                 Action::Gpio { .. } => true,
                 Action::Button { name, .. } => !caps.buttons.contains(name),
                 Action::Temperature(c) => !c.is_finite(),
@@ -56,6 +56,7 @@ impl InputSchedule {
                 Action::Usb(_) if !caps.usb => return Err(format!("{board} has no USB connector")),
                 Action::Usb(_) => false,
                 Action::Ethernet(_) => !caps.ethernet,
+                Action::Can(x) => x.validate().is_err(),
                 Action::Spi(x) => x.validate().is_err(),
                 Action::I2c(x) => x.validate().is_err(),
                 Action::Reset => !caps.reset,
@@ -233,14 +234,23 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Temperature(c) => board.set_temperature(*c)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
+        Action::Can(x) => x
+            .apply(
+                board
+                    .can()
+                    .ok_or_else(|| InputError::Unsupported("CAN".into()))?,
+            )
+            .map_err(InputError::InvalidArgument)?,
         Action::Spi(x) => board.spi_transfer(x.clone())?,
         Action::I2c(x) => board.i2c_transfer(x.clone())?,
         Action::Reset => board.reset()?,
+        Action::Usb(UsbInput::Peer { spec, bytes }) => board.usb_peer(spec, bytes)?,
         Action::Usb(input) => {
             let host = board
                 .usb()
                 .ok_or_else(|| InputError::Unsupported("USB connector".into()))?;
             match input {
+                UsbInput::Peer { .. } => unreachable!(),
                 UsbInput::Event(e) => host
                     .bus_event(*e)
                     .map_err(|e| InputError::InvalidArgument(e.into()))?,
@@ -674,6 +684,7 @@ mod tests {
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: u64::MAX,
+                gpio_drive_upper: 0,
                 paced_uart_ports: 1,
                 ..Default::default()
             }
@@ -752,6 +763,7 @@ mod recording_tests {
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: 1,
+                gpio_drive_upper: 0,
                 ..Default::default()
             }
         }

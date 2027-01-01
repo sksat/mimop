@@ -33,7 +33,9 @@ impl Peripherals {
 fn flash_register(periph: &Peripherals, addr: u32) -> bool {
     (crate::qspi::Qspi::contains(addr)
         && (periph.rom_flash || !(0x1400_0020..0x1400_4000).contains(&addr)))
-        || (periph.rom_flash && (Syscfg::contains(addr) || Tbman::contains(addr)))
+        || (0x4003_0000..0x4003_0028).contains(&addr)
+        || Syscfg::contains(addr)
+        || Tbman::contains(addr)
 }
 
 #[cold]
@@ -104,6 +106,8 @@ pub(super) fn read_timed(
                 bus.flash_storage_mut().as_mut_slice(),
                 periph.bootsel,
             )
+        } else if addr & !0xfff == 0x4003_0000 {
+            periph.busctrl.read(addr & 0xfff)
         } else if Syscfg::contains(addr) {
             periph.syscfg.read(addr)
         } else if Tbman::contains(addr) {
@@ -154,7 +158,9 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(v);
     }
     if flash_register(periph, addr) {
-        return Some(if Syscfg::contains(addr) {
+        return Some(if addr & !0xfff == 0x4003_0000 {
+            periph.busctrl.read(addr & 0xfff)
+        } else if Syscfg::contains(addr) {
             periph.syscfg.read(addr)
         } else if Tbman::contains(addr) {
             periph.tbman.read(addr)
@@ -193,7 +199,7 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.vreg.read(addr & 0xfff));
     }
     if Clocks::contains(addr) {
-        return Some(periph.clocks.read(addr & 0xfff));
+        return Some(periph.clocks.read_at(addr & 0xfff, now));
     }
     if Xosc::contains(addr) {
         return Some(periph.xosc.read(addr & 0xfff, now));
@@ -216,6 +222,34 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
 }
 
 pub(super) fn write(
+    periph: &mut Peripherals,
+    bus: &mut ArbitratedBus,
+    effects: &mut StepEffects,
+    addr: u32,
+    value: u32,
+    kind: WriteKind,
+    now: u64,
+) -> bool {
+    let accepted = write_register(periph, bus, effects, addr, value, kind, now);
+    // CLOCKS, RESETS, PSM, XOSC, both PLLs and ROSC.
+    if matches!(
+        addr & !0xfff,
+        0x4000_8000
+            | 0x4000_c000
+            | 0x4001_0000
+            | 0x4002_4000
+            | 0x4002_8000
+            | 0x4002_c000
+            | 0x4006_0000
+    ) {
+        periph.refresh_sys_clock(now);
+        effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+        effects.batch_break |= periph.xosc.power != mimop_rp_common::Dormant::Running;
+    }
+    accepted
+}
+
+fn write_register(
     periph: &mut Peripherals,
     bus: &mut ArbitratedBus,
     effects: &mut StepEffects,
@@ -259,8 +293,23 @@ pub(super) fn write(
         let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
             || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
         let before = periph.qspi.flash.modification_generation();
-        if Syscfg::contains(addr) {
-            periph.syscfg.write(addr, value, kind);
+        if addr & !0xfff == 0x4003_0000 {
+            periph.busctrl.write(addr & 0xfff, value, kind);
+            periph.refresh_bus();
+            if periph.busctrl.active() || periph.busctrl.read(0) != 0 {
+                periph.leniency.record(Leniency::BusTiming);
+            }
+            effects.batch_break = true;
+        } else if Syscfg::contains(addr) {
+            let cfg = &mut periph.syscfg;
+            let old = cfg.read(24);
+            cfg.write(addr, value, kind);
+            cfg.memory.write(old, cfg.read(24), now);
+            if cfg.read(20) & 0x88 != 0 || cfg.read(8) != 0x10000000 {
+                periph.leniency.record(Leniency::DebugPins);
+            }
+            periph.refresh_bus();
+            effects.batch_break = true;
         } else if Tbman::contains(addr) {
             // PLATFORM is read-only.
         } else if needs_storage {
@@ -319,19 +368,9 @@ pub(super) fn write(
     }
     if Psm::contains(addr) {
         write_psm(periph, effects, addr, value, kind);
-        if !periph.rom_flash && !periph.psm.done(15) {
-            periph.leniency.record(Leniency::PsmProc0ResetIgnored);
-        }
         return true;
     }
     if Resets::contains(addr) {
-        if periph.rom_flash
-            && addr & 0xfff == 0
-            && value & (1 << 24) != 0
-            && matches!(kind, WriteKind::Normal | WriteKind::Set)
-        {
-            effects.cpu_flags |= super::CPU_EFFECT_ROM_USB_BOOT;
-        }
         let before = periph.resets.read(0);
         periph.resets.write(addr & 0xfff, value, kind);
         let asserted = periph.resets.read(0) & !before;
@@ -344,6 +383,9 @@ pub(super) fn write(
             periph.spi1 = Default::default();
             periph.refresh_spi_due();
             effects.gpio_dirty = true;
+        }
+        if asserted & (1 << 12) != 0 {
+            periph.pll_sys = crate::pll::Pll::new(0x4002_8000);
         }
         if asserted & (1 << 13) != 0 {
             periph.pll_usb = crate::pll::Pll::new(0x4002_c000);
@@ -367,9 +409,14 @@ pub(super) fn write(
         if asserted & (1 << 9) != 0 {
             periph.qspi.reset_pads();
         }
-        if periph.rom_flash && asserted & (1 << 18) != 0 {
-            periph.syscfg.reset();
+        if asserted & 2 != 0 {
+            periph.busctrl = Default::default();
         }
+        if asserted & (1 << 18) != 0 {
+            periph.syscfg.reset();
+            effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+        }
+        periph.refresh_bus();
         if asserted & ((1 << 6) | (1 << 9)) != 0 {
             periph.sync_qspi();
             effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
@@ -390,12 +437,20 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
+        periph.refresh_gates(now);
+        effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+        if addr & 0xfff == 0x94 {
+            let c = &mut periph.clocks;
+            let src = c.read(0x94);
+            let hz = c.source_hz(src, &periph.pll_sys, &periph.pll_usb, &periph.xosc, now);
+            if src != 0 && (hz.is_none() || c.read(0x80) == 0) {
+                periph.leniency.record(Leniency::FrequencyCounter);
+            }
+            c.start_count(now, hz);
+        }
         if matches!(addr & 0xfff, 0x6c | 0x70) {
             effects.sync_rtc(&mut periph.rtc, mimop::time::Tick(now));
             periph.refresh_rtc(now);
-        }
-        if periph.clocks.unsupported_gate(addr & 0xfff) {
-            periph.leniency.record(Leniency::ClockGate);
         }
         periph.update_uart_clock(now);
         periph.schedule_usb(now);

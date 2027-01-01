@@ -16,6 +16,8 @@
 pub struct Nvic<const N: usize> {
     enabled: u32,
     pending: u32,
+    pub(super) sevonpend: bool,
+    pub(super) event: bool,
     active: u32,
     // A whole-NVIC restore can drop latches without a clear call, so any
     // future restore path must set this conservatively.
@@ -30,6 +32,8 @@ impl<const N: usize> Default for Nvic<N> {
         Self {
             enabled: 0,
             pending: 0,
+            sevonpend: false,
+            event: false,
             active: 0,
             latch_dropped: false,
             priority: [0; N],
@@ -81,8 +85,15 @@ impl<const N: usize> Nvic<N> {
     /// Set an IRQ pending (called by peripherals when they want to interrupt).
     pub fn set_pending(&mut self, irq: u8) {
         if (irq as usize) < N {
-            self.pending |= 1 << irq;
+            self.pend(1 << irq);
         }
+    }
+
+    fn pend(&mut self, mask: u32) {
+        if self.sevonpend && mask & !self.pending != 0 {
+            self.event = true;
+        }
+        self.pending |= mask;
     }
 
     /// Clear an IRQ pending bit.
@@ -239,7 +250,7 @@ impl<const N: usize> Nvic<N> {
             }
             0xE000E200 => {
                 // ISPR: bits written as 1 set pending
-                self.pending |= value & Self::IRQ_MASK;
+                self.pend(value & Self::IRQ_MASK);
                 true
             }
             0xE000E280 => {

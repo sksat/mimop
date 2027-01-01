@@ -1,0 +1,651 @@
+# The functions mimop can emulate, by table of docs/mcu.md, and the README row each one counts
+# towards. The state of each chip is in support*.toml of its SoC crate. After a change, run
+# `python3 scripts/support.py`.
+[[chip]]
+id = "atmega328p"
+file = "soc/atmega328p/support.toml"
+
+[[chip]]
+id = "rp2040"
+file = "soc/rp2040/support.toml"
+
+[[chip]]
+id = "rp2350"
+file = "soc/rp2350/support.toml"
+
+[[chip]]
+id = "stm32g071"
+file = "soc/stm32g071/support.toml"
+
+[[chip]]
+id = "stm32f103"
+file = "soc/stm32f103/support.toml"
+
+[[chip]]
+id = "stm32f411"
+file = "soc/stm32f4/support-f411.toml"
+
+[[chip]]
+id = "stm32f446"
+file = "soc/stm32f4/support-f446.toml"
+
+[[chip]]
+id = "stm32l476"
+file = "soc/stm32l476/support.toml"
+
+[[chip]]
+id = "stm32h743"
+file = "soc/stm32h743/support.toml"
+
+[[chip]]
+id = "ch32x035"
+file = "soc/ch32x035/support.toml"
+
+[[chip]]
+id = "nrf52840"
+file = "soc/nrf52840/support.toml"
+
+[[column]]
+name = "ATmega328P"
+short = "ATmega328P"
+chips = ["atmega328p"]
+
+[[column]]
+name = "RP2040"
+short = "RP2040"
+chips = ["rp2040"]
+
+[[column]]
+name = "RP2350"
+short = "RP2350"
+chips = ["rp2350"]
+
+[[column]]
+name = "STM32 G071"
+short = "G071"
+chips = ["stm32g071"]
+
+[[column]]
+name = "STM32 F103"
+short = "F103"
+chips = ["stm32f103"]
+
+[[column]]
+name = "STM32 F411 / F446"
+short = "F411 / F446"
+chips = ["stm32f411", "stm32f446"]
+
+[[column]]
+name = "STM32 L476"
+short = "L476"
+chips = ["stm32l476"]
+
+[[column]]
+name = "STM32 H743 / H753"
+short = "H743 / H753"
+chips = ["stm32h743"]
+
+[[column]]
+name = "CH32X035"
+short = "CH32X035"
+chips = ["ch32x035"]
+
+[[column]]
+name = "nRF52840"
+short = "nRF52840"
+chips = ["nrf52840"]
+
+[[row]]
+id = "cpu"
+en = "CPU"
+
+[[row]]
+id = "instruction-set"
+en = "Instruction set"
+
+[[row]]
+id = "dsp"
+en = "DSP instructions"
+
+[[row]]
+id = "fpu"
+en = "FPU"
+
+[[row]]
+id = "cycle-counter"
+en = "Cycle counter (DWT)"
+
+[[row]]
+id = "mpu"
+en = "MPU"
+
+[[row]]
+id = "trustzone"
+en = "TrustZone"
+
+[[row]]
+id = "gpio"
+en = "GPIO"
+
+[[row]]
+id = "uart"
+en = "UART"
+
+[[row]]
+id = "spi"
+en = "SPI"
+link = "docs/connecting.md#spi-and-i2c-components"
+
+[[row]]
+id = "i2s"
+en = "I2S"
+
+[[row]]
+id = "i2c"
+en = "I2C"
+link = "docs/connecting.md#spi-and-i2c-components"
+
+[[row]]
+id = "timer"
+en = "Timer / PWM"
+
+[[row]]
+id = "adc"
+en = "ADC"
+
+[[row]]
+id = "dac"
+en = "DAC"
+
+[[row]]
+id = "analog"
+en = "Comparator, op-amp"
+ja = "コンパレータ、オペアンプ"
+
+[[row]]
+id = "ramecc"
+en = "RAMECC"
+
+[[row]]
+id = "rtc"
+en = "RTC"
+
+[[row]]
+id = "rtc-backup"
+en = "RTC backup registers"
+
+[[row]]
+id = "crc"
+en = "CRC unit"
+
+[[row]]
+id = "dma"
+en = "DMA"
+
+[[row]]
+id = "pio"
+en = "PIO"
+
+[[row]]
+id = "ethernet"
+en = "Ethernet"
+
+[[row]]
+id = "can"
+en = "CAN"
+
+[[row]]
+id = "external-memory"
+en = "External memory (QUADSPI, FMC)"
+ja = "外部メモリ (QUADSPI、FMC)"
+
+[[row]]
+id = "sdio"
+en = "SDIO / SDMMC"
+
+[[row]]
+id = "camera-display"
+en = "Camera and display (DCMI, LTDC, LCD)"
+ja = "カメラとディスプレイ (DCMI、LTDC、LCD)"
+
+[[row]]
+id = "radio"
+en = "Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4)"
+
+[[row]]
+id = "flash"
+en = "Flash controller"
+
+[[row]]
+id = "watchdog"
+en = "Watchdog"
+
+[[row]]
+id = "sleep"
+en = "Deep sleep"
+
+[[row]]
+id = "usb-device"
+en = "USB device"
+
+[[row]]
+id = "usb-host"
+en = "USB host"
+
+[[row]]
+id = "usb-pd"
+en = "USB PD"
+
+[[row]]
+id = "gdb"
+en = "GDB"
+
+[[row]]
+id = "probe-rs"
+en = "probe-rs"
+
+[[row]]
+id = "trace"
+en = "Trace (ITM, ETM)"
+ja = "トレース (ITM、ETM)"
+
+[[row]]
+id = "revisions"
+en = "Chip revision selection"
+
+[[row]]
+id = "errata"
+en = "Errata"
+
+[[row]]
+id = "other"
+en = "Other functions"
+ja = "その他の機能"
+
+# Functions of the README matrix without a row in docs/mcu.md.
+[[table]]
+id = "core"
+optional = true
+chips = []
+[table.feature]
+cpu = { name = "Processor core", row = "cpu" }
+instruction-set = { name = "Instruction set", row = "instruction-set" }
+dsp = { name = "DSP instructions", row = "dsp" }
+fpu = { name = "FPU", row = "fpu" }
+cycle-counter = { name = "Cycle counter (DWT)", row = "cycle-counter" }
+mpu = { name = "MPU", row = "mpu" }
+gpio = { name = "GPIO", row = "gpio" }
+dma = { name = "DMA", row = "dma" }
+sleep = { name = "Deep sleep", row = "sleep", link = "docs/mcu.md#sleep-modes" }
+gdb = { name = "GDB", row = "gdb" }
+probe-rs = { name = "probe-rs", row = "probe-rs", link = "docs/debugging.md#probe-rs-and-humility" }
+revisions = { name = "Chip revision selection", row = "revisions" }
+errata = { name = "Errata", row = "errata" }
+
+[[table]]
+id = "rp-usb"
+chips = [["rp2040"], ["rp2350"]]
+first = "Device function"
+details = "Scope and gaps"
+[table.feature]
+registers = { name = "ADDR_ENDP, MAIN_CTRL, SIE_CTRL and SIE_STATUS", row = "usb-device", note = "Address, enable, SETUP, EP0 controls and status. No simulation timing or serial line sampling" }
+endpoints = { name = "Endpoint enable, type, interrupt enables, aligned base", row = "usb-device", note = "Control, bulk and interrupt use handshakes. Isochronous endpoints skip them" }
+buffers = { name = "Both buffer halves", row = "usb-device", note = "FULL, LAST, PID, AVAILABLE, length, selector reset and STALL. EP0 buffers start at 0x100" }
+isochronous = { name = "Isochronous data and buffer 1 offset", row = "usb-device", note = "Up to 1023 bytes, DATA0, strides of 128, 256, 512 or 1024 bytes" }
+buffer-status = { name = "BUFF_STATUS, BUFF_CPU_SHOULD_HANDLE", row = "usb-device", note = "Per-buffer and per-pair completion, queued second completion on clear" }
+abort-and-stall = { name = "EP_ABORT, EP_ABORT_DONE, EP_STALL_ARM, EP_STATUS_STALL_NAK", row = "usb-device", note = "Per direction, abort cancels pending ownership immediately, SETUP disarms EP0" }
+interrupts = { name = "SOF_RD, INTR, INTE, INTF, INTS", row = "usb-device", note = "Frame read clears SOF, status sources, mask and force" }
+bus-events = { name = "Bus reset, suspend and resume", row = "usb-device", note = "Reset clears address and selectors. Three milliseconds without SOF suspends the device. Host and device resume restart frames. No K signalling duration" }
+errors = { name = "Transaction errors", row = "usb-device", note = "Overflow, PID and missing ACK. Inject CRC, bit stuffing, sequence and timeout errors during a pending transaction. No bitstream decoding" }
+muxing-and-power = { name = "USB_MUXING, USB_PWR", row = "usb-device", note = "VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. VBUS output override, external PHY and digital pad routing warn" }
+phy-direct = { name = "USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM", row = "usb-device", note = "Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. Pull-down overrides, trim and slew adjustments warn. No overvoltage or current limits" }
+clocks-and-wake = { name = "Clocks and wake", row = "usb-device", note = "Loss of 48 MHz detaches the link. IRQ delivery depends on clock gates. RP2350 DP/DM can wake DORMANT through GPIO bank 1. No phase model or LPOSC recovery" }
+phy-pads = { name = "PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING", row = "usb-device", note = "Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing" }
+debug-registers = { name = "SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG", row = "usb-device", note = "Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable" }
+endpoint-errors = { name = "Short OUT, EP_TX_ERROR, EP_RX_ERROR", row = "usb-device", note = "Short packet stop, timeout count and sequence/transaction flags. No serial decode stages" }
+virtual-host = { name = "Virtual host", row = "usb-device", note = "All configuration descriptors, raw transfers, HID and single-sector bulk-only storage. No automatic class discovery beyond CDC, hub support or error recovery for storage" }
+
+[[table]]
+id = "rp-cores"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+arm-cores = { name = "Both Arm cores", row = "cpu" }
+hazard3 = { name = "Hazard3 (RISC-V) cores", sum = "rp2350-riscv" }
+gpio-coprocessor = { name = "GPIO coprocessor (CP0)", row = "other" }
+dcp = { name = "Double-precision coprocessor (CP4 and CP5)", row = "other" }
+rcp = { name = "Redundancy coprocessor (CP7)", row = "other" }
+run-reset = { name = "RUN reset and brownout injection", row = "other" }
+glitch-detector = { name = "Glitch detector and CHIP_RESET", row = "other" }
+boot-rom = { name = "Real boot ROM", row = "other" }
+usb-boot = { name = "USB boot (BOOTSEL)", row = "other" }
+sleep-on-exit = { name = "`SLEEPONEXIT`, `SEVONPEND`", row = "sleep" }
+
+[[table]]
+id = "rp-sio"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+gpio-fifo-spinlocks = { name = "GPIO access, FIFO between the cores, spinlocks", row = "gpio" }
+divider = { name = "Integer divider", row = "other" }
+interpolators = { name = "Interpolators, with blend and clamp mode", row = "other" }
+doorbells = { name = "Doorbells, RISC-V software interrupts and timer", row = "other" }
+nonsecure-mirror = { name = "Secure access to the Non-secure SIO mirror", row = "trustzone" }
+tmds = { name = "TMDS encoder", row = "other" }
+
+[[table]]
+id = "rp2350-riscv"
+chips = [["rp2350"]]
+headers = ["Support"]
+details = "Details"
+[table.feature]
+cores = { name = "Both cores, also one Arm and one RISC-V core", row = "cpu" }
+interrupts = { name = "Peripheral, timer and software interrupts, nesting", row = "cpu" }
+sio = { name = "FIFO, doorbells, spinlocks, `h3.block` and `h3.unblock`", row = "cpu" }
+rom-functions = { name = "ROM functions", row = "cpu" }
+boot-rom = { name = "Real boot ROM", row = "cpu" }
+arch-switch = { name = "Switching between Arm and RISC-V at a reboot", row = "cpu" }
+gdb = { name = "GDB", row = "gdb" }
+probe-rs = { name = "probe-rs", row = "probe-rs" }
+
+[[table]]
+id = "rp-gpio"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+pulls-and-enables = { name = "Pull-up, pull-down, input and output enable", row = "gpio" }
+isolation = { name = "Pad isolation (`ISO`)", row = "gpio" }
+pin-interrupts = { name = "Edge and level interrupts of the GPIO pins", row = "gpio" }
+qspi-pin-interrupts = { name = "Edge and level interrupts of the QSPI pins", row = "gpio" }
+
+[[table]]
+id = "rp-serial"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+uart = { name = "**UART**: asynchronous mode, DMA, interrupts", row = "uart" }
+uart-flow-control = { name = "UART flow control (RTS and CTS)", row = "uart" }
+spi = { name = "**SPI**: master in Motorola format, 4 to 16 bits, DMA, interrupts", row = "spi" }
+spi-slave = { name = "SPI slave", row = "spi" }
+spi-microwire-ti = { name = "SPI in Microwire or TI format", row = "spi" }
+spi-timeout = { name = "SPI receive timeout interrupt", row = "spi" }
+i2c = { name = "**I2C**: master and target with 7-bit addresses, DMA, interrupts", row = "i2c" }
+i2c-addressing = { name = "I2C 10-bit addresses, general call, START byte", row = "i2c" }
+i2c-arbitration = { name = "I2C arbitration between masters", row = "i2c" }
+i2c-smbus = { name = "I2C SMBus, PMBus, hardware bus clear", row = "i2c" }
+
+[[table]]
+id = "rp-flash"
+chips = [["rp2040"], ["rp2350"]]
+first = "Function"
+inline_notes = true
+headers = ["RP2040 (§2.6.3, §4.10)", "RP2350 (§4.4, §12.14)"]
+[table.feature]
+serial-controller = { name = "Serial controller", row = "flash" }
+mapped-reads = { name = "Mapped reads", row = "flash" }
+maintenance = { name = "XIP_CTRL and maintenance", row = "flash" }
+cache-as-sram = { name = "Cache as SRAM", row = "flash" }
+nor-programming = { name = "NOR programming", row = "flash" }
+
+[[table]]
+id = "rp-dma"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+dma = { name = "**DMA**: all channels, control blocks, rings, byte swapping", row = "dma" }
+sniffer-timers-priority = { name = "DMA sniffer, pacing timers, priority", row = "dma" }
+addressing-modes = { name = "Reverse and double-stride addressing, self-trigger, endless mode", row = "dma" }
+pwm-requests = { name = "DMA requests from PWM wrap", row = "dma" }
+xip-requests = { name = "DMA requests from the XIP stream FIFO", row = "dma" }
+sha256-requests = { name = "DMA requests from SHA-256", row = "dma" }
+dma-security = { name = "DMA MPU, security levels of channels and interrupts", row = "dma" }
+pio = { name = "**PIO**: all blocks", row = "pio" }
+pio-v1 = { name = "PIO version 1: new instructions, interrupts between blocks, random FIFO access, `GPIOBASE`", row = "pio" }
+pio-sticky = { name = "PIO sticky output and output-enable (`EXECCTRL`)", row = "pio" }
+
+[[table]]
+id = "rp2350-security"
+chips = [["rp2350"]]
+[table.feature]
+secure-state = { name = "Secure state", row = "trustzone" }
+nonsecure-code = { name = "Non-secure code", row = "trustzone" }
+accessctrl = { name = "`ACCESSCTRL` for the CPU and DMA", row = "trustzone" }
+accessctrl-pio = { name = "`ACCESSCTRL` between the PIO blocks", row = "trustzone" }
+dma-mpu = { name = "DMA MPU (`MPU_CTRL`, `MPU_BAR`, `MPU_LAR`)", row = "trustzone" }
+dma-seccfg = { name = "`SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC`", row = "trustzone" }
+
+[[table]]
+id = "rp-sleep"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+sleep = { name = "SLEEP: `SLEEP_EN` stops peripheral clocks while both cores sleep", row = "sleep" }
+dormant = { name = "DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip", row = "sleep" }
+timer-wake = { name = "Wake-up by the RTC (RP2040) or the AON timer (RP2350)", row = "sleep" }
+infrastructure-gates = { name = "Infrastructure gates, PSM and wake timing", row = "sleep" }
+powman = { name = "POWMAN P0 and P1: cores and SRAM lose power", row = "sleep" }
+
+[[table]]
+id = "rp-other"
+chips = [["rp2040"], ["rp2350"]]
+[table.feature]
+timers-adc-watchdog = { name = "Timers, PWM, ADC, watchdog", row = ["timer", "adc", "watchdog"] }
+rtc = { name = "RTC", row = "rtc" }
+usb-device = { name = "[USB device](#usb-device)", sum = "rp-usb" }
+usb-host = { name = "USB host", row = "usb-host" }
+sha256 = { name = "SHA-256", row = "other" }
+trng = { name = "TRNG (deterministic numbers)", row = "other" }
+otp = { name = "OTP", row = "other" }
+hstx = { name = "HSTX", row = "other" }
+busctrl = { name = "Bus priority and performance counters (BUSCTRL)", row = "other" }
+nmi-mask = { name = "NMI mask", row = "other" }
+sync-bypass = { name = "External GPIO synchronizer bypass (SYSCFG)", row = "other" }
+memory-power = { name = "Memory power-down and retention (SYSCFG)", row = "other" }
+dbgforce = { name = "DBGFORCE and debug pins", row = "other" }
+frequency-counter = { name = "Clock frequency counter", row = "other" }
+sys-clock-rate = { name = "`clk_sys` at the frequency that the firmware sets", row = "other" }
+resus = { name = "Clock resuscitation (RESUS)", row = "other" }
+tbman = { name = "TBMAN.PLATFORM", row = "other" }
+qmi-direct-tx = { name = "XIP_AUX.QMI_DIRECT_TX read", row = "other" }
+cycle-counter = { name = "DWT cycle counter", row = "cycle-counter" }
+gdb = { name = "GDB on the Arm cores", row = "gdb" }
+arm-debug-port = { name = "Arm debug port (FPB, DWT and reset catch)", row = "other" }
+trace-fifo = { name = "Trace capture FIFO and DREQ 53", row = "trace" }
+cti = { name = "CTI", row = "other" }
+itm-stimulus = { name = "ITM software stimulus packets", row = "trace" }
+trace-generation = { name = "Trace generation (ETM, DWT packets, funnel, TPIU)", row = "trace" }
+
+[[table]]
+id = "stm32-timers"
+chips = [["stm32g071"], ["stm32f103"], ["stm32f411", "stm32f446"], ["stm32l476"], ["stm32h743"]]
+[table.feature]
+counting-and-pwm = { name = "Up-counting, compare, PWM", row = "timer" }
+input-capture = { name = "Input capture", row = "timer" }
+dma = { name = "DMA on update and compare", row = "timer" }
+down-and-centre = { name = "Down- and centre-aligned counting, repetition and one-pulse", row = "timer" }
+slave-modes = { name = "Slave modes, input filters, encoder and ITR0–3", row = "timer" }
+complementary = { name = "Complementary outputs, dead time, break and commutation", row = "timer" }
+dma-bursts = { name = "DMA bursts, DMA on trigger and commutation", row = "timer" }
+lptim = { name = "LPTIM", row = "timer" }
+hrtim = { name = "HRTIM", row = "timer" }
+watchdogs = { name = "IWDG and WWDG, WWDG early warning, debug freeze", row = "watchdog" }
+iwdg-window = { name = "IWDG refresh window", row = "watchdog" }
+iwdg-in-stop = { name = "IWDG in Stop and Standby", row = "watchdog" }
+
+[[table]]
+id = "stm32-serial"
+chips = [["stm32g071"], ["stm32f103"], ["stm32f411", "stm32f446"], ["stm32l476"], ["stm32h743"]]
+[table.feature]
+uart = { name = "**UART**: asynchronous mode, DMA, interrupts", row = "uart" }
+uart-flow-control = { name = "UART flow control (RTS and CTS)", row = "uart" }
+uart-synchronous = { name = "UART synchronous mode, half-duplex", row = "uart" }
+uart-lin-irda-smartcard = { name = "UART LIN, IrDA, smartcard", row = "uart" }
+uart-rs485-autobaud = { name = "UART RS-485 driver enable, auto baud rate", row = "uart" }
+spi = { name = "**SPI**: master, DMA, interrupts", row = "spi" }
+spi-slave = { name = "SPI slave", row = "spi" }
+spi-half-duplex = { name = "SPI half-duplex, receive-only", row = "spi" }
+spi-crc = { name = "SPI hardware CRC", row = "spi" }
+i2s = { name = "I2S", row = "i2s" }
+i2c = { name = "**I2C**: 7-bit master, DMA, interrupts", row = "i2c" }
+i2c-slave = { name = "I2C slave, 10-bit addresses, general call, arbitration", row = "i2c" }
+i2c-smbus = { name = "I2C SMBus, PEC", row = "i2c" }
+i2c-wake = { name = "I2C address wake-up from Stop", row = "i2c" }
+usb-device = { name = "**USB device**: full speed, CPU transfers", row = "usb-device" }
+usb-isochronous = { name = "USB isochronous transfers, remote wakeup", row = "usb-device" }
+usb-dma = { name = "USB DMA, high speed", row = "usb-device" }
+usb-host = { name = "USB host", row = "usb-host" }
+can = { name = "CAN", row = "can" }
+ethernet = { name = "Ethernet", row = "ethernet" }
+ethernet-ptp = { name = "Ethernet PTP time stamps, IP filters, ARP offload, low-power idle and wake-up", row = "ethernet" }
+
+[[table]]
+id = "stm32-analog"
+chips = [["stm32g071"], ["stm32f103"], ["stm32f411", "stm32f446"], ["stm32l476"], ["stm32h743"]]
+[table.feature]
+adc = { name = "Regular sequences, timer and EXTI triggers, DMA", row = "adc" }
+adc-injected = { name = "Injected conversions", row = "adc" }
+adc-watchdog = { name = "Analog watchdog", row = "adc" }
+adc-discontinuous = { name = "Discontinuous mode", row = "adc" }
+adc-oversampling = { name = "Oversampling", row = "adc" }
+adc-differential = { name = "Differential inputs", row = "adc" }
+adc-dual = { name = "Dual mode", row = "adc" }
+dac = { name = "DAC", row = "dac" }
+
+[[table]]
+id = "stm32-flash"
+chips = [["stm32g071"], ["stm32f103"], ["stm32f411", "stm32f446"], ["stm32l476"], ["stm32h743"]]
+[table.feature]
+programming = { name = "Programming and erasing", row = "flash" }
+fast-rows = { name = "Fast row programming", row = "flash" }
+write-protection = { name = "Write protection", row = "flash" }
+options = { name = "Option programming and reload", row = "flash" }
+read-protection = { name = "Read protection and debug access", row = "flash" }
+boot-options = { name = "Watchdog, reset and boot options", row = "flash" }
+pcrop = { name = "PCROP", row = "flash" }
+secure-regions = { name = "Secure-only regions", row = "flash" }
+ecc = { name = "ECC error reporting", row = "flash" }
+bank-swap = { name = "Bank swap", row = "flash" }
+crc = { name = "Flash CRC", row = "flash" }
+
+[[table]]
+id = "stm32-other"
+chips = [["stm32g071"], ["stm32f103"], ["stm32f411", "stm32f446"], ["stm32l476"], ["stm32h743"]]
+[table.feature]
+dma = { name = "Circular and memory-to-memory DMA", row = "dma" }
+dma-fifo = { name = "DMA streams, FIFO packing and bursts", row = "dma" }
+dmamux = { name = "DMAMUX", row = "dma" }
+bdma = { name = "BDMA", row = "dma" }
+mdma = { name = "MDMA", row = "dma" }
+dma2d = { name = "DMA2D (Chrom-ART)", row = "dma" }
+quadspi = { name = "QUADSPI", row = "external-memory" }
+fmc = { name = "External memory (FMC)", row = "external-memory" }
+sdmmc = { name = "SDIO, SDMMC", row = "sdio" }
+rtc-calendar = { name = "RTC: calendar, alarms, wakeup timer, timestamps", row = "rtc" }
+rtc-counter = { name = "RTC: counter with second, alarm and overflow interrupts", row = "rtc" }
+rtc-tamper = { name = "RTC: tamper inputs", row = "rtc" }
+rtc-outputs = { name = "RTC: clock and calibration outputs, reference clock input", row = "rtc" }
+rtc-backup = { name = "RTC backup registers", row = "rtc-backup" }
+crc = { name = "CRC unit", row = "crc" }
+rng = { name = "RNG", row = "other" }
+ramecc = { name = "RAMECC", row = "ramecc" }
+hash-cryp = { name = "HASH and CRYP (H753 only)", row = "other" }
+comparators = { name = "Comparators", row = "analog" }
+usb-pd = { name = "USB PD", row = "usb-pd" }
+op-amps = { name = "Operational amplifiers", row = "analog" }
+vrefbuf = { name = "Voltage reference buffer (VREFBUF)", row = "other" }
+dfsdm = { name = "DFSDM", row = "other" }
+sai = { name = "SAI", row = "other" }
+spdifrx-dcmi = { name = "SPDIFRX, camera interface (DCMI)", row = ["camera-display", "other"] }
+cec = { name = "HDMI-CEC", row = "other" }
+fmpi2c = { name = "FMPI2C", row = "other" }
+ltdc-jpeg = { name = "LCD-TFT and JPEG codec", row = ["camera-display", "other"] }
+lcd-tsc-firewall = { name = "Segment LCD, touch sensing (TSC), firewall", row = ["camera-display", "other"] }
+swpmi = { name = "SWPMI", row = "other" }
+mdios-hsem-crs = { name = "MDIOS, hardware semaphores (HSEM), clock recovery (CRS)", row = "other" }
+pvd-bor = { name = "Supply supervision (PVD, brown-out reset)", row = "other" }
+trace = { name = "Trace (ITM, ETM, TPIU)", row = "trace" }
+
+[[table]]
+id = "atmega328p"
+chips = [["atmega328p"]]
+headers = ["Support"]
+details = "Details"
+[table.feature]
+avr-gdb = { name = "avr-gdb, flash load and data spaces, Z2/Z3/Z4 on instruction data accesses", row = "gdb" }
+debugwire = { name = "debugWIRE", row = "other" }
+timers = { name = "Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP", row = "timer" }
+pwm = { name = "Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks", row = "timer" }
+timer2-async = { name = "Timer2 from a watch crystal or external clock (`ASSR`)", row = "timer" }
+uart-spi = { name = "UART, SPI", row = ["uart", "spi"] }
+twi = { name = "TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match", row = "i2c" }
+twi-arbitration = { name = "Electrical bus arbitration", row = "i2c" }
+adc = { name = "ADC: single conversions, free running mode", row = "adc" }
+adc-triggers = { name = "ADC: all seven interrupt flag triggers", row = "adc" }
+comparator-watchdog = { name = "Analog comparator, external interrupts, watchdog", row = ["analog", "gpio", "watchdog"] }
+eeprom = { name = "EEPROM", row = "other" }
+flash = { name = "Flash writing with SPM, lock bits, boot fuses", row = "flash" }
+clock-fuses = { name = "Clock fuses", row = "other" }
+sleep = { name = "`SLEEP`, SMCR, BODS and PRR", row = "sleep" }
+
+[[table]]
+id = "ch32x035"
+chips = [["ch32x035"]]
+headers = ["Support"]
+details = "Details"
+[table.feature]
+gdb = { name = "GDB", row = "gdb" }
+probe-rs = { name = "probe-rs", row = "probe-rs" }
+core = { name = "QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick", row = ["cpu", "instruction-set"] }
+gpio = { name = "GPIO", row = "gpio" }
+timers = { name = "TIM1, TIM2, TIM3", row = "timer" }
+usart = { name = "USART1–4", row = "uart" }
+spi = { name = "SPI1", row = "spi" }
+i2c = { name = "I2C1", row = "i2c" }
+adc = { name = "ADC1", row = "adc" }
+dma = { name = "DMA1", row = "dma" }
+watchdogs = { name = "Watchdogs (IWDG, WWDG)", row = "watchdog" }
+sleep = { name = "Sleep, Stop and Standby", row = "sleep" }
+flash = { name = "Flash writing", row = "flash" }
+usb-device = { name = "USBFS device, CDC ACM", row = "usb-device" }
+usb-host = { name = "USB host", row = "usb-host" }
+pioc = { name = "Programmable protocol I/O (PIOC)", row = "pio" }
+touch-key = { name = "Touch key detection (TKEY)", row = "other" }
+analog = { name = "Operational amplifiers and comparators", row = "analog" }
+usb-pd = { name = "USB PD", row = "usb-pd" }
+
+[[table]]
+id = "nrf52840"
+chips = [["nrf52840"]]
+headers = ["Support"]
+details = "Details"
+[table.feature]
+gpio = { name = "GPIO with SENSE, GPIOTE", row = "gpio" }
+easydma = { name = "EasyDMA", row = "dma" }
+ppi = { name = "PPI between the emulated peripherals", row = "other" }
+timers = { name = "RTC, TIMER", row = "timer" }
+clock-and-power = { name = "Clock, power, FICR and UICR", row = "other" }
+system-off = { name = "System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention", row = "sleep" }
+gdb = { name = "GDB and LLDB", row = "gdb" }
+probe-rs = { name = "probe-rs", row = "probe-rs" }
+uart = { name = "UART0, UARTE0/1 with paced RX and TX pin timing", row = "uart" }
+spi = { name = "SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX", row = "spi" }
+spi-slave = { name = "SPIS0–2 with EasyDMA and semaphore", row = "spi" }
+twi = { name = "TWI0/1, TWIM0/1 with EasyDMA and clock stretching", row = "i2c" }
+twi-slave = { name = "TWIS0/1 with two addresses and clock stretching", row = "i2c" }
+saadc = { name = "SAADC", row = "adc" }
+pwm = { name = "PWM0–3", row = "timer" }
+flash = { name = "Flash writing (NVMC)", row = "flash" }
+watchdog = { name = "Watchdog", row = "watchdog" }
+rng = { name = "RNG", row = "other" }
+temp = { name = "TEMP", row = "other" }
+usb-device = { name = "USBD with CDC ACM, isochronous transfers, suspend and remote wakeup", row = "usb-device" }
+i2s = { name = "I2S master and slave", row = "i2s" }
+radio = { name = "Radio", row = "radio" }
+ccm-aar = { name = "CCM and AAR", row = "other" }
+egu = { name = "EGU0–5", row = "other" }
+qdec = { name = "QDEC with debounce and LED output", row = "other" }
+comparators = { name = "COMP and LPCOMP", row = "analog" }
+ecb = { name = "ECB with EasyDMA", row = "other" }
+qspi = { name = "QSPI", row = "external-memory" }
+pdm = { name = "PDM", row = "other" }
+nfc = { name = "NFC-A", row = "other" }
+cryptocell-control = { name = "CryptoCell ENABLE and HOST_RGF", row = "other" }
+acl = { name = "Access control lists (ACL)", row = "other" }
+mwu = { name = "Memory watch unit (MWU)", row = "other" }
+pof = { name = "Power-fail comparator (POF)", row = "other" }
+trace = { name = "Trace (ITM, ETM)", row = "trace" }
+cryptocell = { name = "CryptoCell engines", row = "other" }

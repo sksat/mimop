@@ -1,7 +1,11 @@
 //! RP2040 §2.1 and §4.1.2.7. DMA and both cores share the system port.
 //! The SIE uses the other port and adds no wait states to system accesses.
-use super::{Peripherals, Rp2040System, StepEffects, WriteKind};
-use mimop::usb::{Status, UsbHost};
+use super::{ArbitratedBus, MasterId, Peripherals, Rp2040System, StepEffects, WriteKind};
+use mimop::bus::{BusAccessor, BusError};
+use mimop::{
+    time::Tick,
+    usb::{Status, UsbHost},
+};
 pub(super) use mimop_rp_common::usb::{DPRAM, REGS};
 pub(super) type Link = mimop_rp_common::usb::Link<125>;
 pub(super) const RESET_USBCTRL: u32 = 1 << 24;
@@ -54,6 +58,7 @@ impl Peripherals {
         if self.usb.needs_warning() {
             self.leniency.record(crate::leniency::Leniency::UsbPhy)
         }
+        effects.gpio_dirty |= matches!(addr, 0x5011004c | 0x50110078);
         effects.batch_break = true;
         self.schedule_usb(now);
         true
@@ -71,6 +76,31 @@ impl Rp2040System {
             self.periph.schedule_usb(self.current_tick.0);
         }
         pending
+    }
+}
+impl Rp2040System {
+    /// RP2040-E16. The caller supplies the clock phase failure.
+    pub fn lose_usb_host_status(&mut self) -> bool {
+        if !self.errata.has(crate::errata::RP2040_E16)
+            || self.periph.usb.due == u64::MAX
+            || self.usb_peer_state().is_none()
+        {
+            return false;
+        }
+        self.periph.usb.lose_host_status();
+        true
+    }
+    pub(crate) fn usb_pair_failed(&mut self, msg: &str) {
+        self.halted = true;
+        self.halt_reason = Some(format!("USB peer: {msg}"));
+    }
+    pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
+        self.periph.usb.peer_input(spec, data)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
+    pub fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.periph.usb.peer_state()
     }
 }
 impl UsbHost for Rp2040System {
@@ -185,5 +215,206 @@ mod tests {
         assert_eq!(sys.core0.scs.nvic.pending() & (1 << 5), 0);
         assert_eq!(sys.make_dma_bus().read32(DPRAM.start), Some(0xface_ba78));
         assert_eq!(sys.periph.usb.due, u64::MAX);
+    }
+}
+
+// RP2040 §4.1.2.9.1–2. SRAM firmware writes SETUP, EPx and SIE then spins.
+#[test]
+fn register_firmware_partitions() {
+    use mimop::{state::SaveState, time::Tick};
+    let mut sys = Rp2040System::new();
+    sys.usb_peer_input("cdc", &[]).unwrap();
+    let mut code = Vec::new();
+    for (addr, x) in [
+        (0x4000_f000u32, RESET_USBCTRL | (1 << 13)),
+        (0x4002400c, 0),
+        (0x40024000, 0xfab000),
+        (0x4002c008, 120),
+        (0x4002c00c, 0x65000),
+        (0x4002c004, 4),
+        (0x40008054, 1 << 11),
+        (REGS.start + 0x74, 1),
+        (REGS.start + 0x40, 3),
+        (DPRAM.start, 0x01000680),
+        (DPRAM.start + 4, 8 << 16),
+        (DPRAM.start + 128, 0x6408),
+        (DPRAM.start + 256, 0xa0000180),
+        (REGS.start + 0x4c, 0x8e0b),
+        (REGS.start + 0x4c, 0x8e00),
+    ] {
+        for ins in [0x4901u16, 0x4802, 0x6008, 0xe003] {
+            code.extend(ins.to_le_bytes());
+        }
+        code.extend(addr.to_le_bytes());
+        code.extend(x.to_le_bytes());
+    }
+    code.extend(0xe7feu16.to_le_bytes());
+    sys.core0.cpu.pc = 0x20000000;
+    sys.bus.sram_mut().load(0x20000000, &code);
+    let mut copy = Rp2040System::new();
+    copy.restore_state(&sys.save_state().unwrap()).unwrap();
+    let mut seed = 97u32;
+    let mut restored = false;
+    while sys.current_tick.0 < 5000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let limit = Tick(sys.current_tick.0 + u64::from(seed % 509 + 1));
+        while sys.current_tick < limit {
+            sys.step_one().unwrap();
+        }
+        copy.run_until(limit);
+        if !restored && limit.0 > 700 {
+            copy.restore_state(&sys.save_state().unwrap()).unwrap();
+            restored = true;
+        }
+        assert_eq!(sys.periph.usb, copy.periph.usb);
+    }
+    assert_eq!(sys.periph.usb.word(DPRAM.start + 128), Some(0xe008));
+    assert_eq!(sys.save_state().unwrap(), copy.save_state().unwrap());
+}
+
+// RP2040 §4.1.2.8–9. Both CPUs run from SRAM on one 125 MHz timebase.
+#[test]
+fn board_pair_setup() {
+    use mimop_rp_common::usb::Pair;
+    let mut boards = [Rp2040System::new(), Rp2040System::new()];
+    for (i, s) in boards.iter_mut().enumerate() {
+        s.core0.cpu.pc = 0x20000000;
+        s.bus.sram_mut().load(0x20000000, &0xe7feu16.to_le_bytes());
+        let mut bus = s.make_dma_bus();
+        for (a, v) in [
+            (0x4000_f000, RESET_USBCTRL | (1 << 13)),
+            (0x4002400c, 0),
+            (0x40024000, 0xfab000),
+            (0x4002c008, 120),
+            (0x4002c00c, 0x65000),
+            (0x4002c004, 4),
+            (0x40008054, 1 << 11),
+            (REGS.start + 0x74, 1),
+            (REGS.start + 0x40, if i == 0 { 3 } else { 1 }),
+            (REGS.start + 0x4c, if i == 0 { 0x8e00 } else { 1 << 16 }),
+        ] {
+            assert!(bus.write32(a, v));
+        }
+    }
+    let [host, device] = boards;
+    let mut pair = Pair::new(host, device).unwrap();
+    pair.step_one().unwrap();
+    pair.host.bus_event(mimop::usb::BusEvent::Reset).unwrap();
+    pair.run_until(1_250_100).unwrap();
+    assert_ne!(
+        pair.port
+            .device
+            .make_dma_bus()
+            .read32(REGS.start + 0x50)
+            .unwrap()
+            & (1 << 19),
+        0
+    );
+    let mut bus = pair.host.make_dma_bus();
+    assert!(bus.write32(DPRAM.start, 0x1000680));
+    assert!(bus.write32(REGS.start + 0x4c, 0x8e03));
+    use mimop::state::SaveState;
+    pair.run_until(1_250_300).unwrap();
+    let mut h = Rp2040System::new();
+    let mut d = Rp2040System::new();
+    h.restore_state(&pair.host.save_state().unwrap()).unwrap();
+    d.restore_state(&pair.port.device.save_state().unwrap())
+        .unwrap();
+    let mut restored = Pair::resume(h, d).unwrap();
+    pair.run_until(1_252_500).unwrap();
+    restored.run_until(1_252_500).unwrap();
+    assert_eq!(
+        pair.host.save_state().unwrap(),
+        restored.host.save_state().unwrap()
+    );
+    assert_eq!(
+        pair.port.device.save_state().unwrap(),
+        restored.port.device.save_state().unwrap()
+    );
+    assert_eq!(
+        pair.port.device.periph.usb.word(DPRAM.start),
+        Some(0x1000680)
+    );
+    assert_ne!(
+        pair.host.make_dma_bus().read32(REGS.start + 0x50).unwrap() & 1 << 18,
+        0
+    );
+}
+
+impl mimop_rp_common::usb::Participant<125> for Rp2040System {
+    fn link(&mut self) -> &mut mimop_rp_common::usb::Link<125> {
+        &mut self.periph.usb
+    }
+    fn schedule_link(&mut self) {
+        self.periph.schedule_usb(self.current_tick.0);
+    }
+    fn ticks(&self) -> u64 {
+        self.current_tick.0
+    }
+    fn step_tick(&mut self) {
+        self.step_one();
+    }
+}
+
+impl Rp2040System {
+    /// Starts the chip with BOOTSEL held and copies a UF2 file to the USB drive of the boot ROM
+    /// (§2.8.5.1). The ROM restarts into the new firmware after the last block.
+    pub fn boot_from_usb_drive(&mut self, uf2: &[u8]) -> Result<(), String> {
+        if !matches!(self.boot_mode(), crate::bootrom::BootMode::RomFlash(_)) {
+            return Err("USB boot needs the boot ROM".into());
+        }
+        let held = self.bootsel();
+        self.set_bootsel(true);
+        self.run_pin_reset();
+        let result = mimop_rp_common::usb::boot::copy_uf2(self, uf2, |chip| {
+            if chip.status() != Status::Detached {
+                chip.set_bootsel(held);
+            }
+            chip.run_until(Tick(chip.current_tick.0 + crate::timer::SYS_CLK_HZ / 1_000));
+            if chip.is_halted() {
+                return Err(chip.debug_summary());
+            }
+            Ok(())
+        });
+        self.set_bootsel(held);
+        result
+    }
+}
+
+/// Bus of the exception frames. The boot ROM keeps its stack in the USB RAM during USB boot
+/// (RP2040 §2.8.4.1).
+pub(super) struct FrameBus<'a> {
+    pub memory: &'a mut ArbitratedBus,
+    pub usb: &'a mut Link,
+}
+
+impl BusAccessor<MasterId> for FrameBus<'_> {
+    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
+        self.memory.read8(ctx, address)
+    }
+    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, BusError> {
+        self.memory.read16(ctx, address)
+    }
+    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, BusError> {
+        if DPRAM.contains(&address) {
+            return self.usb.word(address).ok_or(BusError::Unmapped { address });
+        }
+        self.memory.read32(ctx, address)
+    }
+    fn write8(&mut self, ctx: &MasterId, address: u32, value: u8) -> Result<(), BusError> {
+        self.memory.write8(ctx, address, value)
+    }
+    fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
+        self.memory.write16(ctx, address, value)
+    }
+    fn write32(&mut self, ctx: &MasterId, address: u32, value: u32) -> Result<(), BusError> {
+        if DPRAM.contains(&address) {
+            return self
+                .usb
+                .write_word(address, value)
+                .then_some(())
+                .ok_or(BusError::Unmapped { address });
+        }
+        self.memory.write32(ctx, address, value)
     }
 }

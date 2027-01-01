@@ -22,26 +22,66 @@ pub struct BoardVariants {
 pub(crate) fn variants(name: &str) -> Option<BoardVariants> {
     RUNNER.get()?.boards.get(name)?.variants
 }
+pub(crate) mod definition;
+mod view;
+fn factory(id: &str) -> Option<&'static Factory> {
+    if let Some((config, f)) = definition::installed()
+        && config.id == id
+    {
+        return Some(f);
+    }
+    RUNNER.get()?.boards.get(id).map(AsRef::as_ref)
+}
+pub(crate) fn state_board(state_id: &str) -> Option<&'static str> {
+    if let Some((c, _)) = definition::installed()
+        && state_id == c.state_id
+    {
+        return Some(c.id);
+    }
+    RUNNER
+        .get()?
+        .boards
+        .get_key_value(state_id)
+        .map(|(&id, _)| id)
+}
+pub(crate) fn board_view(id: &str) -> Option<&'static mimop::board_view::BoardView> {
+    factory(id)?.view.as_ref()
+}
 struct Factory {
+    view: Option<mimop::board_view::BoardView>,
     variants: Option<BoardVariants>,
     cli: Box<dyn Fn() -> Box<dyn run::CliBoard> + Send + Sync>,
     web: Box<dyn Fn() -> Box<dyn WebBoard> + Send + Sync>,
 }
 #[derive(Default)]
 pub struct Cli {
+    last: Option<&'static str>,
     boards: BTreeMap<&'static str, Arc<Factory>>,
 }
 
 // Only the process entry point installs a registry. Library sessions remain independent.
 static RUNNER: OnceLock<Cli> = OnceLock::new();
+pub(crate) fn registered_ids() -> Vec<&'static str> {
+    RUNNER
+        .get()
+        .into_iter()
+        .flat_map(|cli| cli.boards.keys().copied())
+        .chain(definition::installed().map(|(c, _)| c.id))
+        .collect()
+}
 pub(crate) fn registered(name: &str) -> Option<&'static str> {
+    if let Some((c, _)) = definition::installed()
+        && name == c.id
+    {
+        return Some(c.id);
+    }
     RUNNER.get()?.boards.get_key_value(name).map(|(&id, _)| id)
 }
 pub(crate) fn create(name: &str) -> Box<dyn run::CliBoard> {
-    (RUNNER.get().unwrap().boards[name].cli)()
+    (factory(name).unwrap().cli)()
 }
 pub(crate) fn web_board(name: &str) -> Option<Box<dyn WebBoard>> {
-    Some((RUNNER.get()?.boards.get(name)?.web)())
+    Some((factory(name)?.web)())
 }
 
 impl Cli {
@@ -58,13 +98,26 @@ impl Cli {
             !name.is_empty() && run::parse_board(name).is_err() && !self.boards.contains_key(name),
             "invalid or duplicate board name: {name}"
         );
+        self.last = Some(name);
         self.boards.insert(
             name,
             Arc::new(Factory {
+                view: None,
                 variants: None,
                 cli: Box::new(move || Box::new(make())),
                 web: Box::new(move || Box::new(make())),
             }),
+        );
+        self
+    }
+    /// Attach a TOML drawing to the most recently registered board.
+    pub fn view(mut self, source: &str) -> Self {
+        let id = self.last.expect("view requires a board");
+        let factory = Arc::get_mut(self.boards.get_mut(id).unwrap()).unwrap();
+        assert!(factory.view.is_none(), "duplicate view for {id}");
+        factory.view = Some(
+            view::parse_view(source, (factory.web)().as_ref())
+                .unwrap_or_else(|error| panic!("{id} view: {error}")),
         );
         self
     }
@@ -84,6 +137,12 @@ impl Cli {
     /// Start a session with a registered or built-in board, without running the CLI.
     pub fn emulator(&self, name: &str) -> Result<Emulator<dyn mimop::SessionBoard>, BuildError> {
         let mut registry = crate::board_registry();
+        if name.ends_with(".toml") {
+            let (config, factory) =
+                definition::read(name.as_ref()).map_err(BuildError::Configuration)?;
+            registry.register_boxed(config.id, move || Ok((factory.web)()));
+            return registry.create(config.id);
+        }
         for (&id, factory) in &self.boards {
             let factory = factory.clone();
             registry.register_boxed(id, move || Ok((factory.web)()));
@@ -116,6 +175,7 @@ pub(crate) const LICENSE_NOTICE: &str = notalawyer::include_notice!();
     name = "mimop",
     arg_required_else_help = true,
     version,
+    after_help = "Documentation: https://mimop.dev/docs/ (for AI agents: https://mimop.dev/llms.txt)",
     about = "Deterministic microcontroller emulator CLI (RP2040, RP2350, ATmega328P, STM32F103, STM32F411, STM32F446, STM32G071, STM32L476, STM32H743, STM32H753, CH32X035, nRF52840)"
 )]
 pub(crate) struct Arguments {
@@ -129,6 +189,12 @@ pub(crate) struct Arguments {
 
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    /// Run a multiboard CAN scenario and print JSON wire events
+    Can {
+        scenario: std::path::PathBuf,
+        #[arg(long)]
+        vcd: Option<std::path::PathBuf>,
+    },
     /// Open the web workbench with a native emulator
     Serve(web::native::Args),
     /// Run firmware and display UART output
@@ -171,6 +237,15 @@ fn dispatch() -> ! {
     }
 
     let exit_code = match command {
+        Commands::Can { scenario, vcd } => {
+            match crate::web_json::can::command(&scenario, vcd.as_deref()) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("{e}");
+                    2
+                }
+            }
+        }
         Commands::Serve(args) => match web::native::serve(args) {
             Ok(()) => 0,
             Err(e) => {

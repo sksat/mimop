@@ -11,7 +11,7 @@ documentation = "https://docs.rs/mimop-stm32g071"
 description = "STM32G071RB SoC emulator (Cortex-M0+) for mimop"
 keywords = ["stm32", "stm32g071", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/pads.toml", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 mimop = { path = "../../mimop", version = "0.1.0" }

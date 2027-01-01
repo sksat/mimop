@@ -478,6 +478,9 @@ fn peer_stores_signal_in_slot_order() {
                 (&waiter, &store)
             };
             let mut s = two_cores(a, Some(b), [X, 0, 99, 1, X - 4, 0, 0, 0]);
+            // Table 371 LIGHT_SLEEP isolates slot ordering from restart latency.
+            s.scs0.eppb_write(8, 1);
+            s.scs1.eppb_write(8, 1);
             arm(&mut s, writer).reg.set_sp_main(X + 32);
             s.scs0.write(0xd08, CODE0);
             s.bus
@@ -597,7 +600,7 @@ fn sdk_spin_unlock_with_wait_consumes_own_event_before_peer_sev() {
     assert!(s.is_wfe_sleeping(0));
     run(&mut s, 1);
     assert!(!s.is_wfe_sleeping(0) && s.event_register(0));
-    run(&mut s, 1);
+    run(&mut s, 6);
     assert_eq!(arm(&mut s, 0).reg.r[5], 1);
 }
 
@@ -610,7 +613,7 @@ fn store_release_unlocks_without_sev() {
     s.bus.sram_mut().load(X, &1u32.to_le_bytes());
     run(&mut s, 3);
     assert!(s.is_wfe_sleeping(0));
-    run(&mut s, 5);
+    run(&mut s, 10);
     assert_eq!(arm(&mut s, 0).reg.r[2], 0);
     assert_eq!(mem(&mut s, X), 1);
 }
