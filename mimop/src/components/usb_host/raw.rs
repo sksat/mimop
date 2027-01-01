@@ -104,6 +104,7 @@ impl Transfer {
 pub(super) struct Raw {
     pub configs: Vec<Vec<u8>>,
     pub count: u8,
+    pub alternates: std::collections::BTreeMap<u8, u8>,
     pub active: Option<Transfer>,
     pub bytes: Vec<u8>,
     pub result: Option<Result<Vec<u8>, Status>>,
@@ -250,7 +251,7 @@ impl Raw {
         self.toggle &= !mask(ep)
     }
 }
-fn mask(ep: u8) -> u32 {
+pub(super) fn mask(ep: u8) -> u32 {
     1 << ((ep & 15) * 2 + (ep >> 7))
 }
 impl Host {

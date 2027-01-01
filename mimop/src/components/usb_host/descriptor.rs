@@ -54,6 +54,14 @@ pub(super) fn header(b: &[u8]) -> Result<usize, Status> {
 /// Union descriptors take precedence over adjacency. Never pair interfaces
 /// across IAD boundaries, even if their numbers happen to be consecutive.
 pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
+    selected(b, &Default::default(), None).map(|(cdc, _)| cdc)
+}
+pub(super) fn selected(
+    b: &[u8],
+    alternates: &std::collections::BTreeMap<u8, u8>,
+    changed: Option<u8>,
+) -> Result<(Option<Cdc>, u32), Status> {
+    let mut endpoints = 0;
     if header(b)? != b.len() {
         return Err(Status::Malformed);
     }
@@ -89,7 +97,7 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
                 if n < 9 {
                     return Err(Status::Malformed);
                 }
-                current = (d[3] == 0).then_some(d[2]);
+                current = (d[3] == *alternates.get(&d[2]).unwrap_or(&0)).then_some(d[2]);
                 if let Some(i) = current {
                     let iface = Interface {
                         acm: d[5..7] == [COMMUNICATIONS, ACM],
@@ -121,6 +129,9 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
                     return Err(Status::Malformed);
                 }
                 if let Some(i) = current {
+                    if Some(i) == changed {
+                        endpoints |= super::raw::mask(d[2])
+                    }
                     let iface = interfaces.get_mut(&i).unwrap();
                     if iface.data && d[3] & TRANSFER_TYPE == BULK {
                         let p = Pipe {
@@ -178,5 +189,5 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
             }
         }
     }
-    Ok(result)
+    Ok((result, endpoints))
 }

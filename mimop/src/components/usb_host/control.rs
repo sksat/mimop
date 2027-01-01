@@ -287,6 +287,32 @@ impl Host {
                             self.output_pid = Pid::Data0;
                             self.halted.clear();
                             self.raw.toggle = 0;
+                            self.raw.alternates.clear();
+                        }
+                        if let [1, 11, alt, 0, interface, 0, 0, 0] = setup {
+                            let cfg = self
+                                .raw
+                                .configs
+                                .iter()
+                                .find(|b| b.get(5) == Some(&self.configuration))
+                                .ok_or(Status::Malformed)?;
+                            self.raw.alternates.insert(interface, alt);
+                            let (cdc, mask) =
+                                descriptor::selected(cfg, &self.raw.alternates, Some(interface))?;
+                            self.raw.toggle &= !mask;
+                            if self.cdc != cdc
+                                || cdc.is_some_and(|c| mask & raw::mask(128 | c.input.ep) != 0)
+                            {
+                                self.halted.clear();
+                                self.input_pid = Pid::Data0;
+                                self.output_pid = Pid::Data0;
+                            }
+                            self.cdc = cdc;
+                            self.status = if cdc.is_some() {
+                                Status::Ready
+                            } else {
+                                Status::NoCdc
+                            };
                         }
                         if let [2, 1, 0, 0, ep, 0, 0, 0] = setup {
                             self.raw.reset_pid(ep)

@@ -483,6 +483,8 @@ fn bounded_serial_before_enumeration() {
 fn vendor_control_and_alternate_setting() {
     let mut h = Host::default();
     let mut d = Script::new(1);
+    d.config.extend([9, 4, 0, 2, 0, 255, 0, 0, 0]);
+    d.config[2] = d.config.len() as u8;
     ready(&mut h, &mut d);
     h.submit(Transfer::control(
         [0x41, 7, 0, 0, 1, 0, 17, 0],
@@ -492,9 +494,9 @@ fn vendor_control_and_alternate_setting() {
     run(&mut h, &mut d, 22);
     assert_eq!(h.result(), Some(Ok(vec![])));
     assert!(d.coding.ends_with(&[42; 17]));
-    h.submit(Transfer::alternate(1, 2)).unwrap();
+    h.submit(Transfer::alternate(0, 2)).unwrap();
     run(&mut h, &mut d, 12);
-    assert_eq!(d.requests.last(), Some(&[1, 11, 2, 0, 1, 0, 0, 0]));
+    assert_eq!(d.requests.last(), Some(&[1, 11, 2, 0, 0, 0, 0, 0]));
     assert_eq!(h.result(), Some(Ok(vec![])));
     h.submit(Transfer::string(1, 0x409)).unwrap();
     run(&mut h, &mut d, 14);
@@ -578,4 +580,24 @@ fn enumerate_all_configurations_and_switch() {
     assert_eq!(h.result(), Some(Ok(vec![])));
     assert_eq!(h.configuration, 7);
     assert_eq!(h.status(), Status::Ready);
+}
+
+#[test]
+fn changing_data_interface_rebinds_bulk_endpoints() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    d.config.extend([
+        9, 4, 2, 1, 2, 10, 0, 0, 0, 7, 5, 0x84, 2, 32, 0, 0, 7, 5, 3, 2, 32, 0, 0,
+    ]);
+    d.config[2] = d.config.len() as u8;
+    ready(&mut h, &mut d);
+    h.submit(Transfer::alternate(2, 1)).unwrap();
+    for _ in 0..16 {
+        run(&mut h, &mut d, 1);
+        if h.result().is_some() {
+            break;
+        }
+    }
+    let c = h.cdc.unwrap();
+    assert_eq!((c.input.ep, c.output.ep, c.input.size), (4, 3, 32));
 }
