@@ -37,7 +37,7 @@ const FUNCTIONS: &[(&[u8; 2], &str, &[u16])] = &[
     (b"IF", "connect_internal_flash", RETURN),
     (b"EX", "flash_exit_xip", STOP),
     (b"CX", "flash_enter_cmd_xip", RETURN),
-    (b"FC", "flash_flush_cache", RETURN),
+    (b"FC", "flash_flush_cache", STOP),
     (b"RE", "flash_range_erase", STOP),
     (b"RP", "flash_range_program", STOP),
     (b"UB", "reset_usb_boot (BOOTSEL)", STOP),
@@ -81,34 +81,42 @@ pub(crate) fn install(rom: &mut FlatMemory, version: u8) {
     }
 }
 
-fn flash_call(bus: &mut crate::bus::ArbitratedBus, name: &str, args: [u32; 3]) -> Option<()> {
+fn flash_call(
+    bus: &mut crate::bus::ArbitratedBus,
+    q: &mut crate::qspi::Qspi,
+    name: &str,
+    args: [u32; 3],
+) -> Option<()> {
     let [offset, source, count] = args;
-    let start = offset as usize;
-    match name {
-        "flash_range_erase" => {
-            let end = start.checked_add(source as usize)?;
-            bus.flash_mut()
-                .as_mut_slice()
-                .get_mut(start..end)?
-                .fill(0xff);
-        }
-        "flash_range_program" => {
-            let end = start.checked_add(count as usize)?;
-            if end > bus.flash().size() {
-                return None;
+    if name == "flash_flush_cache" {
+        q.write(0x14000004, 1, crate::bus::WriteKind::Normal, 0, &mut []);
+    } else {
+        let (len, program) = match name {
+            "flash_range_erase" => (source as usize, None),
+            "flash_range_program" => {
+                let start = source.checked_sub(bus.sram().base())? as usize;
+                (
+                    count as usize,
+                    Some(
+                        bus.sram()
+                            .as_slice()
+                            .get(start..start.checked_add(count as usize)?)?
+                            .to_vec(),
+                    ),
+                )
             }
-            let data = (0..count)
-                .map(|i| bus.sram().read8(source.checked_add(i)?))
-                .collect::<Option<Vec<_>>>()?;
-            for (dst, src) in bus.flash_mut().as_mut_slice()[start..end]
-                .iter_mut()
-                .zip(data)
-            {
-                *dst &= src;
-            }
-        }
-        _ => return None,
+            _ => return None,
+        };
+        mimop_rp_common::xip::rom_update(
+            &mut q.flash,
+            bus.flash_storage_mut().as_mut_slice(),
+            offset as usize,
+            len,
+            program.as_deref(),
+        )?;
     }
+    bus.mark_all_stale();
+    bus.set_xip_gate(!q.needs_lookup());
     Some(())
 }
 
@@ -125,7 +133,14 @@ impl crate::system::Rp2040System {
             self.init_flash_spi();
             return Some(Ok(()));
         }
-        if flash_call(&mut self.bus, &name, [cpu.r[0], cpu.r[1], cpu.r[2]]).is_some() {
+        if flash_call(
+            &mut self.bus,
+            &mut self.periph.qspi,
+            &name,
+            [cpu.r[0], cpu.r[1], cpu.r[2]],
+        )
+        .is_some()
+        {
             cpu.pc += 2;
             Some(Ok(()))
         } else {

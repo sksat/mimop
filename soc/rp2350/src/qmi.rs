@@ -548,6 +548,32 @@ impl Qmi {
         }
     }
 
+    pub(crate) fn rom_update(
+        &mut self,
+        bus: &mut SimpleBus,
+        offset: usize,
+        len: usize,
+        program: Option<&[u8]>,
+    ) -> Option<()> {
+        let array = self.parked_flash.as_mut().unwrap_or_else(|| bus.xip_mut());
+        mimop_rp_common::xip::rom_update(
+            &mut self.flash,
+            array.as_mut_slice(),
+            offset,
+            len,
+            program,
+        )?;
+        self.cache_maintenance();
+        self.sync_xip(bus);
+        Some(())
+    }
+    pub(crate) fn rom_flush(&mut self, bus: &mut SimpleBus) {
+        self.flash.changed_lines = Some(Default::default());
+        self.cache.flush();
+        self.flash_pin = false;
+        self.cache_maintenance();
+        self.sync_xip(bus);
+    }
     pub fn cache_maintenance(&mut self) {
         self.generation = self.generation.wrapping_add(1);
     }

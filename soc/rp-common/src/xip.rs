@@ -179,3 +179,32 @@ impl XipCache {
         None
     }
 }
+
+/// Direct boot shims skip serial traffic but share the controller's preimages.
+pub fn rom_update(
+    nor: &mut mimop::components::spi_nor::SpiNor,
+    array: &mut [u8],
+    offset: usize,
+    len: usize,
+    program: Option<&[u8]>,
+) -> Option<()> {
+    let end = offset.checked_add(len)?;
+    if end > array.len() || program.is_some_and(|p| p.len() != len) {
+        return None;
+    }
+    for base in (offset & !7..end).step_by(8) {
+        let line: &mut [u8; 8] = array.get_mut(base..base + 8)?.try_into().ok()?;
+        let old = *line;
+        for (i, byte) in line.iter_mut().enumerate() {
+            if (offset..end).contains(&(base + i)) {
+                *byte = program.map_or(0xff, |p| *byte & p[base + i - offset]);
+            }
+        }
+        if old != *line
+            && let Some(lines) = &mut nor.changed_lines
+        {
+            lines.entry(base as u32).or_insert(old);
+        }
+    }
+    Some(())
+}

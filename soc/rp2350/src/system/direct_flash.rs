@@ -15,17 +15,9 @@ impl Rp2350System {
         let (offset, arg, len) = (cpu.reg.r[0] as usize, cpu.reg.r[1], cpu.reg.r[2] as usize);
         match &code {
             b"IF" | b"EX" | b"CX" => (),
-            b"RE" => {
-                let end = offset.checked_add(arg as usize)?;
-                self.bus
-                    .xip_mut()
-                    .as_mut_slice()
-                    .get_mut(offset..end)?
-                    .fill(0xff);
-                qmi.cache_maintenance();
-            }
+            b"FC" => qmi.rom_flush(&mut self.bus),
+            b"RE" => qmi.rom_update(&mut self.bus, offset, arg as usize, None)?,
             b"RP" => {
-                let end = offset.checked_add(len)?;
                 let start = arg.checked_sub(RP2350_MEMORY_MAP.sram_base)? as usize;
                 let src = self
                     .bus
@@ -33,11 +25,7 @@ impl Rp2350System {
                     .as_slice()
                     .get(start..start.checked_add(len)?)?
                     .to_vec();
-                let dst = self.bus.xip_mut().as_mut_slice().get_mut(offset..end)?;
-                for (byte, data) in dst.iter_mut().zip(src) {
-                    *byte &= data;
-                }
-                qmi.cache_maintenance();
+                qmi.rom_update(&mut self.bus, offset, len, Some(&src))?;
             }
             _ => return None,
         }
