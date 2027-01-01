@@ -9,6 +9,16 @@ pub(super) fn installed() -> Option<(&'static BoardConfig, &'static Factory)> {
         .map(|(config, factory)| (config.as_ref(), factory))
 }
 
+pub(crate) fn unknown_state(id: &str) -> String {
+    if let Some((name, digest)) = id.rsplit_once('-')
+        && digest.len() == 64
+        && digest.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return format!("use --board with the original definition of '{name}'");
+    }
+    format!("state file has unknown board '{id}'")
+}
+
 pub(crate) fn install(path: &Path) -> Result<&'static str, String> {
     let (config, factory) = read(path)?;
     if super::RUNNER
@@ -239,6 +249,22 @@ mod tests {
         board_io::{BoardInput, BoardSignals},
         state::SaveState,
     };
+
+    #[test]
+    fn state_error_points_to_the_matching_file() {
+        let src = include_str!("../../../examples/custom-board/board.toml");
+        let config = load("test.toml", src).unwrap().0;
+        let msg = unknown_state(config.state_id);
+        assert!(
+            msg.contains("--board")
+                && msg.contains("status-board")
+                && !msg.contains(config.state_id)
+        );
+        assert_eq!(
+            unknown_state("other"),
+            "state file has unknown board 'other'"
+        );
+    }
 
     #[test]
     fn boards_reject_unmodelled_wiring() {

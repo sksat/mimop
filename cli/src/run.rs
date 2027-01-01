@@ -1610,7 +1610,7 @@ fn execute_inner(
             .copied()
             .find(|board| board_id(*board) == header.id)
             .or_else(|| crate::cli::state_board(&header.id).map(Board::Custom))
-            .ok_or_else(|| format!("state file has unknown board '{}'", header.id))?;
+            .ok_or_else(|| crate::cli::definition::unknown_state(&header.id))?;
         if let Some(explicit) = args.board
             && explicit != from_file
         {
