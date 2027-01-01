@@ -239,3 +239,39 @@ fn pa0_af_switch_replaces_cached_pwm_deadline() {
         assert_eq!(x.bus().gpio(PortId::A).pad_levels() & 1, 1);
     }
 }
+
+// RM0351 §§9.2.8, 30.3.16, 32.5.13. A second UDF inside HardFault asserts LOCKUP.
+#[test]
+fn core_lockup_drives_system_break() {
+    for connected in [false, true] {
+        let mut s = common::program(&[0xde00]);
+        s.bus_mut().load_flash(0x200, &0xde00u16.to_le_bytes());
+        s.cpu_write32(RCC_BASE + 0x60, 0x72801).unwrap();
+        s.cpu_write32(SYSCFG_BASE + 0x1c, u32::from(connected))
+            .unwrap();
+        s.cpu_write32(SYSCFG_BASE + 0x1c, 0).unwrap();
+        let timers = [TIM1_BASE, TIM8_BASE, TIM15_BASE, TIM16_BASE, TIM17_BASE];
+        for base in timers {
+            s.cpu_write32(base + 0x44, 0x8000).unwrap();
+            s.cpu_write32(base + 12, 128).unwrap();
+        }
+        s.run_until(Tick(20));
+        assert!(
+            s.halt_reason().is_some_and(|r| r.starts_with("lockup:")),
+            "{:?}",
+            s.halt_reason()
+        );
+        for base in timers {
+            let flag = if matches!(base, TIM1_BASE | TIM8_BASE) {
+                8192
+            } else {
+                128
+            };
+            assert_eq!(s.cpu_read32(base + 0x44).unwrap() & 0x8000 != 0, !connected);
+            assert_eq!(
+                s.cpu_read32(base + 16).unwrap() & 0x2180,
+                if connected { flag } else { 0 }
+            );
+        }
+    }
+}

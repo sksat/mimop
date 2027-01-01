@@ -173,7 +173,7 @@ impl TimInstance for TimId {
                 advanced: true,
                 cr2: 0xf5_7ffd,
                 dier: 0x7fff,
-                sr: 0x31fff,
+                sr: 0x33fff,
                 egr: 0x1ff,
                 ccer: 0x33_3fff,
                 // RM0351 TIM1/TIM8 REP extends beyond the SVD's low byte.

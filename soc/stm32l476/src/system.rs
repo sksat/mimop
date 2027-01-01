@@ -542,6 +542,14 @@ impl Stm32l476System {
         }
     }
 
+    #[cold]
+    fn exception_halt(&mut self, reason: String) {
+        if reason.starts_with("lockup:") {
+            self.bus.core_lockup(self.tick);
+        }
+        self.halt = Some(reason);
+    }
+
     fn service_boundary(&mut self) {
         self.service_boundary_impl::<true>()
     }
@@ -588,7 +596,7 @@ impl Stm32l476System {
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
             } else {
                 self.apply_exception_limits();
                 self.sleep.event = true;
@@ -741,7 +749,7 @@ impl Stm32l476System {
                 if let Err(reason) =
                     exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
                 {
-                    self.halt = Some(reason);
+                    self.exception_halt(reason);
                 } else {
                     self.apply_exception_limits();
                     self.sleep.event = true;
@@ -757,7 +765,7 @@ impl Stm32l476System {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
             {
-                self.halt = Some(reason);
+                self.exception_halt(reason);
                 return;
             }
             self.apply_exception_limits();
@@ -776,7 +784,7 @@ impl Stm32l476System {
             self.bus.attention_mut(),
         ) {
             None => {}
-            Some(Exit::Halt(reason)) => self.halt = Some(reason),
+            Some(Exit::Halt(reason)) => self.exception_halt(reason),
             Some(Exit::Reset) => {
                 if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software)
                 {

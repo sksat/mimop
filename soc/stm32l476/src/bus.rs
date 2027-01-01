@@ -808,7 +808,9 @@ impl Stm32l476Bus {
                 self.check_limits();
             }
             APB2RSTR if reset & (1 << crate::rcc::bit::SYSCFGEN) != 0 => {
+                let locks = self.syscfg.read(0x1c) & 15;
                 self.syscfg = Syscfg::default();
+                self.syscfg.write(0x1c, locks, !0);
                 self.remap_flash(false);
                 self.sample_exti(true);
             }

@@ -35,6 +35,24 @@ pub(super) struct TimerCache {
 }
 
 impl Stm32l476Bus {
+    pub(crate) fn core_lockup(&mut self, now: Tick) {
+        if self.syscfg.read(0x1c) & 1 == 0 {
+            return;
+        }
+        for id in [
+            TimId::One,
+            TimId::Eight,
+            TimId::Fifteen,
+            TimId::Sixteen,
+            TimId::Seventeen,
+        ] {
+            self.tim[id.index()].lockup_break(now);
+            self.dirty.tim.insert(id);
+        }
+        self.timer_cache.events.invalidate_all();
+        self.route_timers();
+    }
+
     pub(super) fn timer_enabled(&self, id: TimId) -> bool {
         let (en, bit) = id.gate();
         self.rcc.gate(en, bit)
