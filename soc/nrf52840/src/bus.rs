@@ -88,7 +88,7 @@ fn register(reg: &mut u32, w: Option<u32>, max: u32) -> Option<u32> {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Bus {
-    flash: Vec<u8>,
+    pub(crate) flash: Vec<u8>,
     pub ram: Vec<u8>,
     pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,

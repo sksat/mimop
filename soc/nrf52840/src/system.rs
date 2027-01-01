@@ -5,7 +5,7 @@ use mimop_cortex_m::v7m::{
     decode_cache::{DecodeCache, InsnFlags},
     exc_return::is_exc_return,
     execute::FusedState,
-    fetch_policy::DirectFetch,
+    fetch_policy::{DirectFetch, FetchPolicy},
     fused::execute_one_cached_classified,
     state::{CpuState, ExecMode},
 };
@@ -17,6 +17,34 @@ use mimop_cortex_m::v7m::{
     sleep::SleepState,
     system::{self, Exit},
 };
+
+// Reuse the protection decision only within a batch. MPU and ACL writes end it.
+struct FlashFetch(bool);
+impl FetchPolicy<(), CpuView<'_, Bus, true, AccessContext>> for FlashFetch {
+    #[inline(always)]
+    fn word(
+        &mut self,
+        view: &CpuView<'_, Bus, true, AccessContext>,
+        _: &(),
+        pc: u32,
+    ) -> Option<u32> {
+        if self.0
+            && let Some(bytes) = view.bus.flash.get(pc as usize..)?.first_chunk::<4>()
+        {
+            return Some(u32::from_le_bytes(*bytes));
+        }
+        None
+    }
+    #[inline(always)]
+    fn halfword(
+        &mut self,
+        view: &CpuView<'_, Bus, true, AccessContext>,
+        ctx: &(),
+        pc: u32,
+    ) -> Option<u16> {
+        DirectFetch.halfword(view, ctx, pc)
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct System {
@@ -198,7 +226,7 @@ impl System {
                 &(),
                 &mut (),
                 &mut self.cache,
-                &mut DirectFetch,
+                &mut FlashFetch(!check_fetch),
                 &mut fused,
             );
             self.tick.0 += 1;
