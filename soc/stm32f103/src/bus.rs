@@ -2,6 +2,7 @@
 //! USART reads have whole-register
 //! side effects. TX drives idle high and routes frames at completion, RX at enqueue.
 //! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
+mod can;
 mod converters;
 mod usb;
 use mimop_stm32_common::ip::{usb_fs::Device, usb_link::Link};
@@ -81,6 +82,7 @@ enum Target {
     Crc,
     Iwdg(u32),
     Wwdg(u32),
+    Can(u32),
     Usb(u16),
     Dbg(u32),
     Afio(u32),
@@ -95,7 +97,7 @@ impl Target {
         let off = address & 0x3fc;
         match self {
             // RM0008 §§5.4, 13.4, 18.4, 19.4, 20.6, 23.5, 25.5–27.6.
-            Crc => WordOnly,
+            Crc | Can(_) => WordOnly,
             Serial(Instance::Spi(_), _) if off == 12 => Native,
             Serial(Instance::I2c(_), _) if off == 16 => Native,
             Usart(..) if off == 4 => Native,
@@ -128,6 +130,7 @@ pub struct Stm32f103Bus {
     rtc: Box<rtc::Backup>,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
+    pub(crate) can: Box<mimop_stm32_common::ip::bxcan::BxCan>,
     usb: Box<Link<Device>>,
     #[serde(skip)]
     dirty_lines: u32,
@@ -270,6 +273,7 @@ impl Stm32f103Bus {
             rtc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F1),
+            can: Box::new(mimop_stm32_common::ip::bxcan::BxCan::new(1)),
             usb: Box::new(Link::new(Device::default(), true)),
             dirty_lines: ALL_LINES,
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::F1),
@@ -508,6 +512,7 @@ impl Stm32f103Bus {
             .chain(self.flash_if.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
+            .chain(self.can.due())
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
@@ -617,6 +622,10 @@ impl Stm32f103Bus {
             self.now = due;
             if self.rtc.clock.next == Some(due) {
                 self.sync_rtc();
+            }
+            if self.can.due() == Some(due) {
+                self.can.service(due.0);
+                self.can_changed();
             }
             if self.usb.due == Some(due) {
                 self.usb.step();
@@ -979,7 +988,9 @@ impl Stm32f103Bus {
             nvic.set_line(4, self.flash_if.irq_line());
         }
         if dirty & USB != 0 {
-            nvic.set_line(20, self.usb_irq());
+            for (i, high) in self.can.irqs(0).into_iter().enumerate() {
+                nvic.set_line(19 + i, high || i == 1 && self.usb_irq());
+            }
         }
         if dirty & RCC != 0 {
             nvic.set_line(5, self.rcc.irq_line());
@@ -1097,6 +1108,7 @@ impl Stm32f103Bus {
     }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         self.debug_hold = hold;
+        self.schedule_can();
         self.sync_watchdogs(at);
     }
     fn sync_watchdogs(&mut self, at: Tick) {
@@ -1217,6 +1229,9 @@ impl Stm32f103Bus {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        if address.wrapping_sub(0x40006400) < 1024 {
+            return Some(Target::Can(address - 0x40006400));
+        }
         if (0x40005c00..0x40006400).contains(&address) {
             return Some(Target::Usb((address - 0x40005c00) as u16));
         }
@@ -1491,6 +1506,7 @@ impl Stm32f103Bus {
                 }
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
+            Target::Can(o) => self.can_access(o, None),
             Target::Usb(o) => self.usb_access(o, lanes, None),
             Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(o) => self.dbg.read(o & !3),
@@ -1555,6 +1571,7 @@ impl Stm32f103Bus {
             Target::Rcc(o) => {
                 self.write_rcc(o & !3, value, lanes);
                 self.schedule_usb();
+                self.schedule_can();
                 if matches!(o & !3, rcc::reg::CR | rcc::reg::CFGR) {
                     self.check_limits();
                 }
@@ -1634,6 +1651,9 @@ impl Stm32f103Bus {
             }
             Target::Gpio(i, o) => {
                 self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes);
+                if o < 8 {
+                    self.schedule_can();
+                }
                 if i == 0 {
                     self.schedule_usb();
                 }
@@ -1666,6 +1686,7 @@ impl Stm32f103Bus {
                     self.attention.set_unsupported(reason.into());
                 }
                 if o & !3 == crate::afio::reg::MAPR {
+                    self.schedule_can();
                     self.reroute_ports();
                 }
                 for adc in &self.adc {
@@ -1698,11 +1719,17 @@ impl Stm32f103Bus {
                 }
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
+            Target::Can(o) => {
+                self.can_access(o, Some(value));
+            }
             Target::Usb(o) => {
                 self.usb_access(o, lanes, Some(value));
             }
             Target::Wwdg(o) => self.write_wwdg(o & !3, value, lanes),
-            Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
+            Target::Dbg(o) => {
+                self.dbg.write(o & !3, value, lanes);
+                self.schedule_can();
+            }
             Target::Flash | Target::Sram(_) => unreachable!(),
         }
         Ok(())
@@ -1794,6 +1821,9 @@ restore_noop!(Rcc, FlashInterface, Dbgmcu, Afio, Pwr, Exti);
 
 impl mimop::state::RestoreState for Stm32f103Bus {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if !self.can.valid(1) {
+            return Err(mimop::state::StateError::InvalidState("bxCAN".into()));
+        }
         self.dma.validate_restored()?;
         if !self
             .tim
@@ -1839,6 +1869,7 @@ impl mimop::state::RestoreState for Stm32f103Bus {
         self.rebuild_gates();
         self.usb.host.rebuild_caches();
         self.schedule_usb();
+        self.can_changed();
         self.devices.rebuild_caches();
         self.refresh_links();
         self.invalidate_irq_lines();

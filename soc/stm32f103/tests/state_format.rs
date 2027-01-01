@@ -3,7 +3,7 @@ use mimop_stm32f103::system::Stm32f103System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 20);
+    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 21);
     let bytes = Stm32f103System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -18,7 +18,7 @@ fn default_payload_hash() {
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 20);
+    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 21);
     let mut system = Stm32f103System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
@@ -45,7 +45,7 @@ type System = Stm32f103System;
 
 #[test]
 fn glue_payload_hash() {
-    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 20);
+    assert_eq!(mimop_stm32f103::state::STM32F103_STATE_SCHEMA_VERSION, 21);
     let mut system = Stm32f103System::new(None);
     stm32_glue::enter_hardfault(&mut system);
     system.cpu_write32(0xe000_e008, 5).unwrap();

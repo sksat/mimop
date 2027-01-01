@@ -119,7 +119,7 @@ fn bonded(pin: u8) -> bool {
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 20;
+    const SCHEMA_VERSION: u32 = 21;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -547,6 +547,9 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 
+    fn can(&mut self) -> Option<&mut dyn mimop::can::CanHost> {
+        Some(self.system.bus_mut().can_connector())
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         Some(self.system.bus_mut())
     }
