@@ -105,3 +105,19 @@ fn master_to_slave_wire_loopback_and_suspension() {
         );
     }
 }
+
+// RM0433 §50.9.9. No I2S clock edges elapse while the kernel is stopped.
+#[test]
+fn gated_prescaler_resumes_in_place() {
+    let mut s = setup(4 | I2SCFGR_MCKOE | (4 << 16));
+    assert_eq!(s.next_event(), Some(Tick(4)));
+    s.skip_gated_interval(9);
+    assert_eq!(s.next_event(), Some(Tick(13)));
+    s.set_clock_enabled(false, Tick(12));
+    assert_eq!(s.next_event(), None);
+    s.validate_restored().unwrap();
+    s.sync_audio(Tick(80), false);
+    assert!(!s.audio_pins().mck);
+    s.set_clock_enabled(true, Tick(90));
+    assert_eq!(s.next_event(), Some(Tick(91)));
+}

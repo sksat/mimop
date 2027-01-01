@@ -600,7 +600,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
         self.clock_enabled = enabled;
         if self.is_audio() {
-            self.config_audio(now);
+            self.gate_audio(enabled, now);
             return;
         }
         if let Some(frame) = &mut self.active {
@@ -630,6 +630,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
     /// Keep the remaining phase duration across a system clock stop.
     pub fn skip_gated_interval(&mut self, delta: u64) {
         if self.clock_enabled {
+            if self.is_audio() {
+                self.gate_audio(true, Tick(delta));
+                return;
+            }
             if let Some(end) = &mut self.end {
                 end.0 = end.0.saturating_add(delta);
             }

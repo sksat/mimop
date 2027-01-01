@@ -30,6 +30,18 @@ pub(super) struct Audio {
 }
 
 impl<I: SpiV3Instance> SpiV3<I> {
+    // Store remaining ticks while gated, so a stopped parent clock cannot advance CK.
+    pub(super) fn gate_audio(&mut self, enabled: bool, now: Tick) {
+        if let Some(due) = self.audio.as_mut().and_then(|a| a.due.as_mut()) {
+            due.0 = if enabled {
+                now.0.saturating_add(due.0)
+            } else {
+                due.0.saturating_sub(now.0)
+            };
+        } else if enabled {
+            self.config_audio(now);
+        }
+    }
     pub(super) fn reset_audio_phase(&mut self) {
         if let Some(a) = &mut self.audio {
             a.phase = 0;
@@ -175,7 +187,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
             a.startup = 4;
             a.sub = 0;
         }
-        if a.due.is_none() || !self.clock_enabled {
+        if !self.mck() && !a.running {
+            a.due = None;
+        } else if a.due.is_none() {
             self.schedule_audio(&mut a, now);
         }
         self.audio = Some(a);
@@ -314,6 +328,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn sync_audio(&mut self, now: Tick, data: bool) {
+        if !self.clock_enabled {
+            return;
+        }
         let Some(mut a) = self.audio.take() else {
             return;
         };
