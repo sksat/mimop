@@ -18,6 +18,11 @@ fn number(node: Node<'_, '_>, key: &str) -> u32 {
 // Device-specific exceptions to the family SVD.
 fn exception(block: &str, name: &str, reset: u32) -> u32 {
     match (block, name) {
+        // RM0433 §§38.4.26–29, 41.5.19, 41.6.17 and 41.6.19 reset BKINE high.
+        ("TIM1" | "TIM8" | "TIM15" | "TIM16" | "TIM17", k) if k == "AF1" || k.ends_with("_AF1") => {
+            1
+        }
+        ("TIM1" | "TIM8", k) if k == "AF2" || k.ends_with("_AF2") => 1,
         // RM0433 §36.6.7 overrides the family SVD.
         ("HASH", "CSR0") => 2,
         // §8.7 oscillator and domain status sampled after immediate stabilization.
