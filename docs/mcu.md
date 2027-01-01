@@ -72,8 +72,10 @@ uses one of the missing features.
 | RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |
 | RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
 | RP2350-E9: Released GPIO can remain high despite a pull-down | A2 | 🟡 |
+| RP2350-E13: Earlier RP2040 IMAGE_DEF prevents direct boot | A2 | 🟡 |
 | RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
 | RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
+| RP2350-E22: Direct boot reports a hang on a lollipop block loop | A2 | 🟡 |
 | RP2350-E28: Page 62 and 63 keys control lock-word reads | A2, A3, A4 | 🟡 |
 | RP2350-E29: A hardware breakpoint still allows a CSR write | A2, A3, A4 | 🟡 |
 
@@ -85,7 +87,9 @@ Use `Rp2040System::corrupt_usb_in_ack()` while an IN packet awaits its handshake
 
 RP2040 E7 and E10 record a model warning on register reads. No error value is specified. XOSC COUNT uses the nominal 12 MHz rate from the write, without modelling interruptions to the clock. ROSC remains register storage only, even with overrides.
 
-RP2040 E9 and E14 and RP2350 E10, E13–E15, E18, E22, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
+RP2040 E9 and E14 and RP2350 E10, E14, E15, E18, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
+
+Direct ELF loading checks the first flash block loop for RP2350 E13 and E22. It stops loading with a diagnostic on failure or hang. OTP rollback requirements and BOOTSEL are outside this check. The real ROM determines the result with `--boot rom-flash`.
 
 RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on A2. Denied registers read zero and ignore writes. DMA filtering remains unsupported.
 

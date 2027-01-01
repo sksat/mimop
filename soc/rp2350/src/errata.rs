@@ -248,7 +248,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.2",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NeedsRom,
+        model: ModelStatus::Partial(
+            "DirectElf RP2040 IMAGE_DEF case only, no rollback enforcement",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E14",
@@ -360,7 +362,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.9",
         fixed_by: "RP2350 A3 bootrom, Documentation",
-        model: ModelStatus::NeedsRom,
+        model: ModelStatus::Partial("DirectElf rejects lollipop loops with a boot hang diagnostic"),
     },
     ErratumInfo {
         id: "RP2350-E23",

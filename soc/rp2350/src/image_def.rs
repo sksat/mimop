@@ -158,6 +158,65 @@ fn rp2350_exe(xip: &[u8], item: Item, cpu: u16) -> bool {
         && (flags & EXE_CHIP_MASK) >> EXE_CHIP_SHIFT == EXE_CHIP_RP2350
 }
 
+// Direct boot must not fall back to the ELF entry after a ROM failure.
+fn loop_defect(
+    xip: &[u8],
+    first: usize,
+    cpu: u16,
+    set: crate::errata::ErrataSet,
+) -> Option<&'static str> {
+    use crate::errata::{RP2350_E13, RP2350_E22};
+    let mut cursor = first;
+    let mut seen = Vec::new();
+    let mut invalid = false;
+    let mut failed = false;
+    for _ in 0..=MAX_ITEMS {
+        if seen.contains(&cursor) {
+            if cursor != first {
+                return set
+                    .has(RP2350_E22)
+                    .then_some("RP2350-E22: boot ROM hangs in a lollipop block loop");
+            }
+            return (failed && set.has(RP2350_E13))
+                .then_some("RP2350-E13: RP2040 IMAGE_DEF precedes a valid RP2350 image");
+        }
+        if cursor & 3 != 0 || cursor >= xip.len() {
+            return None;
+        }
+        seen.push(cursor);
+        let (items, link) = parse_block(xip, cursor)?;
+        for item in items.into_iter().filter(|i| i.kind == ITEM_IMAGE_TYPE) {
+            let flags = item_u16(xip, item)?;
+            if flags & IMAGE_TYPE_MASK == IMAGE_TYPE_EXE && flags & EXE_CHIP_MASK == 0 {
+                invalid = true;
+            }
+            if invalid && rp2350_exe(xip, item, cpu) {
+                failed = true;
+            }
+        }
+        cursor = cursor.checked_add_signed(link as isize)?;
+    }
+    None
+}
+
+pub(crate) fn check_direct_boot(
+    elf: &[u8],
+    size: usize,
+    riscv: bool,
+    set: crate::errata::ErrataSet,
+) -> Result<(), mimop_rp_common::elf::ElfError> {
+    if (set.has(crate::errata::RP2350_E13) || set.has(crate::errata::RP2350_E22))
+        && let Some(bytes) = image_bytes(elf, XIP_BASE, size)
+        && let Some(first) = (0..bytes.len().min(SEARCH_WINDOW)).step_by(4).find(|&off| {
+            read_u32(&bytes, off) == Some(BLOCK_MARKER_START) && parse_block(&bytes, off).is_some()
+        })
+        && let Some(reason) = loop_defect(&bytes, first, u16::from(riscv), set)
+    {
+        return Err(mimop_rp_common::elf::ElfError::ParseError(reason.into()));
+    }
+    Ok(())
+}
+
 /// Walk a closed block loop starting at `first`, returning the last
 /// bootable IMAGE_DEF's boot state. A loop that does not return to `first`
 /// is discarded in full (datasheet §5.1.5.2).
@@ -359,6 +418,40 @@ mod tests {
     fn minimal_vectors(img: &mut [u8], off: usize, sp: u32, reset: u32) {
         put32(img, off, sp);
         put32(img, off + 4, reset);
+    }
+
+    // RP2350 D.2.2 and D.2.9. A2 fails before a usable image or hangs in the loop.
+    #[test]
+    fn a2_block_loop_defects() {
+        use crate::errata::*;
+        for (revision, action, affected) in [
+            ("A2", None, true),
+            ("A3", None, false),
+            ("A2", Some(Override::ForceOff), false),
+            ("A4", Some(Override::ForceOn), true),
+        ] {
+            let mut config = ErrataConfig::new(REGISTRY.variant(revision, "QFN60").unwrap());
+            if let Some(a) = action {
+                for id in ["RP2350-E13", "RP2350-E22"] {
+                    config = config.with_override(id, a);
+                }
+            }
+            let set = REGISTRY.resolve(&config).unwrap();
+            let mut img = image();
+            block(&mut img, 0x40, &[&image_type(ARM_RP2040_EXE)], 0x40);
+            block(&mut img, 0x80, &[&image_type(ARM_RP2350_EXE)], -0x40);
+            assert_eq!(
+                loop_defect(&img, 0x40, EXE_CPU_ARM, set).is_some(),
+                affected
+            );
+            block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], 0x40);
+            assert!(loop_defect(&img, 0x40, EXE_CPU_ARM, set).is_none());
+            block(&mut img, 0x80, &[&image_type(ARM_RP2350_EXE)], 0);
+            assert_eq!(
+                loop_defect(&img, 0x40, EXE_CPU_ARM, set).is_some(),
+                affected
+            );
+        }
     }
 
     #[test]

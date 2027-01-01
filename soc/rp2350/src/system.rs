@@ -3439,7 +3439,9 @@ impl Rp2350System {
             }
             return Ok(result);
         }
-        if riscv::machine(elf_data)? == Arch::RiscV {
+        let riscv = riscv::machine(elf_data)? == Arch::RiscV;
+        image_def::check_direct_boot(elf_data, self.bus.xip().size(), riscv, self.errata)?;
+        if riscv {
             return self.load_riscv(elf_data);
         }
         let mut result = mimop_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
@@ -3508,6 +3510,12 @@ impl Rp2350System {
         if let bootrom::BootMode::RomFlash(rom) = &mode {
             if self.arch_sel() != ArchSel::default() {
                 return Err("RomFlash supports Arm cores only".into());
+            }
+            for index in [crate::errata::RP2350_E13, crate::errata::RP2350_E22] {
+                let entry = &crate::errata::ERRATA[index.0 as usize];
+                if self.errata.has(index) != entry.applies_to(self.variant) {
+                    return Err(format!("{} cannot override the mask ROM image", entry.id));
+                }
             }
             let selected = crate::errata::Stepping::from(self.variant).bootrom_version();
             if rom.version() != selected {
