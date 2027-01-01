@@ -118,7 +118,10 @@ impl IoBank0 {
         }
     }
     fn refresh_serial_outputs(&mut self) {
-        self.serial_outputs = self.func_mask(1) != 0 || self.func_mask(2) & 0x8888_8888_8888 != 0;
+        self.serial_outputs =
+            self.func_mask(if self.pin_count() == 30 { 9 } else { 10 }) & 0x9249_2492_4924 != 0
+                || self.func_mask(1) != 0
+                || self.func_mask(2) & 0x8888_8888_8888 != 0;
     }
     #[inline]
     pub fn has_serial_outputs(&self) -> bool {

@@ -76,6 +76,17 @@ impl Rp2350System {
     }
 }
 impl Rp2350System {
+    /// RP2350-E12. The caller supplies the clock phase failure.
+    pub fn lose_usb_host_status(&mut self) -> bool {
+        if !self.errata.has(crate::errata::RP2350_E12)
+            || self.periph.sysctrl.usb.due == u64::MAX
+            || self.usb_peer_state().is_none()
+        {
+            return false;
+        }
+        self.periph.sysctrl.usb.lose_host_status();
+        true
+    }
     pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
         self.periph.sysctrl.usb.peer_input(spec, data)?;
         self.periph.schedule_usb(self.current_tick.0);

@@ -696,3 +696,25 @@ fn host_single_writeback() {
         );
     }
 }
+
+// RP2350 §12.7.2.2.2, D.11.1 and RP2040 §4.1.2.10.
+#[test]
+fn frame_power_and_sync_loss() {
+    let mut l = host::<150>("cdc");
+    l.write(REGS.start + 0x44, 2047, Normal).unwrap();
+    l.lose_host_status();
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x8c, 0) & 4, 0);
+    assert_eq!(l.read(REGS.start + 0x48, 0), 0);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x8c, 0) & 4, 4);
+    assert_eq!(l.read(REGS.start + 0x48, 0), 1);
+    l.power_inputs(1);
+    assert_ne!(l.read(REGS.start + 0x50, 0) & 1024, 0);
+    assert!(l.vbus_enabled());
+    l.write(REGS.start + 0x78, 2, Normal).unwrap();
+    l.schedule(300000, true, None);
+    assert!(!l.vbus_enabled());
+    assert_eq!(l.due, u64::MAX);
+    assert_eq!(l.read(REGS.start + 0x50, 0) & 768, 0);
+}

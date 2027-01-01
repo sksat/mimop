@@ -414,7 +414,16 @@ impl Peripherals {
         }
         let (out, oe) = mimop_rp_common::spi::outputs(&self.io_bank0, &self.spi0, &self.spi1);
         let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
-        (out | rts, oe | enable)
+        let vbus = self.io_bank0.func_mask(9) & 0x9249_2492_4924;
+        (
+            out | rts
+                | if vbus != 0 && self.usb.vbus_enabled() {
+                    vbus
+                } else {
+                    0
+                },
+            oe | enable | vbus,
+        )
     }
     fn running_serial_due(&self, off: u64) -> u64 {
         gate::SERIAL.running_due(

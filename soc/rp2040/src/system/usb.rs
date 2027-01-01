@@ -54,6 +54,7 @@ impl Peripherals {
         if self.usb.needs_warning() {
             self.leniency.record(crate::leniency::Leniency::UsbPhy)
         }
+        effects.gpio_dirty |= matches!(addr, 0x5011004c | 0x50110078);
         effects.batch_break = true;
         self.schedule_usb(now);
         true
@@ -74,6 +75,17 @@ impl Rp2040System {
     }
 }
 impl Rp2040System {
+    /// RP2040-E16. The caller supplies the clock phase failure.
+    pub fn lose_usb_host_status(&mut self) -> bool {
+        if !self.errata.has(crate::errata::RP2040_E16)
+            || self.periph.usb.due == u64::MAX
+            || self.usb_peer_state().is_none()
+        {
+            return false;
+        }
+        self.periph.usb.lose_host_status();
+        true
+    }
     pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
         self.periph.usb.peer_input(spec, data)?;
         self.periph.schedule_usb(self.current_tick.0);

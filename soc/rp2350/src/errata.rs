@@ -237,7 +237,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.11.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("USB clock phase and metastability are not simulated"),
+        model: ModelStatus::Partial("explicit host status loss only, no analogue clock phase"),
     },
     ErratumInfo {
         id: "RP2350-E13",

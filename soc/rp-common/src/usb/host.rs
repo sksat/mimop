@@ -11,6 +11,7 @@ pub(super) struct Port {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Run {
+    lose_status: bool,
     frame: Option<u64>,
     idle: Option<u64>,
     reset: Option<u64>,
@@ -54,6 +55,10 @@ impl Controller {
     }
 }
 impl<const F: u64> Link<F> {
+    /// Inject a lost clk_usb to clk_sys crossing at the next host event.
+    pub fn lose_host_status(&mut self) {
+        self.port.run.lose_status = true;
+    }
     pub fn vbus_enabled(&self) -> bool {
         self.device.power()
     }
@@ -242,7 +247,9 @@ impl Port {
         if r.frame == Some(at) {
             let n = (d.registers[SOF_RD] + 1) & FRAME_NUMBER;
             d.registers[SOF_RD] = n;
-            d.edges |= INTR_HOST_SOF;
+            if !std::mem::take(&mut r.lose_status) {
+                d.edges |= INTR_HOST_SOF;
+            }
             if d.is_rp2350() {
                 d.registers[SOF_TIMESTAMP_LAST] = timestamp(at);
             }
@@ -268,7 +275,12 @@ impl Port {
             d.registers[SIE_STATUS] |= SIE_STATUS_SUSPENDED;
         }
         if r.flight.as_ref().is_some_and(|f| f.end == at) {
+            let lost = std::mem::take(&mut r.lose_status);
+            let before = d.registers[SIE_STATUS];
             self.finish(d, at);
+            if lost {
+                d.registers[SIE_STATUS] = before;
+            }
         } else if r.start == Some(at) {
             r.start = None;
             r.begin(d, p, at);
