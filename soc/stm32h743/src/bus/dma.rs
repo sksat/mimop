@@ -430,8 +430,8 @@ impl DmaPort for Stm32h743Bus {
     fn acknowledge(&mut self, c: usize, s: usize) {
         self.mux.acknowledge(c * 8 + s);
     }
-    fn dma_irq_dirty(&mut self) {
-        self.dma_lines_dirty = u16::MAX;
+    fn dma_irq_dirty(&mut self, controller: usize, stream: usize) {
+        self.dma_lines_dirty |= 1 << (controller * 8 + stream);
         self.lines_dirty = true
     }
     fn transfer_complete(&mut self, c: usize, s: usize) {

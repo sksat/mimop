@@ -66,7 +66,7 @@ pub trait DmaPort {
         width: usize,
     ) -> Result<(), DmaPortError>;
     /// Mark DMA interrupt state dirty after a stream flag changes.
-    fn dma_irq_dirty(&mut self);
+    fn dma_irq_dirty(&mut self, controller: usize, stream: usize);
     /// Notify the SoC when a stream finishes an item sequence.
     fn transfer_complete(&mut self, controller: usize, stream: usize);
 }
@@ -394,7 +394,7 @@ pub fn service(port: &mut impl DmaPort) {
                             }
                         }
                     }
-                    port.dma_irq_dirty();
+                    port.dma_irq_dirty(controller, stream);
                     progressed = true;
                 }
             }

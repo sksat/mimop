@@ -2834,13 +2834,12 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     }
     fn transfer(
         &mut self,
-        controller: usize,
-        stream: usize,
+        _controller: usize,
+        _stream: usize,
         source: u32,
         destination: u32,
         size: usize,
     ) -> Result<(), DmaPortError> {
-        self.dma_irq_dirty |= 1 << (controller * 8 + stream);
         let width = match size {
             1 => AccessWidth::Byte,
             2 => AccessWidth::HalfWord,
@@ -2869,8 +2868,8 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         }
     }
 
-    fn dma_irq_dirty(&mut self) {
-        self.dma_irq_dirty = u16::MAX;
+    fn dma_irq_dirty(&mut self, controller: usize, stream: usize) {
+        self.dma_irq_dirty |= 1 << (controller * 8 + stream);
         self.irq_sample_mask |= IRQ_DMA;
     }
 }
