@@ -187,7 +187,7 @@ impl RomMmio {
             0x400e_8000 => self.rosc.write(off, value, kind),
             0x4015_8000 => {
                 self.glitch.write(off, value, kind);
-                if off == 0x14 && value & 0xf != 0 && self.glitch.armed() {
+                if off == 0x14 && value & 0xf != 0 && self.glitch.armed(self.otp.read(0x148)) {
                     self.pending_action.glitch_reset = true;
                 }
             }

@@ -253,8 +253,12 @@ Faults raise NMI on both cores. A subsequent stalled RCP instruction halts.
 Use `run_pin_reset()` or `inject_brownout()` at a step boundary. RP2350 also
 accepts `inject_glitch(0..=3)`. A forced detector event latches its status
 and resets the chip when armed. POWMAN tracks reset sources, including RUN,
-BOR, watchdog and P1 wake. These inputs represent discrete events. The model
-does not simulate voltage ramps, detector sensitivity or simultaneous causes.
+BOR, watchdog and P1 wake. `glitch_sensitivity` reports the effective
+two-bit setting to the host. Injection represents a detector firing.
+The reset lasts the nominal 120 µs. Table 1006 gives ARM precedence
+over DISARM, while §10.9.2 requires DISARM to be inactive. The model
+follows Table 1006. Voltage ramps, physical trigger thresholds and
+simultaneous reset causes are unspecified.
 
 ### SIO on the RP2040 and RP2350
 

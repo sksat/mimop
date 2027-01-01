@@ -12,8 +12,22 @@ impl Default for Glitch {
     }
 }
 impl Glitch {
-    pub fn armed(&self) -> bool {
-        self.regs[0] != 0x5bad
+    pub fn armed(&self, critical: u32) -> bool {
+        self.regs[0] != 0x5bad || (self.regs[1] != 56495 && critical & 16 != 0)
+    }
+
+    pub fn sensitivity(&self, detector: u8, critical: u32) -> Result<u8, &'static str> {
+        if detector >= 4 {
+            return Err("glitch detector index must be 0..=3");
+        }
+        let bits = self.regs[2] >> (2 * detector);
+        Ok(
+            if self.regs[2] >> 24 == 222 && (bits ^ (bits >> 8)) & 3 == 3 {
+                (bits & 3) as u8
+            } else {
+                ((critical >> 5) & 3) as u8
+            },
+        )
     }
 
     pub fn read(&self, off: u32) -> u32 {

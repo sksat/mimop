@@ -13,13 +13,19 @@ impl Rp2350System {
         }
     }
 
+    /// Hosts can use the effective setting to decide which detectors fire.
+    pub fn glitch_sensitivity(&self, detector: u8) -> Result<u8, &'static str> {
+        let r = &self.periph.sysctrl.rom;
+        r.glitch.sensitivity(detector, r.otp.read(0x148))
+    }
+
     pub fn inject_glitch(&mut self, detector: u8) -> Result<(), &'static str> {
         if detector >= 4 {
             return Err("glitch detector index must be 0..=3");
         }
         let g = &mut self.periph.sysctrl.rom.glitch;
         g.write(0x14, 1 << detector, WriteKind::Normal);
-        if g.armed() {
+        if g.armed(self.periph.sysctrl.rom.otp.read(0x148)) {
             self.chip_reset(26);
         }
         Ok(())
@@ -40,6 +46,12 @@ impl Rp2350System {
         }
         self.switch_ram();
         self.apply_reset_domains(0x01ff_ffff, 0);
+        if bit == 26 {
+            // §10.9.2 keeps POWMAN running during the nominal 120 µs reset.
+            let ticks = crate::timer::SYS_CLK_HZ * 120 / 1_000_000;
+            self.periph.sysctrl.xosc.power =
+                mimop_rp_common::Dormant::Starting(self.current_tick.0.saturating_add(ticks));
+        }
         if bit >= 26 {
             self.periph.sysctrl.rom.glitch = glitch;
         }
@@ -923,4 +935,36 @@ fn chip_reset_sources() {
     s.inject_glitch(2).unwrap();
     assert_eq!(s.periph.sysctrl.rom.powman.read(0x2c), 1 << 26);
     assert_eq!(s.periph.sysctrl.rom.glitch.read(16), 4);
+}
+
+#[test]
+fn glitch_sensitivity_and_psm_restart_interval() {
+    // RP2350 §10.9.2 and Tables 1005–1009. Detector 2 overrides the OTP setting.
+    let mut s = Rp2350System::new();
+    s.boot_target = Some(image_def::BootTarget {
+        pc: 0x2000_0100,
+        sp: 0x2008_0000,
+        vtor: 0,
+        msplim: None,
+    });
+    s.periph
+        .sysctrl
+        .rom
+        .glitch
+        .write(8, 0xde00_1020, WriteKind::Normal);
+    assert_eq!(s.glitch_sensitivity(2), Ok(2));
+    assert_eq!(s.glitch_sensitivity(0), Ok(0));
+    s.periph.sysctrl.rom.glitch.write(0, 0, WriteKind::Normal);
+    s.inject_glitch(2).unwrap();
+    assert!(s.is_dormant());
+    s.run_until(Tick(809));
+    let mut b = s.fork().unwrap();
+    while s.current_tick() < Tick(18000) {
+        assert!(s.step_one());
+    }
+    b.run_until(Tick(18000));
+    assert!(!b.is_dormant());
+    assert_eq!(s.current_tick(), b.current_tick());
+    assert_eq!(b.periph.sysctrl.rom.glitch.read(16), 4);
+    assert_eq!(s.periph.timer0.stopped, b.periph.timer0.stopped);
 }
