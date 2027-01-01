@@ -1,3 +1,4 @@
+mod chacha;
 mod hash;
 use super::{Bus, V7mBus, ecb, power::Power, register};
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ impl Host {
                 };
                 Some(0)
             }
-            (0x1400..=0x19ff | 0x1c00..=0x1dff, _) => self.dma.register(o - 0x1000, w),
+            (0x1380..=0x19ff | 0x1c00..=0x1dff, _) => self.dma.register(o - 0x1000, w),
             (0x1a00, None) => Some(self.pending),
             (0x1a04, _) => {
                 if let Some(v) = w {
@@ -143,6 +144,7 @@ impl super::Bus {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Dma {
+    chacha: chacha::ChaCha,
     hash: hash::Hash,
     aes_clk: u32,
     dma_clk: u32,
@@ -162,12 +164,14 @@ struct Dma {
 impl Dma {
     fn register(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
         match o {
+            0x858 => register(&mut self.chacha.clock, w, 1),
+            0x380..=0x3e8 => self.chacha.access(o, w),
             0x818 => register(&mut self.hash.clock, w, 1),
             0x640..=0x7e8 => self.hash.access(o, w),
             0x810 => register(&mut self.aes_clk, w, 1),
             0x820 => register(&mut self.dma_clk, w, 1),
-            0x900 if w.is_none_or(|v| matches!(v, 0 | 1 | 7 | 9)) => {
-                register(&mut self.engine, w, 9)
+            0x900 if w.is_none_or(|v| matches!(v, 0 | 1 | 7 | 9 | 16)) => {
+                register(&mut self.engine, w, 16)
             }
             0x910 | 0x91c | 0xc20 | 0xd20 if w.is_none() => Some(0),
             0xc28 => {
@@ -292,6 +296,10 @@ impl Dma {
             b
         };
         match self.engine {
+            16 if self.chacha.clock == 1 => {
+                ram.copy_within(a..a + len, b);
+                self.chacha.apply(&mut ram[b..b + len]);
+            }
             0 => ram.copy_within(a..a + len, b),
             1 | 9 if self.aes_clk == 1 && self.written == 15 => {
                 if self.remaining != 0 {
