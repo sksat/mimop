@@ -69,7 +69,12 @@ mod tests {
             cpu.reg.set_pc(pc);
             sys.step_one();
             assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
-            assert_eq!(sys.bus.xip().as_slice()[255], expected);
+            // RP2350 §4.4.1.1. Both ROM calls precede a single cache flush.
+            let q = sys.periph.qmi.as_mut().unwrap();
+            assert_eq!(q.plain_bytes(&sys.bus)[255], expected);
+            assert_eq!(q.read_alias::<1>(&mut sys.bus, 0x100000ff), Some([0]));
         }
+        assert_eq!(sys.direct_flash_call(0, *b"FC"), Some(()));
+        assert_eq!(sys.bus.xip().read8(0x100000ff), Some(0xaa));
     }
 }

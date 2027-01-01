@@ -215,6 +215,10 @@ mod tests {
         let program = lookup(&mut s, 0x14, b"RP");
         call(&mut s, program, [0, src, 256]);
         assert_eq!(s.bus.flash().read32(0x1000_0000), Some(0x75757575));
+        // RP2040 §2.6.3.2. FC publishes the modified data.
+        let flush = lookup(&mut s, 0x14, b"FC");
+        call(&mut s, flush, [0; 3]);
+        assert_eq!(s.bus.xip().read32(0x10000000), Some(0x75757575));
         let ptr = lookup(&mut s, 0x14, b"UB");
         s.core0.cpu.pc = ptr - 1;
         s.step_one();
