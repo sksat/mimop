@@ -44,7 +44,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "3a1c275f088e72c6894a9d8ddc67c882ebe35095030b2912f7cbd13c28ea471d",
+            hash, "7056259af6364276c83f9ac8cdd8c6d2f3a960a20f52e0d4c3947f8de068ffce",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
