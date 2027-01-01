@@ -14,6 +14,7 @@ pub(super) struct Bridge {
     pub(super) triggered: bool,
     pub(super) cleared: u8,
     pub(super) aux: [bool; 3],
+    pub(super) break_drive: u8,
     pub(super) etr_phase: u8,
 }
 impl<I: TimInstance> Tim<I> {
@@ -22,8 +23,8 @@ impl<I: TimInstance> Tim<I> {
         match offset {
             reg::BDTR if self.bridge.as_ref().is_some_and(|b| b.written) => match level {
                 0 => 0x300,
-                1 => 0x03ff73ff,
-                _ => 0x03ff7fff,
+                1 => 0x33ff73ff,
+                _ => 0x33ff7fff,
             },
             reg::CR2 if level > 0 => 0x7f00,
             reg::CCER if level >= 2 => (0..4)

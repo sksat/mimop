@@ -305,11 +305,14 @@ impl<I: TimInstance> Tim<I> {
         b.aux[pin] = active;
         if pin != 0 {
             if active {
+                self.break_request(pin);
                 self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
                 self.set(
                     reg::SR,
                     self.get(reg::SR) | if pin == 1 { 128 } else { 256 },
                 );
+            } else {
+                self.disarm_break(pin);
             }
             return;
         }
@@ -335,10 +338,41 @@ impl<I: TimInstance> Tim<I> {
             self.trigger(active);
         }
     }
-    pub(super) fn broken(&self) -> bool {
+    /// RM0444 table 117. Only a disarm request releases a latched open drain.
+    pub fn drives_break(&self, pin: usize) -> bool {
         self.bridge
             .as_ref()
-            .is_some_and(|b| (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2)))
+            .is_some_and(|b| b.break_drive & (1 << pin) != 0)
+    }
+    pub(super) fn break_request(&mut self, pin: usize) {
+        let bd = self.get(reg::BDTR);
+        let polarity = if pin == 1 { 1 << 13 } else { 1 << 25 };
+        if bd & (1 << (27 + pin)) != 0
+            && bd & (1 << (25 + pin)) == 0
+            && self.uses_aux(pin)
+            && (bd & polarity != 0) == (self.route_register(0x5c + pin as u32 * 4) & 512 != 0)
+        {
+            self.bridge.get_or_insert_with(Default::default).break_drive |= 1 << pin;
+        }
+    }
+    pub(super) fn disarm_break(&mut self, pin: usize) {
+        let bd = self.get(reg::BDTR);
+        let disarm = 1 << (25 + pin);
+        if bd & disarm == 0 {
+            return;
+        }
+        let b = self.bridge.get_or_insert_with(Default::default);
+        if bd & 0x8000 == 0 && bd & (1 << (27 + pin)) != 0 {
+            b.break_drive &= !(1 << pin);
+        }
+        if !b.aux[pin] || bd & 0x8000 != 0 {
+            self.set(reg::BDTR, bd & !disarm);
+        }
+    }
+    pub(super) fn broken(&self) -> bool {
+        self.bridge.as_ref().is_some_and(|b| {
+            b.break_drive != 0 || (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2))
+        })
     }
     pub(super) fn cancel_filter(&mut self, source: usize) {
         if let Some(due) = self.filter_due.as_mut() {

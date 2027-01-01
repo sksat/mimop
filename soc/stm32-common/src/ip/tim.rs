@@ -751,8 +751,12 @@ impl<I: TimInstance> Tim<I> {
             reg::BDTR if self.id.capabilities().advanced => {
                 self.bridge.get_or_insert_with(Default::default).written = true;
                 self.set(offset, n);
+                if n & 0xc000000 != 0 {
+                    self.disarm_break(1);
+                    self.disarm_break(2);
+                }
                 if self.broken() {
-                    self.set(offset, n & !0x8000);
+                    self.set(offset, self.get(offset) & !0x8000);
                 }
             }
             reg::CR2 => {
@@ -779,6 +783,12 @@ impl<I: TimInstance> Tim<I> {
                     self.transfer_controls();
                 }
                 if n & 0x180 != 0 {
+                    if n & 128 != 0 {
+                        self.break_request(1);
+                    }
+                    if n & 256 != 0 {
+                        self.break_request(2);
+                    }
                     self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
                 }
                 if value & lanes & 1 != 0 {

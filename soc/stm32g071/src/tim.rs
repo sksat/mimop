@@ -140,7 +140,7 @@ impl TimId {
                 egr: 0x1ff,
                 ccer: 0x33_bfff,
                 rcr: 0xffff,
-                bdtr: 0x3ffffff,
+                bdtr: 0x3fffffff,
                 ..GENERAL
             },
             Self::Two => TimCapabilities {
@@ -163,7 +163,7 @@ impl TimId {
                 ccmr2: 0,
                 ccer: 0xbf,
                 rcr: 0xff,
-                bdtr: 0xfffff,
+                bdtr: 0x140fffff,
                 ..GENERAL
             },
             Self::Sixteen | Self::Seventeen => TimCapabilities {
@@ -176,7 +176,7 @@ impl TimId {
                 ccmr1: 0x1007f,
                 ccer: 0xf,
                 rcr: 0xff,
-                bdtr: 0xfffff,
+                bdtr: 0x140fffff,
                 dcr: 0x1f1f,
                 dmar: 0xffff,
                 ..SINGLE

@@ -1124,9 +1124,6 @@ impl Stm32g071Bus {
         }
     }
     fn timer_aux(&mut self) {
-        if !self.timer_requests.auxiliary_inputs() {
-            return;
-        }
         for (port, pin, af, id, signal) in [
             (PortId::A, 12, 2, TimId::One, 0),
             (PortId::A, 0, 2, TimId::Two, 0),
@@ -1151,16 +1148,26 @@ impl Stm32g071Bus {
         ] {
             let index = port.index();
             let i = id.index();
-            if self.tim[i].uses_aux(signal)
-                && self.gpio[index].config(0) >> (pin * 2) & 3 == 2
+            if self.gpio[index].config(0) >> (pin * 2) & 3 == 2
                 && self.gpio[index].config(if pin < 8 { 32 } else { 36 }) >> (pin % 8 * 4) & 15
                     == af
             {
+                let open_drain = signal != 0 && self.gpio[index].config(4) & (1 << pin) != 0;
+                if signal != 0 {
+                    let low = open_drain && self.tim[i].drives_break(signal);
+                    self.gpio[index].set_af_output(pin, low.then_some(false));
+                }
+                if !self.tim[i].uses_aux(signal) {
+                    continue;
+                }
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
                 if self
                     .timer_requests
                     .auxiliary(i, &mut self.tim[i], signal, high, self.tick)
                 {
+                    if open_drain && self.tim[i].drives_break(signal) {
+                        self.gpio[index].set_af_output(pin, Some(false));
+                    }
                     self.invalidate_timer(i);
                     self.next_due.set(None);
                 }
@@ -2020,7 +2027,9 @@ impl Stm32g071Bus {
                         {
                             self.invalidate_event_cache();
                         }
-                        if matches!(off, 8 | 24 | 28 | 68 | 0x60 | 0x64) {
+                        if matches!(off, 8 | 24 | 28 | 68 | 0x60 | 0x64)
+                            || off == 20 && shifted & 0x180 != 0
+                        {
                             self.timer_aux();
                         }
                         if let Some((s, levels)) = before {

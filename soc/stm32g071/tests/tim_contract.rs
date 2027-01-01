@@ -555,3 +555,31 @@ fn alternate_break_input_enable_polarity_and_lock() {
     assert_eq!(t.peek(BDTR) & 0x8000, 0);
     assert!(t.break_irq());
 }
+
+// RM0444 table 117 and figure 148. BG must latch PA6 low even after BIF clears.
+#[test]
+fn bidirectional_break_requires_disarm_to_release_open_drain() {
+    let mut b = Stm32g071Bus::new(None);
+    let t = TimId::One.base();
+    let a = 0x5000_0000;
+    let bd = (1 << 28) | (1 << 12);
+    for (addr, v) in [
+        (RCC + 0x34, 1),
+        (RCC + 0x40, 1 << 11),
+        (a + 4, 64),
+        (a + 12, 1 << 12),
+        (a + 32, 2 << 24),
+        (a, 2 << 12),
+        (t + 68, bd | 0x8000),
+    ] {
+        b.write32(&(), addr, v).unwrap();
+    }
+    assert_ne!(b.read32(&(), a + 16).unwrap() & 64, 0);
+    b.write32(&(), t + 20, 128).unwrap();
+    b.write32(&(), t + 16, 0).unwrap();
+    assert_eq!(b.read32(&(), a + 16).unwrap() & 64, 0);
+    b.write32(&(), t + 68, bd | 1 << 26).unwrap();
+    assert_ne!(b.read32(&(), a + 16).unwrap() & 64, 0);
+    assert_eq!(b.read32(&(), t + 68), Ok(bd));
+    assert_eq!(b.halt_reason(), None);
+}

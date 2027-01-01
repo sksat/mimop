@@ -619,8 +619,9 @@ handling, burst DMA and HRTIM-to-DAC triggering.
 Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
 BRK2 has a separate flag and shares the break interrupt. Internal break
 paths from comparators, PVD, CSS, lockup, SRAM parity and DFSDM are
-incomplete. Bidirectional break and the complete set of alternate pad
-routes have not been verified. Separate OCREF_CLR sources are incomplete.
+incomplete. G071 supports active-low bidirectional break on open-drain
+pads and software disarming. The complete set of alternate pad
+routes has not been verified. Separate OCREF_CLR sources are incomplete.
 
 | Manual and connection tables | Instance-specific limits |
 |---|---|
