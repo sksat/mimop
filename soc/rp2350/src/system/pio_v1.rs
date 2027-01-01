@@ -141,6 +141,11 @@ impl Peripherals {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
         let pins = self.io_bank0.inputs(pins);
         let sync = self.pio_inputs.sample(tick.0, pins);
+        let sync = if self.pio_config(PioConfig::SAMPLE) {
+            sync
+        } else {
+            pins
+        };
         let pins = self.blocks().map(|b| sampled(b, pins, sync));
         let wake = if idle_dma {
             link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)
