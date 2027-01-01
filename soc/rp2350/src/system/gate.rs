@@ -49,7 +49,7 @@ pub const MODELLED: u64 = ADC
     | UART1
     | USB;
 pub fn endpoint(address: u32) -> u64 {
-    match address & !0x3fff {
+    match io_address(address) & !0x3fff {
         0x40070000 => UART0,
         0x40078000 => UART1,
         0x40080000 => SPI0,

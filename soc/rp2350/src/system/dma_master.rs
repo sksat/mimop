@@ -42,7 +42,7 @@ impl Rp2350System {
             riscv::permission_register(address)
         };
         if permission.is_some_and(|off| access.read(off) & required != required)
-            || (0x4006_0000..0x4006_4000).contains(&address)
+            || (0x4006_0000..0x4006_8000).contains(&address)
                 && write.is_some()
                 && access.read(0) & 4 != 0
         {
@@ -66,16 +66,17 @@ impl Rp2350System {
             }
             let shift = (offset & 3) * 8;
             let mask = u32::MAX >> (32 - 8 * width);
-            let old = self.dma.register_read(off, level);
             if let Some(v) = write {
-                let data = if width < 4 && write_kind == WriteKind::Normal {
-                    (old & !(mask << shift)) | ((v & mask) << shift)
-                } else {
-                    (v & mask) << shift
-                };
-                self.dma
-                    .register_write(off, level, data, write_kind, self.current_tick);
+                self.dma.register_write(
+                    off,
+                    level,
+                    io_data(address, v, width),
+                    write_kind,
+                    self.current_tick,
+                );
+                return Ok(0);
             }
+            let old = self.dma.register_read(off, level);
             return Ok((old >> shift) & mask);
         }
         let mut effects = BusEffects::default();

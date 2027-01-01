@@ -836,7 +836,12 @@ fn dma_local_write<const WIDTH: u32>(
         return true;
     }
     debug_assert!(dma_access_stays_local(periph, address, true));
-    let MmioRegion::Pio { index, offset, .. } = decode_mmio(address) else {
+    let MmioRegion::Pio {
+        index,
+        offset,
+        write_kind,
+    } = decode_mmio(address)
+    else {
         return false;
     };
     if !(PIO_TXF0..PIO_TXF3 + 4).contains(&offset) || WIDTH == 4 && !offset.is_multiple_of(4) {
@@ -847,7 +852,12 @@ fn dma_local_write<const WIDTH: u32>(
         1 => &mut periph.pio1,
         _ => &mut periph.pio2,
     };
-    pio.write_reg(offset & !3, value, WriteKind::Normal, tick);
+    pio.write_reg(
+        offset & !3,
+        io_data(address, value, WIDTH),
+        write_kind,
+        tick,
+    );
     true
 }
 
@@ -7383,6 +7393,32 @@ fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
 /// RP2350 EPPB base (datasheet §3.7.5, `EPPB_BASE` in the SDK).
 const EPPB_BASE: u32 = 0xE008_0000;
 
+// RP2350 §§2.1.5, 2.2. OTP data and CoreSight use bit 14 for addressing.
+fn io_address(address: u32) -> u32 {
+    match address {
+        0x4000_0000..=0x4012_7fff
+        | 0x4015_8000..=0x4016_7fff
+        | 0x5000_0000..=0x5000_7fff
+        | 0x5011_0000..=0x5011_7fff
+        | 0x5020_0000..=0x5060_7fff => address & !0x4000,
+        _ => address,
+    }
+}
+
+fn io_data(address: u32, value: u32, width: u32) -> u32 {
+    if width == 4 {
+        return value;
+    }
+    if address & 0x4000 != 0 && matches!(address >> 28, 4 | 5) {
+        return (value & (u32::MAX >> (32 - width * 8))) << ((address & 3) * 8);
+    }
+    if width == 1 {
+        u32::from_le_bytes([value as u8; 4])
+    } else {
+        u32::from(value as u16) * 0x0001_0001
+    }
+}
+
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {
     if (SIO_BASE..SIO_END).contains(&address) {
@@ -7407,6 +7443,7 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if address >= 0xE000_0000 {
         return MmioRegion::Ppb;
     }
+    let address = io_address(address);
     // APB atomic-alias decode (XOR/SET/CLR at +0x1000/+0x2000/+0x3000).
     let (write_kind, addr) = if (0x4000_0000..0x5000_0000).contains(&address) {
         WriteKind::from_apb_address(address)
@@ -7477,23 +7514,6 @@ fn decode_mmio(address: u32) -> MmioRegion {
             write_kind,
         };
     }
-    // DMA controller: peripheral atomic-alias region 0x5000_0000..0x5000_4000.
-    // Like every RP2350 peripheral block, the DMA's 4KB register window is
-    // mirrored by three atomic aliases at +0x1000 (XOR) / +0x2000 (SET) /
-    // +0x3000 (CLR) — the SDK's `hw_set_bits`/`hw_clear_bits` reach the DMA
-    // through these (datasheet §2.1.4 "Atomic Register Access"). This is a
-    // *peripheral* atomic alias, distinct from the APB-bus alias decoded
-    // above for 0x4000_0000..0x5000_0000; that branch leaves `addr ==
-    // address` here, so derive the DMA write-kind directly from the raw
-    // address and normalise the offset back into the 0x000..0xFFF block.
-    // The write path (`DmaControllerN::write_reg`) applies the `WriteKind`.
-    //
-    // Atomic-alias access is word-only on hardware (datasheet §2.1.4): a
-    // sub-word write to an alias address has no defined meaning. We do not
-    // special-case it — a `write8`/`write16` to a `0x5000_1xxx..0x5000_3xxx`
-    // address takes the generic RMW fallback, which is harmless for the
-    // 0xFFFF-masked interrupt registers but should not be relied on for the
-    // 32-bit per-channel registers. SDK atomic accesses are always 32-bit.
     if (0x5000_0000..0x5000_4000).contains(&address) {
         let (dma_kind, dma_base) = WriteKind::from_apb_address(address);
         return MmioRegion::Dma {
@@ -7790,23 +7810,8 @@ impl<'a, L> SystemBus<'a, L> {
         }
     }
 
-    #[inline(always)]
-    fn pio_access_stays_local(&self, region: &MmioRegion, is_write: bool) -> bool {
-        if let MmioRegion::Pio { index, offset, .. } = region {
-            let pio = match index {
-                0 => &self.periph.pio0,
-                1 => &self.periph.pio1,
-                _ => &self.periph.pio2,
-            };
-            pio.cpu_access_stays_local(*offset & !3, is_write)
-        } else {
-            false
-        }
-    }
-
     /// Side-effect-free twin of the MMIO routing: `true` when
-    /// `route_read32` / `route_write32` (and the sub-word native / RMW
-    /// paths built on them) would accept the word at `word_addr`. Every
+    /// `route_read32` / `route_write32` would accept the word at `word_addr`. Every
     /// decoded region answers except an `Other` address outside IO_BANK0
     /// and the system-control blocks; probe and access must agree.
     fn mmio_routable(&self, word_addr: u32) -> bool {
@@ -8107,7 +8112,7 @@ impl<'a, L> SystemBus<'a, L> {
                 } else {
                     &mut self.periph.uart1
                 };
-                let effective = if write_kind == WriteKind::Normal {
+                let effective = if write_kind == WriteKind::Normal || offset == 0 {
                     value
                 } else {
                     write_kind.apply(uart.read(offset), value)
@@ -8330,99 +8335,54 @@ impl<'a, L> SystemBus<'a, L> {
         }
     }
 
-    /// Native sub-word write for side-effect registers (UART DR): must not
-    /// go through read-modify-write because read_dr pops the RX FIFO.
-    fn route_write_native<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u32) -> bool
+    fn write_narrow<Ctx>(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        value: u32,
+        width: u32,
+    ) -> Result<(), BusError>
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        let region = decode_mmio(address);
-        self.effects.mmio_accessed |= !self.pio_access_stays_local(&region, true);
-        let local = self.local.core_mut(ctx);
-        match region {
-            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. })
-                if self.periph.apb_write_native(region, value, self.tick) =>
-            {
-                true
-            }
-            MmioRegion::Pio {
-                index,
-                offset: offset @ 0x10..=0x1f,
-                write_kind,
-            } => {
-                let pio = match index {
-                    0 => &mut self.periph.pio0,
-                    1 => &mut self.periph.pio1,
-                    _ => &mut self.periph.pio2,
-                };
-                pio.write_reg(offset & !3, value, write_kind, self.tick);
-                true
-            }
-            MmioRegion::Uart {
-                index, offset: 0, ..
-            } => {
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                uart.write(0x000, value);
-                true
-            }
-            // HSTX FIFO sub-word CPU store: one push of the stored value
-            // (no RMW), same policy as the DMA path.
-            MmioRegion::HstxFifo {
-                offset: 4..=7,
-                write_kind,
-            } => {
-                self.periph.hstx.write_fifo(4, value, write_kind);
-                true
-            }
-            // CFSR / HFSR sub-word store (e.g. `strh` to UFSR at 0xED2A):
-            // these are W1C, so place the value on its lane with zeros
-            // elsewhere. The generic RMW fallback would write back the
-            // other lanes' set bits and clear them by accident.
-            MmioRegion::Scs {
-                offset: 0xD28..=0xD2F,
-            } => {
-                local
-                    .scs
-                    .write(address & 0xFFC, value << ((address & 3) * 8));
-                true
-            }
-            // STAT sub-word store: place the value on its byte lane and
-            // apply W1C directly. The generic RMW fallback would read WOF=1
-            // back and write it, clearing WOF on an unrelated byte store.
-            MmioRegion::HstxFifo {
-                offset: 0..=3,
-                write_kind,
-            } => {
+        let word = address & !3;
+        let shift = (address & 3) * 8;
+        let mask = (u32::MAX >> (32 - width * 8)) << shift;
+        let merge = |old: u32| (old & !mask) | (value << shift);
+        let data = match word {
+            // §12.13.3. WDATA consumes exactly the transferred bytes.
+            _ if word & !0x7000 == 0x400f_8004 => {
                 self.periph
-                    .hstx
-                    .write_fifo(0, value << ((address & 3) * 8), write_kind);
-                true
+                    .sysctrl
+                    .rom
+                    .sha
+                    .push(self.tick.0, &value.to_le_bytes()[..width as usize]);
+                self.effects.mmio_accessed = true;
+                return Ok(());
             }
-            // SPINLOCKn sub-word store (`strb`/`strh`): any write releases.
-            // The generic RMW fallback would first *read* the register,
-            // i.e. claim the lock as a side effect, before releasing it.
-            MmioRegion::Sio {
-                offset: offset @ 0x100..=0x17F,
-            } => {
-                // Spinlock writes never signal GPIO or FIFO events.
-                let _ =
-                    self.periph
-                        .sio
-                        .write(local.core_id, offset & !3, value << ((address & 3) * 8));
-                true
+            0x5010_0000..=0x5010_0fff => merge(self.periph.sysctrl.usb.word(word).unwrap()),
+            0x400e_0000..=0x400e_03ff => merge(self.periph.sysctrl.bootram.read(word & 0xfff)),
+            // PPB set/clear and W1C writes must leave unrelated bits inactive.
+            0xe000_e100..=0xe000_e2ff | 0xe000_ed28..=0xe000_ed2f => value << shift,
+            0xe000_e000..=0xe000_efff => {
+                let local = self.local.core_mut(ctx);
+                let off = word & 0xfff;
+                merge(
+                    local
+                        .nvic
+                        .read_reg(off)
+                        .unwrap_or_else(|| local.scs.read(off)),
+                )
             }
-            MmioRegion::Other { addr, .. } if addr < bootrom::ROM_SIZE as u32 => true,
-            MmioRegion::Other { addr, write_kind }
-                if (sysctrl::BOOTRAM + 0x80c..=sysctrl::BOOTRAM + 0x828).contains(&addr) =>
-            {
-                sysctrl::write(self.periph, addr & !3, value, write_kind, self.tick.0)
+            0xe008_0000..=0xe008_0fff => {
+                merge(self.local.core_mut(ctx).scs.eppb_read(word & 0xfff))
             }
-            _ => false,
-        }
+            0xe000_0000.. => return Err(BusError::AccessViolation { address }),
+            _ => io_data(address, value, width),
+        };
+        self.route_write32(ctx, word, data)
+            .then_some(())
+            .ok_or_else(|| self.rejected_access(address))
     }
 }
 
@@ -8602,6 +8562,7 @@ impl<'a, L> SystemBus<'a, L> {
     // has already reached a real slave and must fault in either policy.
     #[cold]
     fn rejected_access(&self, address: u32) -> BusError {
+        let address = io_address(address);
         if self.periph.sysctrl.clocks.blocked(address)
             || address & !0x3fff == 0x40100000
             || (0x40138000..0x40140000).contains(&address)
@@ -8681,15 +8642,6 @@ impl<'a, L> SystemBus<'a, L> {
         if self.periph.sysctrl.clocks.blocked(address) {
             return Err(BusError::AccessViolation { address });
         }
-        if address == 0x400f_8004 {
-            self.periph
-                .sysctrl
-                .rom
-                .sha
-                .push(self.tick.0, &value.to_le_bytes());
-            self.effects.mmio_accessed = true;
-            return Ok(());
-        }
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
         {
@@ -8708,29 +8660,7 @@ impl<'a, L> SystemBus<'a, L> {
             self.observe_core_write(self.local.core(ctx).core_id, address, 1);
             return Ok(());
         }
-        if self.route_write_native(ctx, address, value as u32) {
-            return Ok(());
-        }
-        let word_addr = address & !3;
-        let region = decode_mmio(word_addr);
-        if matches!(region, MmioRegion::Pwm { .. }) {
-            self.effects.gpio_dirty = true;
-        }
-        if self
-            .periph
-            .apb_write_narrow(region, address, value as u32, 1, self.tick)
-        {
-            return Ok(());
-        }
-        if let Some(current) = self.route_read32(ctx, word_addr) {
-            let byte_idx = address & 3;
-            let mask = 0xFFu32 << (byte_idx * 8);
-            let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
-            if self.route_write32(ctx, word_addr, new_val) {
-                return Ok(());
-            }
-        }
-        Err(self.rejected_access(address))
+        self.write_narrow(ctx, address, value.into(), 1)
     }
 
     #[inline(never)]
@@ -8787,15 +8717,6 @@ impl<'a, L> SystemBus<'a, L> {
         if self.periph.sysctrl.clocks.blocked(address) {
             return Err(BusError::AccessViolation { address });
         }
-        if address == 0x400f_8004 {
-            self.periph
-                .sysctrl
-                .rom
-                .sha
-                .push(self.tick.0, &value.to_le_bytes());
-            self.effects.mmio_accessed = true;
-            return Ok(());
-        }
         if address >> 28 == 1
             && let Some(qmi) = self.periph.qmi.as_mut()
         {
@@ -8818,29 +8739,7 @@ impl<'a, L> SystemBus<'a, L> {
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if self.route_write_native(ctx, address, value as u32) {
-            return Ok(());
-        }
-        let word_addr = address & !3;
-        let region = decode_mmio(word_addr);
-        if matches!(region, MmioRegion::Pwm { .. }) {
-            self.effects.gpio_dirty = true;
-        }
-        if self
-            .periph
-            .apb_write_narrow(region, address, value as u32, 2, self.tick)
-        {
-            return Ok(());
-        }
-        if let Some(current) = self.route_read32(ctx, word_addr) {
-            let hw_idx = (address >> 1) & 1;
-            let mask = 0xFFFFu32 << (hw_idx * 16);
-            let new_val = (current & !mask) | ((value as u32) << (hw_idx * 16));
-            if self.route_write32(ctx, word_addr, new_val) {
-                return Ok(());
-            }
-        }
-        Err(self.rejected_access(address))
+        self.write_narrow(ctx, address, value.into(), 2)
     }
 
     #[inline(never)]
@@ -9052,7 +8951,13 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         if kind == BusAccessKind::Write && address < bootrom::ROM_SIZE as u32 {
             return Ok(());
         }
-        self.check_peripheral_access(ctx, address, kind == BusAccessKind::Write)?;
+        if kind == BusAccessKind::Write
+            && width != AccessWidth::Word
+            && matches!(decode_mmio(address), MmioRegion::Ppb)
+        {
+            return Err(BusError::AccessViolation { address });
+        }
+        self.check_peripheral_access(ctx, io_address(address), kind == BusAccessKind::Write)?;
         if self.mmio_routable(address & !3) {
             Ok(())
         } else {
@@ -12075,7 +11980,7 @@ mod tests {
     }
 
     /// `decode_mmio` must classify any address in the DMA window — base
-    /// block plus its three atomic aliases (0x5000_0000..0x5000_4000) —
+    /// block plus its three atomic aliases (0x5000_0000..0x5000_8000) —
     /// as `MmioRegion::Dma`, normalising the offset into the 0x000..0xFFF
     /// base block. Anything past the alias region falls through to `Other`.
     #[test]
@@ -12114,8 +12019,8 @@ mod tests {
                 write_kind: WriteKind::Clr
             }
         ));
-        // Just past the 16KB DMA atomic-alias region.
-        assert!(!matches!(decode_mmio(0x5000_4000), MmioRegion::Dma { .. }));
+        // Past both sets of DMA aliases.
+        assert!(!matches!(decode_mmio(0x5000_8000), MmioRegion::Dma { .. }));
     }
 
     #[test]
@@ -12711,7 +12616,7 @@ mod tests {
             0x5011_2000, // USB SET alias
             0x400a_0000, // ADC
             0x400a_8000, // PWM
-            0x400a_4000, // unmodelled APB gap
+            0x400a_4000, // ADC zero-fill mirror
             IO_BANK0_BASE,
             UART0_BASE + 0x18, // UARTFR (no read side effect)
             TIMER0_BASE + 0x0C,
@@ -13127,7 +13032,7 @@ mod tests {
         }
         // One past the last alias should NOT decode as PIO.
         assert!(!matches!(
-            decode_mmio(PIO0_BASE + 0x4000),
+            decode_mmio(PIO0_BASE + 0x8000),
             MmioRegion::Pio { .. }
         ));
     }
@@ -14553,11 +14458,11 @@ mod tests {
             }
         );
         assert!(!matches!(
-            decode_mmio(HSTX_FIFO_BASE + 0x4000),
+            decode_mmio(HSTX_FIFO_BASE + 0x8000),
             MmioRegion::HstxFifo { .. }
         ));
         assert!(!matches!(
-            decode_mmio(HSTX_CTRL_BASE + 0x4000),
+            decode_mmio(HSTX_CTRL_BASE + 0x8000),
             MmioRegion::HstxCtrl { .. }
         ));
     }

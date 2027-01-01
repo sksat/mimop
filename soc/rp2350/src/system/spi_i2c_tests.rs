@@ -223,9 +223,10 @@ fn cpu_i2c_data_clear_alias_and_irq_routes() {
             &mut sys.periph.i2c1
         };
         let tx = i2c.drain_tx();
-        assert_eq!(tx.len(), 2);
+        // §2.1.5. The replicated 0x43 sets CMD and STOP.
+        assert_eq!(tx.len(), 1);
         assert_eq!(tx[0].data, 0x42);
-        assert_eq!(tx[1].data, 0x43);
+        assert_eq!(i2c.pending_reads(), 1);
         i2c.inject_rx(0x69);
         sys.step_one();
         assert_ne!(sys.irq_lines[0] & (1u64 << irq), 0);
@@ -352,7 +353,7 @@ fn dma_i2c0_tx_rx_uses_enable_and_dma_cr() {
         &mut sys,
         0,
         0x2000_1000,
-        I2C0_BASE + IC_DATA_CMD,
+        I2C0_BASE + 0x4000 + IC_DATA_CMD,
         2,
         1 | (1 << 4) | ((DREQ_I2C0_TX as u32) << 17),
     );

@@ -76,7 +76,7 @@ impl HartBus<'_> {
             }
             return Ok(user);
         }
-        let reason = match address & !3 {
+        let reason = match io_address(address) & !3 {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
             0xd000_0190 => Some("SIO PERI_NONSEC"),
@@ -92,7 +92,7 @@ impl HartBus<'_> {
                         .sysctrl
                         .rom
                         .powman
-                        .ns_allowed(address, write) =>
+                        .ns_allowed(io_address(address), write) =>
             {
                 return Err(denied);
             }
