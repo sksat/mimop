@@ -145,8 +145,8 @@ impl Stm32g071Bus {
     }
     pub(super) fn update_rtc(&mut self) {
         if self.lptim.configured() {
-            self.lptim
-                .rtc(self.rtc.domain.rtc.timer_triggers(), self.tick);
+            let levels = self.rtc.domain.rtc.timer_triggers();
+            self.lptim.rtc([levels & 15, levels], self.tick);
         }
         self.rtc.domain.schedule(!self.stopped);
         self.usart_rtc_events

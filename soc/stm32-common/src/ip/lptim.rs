@@ -7,6 +7,7 @@ struct Timer {
     isr: u32,
     ier: u32,
     cfgr: u32,
+    mux: u32,
     cr: u32,
     counter: u32,
     programmed: [u32; 2],
@@ -99,6 +100,8 @@ impl Lptim {
             20 => t.programmed[0],
             24 => t.programmed[1],
             28 => t.counter,
+            32 if i == 0 => t.mux & 1 | ((t.mux >> 3) & 2),
+            32 | 36 => t.mux,
             _ => 0,
         }
     }
@@ -137,16 +140,6 @@ impl Lptim {
                 t.cfgr = merge(t.cfgr, v, lanes, 0x01fe_eedf);
                 if t.cfgr & 1 != 0 && t.cfgr & 0xd8 != 0 {
                     return Err("unsupported: LPTIM input filter");
-                }
-                let sel = (t.cfgr >> 13 & 7) as usize;
-                if t.cfgr & (3 << 17) != 0
-                    && (if i < 2 {
-                        sel > 5
-                    } else {
-                        sel >= 4 || sel + 1 == i
-                    })
-                {
-                    return Err("unsupported: LPTIM internal trigger");
                 }
             }
             16 => {
@@ -188,7 +181,20 @@ impl Lptim {
                 t.programmed[j] = merge(t.programmed[j], v, lanes, 65535);
                 t.pending |= 8 << j;
             }
-            36 if v & lanes != 0 => return Err("unsupported: LPTIM input remap"),
+            32 | 36 => {
+                let (value, lanes, mask) = match (off, i) {
+                    (32, 0) => (v & 1 | (v & 2) << 3, lanes & 1 | (lanes & 2) << 3, 0x11),
+                    (36, 0 | 1) => (v, lanes, 0x33),
+                    (_, 0..=2) => (v, lanes, 3),
+                    _ => return Ok(()),
+                };
+                t.mux = merge(t.mux, value, lanes, mask);
+                for pin in 0..2 {
+                    if t.mux >> (4 * pin) & 3 != 0 {
+                        t.sample(pin, false);
+                    }
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -220,12 +226,12 @@ impl Lptim {
             a[i].sample(2, high);
         }
     }
-    /// RTC alarm and tamper signals use the same trigger mux on LPTIM1 and 2.
-    pub fn rtc(&mut self, levels: u32, now: Tick) {
+    /// Sample the RTC signals connected to each trigger mux.
+    pub fn rtc(&mut self, levels: [u32; 2], now: Tick) {
         let Some(a) = self.0.as_mut() else { return };
-        for t in &mut a[..2] {
+        for (t, levels) in a.iter_mut().zip(levels) {
             let sel = t.cfgr >> 13 & 7;
-            if sel != 0 {
+            if (1..=5).contains(&sel) {
                 t.sync(now);
                 t.sample(2, levels & (1 << (sel - 1)) != 0);
             }
@@ -237,7 +243,9 @@ impl Lptim {
             return;
         };
         t.sync(now);
-        if pin != 2 || (i < 2 && t.cfgr & (7 << 13) == 0) {
+        if (pin < 2 && t.mux >> (pin * 4) & 3 == 0)
+            || (pin == 2 && i < 2 && t.cfgr & (7 << 13) == 0)
+        {
             t.sample(pin, high);
         }
     }
@@ -516,5 +524,52 @@ mod tests {
         assert_eq!(p.deadline(), Some(Tick(3)));
         p.cascade(Tick(3));
         assert_eq!(p.read(2, 28, Tick(5)), 2);
+    }
+
+    // RM0351 §§34.7.9–10, RM0444 §26.7.9 and RM0433 §§43.7.9–10.
+    #[test]
+    fn remapping_disconnects_the_gpio_counter_input() {
+        for (i, offset, mux) in [(0, 32, 1), (1, 32, 3), (0, 36, 1), (1, 36, 2), (2, 36, 1)] {
+            let mut p = Lptim::default();
+            p.clock(i, Tick(0), 1, 1, true, false);
+            for (reg, v) in [(offset, mux), (12, 1 << 23), (16, 1), (24, 99), (16, 5)] {
+                p.write(i, reg, v, !0, Tick(0)).unwrap();
+            }
+            p.input(i, 0, true, Tick(3));
+            assert_eq!(p.read(i, offset, Tick(4)), mux);
+            assert_eq!(p.read(i, 28, Tick(4)), 0);
+        }
+    }
+
+    // RM0433 tables 358–362. Disconnected and SAI sources must never alias RTC.
+    #[test]
+    fn inactive_trigger_sources_stay_armed() {
+        for (i, sel) in [(0, 6), (1, 7), (2, 4), (3, 5), (4, 3), (4, 4)] {
+            let mut p = Lptim::default();
+            p.clock(i, Tick(0), 1, 1, true, false);
+            for (reg, v) in [(12, 1 << 17 | sel << 13), (16, 1), (24, 99), (16, 5)] {
+                p.write(i, reg, v, !0, Tick(0)).unwrap();
+            }
+            p.rtc([!0; 2], Tick(1));
+            p.input(i, 2, true, Tick(2));
+            p.cascade(Tick(3));
+            assert_eq!(p.read(i, 0, Tick(10)) & 4, 0);
+            assert_eq!(p.read(i, 28, Tick(10)), 0);
+        }
+    }
+
+    // RM0444 tables 138–139. COMP3 shares its selector with TAMP3 on the other instance.
+    #[test]
+    fn g0_tamper_three_only_starts_lptim2() {
+        let mut p = Lptim::default();
+        for i in 0..2 {
+            p.clock(i, Tick(0), 1, 1, true, false);
+            for (reg, v) in [(12, 1 << 17 | 5 << 13), (16, 1), (24, 99), (16, 5)] {
+                p.write(i, reg, v, !0, Tick(0)).unwrap();
+            }
+        }
+        p.rtc([0, 16], Tick(2));
+        assert_eq!(p.read(0, 28, Tick(5)), 0);
+        assert_eq!(p.read(1, 28, Tick(5)), 3);
     }
 }

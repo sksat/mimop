@@ -78,7 +78,7 @@ impl Stm32l476Bus {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
             m::RTC_BASE => Target::Rtc,
             m::CRC_BASE => Target::Crc,
-            m::LPTIM1_BASE | m::LPTIM2_BASE if off < 32 => {
+            m::LPTIM1_BASE | m::LPTIM2_BASE if off < 36 => {
                 Target::Lptim(usize::from(a >= m::LPTIM2_BASE))
             }
             m::IWDG_BASE if off <= 16 => Target::Iwdg,

@@ -25,7 +25,7 @@ impl Stm32l476Bus {
     }
     pub(super) fn update_rtc(&mut self, old: u32) {
         if self.lptim.configured() {
-            self.lptim.rtc(self.rtc.rtc.timer_triggers(), self.now);
+            self.lptim.rtc([self.rtc.rtc.timer_triggers(); 2], self.now);
         }
         let new = self.rtc_lines();
         if old != new {

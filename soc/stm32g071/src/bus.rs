@@ -821,15 +821,18 @@ impl Stm32g071Bus {
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.tick);
-        if let Err(reason) = self.lptim.write(i, off, v, lanes, self.tick) {
+        if let Err(reason) = self.lptim.write(
+            i,
+            off,
+            v,
+            if i == 1 && off == 36 {
+                lanes & 3
+            } else {
+                lanes
+            },
+            self.tick,
+        ) {
             self.attention.set_unsupported(reason.into());
-        }
-        if i == 0 && off == 12 {
-            let cfgr = self.lptim.read(i, off, self.tick);
-            if cfgr & (3 << 17) != 0 && cfgr >> 13 & 7 == 5 {
-                self.attention
-                    .set_unsupported("unsupported: LPTIM1 COMP3 trigger".into());
-            }
         }
         self.route_lptim(self.tick);
     }
