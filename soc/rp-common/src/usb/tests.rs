@@ -960,6 +960,7 @@ fn host_stall_irq() {
     l.schedule(0, true, None);
     event(&mut l);
     event(&mut l);
+    assert_ne!(l.word(DPRAM.start + 128).unwrap() & 0x800, 0);
     assert_eq!(l.read(REGS.start + 0x70, 0), 1);
     assert_eq!(l.read(REGS.start + 0x58, 0), 0);
 }
@@ -992,4 +993,38 @@ fn host_tuning_and_timeout() {
         assert_eq!(l.read(REGS.start + 0x10c, 0), 1);
         assert_ne!(l.read(REGS.start + 0x8c, 0) & (1 << 21), 0);
     }
+}
+
+// RP2040 §4.1.2.7.4 and RP2350 §12.7.3.7.4, unsuccessful periodic EPx IN.
+#[test]
+fn host_interrupt_failure_full() {
+    let mut l = host::<125>("cdc");
+    l.write_word(DPRAM.start + 256, 0xac000180);
+    l.write_word(DPRAM.start + 128, 0x4408);
+    l.write(REGS.start, 1, Normal).unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(0, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.word(DPRAM.start + 128).unwrap() & 0x8400, 0x8000);
+}
+
+// RP2040 §4.1.2.9.3 and RP2350 §12.7.3.9.3, BUFF_CPU_SHOULD_HANDLE.
+#[test]
+fn host_double_out() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 256, 0xe8000180);
+    l.write_word(DPRAM.start + 128, 0xe4018401);
+    l.write(REGS.start + 0x4c, 0x8e05, Normal).unwrap();
+    l.schedule(5000, true, None);
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    for second in [0, 1] {
+        assert_eq!(l.read(REGS.start + 88, 0), 1);
+        assert_eq!(l.read(REGS.start + 92, 0), second);
+        l.write(REGS.start + 88, 1, Normal).unwrap();
+    }
+    assert_eq!(l.read(REGS.start + 88, 0), 0);
 }

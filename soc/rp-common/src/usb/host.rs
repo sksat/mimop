@@ -1,6 +1,6 @@
 //! RP2040 §4.1.2.9 and RP2350 §12.7.3.9. Time is absolute FS bit periods.
 use super::{transfer::*, *};
-use mimop::usb::link::{Peer, PeerState, duration};
+use mimop::usb::link::{Peer, PeerState};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Port {
@@ -16,6 +16,8 @@ pub(super) struct Port {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Run {
     lose_status: bool,
+    debounce: Option<u64>,
+    free: u64,
     frame: Option<u64>,
     idle: Option<u64>,
     reset: Option<u64>,
@@ -254,6 +256,7 @@ impl Port {
     pub(super) fn next(&self) -> Option<u64> {
         let r = &self.run;
         [
+            r.debounce,
             r.frame,
             r.idle,
             r.reset,
@@ -291,6 +294,16 @@ impl Port {
         } else {
             0
         };
+        if d.registers[SIE_STATUS] & SPEED != speed
+            && d.hosting()
+            && d.cable
+            && d.clock
+            && d.registers[LINESTATE_TUNING] & LINESTATE_TUNING_LINESTATE_DELAY != 0
+            && at < *self.run.debounce.get_or_insert(at + 1)
+        {
+            return;
+        }
+        self.run.debounce = None;
         if d.registers[SIE_STATUS] & SPEED != speed {
             d.registers[SIE_STATUS] =
                 d.registers[SIE_STATUS] & !(SPEED | SIE_STATUS_SUSPENDED) | speed;
@@ -338,7 +351,7 @@ impl Port {
         }
         r.polls &= d.registers[INT_EP_CTRL];
         if r.active && !r.sync && (r.setup || r.ready(d, 0)) || r.polls != 0 {
-            r.start.get_or_insert(at + 1);
+            r.start.get_or_insert((at + 1).max(r.free));
         }
     }
     pub(super) fn step(&mut self, d: &mut Controller, at: u64) {
@@ -359,6 +372,16 @@ impl Port {
             }
             if p.speed() != Speed::Low {
                 p.sof(at, n as u16);
+            }
+            // Reserve SOF or low-speed keep-alive and the minimum interpacket gap.
+            r.free = at
+                + if p.speed() == Speed::Low {
+                    5 * 8
+                } else {
+                    35 + 2
+                };
+            if let Some(start) = &mut r.start {
+                *start = (*start).max(r.free);
             }
             r.frame = Some(at + 12000);
             r.sync = false;
@@ -393,6 +416,7 @@ impl Port {
     fn finish(&mut self, d: &mut Controller, at: u64) {
         let r = &mut self.run;
         let mut f = r.flight.take().unwrap();
+        r.free = at + if f.low { 16 } else { 2 };
         let mut err = f.error;
         let mut len = f.half & LENGTH;
         if let Answer::Data(pid, data) = f.answer {
@@ -427,6 +451,20 @@ impl Port {
                 p.handshake(at, err == 0);
             }
         }
+        let off = 128 + 8 * f.slot;
+        if err == 0 && f.answer == Answer::Stall {
+            d.ram[off + 1] |= (STALL >> 8) as u8;
+        }
+        if f.slot == 0
+            && matches!(
+                endpoint_type(f.control),
+                Endpoint::Interrupt | Endpoint::Isochronous
+            )
+            && (err != 0 || matches!(f.answer, Answer::Silent | Answer::Stall))
+        {
+            let index = off + 1 + 2 * usize::from(r.second && f.control & DOUBLE_BUFFERED != 0);
+            d.ram[index] = (d.ram[index] & !(AVAILABLE >> 8) as u8) | (FULL >> 8) as u8;
+        }
         if err == 0 && matches!(f.answer, Answer::Nak | Answer::Stall) {
             let enable = if f.answer == Answer::Nak {
                 INT_NAK
@@ -455,7 +493,8 @@ impl Port {
                     } else if r.active {
                         r.retries = (r.retries + 1).min(1023);
                         r.start = Some(
-                            at + 12 * u64::from((poll >> if f.low { 0 } else { 16 }) & 1023).max(1),
+                            (at + 12 * u64::from((poll >> if f.low { 0 } else { 16 }) & 1023))
+                                .max(r.free),
                         );
                     }
                     return;
@@ -590,7 +629,7 @@ impl Run {
         }
         if self
             .frame
-            .is_some_and(|t| t - at < if low { 1400 } else { 606 })
+            .is_some_and(|t| t - at < if low { 157 * 8 + 40 + 16 } else { 605 + 2 })
         {
             if i == 0 {
                 self.sync = true;
@@ -618,8 +657,21 @@ impl Run {
                 .destination(address)
                 .filter(|target| (target.speed() == Speed::Low) == low && !(root_low && pre))
                 .map_or(Answer::Silent, |target| target.token(at, token));
-            let end =
-                at + duration(token, answer) * if low { 8 } else { 1 } + if pre { 46 } else { 0 };
+            // USB 2.0 §§7.1.18–19, 8.4–5. Only packets sent by the host need PRE.
+            let timeout =
+                16 + u64::from(d.registers[LINESTATE_TUNING] & LINESTATE_TUNING_MULTI_HUB_FIX != 0);
+            let response = match answer {
+                Answer::Silent => timeout,
+                Answer::Data(_, data) => 2 + 35 + 8 * data.bytes().len() as u64 + 2 + 19,
+                _ => 2 + 19,
+            };
+            let sent = 35 + if input { 0 } else { 2 + 35 + 8 * len as u64 };
+            let preambles = if pre {
+                1 + u64::from(!input || matches!(answer, Answer::Data(..)))
+            } else {
+                0
+            };
+            let end = at + (sent + response) * if low { 8 } else { 1 } + preambles * (16 + 4);
             (answer, end)
         };
         self.flight = Some(Flight {
