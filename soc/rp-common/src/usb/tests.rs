@@ -1065,3 +1065,33 @@ fn host_retry_across_frame() {
     assert_eq!(l.read(REGS.start + 112, 0), 4);
     assert_eq!(l.due, retry);
 }
+
+// RP2040 §4.1.2.9.2–3, RP2350 §12.7.3.9.2–3 and USB 2.0 §8.5.5.
+// An ISO IN reserves the actual data phase. ISO OUT cannot observe a missing listener.
+#[test]
+fn host_iso_short_and_unanswered() {
+    let mut l = configured::<150>("iso");
+    l.peer_input("input", b"data").unwrap();
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x6440);
+    l.write_word(DPRAM.start + 256, 0xa4000180);
+    l.write(REGS.start + 76, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    let start = l.due;
+    event(&mut l);
+    assert_eq!(l.due - start, 104 * 150 / 12);
+    let mut copy: Link<150> = restore(&l);
+    copy.validate_restored().unwrap();
+    event(&mut l);
+    event(&mut copy);
+    assert_eq!(l, copy);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0xc004));
+    l.write(REGS.start, 2 << 16 | 1, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0xc404);
+    l.write(REGS.start + 76, 0x8e05, Normal).unwrap();
+    l.schedule(8000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0x4004));
+    assert_eq!(l.read(REGS.start + 80, 0) & (1 << 27), 0);
+}

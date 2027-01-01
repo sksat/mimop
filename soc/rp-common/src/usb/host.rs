@@ -45,6 +45,7 @@ struct Flight {
     setup: bool,
     input: bool,
     low: bool,
+    iso_data: Vec<u8>,
     answer: Answer,
     error: u32,
 }
@@ -176,8 +177,13 @@ impl Port {
                     && speed
                         .limit(endpoint_type(f.control))
                         .is_some_and(|max| usize::from(f.half & LENGTH) <= max)
-                    && (!is_iso(f.control) || f.answer == Answer::Silent)
-                    && !(f.input && f.answer == Answer::Ack)
+                    && if is_iso(f.control) {
+                        matches!(f.answer, Answer::Ack | Answer::Silent)
+                            && f.iso_data.len() <= usize::from(f.half & LENGTH)
+                            && (f.iso_data.is_empty() || f.input && f.answer == Answer::Ack)
+                    } else {
+                        f.iso_data.is_empty() && !(f.input && f.answer == Answer::Ack)
+                    }
                     && f.address < 128
                     && f.ep < 16
                     && (!f.setup || f.slot == 0 && !f.input && f.half == 8)
@@ -442,7 +448,7 @@ impl Port {
     }
     fn finish(&mut self, d: &mut Controller, at: u64) {
         let r = &mut self.run;
-        let mut f = r.flight.take().unwrap();
+        let f = r.flight.take().unwrap();
         r.free = at + if f.low { 16 } else { 2 };
         let mut err = f.error;
         let mut len = f.half & LENGTH;
@@ -458,25 +464,16 @@ impl Port {
                 d.ram[f.offset..f.offset + len as usize].copy_from_slice(data.bytes());
             }
         }
-        if let Some(p) = target(&mut self.peer, &mut self.board)
+        if is_iso(f.control) {
+            if f.input && err == 0 {
+                len = f.iso_data.len() as u16;
+                d.ram[f.offset..f.offset + f.iso_data.len()].copy_from_slice(&f.iso_data);
+            }
+        } else if let Some(p) = target(&mut self.peer, &mut self.board)
             .unwrap()
             .destination(f.address)
         {
-            if is_iso(f.control) {
-                if err == 0
-                    && let Some(n) = p.iso(
-                        at,
-                        f.address,
-                        f.ep | if f.input { 128 } else { 0 },
-                        &mut d.ram[f.offset..f.offset + len as usize],
-                    )
-                {
-                    len = n as u16;
-                    f.answer = Answer::Ack;
-                }
-            } else {
-                p.handshake(at, err == 0);
-            }
+            p.handshake(at, err == 0);
         }
         let off = 128 + 8 * f.slot;
         if err == 0 && f.answer == Answer::Stall {
@@ -542,7 +539,8 @@ impl Port {
                             && r.second
                             && (self.e4 || f.control & DOUBLE_BUFFERED != 0);
                         let off = 128 + 8 * f.slot + 2 * usize::from(second);
-                        let value = f.half & (PID | LAST) | len | if f.input { FULL } else { 0 };
+                        let flags = if is_iso(f.control) { LAST } else { PID | LAST };
+                        let value = f.half & flags | len | if f.input { FULL } else { 0 };
                         d.ram[off..off + 2].copy_from_slice(&value.to_le_bytes());
                         let bit = 1 << (f.slot * 2);
                         if f.control & INT_PER_BUFFER != 0
@@ -663,9 +661,28 @@ impl Run {
             }
             return;
         }
+        let timeout =
+            16 + u64::from(d.registers[LINESTATE_TUNING] & LINESTATE_TUNING_MULTI_HUB_FIX != 0);
+        let mut iso_data = Vec::new();
         let (answer, end) = if is_iso(control) {
-            // ISO commits at the data boundary. The programmed capacity reserves bus time.
-            (Answer::Silent, at + 72 + 8 * len as u64)
+            // ISO has no handshake. Sample the packet once to know its wire length.
+            let data = if input {
+                iso_data.resize(len, 0);
+                iso_data.as_mut_slice()
+            } else {
+                &mut d.ram[offset..offset + len]
+            };
+            let n = p
+                .destination(address)
+                .and_then(|target| target.iso(at, address, ep | if input { 128 } else { 0 }, data));
+            if input && n.is_none() {
+                iso_data.clear();
+                (Answer::Silent, at + 35 + timeout)
+            } else {
+                iso_data.truncate(n.unwrap_or_default());
+                let bytes = if input { iso_data.len() } else { len };
+                (Answer::Ack, at + 72 + 8 * bytes as u64)
+            }
         } else {
             let pid = if half & PID == 0 {
                 Pid::Data0
@@ -685,8 +702,6 @@ impl Run {
                 .filter(|target| (target.speed() == Speed::Low) == low && !(root_low && pre))
                 .map_or(Answer::Silent, |target| target.token(at, token));
             // USB 2.0 §§7.1.18–19, 8.4–5. Only packets sent by the host need PRE.
-            let timeout =
-                16 + u64::from(d.registers[LINESTATE_TUNING] & LINESTATE_TUNING_MULTI_HUB_FIX != 0);
             let response = match answer {
                 Answer::Silent => timeout,
                 Answer::Data(_, data) => 2 + 35 + 8 * data.bytes().len() as u64 + 2 + 19,
@@ -712,6 +727,7 @@ impl Run {
             setup,
             input,
             low,
+            iso_data,
             answer,
             error: 0,
         });
