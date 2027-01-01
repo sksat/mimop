@@ -63,10 +63,13 @@ uses one of the missing features.
 | ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | ✅ |
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
+| RP2040-E3: Interrupt completion can report the previous EPx selector | B0, B1, B2 | ✅ |
+| RP2040-E4: Single-buffer writeback can land in BUF1 | B0, B1, B2 | ✅ |
 | RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
 | RP2040-E6: Direct boot leaves GPIO26–29 digital inputs enabled | B0, B1 | 🟡 |
 | RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | 🟡 |
 | RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
+| RP2040-E16: Inject missed USB host status with `lose_usb_host_status()` | B0, B1, B2 | 🟡 |
 | RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
@@ -75,6 +78,7 @@ uses one of the missing features.
 | RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |
 | RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
 | RP2350-E9: Released GPIO can remain high despite a pull-down | A2 | 🟡 |
+| RP2350-E12: Inject missed USB host status with `lose_usb_host_status()` | A2, A3, A4 | 🟡 |
 | RP2350-E13: Earlier RP2040 IMAGE_DEF prevents direct boot | A2 | 🟡 |
 | RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
 | RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
@@ -88,17 +92,14 @@ uses one of the missing features.
 | MCU | Errata | Revisions | Requirement or missing behaviour |
 |---|---|---|---|
 | RP2040 | E9, E14 | B0–B2 | Matching ROM for cache-as-SRAM boot and UF2 writes |
-| RP2040 | E3, E4 | B0–B2 | ❌ USB host mode |
 | RP2040 | E8 | B0–B2 | ❌ A synchronous FIFO fill leaves no outstanding QSPI read at abort |
 | RP2040 | E11 | B0–B2 | ❌ Analogue ADC nonlinearity |
 | RP2040 | E12, E13 | B0–B2 | ❌ DMA reads and writes retire together, so no outstanding address correction or late completion IRQ |
-| RP2040 | E16 | B0–B2 | ❌ USB clock-domain crossing depends on phase and physical timing |
 | RP2350 | E10, E14, E15, E23 | A2 | Matching ROM for UF2 partitions, flash connection, OTP API and PICOBOOT |
 | RP2350 | E18, E25 | A2, A3 | Matching ROM for partition slot size and LOAD_MAP validation |
 | RP2350 | E30 | A2–A4 | Matching ROM for zero-delay reboot |
 | RP2350 | E4 | A2–A4 | ❌ Debug System Bus Access during gated core 1 sleep |
 | RP2350 | E11 | A2–A4 | ❌ Dirty XIP cache tags and writeback |
-| RP2350 | E12 | A2–A4 | ❌ USB clock-domain crossing depends on phase and physical timing |
 | RP2350 | E16, E20, E21 | A2 | ❌ Physical fault injection |
 | RP2350 | E24 | A2, A3 | ❌ Physical fault injection |
 | RP2350 | E26 | A2–A4 | ❌ Power side channels |
@@ -136,11 +137,24 @@ cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware
 GDB sees both cores as threads. The RP2350 Arm view exposes Secure registers only.
 See [debugging](debugging.md) for the separate probe-rs chip names.
 
+### USB host
+
+RP2040 §4.1.2.9、RP2350 §12.7.3.9 の EPx と割り込み 15 枠を DPRAM で扱う。
+`--usb-peer keyboard`、`cdc`、`storage`、`iso`、`hub:keyboard,cdc` を指定する。
+同じ指定を mimop.toml の `usb_peer` と `BoardInput::usb_peer` で使える。
+VBUS は常時給電を既定とし、USB_PWR の出力上書きで切り替える。過電流はデジタル入力で通知する。
+SOF または低速の keep-alive を止めて 3 ms 無通信でサスペンドし、再開すると復帰する。
+ビット列、ハブ遅延、復帰波形、クロック位相は再現しない。
+
+同じ周波数の 2 台は Rust の `mimop_rp_common::usb::Pair::new(host, device)` で接続し、
+`run_until(tick)` で進める。同時点で両方を保存し、復元後は `Pair::resume` に渡す。
+RP の 2 台接続は Rust 専用。単独の CDC 端末には従来通り `--usb` を使う。
+
 ### USB device
 
 The register audit covers RP2040 §§4.1.2–4.1.4 and RP2350 §§12.7.2–12.7.5.
 ADDR_ENDP1–15, SOF_WR, INT_EP_CTRL, NAK_POLL, host commands, speed, host
-interrupts and the polling interval are host-only. Enabling host mode stops execution.
+interrupts and the polling interval are host-only.
 
 <!-- support:begin rp-usb -->
 | Device function | RP2040 | RP2350 | Scope and gaps |
@@ -608,7 +622,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | Timers, PWM, ADC, watchdog | ✅ | ✅ |
 | RTC | ✅ | · |
 | [USB device](#usb-device) | 🟡 | 🟡 |
-| USB host | ❌ | ❌ |
+| USB host | 🟡 | 🟡 |
 | SHA-256 | · | ✅ |
 | TRNG (deterministic numbers) | · | ✅ |
 | OTP | · | 🟡 |

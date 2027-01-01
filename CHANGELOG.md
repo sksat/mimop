@@ -82,6 +82,8 @@ All crates in the workspace share one version and are released together.
   retention, GPIO input bypass, clock resuscitation, bus counters and
   TBMAN.PLATFORM. RP2040 also measures clocks with FC0 and permits USBCTRL
   reset in RomFlash.
+  Both chips support USB host transfers, periodic polling, virtual USB devices
+  and a second RP board on the same clock. RP2040 models E3 and E4.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.

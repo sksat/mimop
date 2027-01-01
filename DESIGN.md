@@ -311,7 +311,8 @@ UART、SPI、PWM、タイマ、ADC、DMA などは、CPU に従属する if 文�
   - target は IC_SAR が一致すると受信または送信を始める。RX_FULL は IC_RX_TL 超過で立ち、RX_FIFO_FULL_HLD_CTRL による停止は 16 段が埋まったときに限る。読み出しでは RD_REQ の解除と送信データが揃うまで SCL を low に保つ。末尾の NACK で RX_DONE を立て、余った送信データは TX_ABRT とともに破棄する。RESTART_DET はアドレスが一致している間、STOP_DET は STOP_DET_IFADDRESSED に従って通知する。DMA の閾値は IC_DMA_TDLR / IC_DMA_RDLR である (RP2040 §§4.3.10.1, 4.3.17、RP2350 §§12.2.10.1, 12.2.17)。
   - 次の期限は既存の実行上限に含める。Rust 部品の stretch は指定された cycle 数だけ期限を延ばす。内蔵 target の stretch 中は期限を外し、CPU または DMA による FIFO 操作や割り込み解除で再開する。所有者、進行中の phase、期限、端数、配線、外部要求と結果を SoC と基板の schema 20 (RP2040) / 23 (RP2350) に保存し、復元時に最短期限を再計算する。両 SoC の `i2c_timed` で分割実行と復元を検査し、Pico / Pico 2 で無変更の `slave_mem_i2c` (GP4–6、GP5–7 の接続) と `bus_scan` (0x50 に EEPROM) の UART 出力を確認する。
 - DMA は RP2040 (§2.5) で 12 チャネル・2 IRQ、RP2350 (§12.6) で 16 チャネル・4 IRQ。各 tick で CPU の後、PIO の前に 1 転送を選ぶ。通常の転送では CPU と同じ SystemBus で APB、AHB、DMA 自身のレジスタを扱い、atomic alias と狭い書き込みの規則も共有する。SIO、PPB、アクセス拒否、バス上の穴は DMA のエラーとする。読出し失敗時は書き込まない。実在する未実装領域は strict では名前付きで停止し、lenient では lenient_mmio の規則に従う。RP2350 は SECCFG_CHx の設定を最初のチャネルレジスタ書き込みで固定する。DMA MPU は 32 バイト単位で番号が最小の一致領域を選び、一致しなければ MPU_CTRL を使う。読み書きごとにチャネルのレベルを MPU の下限および ACCESSCTRL の許可と照合する。IRQ・チェイン・タイマ・sniffer の判定には SP > SU > NSP > NSU の順序を使う。CPU の Non-secure 実行は対象外。
-- USB デバイス (RP2040 §4.1、RP2350 §12.7) は `rp-common::usb` のコントローラと `components::usb_host` の仮想ホストを接続する。初期状態は未接続で、`BoardInput::usb()` からケーブルを挿すと、48 MHz の clk_usb、PHY、プルアップがそろった時点で接続確認を始める。複数の CDC ACM があれば最初のポートを使う。USB ホストモードは理由を示して停止する。
+- USB デバイス (RP2040 §4.1、RP2350 §12.7) は `rp-common::usb` のコントローラと `components::usb_host` の仮想ホストを接続する。初期状態は未接続で、`BoardInput::usb()` からケーブルを挿すと、48 MHz の clk_usb、PHY、プルアップがそろった時点で接続確認を始める。複数の CDC ACM があれば最初のポートを使う。ホストモードでは `mimop::usb::link::Peer` または別の RP のデバイスコントローラを接続する。
+- RP の USB ホストは 12 MHz のビット時刻で接続変化、フレーム、転送、DPRAM 更新、IRQ の順に処理する。SOF 後は EPx を優先し、空き時間に割り込み枠を番号順に調べる。低速では 8 倍の時間を使う。2 台接続時は同じ tick のデバイスを先に進め、ホストだけがトークンを発行する。
 
 ### 6.3 PIO
 

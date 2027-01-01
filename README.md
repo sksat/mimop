@@ -121,7 +121,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | ✅ | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | ✅ | ✅ |
 | USB device | · | [🟡][support-usb-device] | [🟡][support-usb-device] | · | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
-| USB host | · | [❌][support-other-peripherals] | [❌][support-other-peripherals] | · | · | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | ✅ | · |
+| USB host | · | [🟡][support-other-peripherals] | [🟡][support-other-peripherals] | · | · | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | ✅ | · |
 | USB PD | · | · | · | [❌][support-dma-memory-and-other-peripherals] | · | · | · | · | ✅ | · |
 | GDB | ✅ | ✅ | [🟡][support-other-peripherals] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | ✅ | [🟡][support-rp2350-risc-v] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][support-nrf52840] |
