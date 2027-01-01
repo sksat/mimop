@@ -33,3 +33,38 @@ RP2350 §2.2 assigns distinct addresses using bit 14 inside OTP data and
 CoreSight. Do not treat that bit as a global address mask. The datasheet
 does not enumerate every endpoint supporting the zero-fill mirror or
 specify useful atomic semantics for write-only FIFOs.
+
+## Instruction counts
+
+One x86-64 run per workload with Rust 1.101.0, release profile and
+`perf stat -e instructions:u` around `mimop-icount run` with default
+warmup and duration. Both builds used identical firmware. Counts
+include startup. The path is `run_until` unless marked `step_one`.
+
+| Chip and workload | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `rp2040/blink_simple` | 61,238,465 | 61,230,590 | -0.01% |
+| `rp2040/blink_toggle` | 100,840,076 | 99,731,501 | -1.10% |
+| `rp2040/blink_toggle/step_one` | 212,184,848 | 212,184,726 | -0.00% |
+| `rp2040/dma_blocks2` | 17,684,659 | 17,241,331 | -2.51% |
+| `rp2040/dma_blocks4` | 54,739,575 | 53,250,527 | -2.72% |
+| `rp2040/dma_memcpy_loop` | 490,433,343 | 482,811,641 | -1.55% |
+| `rp2040/dma_pio_uart` | 61,537,858 | 61,530,977 | -0.01% |
+| `rp2040/dma_scatter` | 814,165,684 | 796,373,654 | -2.19% |
+| `rp2040/dma_uart_tx_loop` | 132,373,633 | 131,537,376 | -0.63% |
+| `rp2040/dma_ws2812` | 168,621,572 | 166,752,534 | -1.11% |
+| `rp2040/pio_blink` | 10,395,397 | 10,396,076 | +0.01% |
+| `rp2040/pio_uart_tx` | 15,570,382 | 15,585,757 | +0.10% |
+| `rp2040/pio_ws2812` | 42,007,131 | 42,023,988 | +0.04% |
+| `rp2040/pwm_fade` | 141,808,084 | 137,714,120 | -2.89% |
+| `rp2350/blink_sio` | 14,923,639 | 14,923,877 | +0.00% |
+| `rp2350/blink_sio/step_one` | 292,059,065 | 292,058,819 | -0.00% |
+| `rp2350/blink_sio_mpu` | 19,770,672 | 19,771,597 | +0.00% |
+| `rp2350/dma_memcpy_loop` | 109,266,857 | 109,386,198 | +0.11% |
+| `rp2350/dma_uart_tx_loop` | 104,267,285 | 104,270,387 | +0.00% |
+| `rp2350/dma_ws2812` | 128,649,010 | 128,618,898 | -0.02% |
+| `rp2350/h3_poll` | 19,087,281 | 16,209,233 | -15.08% |
+| `rp2350/pio_blink` | 1,221,068 | 1,221,032 | -0.00% |
+| `rp2350/pio_uart_tx` | 5,485,700 | 5,486,792 | +0.02% |
+| `rp2350/pio_ws2812` | 34,571,175 | 34,573,519 | +0.01% |
+| `rp2350/pwm_fade` | 108,744,045 | 108,743,870 | -0.00% |
