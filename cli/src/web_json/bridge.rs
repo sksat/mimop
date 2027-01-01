@@ -1445,7 +1445,7 @@ mod tests {
         assert_eq!(config["components"], serde_json::json!([spec]));
     }
 
-    fn check_stm32_warning(board: &str, address: u32) {
+    fn stm32_store(board: &str, address: u32) -> Emulator {
         let mut elf = stm32_elf();
         elf[92..98].copy_from_slice(&[0x01, 0x49, 0x08, 0x60, 0xfe, 0xe7]);
         elf[100..104].copy_from_slice(&address.to_le_bytes());
@@ -1455,6 +1455,11 @@ mod tests {
         for _ in 0..3 {
             web.step_one();
         }
+        web
+    }
+
+    fn check_stm32_warning(board: &str, address: u32) {
+        let web = stm32_store(board, address);
         let count = web.lenient_mmio_warning_count();
         assert!(count > 0);
         let warnings: Vec<String> =
@@ -1465,8 +1470,11 @@ mod tests {
     }
 
     #[test]
-    fn lenient_mmio_warning_for_l476_crs() {
-        check_stm32_warning("nucleo-l476rg", 0x4000_6000);
+    fn blue_pill_can1_is_a_modelled_peripheral() {
+        let web = stm32_store("blue-pill", 0x4000_6400);
+        assert_eq!(web.halt_reason(), None);
+        assert_eq!(web.lenient_mmio_warning_count(), 0);
+        assert_eq!(web.lenient_mmio_warnings_json(0), "[]");
     }
 
     #[test]
