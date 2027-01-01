@@ -143,3 +143,7 @@ path = "../../../../third_party/stm32h7xx-hal/examples/adc12_parallel.rs"
 [[bin]]
 name = "temperature"
 path = "../../../../third_party/stm32h7xx-hal/examples/temperature.rs"
+
+[[bin]]
+name = "dac"
+path = "../../../../third_party/stm32h7xx-hal/examples/dac.rs"

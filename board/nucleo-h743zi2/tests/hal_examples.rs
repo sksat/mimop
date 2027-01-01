@@ -742,3 +742,30 @@ fn half_duplex() {
         b"H"
     );
 }
+
+// RM0433 §§26.4, 26.7. The first breakpoint follows the calibrated PA4 write.
+#[test]
+fn calibrated_dac_output() {
+    use mimop::board_io::BoardSignals;
+    if firmware().is_none() {
+        return;
+    }
+    let elf = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/firmware-hal/target/thumbv7em-none-eabihf/release/dac"),
+    )
+    .unwrap();
+    let mut b = boot(&elf);
+    b.run_until(Tick(1_000_000));
+    assert_eq!(
+        b.soc_mut().cpu_read32(0x4000_7408),
+        Ok(2058),
+        "{}",
+        b.debug_summary()
+    );
+    assert_eq!(b.soc_mut().cpu_read32(0x4000_7438).unwrap() & 31, 16);
+    // BKPT freezes the CPU immediately after the store. Let the APB transfer finish.
+    let t = Tick(b.current_tick().0 + 4);
+    b.soc_mut().bus_mut().sync(t);
+    assert_eq!(b.analog_output_millivolts(4), Some(1658));
+}
