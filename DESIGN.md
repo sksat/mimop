@@ -2736,6 +2736,13 @@ VCD stimulus は board の `pin_by_name` で信号名を自動対応する。mim
 
 デバイスからの出力は UART と同じ実行境界で Session が一度だけ取り出す。端末とブラウザは各自の読み取り位置を持つ。USB 未使用時は出力を取り出すために基板の端子を照会しない。RP2040 の Embassy `usb_serial` を使い、列挙前の入力、抜き差し、再生、送信待ちでの保存と復元について適用 tick と出力の一致を検査した。CLI では PTY の往復とファイルへの出力を検査した。
 
+#### CAN の接続
+
+`CanSession` は 1 本の仮想バスと各ボードの HCLK の端数を保持し、同時刻ではバスのイベント、ボードの登録順に処理する。時刻は ps 単位で、既定の伝搬遅延は 0。ホストの CAN デバイスには接続しない。
+`CanBus` は識別子、SRR、IDE、RTR を送信順に比較し、CRC とスタッフビットを含むフレーム長から完了時刻を求める。受信フィルタと ACK は独立で、監視だけのノードは ACK を返さない。
+STM32 のメールボックス、フィルタ RAM、FIFO、割り込みは共通の bxCAN モデルが持つ。ボードの状態とバスの送信中のフレーム、入力待ち行列を一緒に保存する。
+`mimop can file.json --vcd bus.vcd` は `boards` の各要素に `board`、`firmware`、0 始まりの `controllers` を指定し、`until_ps` まで実行する。例として `"inject":[{"at_ps":5000000000,"bit_ps":8000000,"frame":{"id":291,"dlc":1,"data":[42]}}]` で 125 kbit/s のフレームを送る。`expect` は成功したフレームの列を照合する。
+
 #### Ethernet の接続
 
 `--ethernet` は起動時にケーブルをつなぎ、`--pcap FILE` は両方向の frame を記録し、`--pcap-in FILE --pcap-in-at TIME` は pcap の frame を基板に送る。基板は `BoardInput::ethernet()` で port (`EthernetHost`) を渡し、`Session` が時刻と順序を管理する。CLI は基板の型を知らない。

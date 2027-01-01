@@ -120,6 +120,10 @@ All crates in the workspace share one version and are released together.
   Half-duplex receivers sample both local and external drives on the shared TX line.
   L476 UART4 and UART5 support DMA2, interrupts, Stop wakeup and alternate-function pins.
   F446 adds USART3 and UART4/5 with DMA1, interrupts and alternate-function pins.
+  F103 adds bxCAN with 14 filter banks and retains the USB packet memory conflict check.
+  F446 adds CAN1 and CAN2 with 28 shared filter banks.
+  L476 adds CAN1 with 14 filter banks. These boards can exchange classical CAN
+  frames on a virtual bus, record a VCD trace and checkpoint an active transfer.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
