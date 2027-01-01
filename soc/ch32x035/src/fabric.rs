@@ -475,6 +475,30 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Fabric {
+    // Keep the SRAM ownership check off the register-only instruction path.
+    #[inline(never)]
+    fn quiet_memory(&mut self, a: u32, n: usize, w: Option<u32>) -> Option<u32> {
+        let i = a.wrapping_sub(SRAM) as usize;
+        let mut data = [0; 4];
+        if let Some(bytes) = self.ram.get_mut(i..i.checked_add(n)?) {
+            if i + n > self.pioc.host_limit() {
+                return None;
+            }
+            if let Some(v) = w {
+                let new = &v.to_le_bytes()[..n];
+                self.cache.disturbed |= bytes != new;
+                bytes.copy_from_slice(new);
+            }
+            data[..n].copy_from_slice(bytes);
+        } else if w.is_none() {
+            let i = flash_offset(a)?;
+            data[..n].copy_from_slice(self.flash.get(i..i + n)?);
+        } else {
+            return None;
+        }
+        Some(u32::from_le_bytes(data))
+    }
+
     /// Accesses that cannot change a pad, a deadline or an interrupt line, so
     /// polling loops do not schedule every peripheral again.
     fn unscheduled_mmio(
@@ -552,25 +576,10 @@ impl Bus for Fabric {
 
     #[inline]
     fn quiet_access(&mut self, a: u32, n: usize, w: Option<u32>) -> Option<u32> {
-        let i = a.wrapping_sub(SRAM) as usize;
-        let mut data = [0; 4];
-        if let Some(bytes) = self.ram.get_mut(i..i.checked_add(n)?) {
-            if i + n > self.pioc.host_limit() {
-                return None;
-            }
-            if let Some(v) = w {
-                let new = &v.to_le_bytes()[..n];
-                self.cache.disturbed |= bytes != new;
-                bytes.copy_from_slice(new);
-            }
-            data[..n].copy_from_slice(bytes);
-        } else if w.is_none() {
-            let i = flash_offset(a)?;
-            data[..n].copy_from_slice(self.flash.get(i..i + n)?);
-        } else {
+        if a >= SRAM + 20480 {
             return None;
         }
-        Some(u32::from_le_bytes(data))
+        self.quiet_memory(a, n, w)
     }
 
     fn access(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
