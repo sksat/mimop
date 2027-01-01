@@ -14,7 +14,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 33);
+        assert_eq!(SCHEMA_VERSION, 34);
         let bytes = XiaoRp2350::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -22,7 +22,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "8629ceb1227a158ba60035b4434dbace0064f8be716d5d489d67ad20181405f2",
+            hash, "4740ac11135738e14fed4b6ee18b760858313509bab4b7f6cac4799c6ced7b48",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -44,7 +44,7 @@ mod format_tests {
     }
     #[test]
     fn exercised_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 33);
+        assert_eq!(SCHEMA_VERSION, 34);
         let mut board = XiaoRp2350::new();
         let base = 0x2000_0100;
         board
@@ -63,7 +63,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "864a29d54ec97ad49a836f279b2ba7192ab10937f7e31e396d7d00a20e318096",
+            hash, "f9864717ee94448cbfc4ce496617bebab9fd64c02b35a292f9e1fd5793c7ac42",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }
