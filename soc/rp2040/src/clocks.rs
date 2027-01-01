@@ -141,7 +141,11 @@ impl Measurement {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     pub(crate) resus: mimop_rp_common::clock_gates::Resus,
-    pub(crate) poll_resus: bool,
+    /// The clocks interrupt is asserted.
+    pub(crate) irq: bool,
+    /// Refreshed from ROSC CTRL with every change of a clock source.
+    #[serde(skip)]
+    pub(crate) rosc_off: bool,
     count: Option<Measurement>,
     pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
@@ -229,7 +233,7 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            3 | 4 => Some(6_000_000),
+            3 | 4 => (!self.rosc_off).then_some(6_000_000),
             5 => stable.then_some(XOSC_HZ),
             6 | 7 => Some(u64::from(self.gpin[(src - 6) as usize])).filter(|v| *v != 0),
             8 => {
@@ -316,9 +320,6 @@ impl Clocks {
             .insert(offset, kind.apply(self.read(offset), value) & mask);
         if offset == 0x78 {
             self.resus.control(self.read(0x78));
-        }
-        if matches!(offset, 0x78 | 0xbc | 0xc0) {
-            self.poll_resus = self.read(0x78) & 256 != 0 || self.read(0xbc) != 0;
         }
         if (0xa0..=0xac).contains(&offset) {
             self.select(self.asleep);

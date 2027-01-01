@@ -56,21 +56,38 @@ impl SerialGates {
 #[test]
 fn resus_latches_until_clear() {
     let mut r = Resus::default();
-    r.sample(0x106, 0, 120_000_000, Some(6_000_000), false);
-    r.sample(0x106, 119, 120_000_000, Some(6_000_000), false);
-    assert!(!r.latched);
-    r.sample(0x106, 120, 120_000_000, Some(6_000_000), false);
-    assert!(r.latched);
+    let watch = |r: &mut Resus, now, sys, reference| {
+        r.watch(0x106, now, 120_000_000, sys, reference);
+        r.expire(now);
+    };
+    watch(&mut r, 0, None, None);
+    assert_eq!(r.due, None);
+    watch(&mut r, 0, None, Some(6_000_000));
+    watch(&mut r, 119, None, Some(6_000_000));
+    assert_eq!((r.latched, r.due), (false, Some(120)));
+    watch(&mut r, 120, None, Some(6_000_000));
+    assert_eq!((r.latched, r.due), (true, None));
     r.control(0x10106);
     assert!(!r.latched);
     r.control(0x1106);
     assert!(r.latched);
 }
 
+// A clock without an edge in the interval looks stopped.
+#[test]
+fn resus_takes_a_slow_clock_for_a_stopped_one() {
+    for (sys, due) in [(1_000_000, None), (999_999, Some(120))] {
+        let mut r = Resus::default();
+        r.watch(0x106, 0, 120_000_000, Some(sys), Some(6_000_000));
+        assert_eq!(r.due, due);
+    }
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Resus {
     pub latched: bool,
-    missing_since: Option<u64>,
+    /// Tick at which the present loss of `clk_sys` has lasted for the timeout.
+    pub due: Option<u64>,
 }
 
 impl Resus {
@@ -80,25 +97,39 @@ impl Resus {
         } else if ctrl & 0x1000 != 0 {
             self.latched = true;
         }
-        self.missing_since = None;
+        self.due = None;
     }
 
-    pub fn sample(
+    /// Takes the frequencies that `clk_sys` and `clk_ref` have from now on.
+    pub fn watch(
         &mut self,
         ctrl: u32,
         now: u64,
         ticks_per_sec: u64,
+        sys: Option<u64>,
         reference: Option<u64>,
-        running: bool,
     ) {
-        if self.latched || running || ctrl & 0x100 == 0 || reference.is_none() {
-            self.missing_since = None;
-            return;
-        }
-        let start = *self.missing_since.get_or_insert(now);
-        let ticks = (ticks_per_sec * u64::from(ctrl & 255)).div_ceil(reference.unwrap().max(1));
-        if now.saturating_sub(start) >= ticks {
+        let timeout = u64::from(ctrl & 255);
+        self.due = reference
+            .filter(|&hz| {
+                hz != 0
+                    && ctrl & 0x100 != 0
+                    && !self.latched
+                    && sys.unwrap_or(0).saturating_mul(timeout) < hz
+            })
+            .map(|hz| {
+                self.due
+                    .unwrap_or_else(|| now + (ticks_per_sec * timeout).div_ceil(hz))
+            });
+    }
+
+    /// Switches `clk_sys` to `clk_ref` when the timeout has passed.
+    pub fn expire(&mut self, now: u64) -> bool {
+        let expired = self.due.is_some_and(|due| due <= now);
+        if expired {
             self.latched = true;
+            self.due = None;
         }
+        expired
     }
 }

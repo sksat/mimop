@@ -643,7 +643,8 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | Memory power-down and retention (SYSCFG) | ✅ | ✅ |
 | DBGFORCE and debug pins | 🟡 | 🟡 |
 | Clock frequency counter | ✅ | ✅ |
-| Clock resuscitation (RESUS) | 🟡 | 🟡 |
+| `clk_sys` at the frequency that the firmware sets | ❌ | ❌ |
+| Clock resuscitation (RESUS) | ✅ | ✅ |
 | TBMAN.PLATFORM | ✅ | ✅ |
 | XIP_AUX.QMI_DIRECT_TX read | · | 🟡 |
 | DWT cycle counter | · | ✅ |
@@ -671,8 +672,17 @@ Firmware writes to BUSCTRL end the current CPU batch. Subsequent transfers use t
 RP2040 FC0 integrates nominal input rates over the programmed interval
 after mux delay. It tracks GPIN start, rate changes and loss. External
 edge phase is unspecified. The result rounds down to 1/32 kHz.
-RESUS can latch on timeout or FORCE and route the clocks interrupt. CPU time
-still uses the nominal system rate, including during clock loss.
+
+**System clock.** The cores always run at 125 MHz on the RP2040 and 150 MHz on the RP2350,
+whatever frequency the firmware sets for `clk_sys`. Overclocking or a slow clock does not
+change the speed. Only the baud rates of UART and SPI follow the programmed
+frequencies.
+
+`clk_sys` stops when its source stops: the PLL is switched off or reset, the crystal is
+disabled or still starting, or the selected GPIO input carries no clock. The chip then stands
+still. With RESUS enabled it continues from `clk_ref` after the timeout and raises the clocks
+interrupt. Without RESUS, or when `clk_ref` is lost too, only a reset with RUN or a power
+cycle restarts it, and mimop says so. The ring oscillator is taken to run at 6 MHz.
 
 External GPIO, BOOTSEL and RP2350 USB GPIO edges reach SIO two cycles
 later unless bypassed. Internal output loopback still has immediate readback.

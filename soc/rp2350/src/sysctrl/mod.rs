@@ -371,6 +371,30 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
     read(periph, addr, now)
 }
 impl Peripherals {
+    /// A source of `clk_sys` or `clk_ref` changed. Without a source the chip stops
+    /// until RESUS, the source or a reset brings the clock back (§8.1.5).
+    #[cold]
+    pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
+        use mimop_rp_common::Dormant;
+        let s = &mut self.sysctrl;
+        let rosc = s.rom.rosc.read(0) >> 12 & 0xfff != 0xd1e;
+        let (sys, reference) = s.clocks.running(&s.pll_sys, &s.pll_usb, &s.xosc, rosc, now);
+        let ctrl = s.clocks.read(0x84, now);
+        s.clocks
+            .resus
+            .watch(ctrl, now, crate::timer::SYS_CLK_HZ, sys, reference);
+        if matches!(s.xosc.power, Dormant::Running | Dormant::ClockLost(_)) {
+            s.xosc.power = if sys.is_some() {
+                Dormant::Running
+            } else {
+                let resus = s.clocks.resus.due.unwrap_or(u64::MAX);
+                let crystal = s.xosc.stable_at().filter(|&t| t > now);
+                Dormant::ClockLost(resus.min(crystal.unwrap_or(u64::MAX)))
+            };
+        }
+        self.refresh_irq_poll();
+    }
+
     pub(crate) fn qspi_source(&self) -> mimop_rp_common::io_bank::QspiSource {
         mimop_rp_common::io_bank::QspiSource {
             out: self.sio.gpio_hi.out() >> 24,
@@ -400,7 +424,32 @@ impl Peripherals {
         }
     }
 }
+const ROSC_BASE: u32 = 0x400e_8000;
+
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
+    let accepted = write_register(periph, addr, value, kind, now);
+    if matches!(
+        addr & !0xfff,
+        clocks::BASE
+            | resets::BASE
+            | psm::BASE
+            | xosc::BASE
+            | pll::SYS_BASE
+            | pll::USB_BASE
+            | ROSC_BASE
+    ) {
+        periph.refresh_sys_clock(now);
+    }
+    accepted
+}
+
+fn write_register(
+    periph: &mut Peripherals,
+    addr: u32,
+    value: u32,
+    kind: WriteKind,
+    now: u64,
+) -> bool {
     if addr == 0x4016_0000 {
         return true;
     }

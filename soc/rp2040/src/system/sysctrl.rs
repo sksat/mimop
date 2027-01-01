@@ -230,6 +230,34 @@ pub(super) fn write(
     kind: WriteKind,
     now: u64,
 ) -> bool {
+    let accepted = write_register(periph, bus, effects, addr, value, kind, now);
+    // CLOCKS, RESETS, PSM, XOSC, both PLLs and ROSC.
+    if matches!(
+        addr & !0xfff,
+        0x4000_8000
+            | 0x4000_c000
+            | 0x4001_0000
+            | 0x4002_4000
+            | 0x4002_8000
+            | 0x4002_c000
+            | 0x4006_0000
+    ) {
+        periph.refresh_sys_clock(now);
+        effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+        effects.batch_break |= periph.xosc.power != mimop_rp_common::Dormant::Running;
+    }
+    accepted
+}
+
+fn write_register(
+    periph: &mut Peripherals,
+    bus: &mut ArbitratedBus,
+    effects: &mut StepEffects,
+    addr: u32,
+    value: u32,
+    kind: WriteKind,
+    now: u64,
+) -> bool {
     if addr == 0x4006000c {
         if kind.apply(0x77616b65, value) == 0x636f6d61 {
             periph.xosc.power = mimop_rp_common::Dormant::Rosc;
@@ -355,6 +383,9 @@ pub(super) fn write(
             periph.spi1 = Default::default();
             periph.refresh_spi_due();
             effects.gpio_dirty = true;
+        }
+        if asserted & (1 << 12) != 0 {
+            periph.pll_sys = crate::pll::Pll::new(0x4002_8000);
         }
         if asserted & (1 << 13) != 0 {
             periph.pll_usb = crate::pll::Pll::new(0x4002_c000);

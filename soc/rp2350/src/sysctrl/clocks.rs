@@ -129,6 +129,10 @@ pub enum Clock {
     Hstx,
 }
 
+/// Nominal; the ring oscillator varies with voltage and temperature.
+const ROSC_HZ: u64 = 6_000_000;
+const LPOSC_HZ: u64 = 32_768;
+
 pub const FC0_RUNNING: u32 = 1 << 8;
 pub const FC0_DONE: u32 = 1 << 4;
 pub const FC0_PASS: u32 = 1;
@@ -282,8 +286,44 @@ impl Clocks {
         self.refresh_cpu();
     }
 
-    pub(crate) fn poll_resus(&self) -> bool {
-        self.regs[0x84 / 4] & 256 != 0 || self.regs[0xc8 / 4] & 1 != 0
+    /// Frequencies of `clk_sys` and `clk_ref`, without those whose source is stopped.
+    pub(crate) fn running(
+        &self,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        rosc: bool,
+        now: u64,
+    ) -> (Option<u64>, Option<u64>) {
+        let stable = xosc.stable(now);
+        let crystal = stable.then_some(XOSC_HZ);
+        let ring = rosc.then_some(ROSC_HZ);
+        let auxiliary = |offset| self.read(offset, now) >> 5 & 7;
+        // GPIN pins carry no clock.
+        let reference = match self.read(0x30, now) & 3 {
+            0 => ring,
+            1 => match auxiliary(0x30) & 3 {
+                0 => usb.output_hz(stable),
+                3 => crystal,
+                _ => None,
+            },
+            2 => crystal,
+            _ => Some(LPOSC_HZ),
+        }
+        .map(|hz| div_int(hz, (self.read(0x34, now) >> 16) & 0xff, 256));
+        let sys = if self.resus.latched || self.read(0x3c, now) & 1 == 0 {
+            reference
+        } else {
+            match auxiliary(0x3c) {
+                0 => sys.output_hz(stable),
+                1 => usb.output_hz(stable),
+                2 => ring,
+                3 => crystal,
+                _ => None,
+            }
+        }
+        .map(|hz| div_frac16(hz, self.read(0x40, now)));
+        (sys, reference)
     }
 
     pub fn read(&self, offset: u32, now: u64) -> u32 {
@@ -378,8 +418,8 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            3 | 4 => Some(6_000_000),
-            14 => Some(32_768),
+            3 | 4 => Some(ROSC_HZ),
+            14 => Some(LPOSC_HZ),
             5 => stable.then_some(XOSC_HZ),
             8 => self.frequency_hz(Clock::Ref, sys, usb, xosc, now),
             9 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
@@ -426,7 +466,7 @@ impl Clocks {
                         0 => usb.output_hz(stable),
                         _ => None, // GPIN, pll_usb primary ref OPCG
                     },
-                    3 => Some(32_768),
+                    3 => Some(LPOSC_HZ),
                     _ => None, // ROSC
                 }?;
                 Some(div_int(source, (self.read(0x34, now) >> 16) & 0xff, 256))

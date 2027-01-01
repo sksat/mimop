@@ -437,6 +437,7 @@ sync-bypass = { name = "External GPIO synchronizer bypass (SYSCFG)", row = "othe
 memory-power = { name = "Memory power-down and retention (SYSCFG)", row = "other" }
 dbgforce = { name = "DBGFORCE and debug pins", row = "other" }
 frequency-counter = { name = "Clock frequency counter", row = "other" }
+sys-clock-rate = { name = "`clk_sys` at the frequency that the firmware sets", row = "other" }
 resus = { name = "Clock resuscitation (RESUS)", row = "other" }
 tbman = { name = "TBMAN.PLATFORM", row = "other" }
 qmi-direct-tx = { name = "XIP_AUX.QMI_DIRECT_TX read", row = "other" }

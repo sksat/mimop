@@ -3296,6 +3296,7 @@ impl Rp2350System {
         match self.periph.sysctrl.xosc.power {
             Dormant::Running => None,
             Dormant::Starting(t) => Some(t),
+            Dormant::ClockLost(t) => Some(t.min(p.deadline())),
             Dormant::PowerDown if p.wake() != 0 => None,
             Dormant::PowerDown => Some(p.deadline()),
             _ if self.periph.io_bank0.pending_pins(2) == 0
@@ -3325,6 +3326,14 @@ impl Rp2350System {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
         let mut end = limit.0.min(self.periph.sysctrl.rom.powman.deadline());
+        if let Dormant::ClockLost(next) = self.periph.sysctrl.xosc.power {
+            if next <= now {
+                self.periph.sysctrl.clocks.resus.expire(now);
+                self.periph.refresh_sys_clock(now);
+                return false;
+            }
+            end = end.min(next);
+        }
         if self.periph.sysctrl.xosc.power.waiting() {
             self.sample_gpio_irq();
             if self.periph.io_bank0.pending_pins(2) != 0
@@ -3385,12 +3394,21 @@ impl Rp2350System {
 
         n != 0
     }
+    fn clock_lost(&self) -> bool {
+        self.periph.sysctrl.xosc.power == mimop_rp_common::Dormant::ClockLost(u64::MAX)
+    }
     fn waiting_external(&self) -> bool {
         let p = &self.periph.sysctrl.rom.powman;
         if p.powered_down() {
             return p.wake() == 0 && p.deadline() == u64::MAX;
         }
-        if p.deadline() != u64::MAX || p.alarm_wake() {
+        if p.deadline() != u64::MAX {
+            return false;
+        }
+        if self.clock_lost() {
+            return true;
+        }
+        if p.alarm_wake() {
             return false;
         }
         self.periph.sysctrl.xosc.power.waiting()
@@ -3402,6 +3420,8 @@ impl Rp2350System {
             self.waiting_external()
                 .then_some(if self.periph.sysctrl.rom.powman.powered_down() {
                     "POWMAN P1 waiting for external input"
+                } else if self.clock_lost() {
+                    mimop_rp_common::Dormant::CLOCK_LOST
                 } else {
                     mimop_rp_common::Dormant::EXTERNAL_WAIT
                 })
@@ -4285,29 +4305,13 @@ impl Rp2350System {
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
         let now = self.current_tick.0;
-        if self.periph.sysctrl.clocks.poll_resus() {
-            let s = &mut self.periph.sysctrl;
-            let c = &mut s.clocks;
-            let ctrl = c.read(0x84, now);
-            if ctrl & 256 != 0 && !c.resus.latched {
-                let reference = if c.read(0x30, now) & 3 == 0 {
-                    Some(6_000_000)
-                } else {
-                    c.frequency_hz(sysctrl::Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now)
-                };
-                let sys = c.read(0x3c, now);
-                let running = sys & 1 == 0
-                    || (sys >> 5) & 7 == 2
-                    || c.frequency_hz(sysctrl::Clock::Sys, &s.pll_sys, &s.pll_usb, &s.xosc, now)
-                        .is_some();
-                c.resus
-                    .sample(ctrl, now, crate::timer::SYS_CLK_HZ, reference, running);
+        if self.periph.window_due <= now {
+            if self.periph.sysctrl.clocks.resus.expire(now) {
+                self.periph.refresh_sys_clock(now);
             }
-            if c.read(0xd0, now) != 0 {
+            if self.periph.sysctrl.clocks.read(0xd0, now) != 0 {
                 self.pend_level_irq(30);
             }
-        }
-        if self.periph.window_due <= self.current_tick.0 {
             self.settle_sio_interrupts();
             if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0
                 && self.periph.sysctrl.clocks.off & gate::REF_POWMAN == 0
@@ -5045,6 +5049,7 @@ impl Rp2350System {
         }
         if effect.psm_reset != 0 {
             self.apply_reset_domains(effect.psm_reset, 0);
+            self.periph.refresh_sys_clock(self.current_tick.0);
         }
         if effect.proc1_hold {
             self.apply_proc1_psm_transition(true);
@@ -9601,6 +9606,7 @@ mod tests {
     mod gpio_irq;
     mod gpio_overrides;
     mod pio_v1;
+    mod resus;
 
     mod dma_pwm;
 

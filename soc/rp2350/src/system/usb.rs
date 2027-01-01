@@ -27,9 +27,9 @@ impl Peripherals {
             .usb
             .due
             .min(s.rom.powman.due())
-            .min(self.sio.interrupts.due());
-        if s.clocks.read(0x84, 0) & 256 != 0
-            || s.clocks.read(0xd0, 0) != 0
+            .min(self.sio.interrupts.due())
+            .min(s.clocks.resus.due.unwrap_or(u64::MAX));
+        if s.clocks.read(0xd0, 0) != 0
             || self.sio.ns_pending()
             || self.sio.fifo.errors()
             || s.rom.powman.read(0x38) & 3 != 0

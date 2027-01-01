@@ -310,6 +310,38 @@ impl Peripherals {
             .set_stopped(self.clocks.off & gate::WATCHDOG != 0, now);
     }
 
+    /// A source of `clk_sys` or `clk_ref` changed. Without a source the chip stops
+    /// until RESUS, the source or a reset brings the clock back (§2.15.5).
+    #[cold]
+    pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
+        use mimop_rp_common::Dormant;
+        const ROSC: u32 = 0x4006_0000;
+        let rosc = self.stubs.iter().find(|s| s.contains(ROSC));
+        self.clocks.rosc_off = rosc.is_some_and(|s| s.read(ROSC) >> 12 & 0xfff == 0xd1e);
+        let hz = |id| {
+            self.clocks
+                .source_hz(id, &self.pll_sys, &self.pll_usb, &self.xosc, now)
+        };
+        let (reference, sys) = (hz(8), hz(9));
+        self.clocks.resus.watch(
+            self.clocks.read(0x78),
+            now,
+            crate::timer::SYS_CLK_HZ,
+            sys,
+            reference,
+        );
+        self.clocks.irq = self.clocks.read(0xc4) != 0;
+        if matches!(self.xosc.power, Dormant::Running | Dormant::ClockLost(_)) {
+            self.xosc.power = if sys.is_some() {
+                Dormant::Running
+            } else {
+                let resus = self.clocks.resus.due.unwrap_or(u64::MAX);
+                let crystal = self.xosc.stable_at().filter(|&t| t > now);
+                Dormant::ClockLost(resus.min(crystal.unwrap_or(u64::MAX)))
+            };
+        }
+    }
+
     fn external_rtc(&self) -> bool {
         let ctrl = self.clocks.read(0x6c);
         self.clocks.off & gate::RTC == 0
@@ -2650,6 +2682,8 @@ impl Rp2040System {
         self.periph.update_uart_clock(self.current_tick.0);
         self.periph.schedule_usb(self.current_tick.0);
         self.periph.refresh_rtc(self.current_tick.0);
+        self.periph.refresh_sys_clock(self.current_tick.0);
+        self.refresh_system_deadline();
     }
     pub fn in_deep_sleep(&self) -> bool {
         self.core0.is_sleeping()
@@ -3336,7 +3370,7 @@ impl Rp2040System {
     fn system_deadline(&self) -> u64 {
         // Reuse the existing deadline check. Active GPIO needs one
         // post-peripheral sample on each tick, including WFI and WFE.
-        if self.periph.clocks.poll_resus
+        if self.periph.clocks.irq
             || self.periph.syscfg.fifo_nmi()
             || self.periph.io_bank0.irq_enabled()
             || self.periph.qspi.io.bank.irq_enabled()
@@ -3346,6 +3380,7 @@ impl Rp2040System {
         self.periph
             .watchdog
             .deadline()
+            .min(self.periph.clocks.resus.due.unwrap_or(u64::MAX))
             .min(self.core0.scs.systick.next_fire())
             .min(if self.core1.is_running() && !self.debug_halted[1] {
                 self.core1.scs.systick.next_fire()
@@ -3382,21 +3417,11 @@ impl Rp2040System {
         if self.periph.syscfg.fifo_nmi() {
             self.settle_fifo_lines();
         }
-        if self.periph.clocks.poll_resus {
-            let p = &mut self.periph;
-            let c = &mut p.clocks;
-            let ctrl = c.read(0x78);
-            if ctrl & 256 != 0 && !c.resus.latched {
-                let reference = c.source_hz(8, &p.pll_sys, &p.pll_usb, &p.xosc, now);
-                let running = c
-                    .source_hz(9, &p.pll_sys, &p.pll_usb, &p.xosc, now)
-                    .is_some();
-                c.resus
-                    .sample(ctrl, now, crate::timer::SYS_CLK_HZ, reference, running);
-            }
-            if c.read(0xc4) != 0 {
-                self.set_irq_pending_both(17);
-            }
+        if self.periph.clocks.resus.expire(now) {
+            self.periph.refresh_sys_clock(now);
+        }
+        if self.periph.clocks.irq {
+            self.set_irq_pending_both(17);
         }
         let watchdog_due = now >= self.periph.watchdog.deadline();
         if now >= self.core0.scs.systick.next_fire() {
@@ -6975,7 +7000,18 @@ impl Rp2040System {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
         let mut end = limit.0;
-        let external = self.periph.external_rtc();
+        let mut external = self.periph.external_rtc();
+        if let Dormant::ClockLost(next) = self.periph.xosc.power {
+            if next <= now {
+                self.periph.clocks.resus.expire(now);
+                self.periph.refresh_sys_clock(now);
+                self.refresh_system_deadline();
+                return false;
+            }
+            end = end.min(next);
+            // The RTC counts clk_rtc, not clk_sys.
+            external = true;
+        }
         if self.periph.xosc.power.waiting() {
             self.sample_gpio_irq();
             if external && self.periph.rtc.debug_read(0x2c) != 0
@@ -7016,20 +7052,29 @@ impl Rp2040System {
         self.current_tick = Tick(end);
         if self.periph.xosc.power == Dormant::Starting(end) {
             self.periph.xosc.power = Dormant::Running;
+            self.periph.refresh_sys_clock(end);
         }
         self.refresh_system_deadline();
         n != 0
     }
     fn waiting_external(&self) -> bool {
-        self.periph.xosc.power.waiting()
-            && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())
-            && self.periph.io_bank0.pending_pins(2) == 0
-            && self.periph.qspi.io.bank.pending_pins(2) == 0
+        self.clock_lost()
+            || self.periph.xosc.power.waiting()
+                && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())
+                && self.periph.io_bank0.pending_pins(2) == 0
+                && self.periph.qspi.io.bank.pending_pins(2) == 0
+    }
+    fn clock_lost(&self) -> bool {
+        self.periph.xosc.power == mimop_rp_common::Dormant::ClockLost(u64::MAX)
     }
     pub fn halt_reason(&self) -> Option<&str> {
         self.halt_reason.as_deref().or_else(|| {
-            self.waiting_external()
-                .then_some(mimop_rp_common::Dormant::EXTERNAL_WAIT)
+            use mimop_rp_common::Dormant;
+            self.waiting_external().then_some(if self.clock_lost() {
+                Dormant::CLOCK_LOST
+            } else {
+                Dormant::EXTERNAL_WAIT
+            })
         })
     }
 
