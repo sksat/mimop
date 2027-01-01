@@ -655,19 +655,7 @@ impl<W: Wiring> Board<W> {
         let bus = self.system.bus();
         let mut levels = 0;
         for &(index, port) in ports {
-            let gpio = &bus.gpio[port.index()];
-            let mut pads = gpio.pad_levels();
-            for pin in 0..16 {
-                if gpio.config(gpio_reg::MODER) >> (pin * 2) & 3 == 2
-                    && let Some(high) = bus.serial_output(port, pin)
-                {
-                    if !high {
-                        pads &= !(1 << pin);
-                    } else if gpio.config(gpio_reg::OTYPER) & (1 << pin) == 0 {
-                        pads |= 1 << pin;
-                    }
-                }
-            }
+            let pads = bus.gpio[port.index()].pad_levels_with(|pin| bus.serial_output(port, pin));
             levels |= u64::from(pads) << ((index % 4) * 16);
         }
         levels

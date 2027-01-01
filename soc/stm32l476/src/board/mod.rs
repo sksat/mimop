@@ -496,13 +496,10 @@ impl<W: Wiring> Board<W> {
         let bus = self.system.bus();
         let mut levels = 0;
         for &(index, port) in ports {
-            let mut gpio = bus.gpio(port).clone();
-            for pin in 0..16 {
-                if let Some(high) = bus.serial_output(port, pin) {
-                    gpio.set_af_output(pin, Some(high));
-                }
-            }
-            levels |= u64::from(gpio.pad_levels()) << ((index % 4) * 16);
+            let pads = bus
+                .gpio(port)
+                .pad_levels_with(|pin| bus.serial_output(port, pin));
+            levels |= u64::from(pads) << ((index % 4) * 16);
         }
         levels
     }
