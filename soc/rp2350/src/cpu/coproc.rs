@@ -920,7 +920,11 @@ mod tests {
         core_id: usize,
     ) -> Result<(), CpuError> {
         let mut ports = CoprocPorts {
-            rcp: Some(RcpPort { rcp, core_id }),
+            rcp: Some(RcpPort {
+                rcp,
+                core_id,
+                now: None,
+            }),
         };
         execute_one_with_coproc(state, bus, &(), &mut ports)
     }

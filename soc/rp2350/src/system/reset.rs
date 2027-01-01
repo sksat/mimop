@@ -362,10 +362,12 @@ impl Rp2350System {
             if proc0 {
                 self.rcp.fault = None;
                 self.rcp.cores[0] = Default::default();
+                self.rcp.until[0] = 0;
                 self.global_monitor.clear_core(0);
             }
             if proc1 {
                 self.rcp.cores[1] = Default::default();
+                self.rcp.until[1] = 0;
                 self.global_monitor.clear_core(1);
             }
             self.decode_cache = DecodeCache::new();

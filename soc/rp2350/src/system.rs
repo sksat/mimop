@@ -4532,6 +4532,7 @@ impl Rp2350System {
             };
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
+                    now: Some(self.current_tick.0),
                     rcp,
                     core_id: core_id as usize,
                 }),
@@ -4595,6 +4596,7 @@ impl Rp2350System {
         };
         let mut ports = CoprocPorts {
             rcp: Some(RcpPort {
+                now: Some(self.current_tick.0),
                 rcp,
                 core_id: core_id as usize,
             }),
@@ -4962,6 +4964,16 @@ impl Rp2350System {
         deferred: Option<Deferred>,
         fifo_drained: bool,
     ) -> bool {
+        if let crate::cpu::execute::CpuError::CoprocessorFault {
+            kind: crate::cpu::rcp::RcpFaultKind::Wait(delay),
+        } = e
+        {
+            let until = &mut self.rcp.until[core_id as usize];
+            if *until <= self.current_tick.0 {
+                *until = self.current_tick.0.saturating_add(delay.into());
+            }
+            return true;
+        }
         if let Some(a) = self.periph.qmi.as_ref().and_then(crate::qmi::Qmi::fault) {
             self.halted = true;
             self.halt_reason = Some(format!("stale XIP read at {a:#010x}"));
@@ -6325,6 +6337,7 @@ impl Rp2350System {
             };
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
+                    now: Some(self.current_tick.0),
                     rcp: &mut self.rcp,
                     core_id,
                 }),
@@ -6645,6 +6658,7 @@ impl Rp2350System {
             );
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
+                    now: Some(self.current_tick.0),
                     rcp: &mut self.rcp,
                     core_id: 0,
                 }),
@@ -6940,6 +6954,14 @@ impl Rp2350System {
         &mut self,
         limit: Tick,
     ) -> Option<(Tick, bool, bool, bool)> {
+        if self
+            .rcp
+            .until
+            .iter()
+            .any(|&t| t != 0 && t >= self.current_tick.0)
+        {
+            return None;
+        }
         if self.periph.sysctrl.busctrl.active()
             || self.periph.sysctrl.syscfg.memory.until > self.current_tick.0
         {

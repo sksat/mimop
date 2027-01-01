@@ -62,7 +62,7 @@
 //!   their assertion) step the PRNG; the executing core's salt must have
 //!   been valid when the instruction issued (so the `rcp_salt_core0` write
 //!   that validates core 0 does not step, it seeds).
-//! * The delay itself is **not** added to virtual time (0 extra cycles).
+//! * The system retries a delayed opcode until the countdown expires.
 //!
 //! # Faults
 //!
@@ -80,7 +80,7 @@
 //!
 //! # Known limitations
 //!
-//! * No pseudorandom delay cycles; no Non-secure behaviour (masking,
+//! * No Non-secure behaviour (masking,
 //!   no-op writes, UNDEFINSTR on invalid encodings).
 //! * The RCP NMI is modelled as a single pend on each core (ICSR.PENDNMISET)
 //!   rather than a line held asserted until reset: clearing it with
@@ -109,6 +109,8 @@ pub const PRNG_OUTPUT_BEFORE_STEP: bool = true;
 /// Why the RCP raised a fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RcpFaultKind {
+    /// Retry before retirement. Never raises NMI.
+    Wait(u8),
     /// `rcp_panic`.
     Panic,
     /// Encoding fails §3.6.3.3 validation or is not in the listing.
@@ -158,6 +160,7 @@ pub struct RcpCoreState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rcp {
     pub cores: [RcpCoreState; 2],
+    pub until: [u64; 2],
     /// First RCP fault, latched by the system when it delivers the fault
     /// as NMI on both cores. While set, every RCP
     /// instruction on either core returns [`RcpFaultKind::PortStalled`]
@@ -167,6 +170,7 @@ pub struct Rcp {
 
 /// The RCP as seen by one executing core.
 pub struct RcpPort<'a> {
+    pub now: Option<u64>,
     pub rcp: &'a mut Rcp,
     /// Executing core (0 or 1) for buses without a core context. The dual
     /// quiet loop shares one port between both cores and leaves this at 0,
@@ -411,6 +415,7 @@ pub fn execute_on(
         _ => (0, 0, 0),
     };
 
+    let previous = port.rcp.cores;
     let response = match op {
         RcpOp::Salt { core } => {
             check(core_id == 0, RcpFaultKind::SaltWriteFromCore1)?;
@@ -496,6 +501,19 @@ pub fn execute_on(
         RcpOp::Panic => return Err(RcpFaultKind::Panic),
     };
 
+    if let Some(now) = port.now {
+        let until = &mut port.rcp.until[core_id];
+        let delay = if me.salt_valid && op != RcpOp::RandomByte && !request_is_two(request) {
+            prng_output(me.prng) & 127
+        } else {
+            0
+        };
+        if *until > now || ((*until == 0 || *until < now) && delay != 0) {
+            port.rcp.cores = previous;
+            return Err(RcpFaultKind::Wait(delay));
+        }
+        *until = 0;
+    }
     // PRNG: one step per generated random number — every completed
     // delayed instruction and every `rcp_random_byte` (never delayed) —
     // but only if the executing core's salt was valid at issue.
@@ -574,7 +592,14 @@ mod tests {
         core_id: usize,
         req: CoprocRequest,
     ) -> Result<CoprocResponse, RcpFaultKind> {
-        execute(&mut RcpPort { rcp, core_id }, &req)
+        execute(
+            &mut RcpPort {
+                rcp,
+                core_id,
+                now: None,
+            },
+            &req,
+        )
     }
 
     /// Run and require that a fault leaves the RCP state untouched.

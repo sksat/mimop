@@ -92,7 +92,7 @@ fn core1(sys: &mut Rp2350System) -> &mut CpuState {
 
 /// Step core 0 until PC == `park` or the system halts.
 fn run_to(sys: &mut Rp2350System, park: u32) {
-    for _ in 0..200 {
+    for _ in 0..4096 {
         if core0(sys).reg.pc() == park || !sys.step_one() {
             return;
         }
@@ -226,7 +226,7 @@ fn btrue_fault_leaves_pc_on_the_assertion() {
     let init = crt0_rcp_init();
     let fault_pc = CODE_BASE + 2 * (init.len() as u32 + 2);
     let mut sys = boot_halting(&program(&[&init, &MOV_R2_FALSE, &MCR_BTRUE_R2, &B_DOT]));
-    for _ in 0..50 {
+    for _ in 0..512 {
         if !sys.step_one() {
             break;
         }
@@ -256,7 +256,7 @@ fn uninitialised_salt_faults_everything_but_status_and_salt() {
         &B_DOT,
     ]);
     let mut sys = boot_halting(&prog);
-    for _ in 0..10 {
+    for _ in 0..512 {
         if !sys.step_one() {
             break;
         }
@@ -313,7 +313,7 @@ fn core1_sees_the_salt_core0_wrote() {
         &B_DOT,
     ]);
     launch_core1(&mut sys, &c1);
-    for _ in 0..10 {
+    for _ in 0..512 {
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
     }
     let s1 = core1(&mut sys);
@@ -334,7 +334,7 @@ fn salt_write_from_core1_halts() {
         &B_DOT,
     ]);
     launch_core1(&mut sys, &c1);
-    for _ in 0..10 {
+    for _ in 0..512 {
         if !sys.step_one() {
             break;
         }
@@ -517,7 +517,7 @@ fn rcp_firmware_runs_clean() {
     };
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).expect("ELF load");
-    for _ in 0..200 {
+    for _ in 0..4096 {
         if core0(&mut sys).reg.r[0] == DONE {
             break;
         }
@@ -544,4 +544,33 @@ fn rcp_firmware_runs_clean() {
     let c1 = sys.rcp.cores[1];
     assert_eq!((c1.salt, c1.salt_valid), (salt1, true));
     assert_eq!(c1.prng, (salt1 >> 40) as u32);
+}
+
+#[test]
+fn delayed_status_replays_across_snapshot() {
+    // RP2350 §3.6.3.6, Table 119. Bit 14 alone gives 0x49.
+    use mimop::time::Tick;
+    let mut s = boot(&program(&[&MRC_P7_STATUS_R3, &B_DOT]));
+    s.scs0.write(0xd88, 0xc000);
+    s.rcp.cores[0].salt_valid = true;
+    s.rcp.cores[0].prng = 1 << 14;
+    s.rcp.cores[0].salt = 1 << 54;
+    s.run_until(Tick(10));
+    assert_eq!(core0(&mut s).reg.pc(), CODE_BASE);
+    let mut b = s.fork().unwrap();
+    let mut rng = 739u32;
+    while s.current_tick().0 < 73 {
+        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick((s.current_tick().0 + 1 + (rng % 12) as u64).min(73));
+        while s.current_tick() < end {
+            assert!(s.step_one());
+        }
+        b.run_until(end);
+        assert_eq!(core0(&mut s).reg.pc(), CODE_BASE);
+        assert_eq!(core0(&mut b).reg.pc(), CODE_BASE);
+    }
+    assert!(s.step_one());
+    b.run_until(Tick(74));
+    assert_eq!(core0(&mut b).reg.r[3], RCP_TRUE);
+    assert_eq!(s.rcp, b.rcp);
 }

@@ -335,6 +335,7 @@ impl Rp2350System {
         let mut bus = MpuCheckedBus::new(bus, mpu, privileged, negative);
         let mut ports = CoprocPorts {
             rcp: Some(RcpPort {
+                now: Some(self.current_tick.0),
                 rcp: &mut self.rcp,
                 core_id,
             }),
