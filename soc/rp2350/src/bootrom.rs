@@ -876,7 +876,12 @@ pub(crate) mod hazard3 {
     }
 
     /// The instruction at an entry or in the waiting loop.
+    #[inline]
     pub fn fetch(pc: u32) -> Option<u16> {
+        // Code runs elsewhere: only the ROM needs the search of the table.
+        if pc >= super::ROM_SIZE as u32 {
+            return None;
+        }
         match pc {
             // 1: wfi; c.j 1b
             PARK => Some(0x0073),

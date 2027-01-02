@@ -581,7 +581,11 @@ impl Otp {
     }
 
     /// When the interrupt line next needs attention.
+    #[inline]
     pub(crate) fn due(&self) -> u64 {
+        if self.reg(INTE) == 0 {
+            return u64::MAX;
+        }
         if self.irq() {
             return 0;
         }
