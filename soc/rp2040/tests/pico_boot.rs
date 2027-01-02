@@ -198,8 +198,13 @@ fn check_revert(mut s: Pico) {
         assert_eq!(s.periph.watchdog.scratch(5), 0x7b10_0000 | attempt);
         let deadline = s.periph.watchdog.deadline();
         let delta = deadline - s.current_tick.0;
-        // SET_HANG selects the one-second minimum. Up to 5M ticks have elapsed since boot.
-        assert!((SYS_CLK_HZ - 5_000_000..=SYS_CLK_HZ).contains(&delta));
+        // SET_HANG selects the minimum of a million watchdog ticks. This path counts 12 cycles of
+        // the 6.5 MHz ring oscillator for each. Up to 5M ticks have elapsed since boot.
+        let timeout = 12_000_000 * SYS_CLK_HZ / 6_500_000;
+        assert!(
+            (timeout - 5_000_000..=timeout).contains(&delta),
+            "attempt {attempt}: {delta}"
+        );
         advance(&mut s, delta + 5_000_000);
         assert_eq!(s.periph.watchdog.read(8, s.current_tick.0), 1);
     }
