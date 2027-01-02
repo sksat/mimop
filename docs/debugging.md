@@ -254,6 +254,7 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
   Snapshots preserve configuration and omit the host recording.
   Timestamps, synchronization, unprivileged port selection, backpressure
   and stream formatting are unavailable. TRACEBUSID only reads back.
-* Non-secure code and bank selection remain unavailable. Do not rely on
-  emulator debug access to enforce OTP restrictions. Trace capture needs
+* Non-secure code and bank selection remain unavailable. The debug flags and
+  debug keys in OTP lock the access ports that a Black Magic Probe client or
+  probe-rs uses. The GDB server of `--gdb` ignores them. Trace capture needs
   external TPIU samples. See [MCU coverage](mcu.md) for the trace limits.

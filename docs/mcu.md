@@ -125,9 +125,9 @@ Direct ELF loading checks the first flash block loop for RP2350 E13 and E22. It 
 
 RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on A2. Denied registers read zero and ignore writes. DMA filtering remains unsupported.
 
-RP2350-E17 checks both rows on guarded CPU reads of a single ECC row. The emulator corrects single-bit errors and faults on uncorrectable data. SBPI programming is unsupported.
+RP2350-E17 checks both rows on guarded CPU reads of a single ECC row. The emulator corrects single-bit errors and faults on uncorrectable data.
 
-RP2350-E28 applies page 62 and 63 read keys to lock words 0–31 and 32–63 respectively. CPU reads check preloaded keys. OTP programming and its write permissions remain unsupported.
+RP2350-E28 applies page 62 and 63 read keys to lock words 0–31 and 32–63 respectively. Reads and programming both check these keys.
 
 RP2350-E29 applies the CSR write at a Hazard3 GDB hardware breakpoint and again on resume. Software breakpoints and single stepping are unaffected. Guest Trigger Unit programming is unsupported.
 
@@ -642,7 +642,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | USB host | ✅ | ✅ |
 | SHA-256 | · | ✅ |
 | TRNG (deterministic numbers) | · | ✅ |
-| OTP | · | 🟡 |
+| OTP | · | ✅ |
 | HSTX | · | ✅ |
 | Bus priority and performance counters (BUSCTRL) | 🟡 | 🟡 |
 | NMI mask | ✅ | ✅ |
@@ -721,7 +721,13 @@ Arm ADI. No built-in wire protocol engine drives SWDO. Powered-down memory retai
 is blocked through the 20 ns restoration interval. The datasheets warn
 of possible corruption without specifying the resulting data.
 
-OTP can be read but not programmed.
+Firmware programs the OTP of the RP2350 with `otp_access()` of the boot ROM, which also works
+without a ROM image, or through the SBPI bridge. Page locks, access keys, critical flags, debug
+keys and the RMA flag act on the cores, the DMA and the debug probe. As on the chip, new locks,
+keys and flags take effect at the next reset of the block. A device starts blank, except for the
+locks and the device information that the factory programs; its chip ID and random number are
+zero. The datasheet gives no programming time: a row takes 50 µs here. The array lives in the
+emulated chip, so a saved state keeps it and a new run starts blank.
 
 HSTX runs at the rate of `CLK_HSTX_CTRL` and `CLK_HSTX_DIV`. Firmware must
 start that clock, as the SDK does. When it is faster than `clk_sys`, GPIO

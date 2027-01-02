@@ -24,9 +24,15 @@ impl Peripherals {
     }
     pub(crate) fn refresh_irq_poll(&mut self) {
         let s = &self.sysctrl;
+        let otp = if s.clocks.off & super::gate::REF_OTP == 0 {
+            s.rom.otp.due()
+        } else {
+            u64::MAX
+        };
         let time = s
             .usb
             .due
+            .min(otp)
             .min(s.rom.powman.due())
             .min(s.clocks.resus.due.unwrap_or(u64::MAX));
         self.window_due = s.sys_clock.tick(time).min(self.sio.interrupts.due());

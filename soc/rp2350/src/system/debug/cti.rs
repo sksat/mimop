@@ -112,8 +112,9 @@ impl Target {
         self.cti_channels(i, channels);
     }
     fn cti_channels(&mut self, i: usize, channels: u32) {
+        let enabled = self.access().misc;
         let c = &mut self.cores[i];
-        if !c.regs.debug_enabled() {
+        if !enabled || !c.regs.debug_enabled() {
             return;
         }
         let out = c.cti.route(c.cti.app | channels);

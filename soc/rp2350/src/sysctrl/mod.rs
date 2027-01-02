@@ -42,6 +42,11 @@ pub use self::{
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;
+#[cfg(test)]
+pub(crate) use otp::encode as otp_encode;
+pub(crate) use otp::{
+    Access as OtpAccess, DebugAccess, ROWS as OTP_ROWS, RomAccess as RomOtpAccess,
+};
 pub use rom::{PendingRomAction, RomMmio};
 pub type Rosc = mimop_rp_common::rosc::Rosc<{ SYS_CLK_HZ }, true>;
 /// Converts between clk_sys cycles and time.
@@ -204,6 +209,18 @@ impl SysCtrl {
             &self.xosc,
             self.sys_clock.time(now),
         )
+    }
+
+    pub(crate) fn clk_ref_hz(&self, now: u64) -> u64 {
+        self.clocks
+            .frequency_hz(
+                clocks::Clock::Ref,
+                &self.pll_sys,
+                &self.pll_usb,
+                &self.xosc,
+                self.sys_clock.time(now),
+            )
+            .unwrap_or(xosc::XOSC_HZ)
     }
 
     pub fn clk_adc_hz(&self, now: u64) -> Option<u64> {

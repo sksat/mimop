@@ -8,6 +8,11 @@ use mimop_cortex_m::{
     debug::{Ap, ArmV7EMFpu, CortexMDebug, DapTarget, DebugExecution},
     v7m::debug_regs,
 };
+// AHB-AP CSW fields, IHI 0074 and §3.5.9.1.
+const CSW_DEVICE_EN: u32 = 1 << 6;
+const CSW_SDEVICE_EN: u32 = 1 << 23;
+const CSW_HNONSEC: u32 = 1 << 30;
+
 #[derive(Default)]
 struct Core {
     halted: bool,
@@ -26,9 +31,38 @@ pub struct Target {
     breaks: std::collections::BTreeSet<u32>,
     selected: usize,
     rescue: u32,
+    key: EnteredKey,
     limit: u64,
 }
+
+/// §3.5.9.2. The key that the host shifts into the RP-AP. The always-on domain keeps it.
+#[derive(Default)]
+struct EnteredKey {
+    bits: u128,
+    count: u8,
+}
+
+impl EnteredKey {
+    fn write(&mut self, value: u32) {
+        if value & 4 != 0 {
+            *self = Self::default();
+        }
+        if value & 2 != 0 {
+            self.bits = self.bits >> 1 | u128::from(value & 1) << 127;
+            self.count = 128.min(self.count + 1);
+        }
+    }
+    fn value(&self) -> Option<[u16; 8]> {
+        (self.count == 128).then(|| std::array::from_fn(|n| (self.bits >> (16 * n)) as u16))
+    }
+}
+
 impl Target {
+    fn access(&self) -> sysctrl::DebugAccess {
+        let otp = &self.sys.periph.sysctrl.rom.otp;
+        otp.debug_access(self.key.value())
+    }
+
     pub fn new(mut sys: Rp2350System, limit: u64) -> Self {
         sys.periph.sysctrl.rom.powman.debug_request = true;
         Self {
@@ -38,6 +72,7 @@ impl Target {
             breaks: Default::default(),
             selected: 0,
             rescue: 0,
+            key: Default::default(),
         }
     }
     fn stop(&mut self, i: usize, cause: u32) {
@@ -369,7 +404,13 @@ impl DapTarget for Target {
             }
             return self.rescue;
         }
-        if write.is_some() && (0x80004..0x80f00).contains(&a) {
+        if a == 0x80004 {
+            if let Some(v) = write {
+                self.key.write(v);
+            }
+            return 0;
+        }
+        if write.is_some() && (0x80008..0x80f00).contains(&a) {
             eprintln!("warning: unsupported RP-AP write {a:#x}")
         }
         match a {
@@ -387,6 +428,27 @@ impl DapTarget for Target {
         self.restart();
         self.halt(0)
     }
+    fn csw(&self, i: u8, csw: u32) -> u32 {
+        let access = self.access();
+        let flag = |on: bool, bit: u32| if on { bit } else { 0 };
+        csw & !(CSW_DEVICE_EN | CSW_SDEVICE_EN)
+            | flag(access.core[usize::from(i)], CSW_DEVICE_EN)
+            | flag(access.secure[usize::from(i)], CSW_SDEVICE_EN)
+    }
+    fn permits(&self, i: u8, csw: u32, addr: u32) -> bool {
+        let access = self.access();
+        let i = usize::from(i);
+        if !access.core[i] || access.secure[i] {
+            return access.core[i];
+        }
+        let scs = [&self.sys.scs0, &self.sys.scs1][i];
+        let nonsecure = scs.sau.as_ref().is_some_and(|sau| {
+            sau.attribute(addr).attribute == crate::security::Attribute::NonSecure
+        });
+        // Halting control and status exist once for both security states.
+        let shared = matches!(addr & !3, DFSR_ADDR | DHCSR_ADDR..=DEMCR_ADDR);
+        csw & CSW_HNONSEC != 0 && (nonsecure || shared)
+    }
     fn read(&mut self, i: u8, a: u32, b: &mut [u8]) -> bool {
         if i >= 2 || self.rescue >> 31 != 0 || self.sys.periph.sysctrl.syscfg.read(12) & 8 != 0 {
             return false;
@@ -403,7 +465,12 @@ impl DapTarget for Target {
             return false;
         }
         if b.len() == 4 && Self::debug_addr(a) {
-            self.write_word(i as usize, a, u32::from_le_bytes(b.try_into().unwrap()));
+            let mut value = u32::from_le_bytes(b.try_into().unwrap());
+            if a == DHCSR_ADDR && !self.access().secure[i as usize] {
+                // §3.5.9.1. The cores only run Secure code here, which must not stop.
+                value &= !(dhcsr::C_HALT | dhcsr::C_STEP);
+            }
+            self.write_word(i as usize, a, value);
             true
         } else {
             self.sys.debug_store(i, a, b) == b.len()
@@ -445,7 +512,8 @@ impl Target {
                 let sleeping = self.sys.is_dormant()
                     || self.sys.is_asleep(i)
                     || i == 1 && !self.sys.core1_running;
-                c.regs.read_dhcsr(c.halted, sleeping)
+                let secure = u32::from(self.access().secure[i]) << 20;
+                c.regs.read_dhcsr(c.halted, sleeping) | secure
             }
             DFSR_ADDR => c.dfsr,
             0xe0000000..=0xe0000fff => scs.itm.read(a & 4095),
@@ -1031,4 +1099,59 @@ fn dbgforce_disconnects_external_debug() {
     assert!(DapTarget::read(&mut t, 0, 0xd0000000, &mut word));
     t.sys.periph.sysctrl.syscfg.write(12, 8, WriteKind::Set);
     assert!(!DapTarget::read(&mut t, 0, 0xd0000000, &mut word));
+}
+
+// RP2350 §3.5.9.2. Key 5 opens all debug access, key 6 the Non-secure part.
+#[test]
+fn debug_keys_unlock_the_access_ports() {
+    const DEVICE: u32 = 1 << 6;
+    const SECURE: u32 = 1 << 23;
+    const NONSECURE: u32 = 1 << 30;
+    let keys = [
+        [1u16, 2, 3, 4, 5, 6, 7, 8],
+        [0xffff, 0, 0x8001, 0, 0, 0, 0, 0xa5a5],
+    ];
+    let mut t = Target::new(Rp2350System::new(), u64::MAX);
+    t.write_word(0, DHCSR_ADDR, 0xa05f_0001);
+    assert_eq!(t.csw(0, 0) & (DEVICE | SECURE), DEVICE | SECURE);
+    assert_ne!(t.word(0, DHCSR_ADDR) & 1 << 20, 0);
+    let otp = &mut t.sys.periph.sysctrl.rom.otp;
+    for (n, key) in (4..).zip(keys) {
+        for (i, half) in (0..).zip(key) {
+            otp.preload_row(0xf48 + 8 * n + i, sysctrl::otp_encode(half));
+        }
+        otp.preload_row(0xf79 + n, 0x01_0101);
+    }
+    let enter = |t: &mut Target, key: [u16; 8]| {
+        t.root_access(0x80004, Some(4));
+        for bit in 0..128 {
+            assert!(!t.permits(0, t.csw(0, NONSECURE), DHCSR_ADDR));
+            t.root_access(
+                0x80004,
+                Some(2 | u32::from(key[bit / 16] >> (bit % 16) & 1)),
+            );
+        }
+    };
+    for core in 0..2 {
+        assert_eq!(t.csw(core, u32::MAX) & (DEVICE | SECURE), 0);
+        assert!(!t.permits(core, NONSECURE, DHCSR_ADDR));
+    }
+
+    enter(&mut t, keys[1]);
+    assert_eq!(t.csw(0, 0), DEVICE);
+    assert!(t.permits(0, NONSECURE, DHCSR_ADDR));
+    assert!(!t.permits(0, 0, DHCSR_ADDR));
+    assert!(!t.permits(0, NONSECURE, 0x2000_0000));
+    assert!(t.write(0, DHCSR_ADDR, &0xa05f_0003u32.to_le_bytes()));
+    assert!(!t.is_halted(0));
+    assert_eq!(t.word(0, DHCSR_ADDR) & 1 << 20, 0);
+
+    enter(&mut t, keys[0]);
+    assert_eq!(t.csw(0, 0), DEVICE | SECURE);
+    assert!(t.permits(0, 0, 0x2000_0000));
+    assert!(t.write(0, DHCSR_ADDR, &0xa05f_0003u32.to_le_bytes()));
+    assert!(t.is_halted(0));
+
+    t.root_access(0x80004, Some(4));
+    assert_eq!(t.csw(0, 0), 0);
 }

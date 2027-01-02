@@ -226,7 +226,6 @@ impl Powman {
         }
     }
     pub(super) fn image_handoff(&mut self) {
-        self.bootdis = 1;
         self.state = 0;
     }
     pub(crate) fn record_reset(&mut self, bit: u8) {

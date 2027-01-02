@@ -75,6 +75,15 @@ impl HartBus<'_> {
         self.inner.periph.sysctrl.rom.accessctrl.read(off) & required == required
     }
 
+    /// Marks a U-mode access as Non-secure on the way. Its pads read as zero if they are Secure.
+    fn hides_pad(&mut self, address: u32) -> bool {
+        if self.data == Priv::Machine {
+            return false;
+        }
+        self.inner.effects.nonsecure = true;
+        self.inner.periph.ns_pad_hidden(address)
+    }
+
     /// Returns whether the accepted access needs the Non-secure XIP view.
     fn check(&self, address: u32, privilege: Priv, write: bool) -> Result<bool, BusError> {
         let denied = BusError::AccessViolation { address };
@@ -189,7 +198,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<1>(address, self.inner.local.core_id, None)
                 .map(|v| v as u8);
         }
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+        if self.hides_pad(address) {
             return Ok(0);
         }
         self.inner.read8(ctx, address)
@@ -201,7 +210,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<1>(address, self.inner.local.core_id, Some(u32::from(value)))
                 .map(|_| ());
         }
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+        if self.hides_pad(address) {
             return Ok(());
         }
         self.inner.write8(ctx, address, value)
@@ -213,7 +222,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, None)
                 .map(|v| v as u16);
         }
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+        if self.hides_pad(address) {
             return Ok(0);
         }
         self.inner.read16(ctx, address)
@@ -225,7 +234,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, Some(u32::from(value)))
                 .map(|_| ());
         }
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+        if self.hides_pad(address) {
             return Ok(());
         }
         self.inner.write16(ctx, address, value)
@@ -236,7 +245,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .inner
                 .nonsecure_xip::<4>(address, self.inner.local.core_id, None);
         }
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+        if self.hides_pad(address) {
             return Ok(0);
         }
         self.inner.read32(ctx, address)
@@ -248,7 +257,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<4>(address, self.inner.local.core_id, Some(value))
                 .map(|_| ());
         }
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+        if self.hides_pad(address) {
             return Ok(());
         }
         self.inner.write32(ctx, address, value)

@@ -154,3 +154,10 @@ endif()
 
 add_executable(narrow_io_write EXCLUDE_FROM_ALL "${PICO_EXAMPLES_PATH}/system/narrow_io_write/narrow_io_write.c")
 target_link_libraries(narrow_io_write pico_stdlib)
+
+if(PICO_RP2350)
+  add_executable(hello_otp EXCLUDE_FROM_ALL "${PICO_EXAMPLES_PATH}/otp/hello_otp/hello_otp.c")
+  target_link_libraries(hello_otp pico_stdlib)
+  pico_enable_stdio_uart(hello_otp 1)
+  pico_enable_stdio_usb(hello_otp 0)
+endif()

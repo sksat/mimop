@@ -131,7 +131,7 @@ pub enum Clock {
 
 /// Frequency of the ring oscillator after a reset.
 pub(crate) const ROSC_HZ: u64 = super::Rosc::RESET_HZ;
-const LPOSC_HZ: u64 = 32_768;
+pub(crate) const LPOSC_HZ: u64 = 32_768;
 
 pub const FC0_RUNNING: u32 = 1 << 8;
 pub const FC0_DONE: u32 = 1 << 4;
@@ -289,7 +289,7 @@ impl Clocks {
             0x400a_0000 => self.off & 1 << 2 != 0 || generator(0x6c, [usb, sys, true, stable]),
             0x400c_0000 => self.off & 1 << 9 != 0 || generator(0x54, [true, sys, usb, true]),
             0x4010_0000 => self.off & crate::system::gate::REF_POWMAN != 0,
-            0x4012_0000..=0x4013_8000 => self.off & 1 << 15 != 0,
+            0x4012_0000..=0x4013_8000 => self.off & crate::system::gate::REF_OTP != 0,
             _ => false,
         }
     }

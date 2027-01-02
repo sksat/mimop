@@ -91,6 +91,7 @@ impl Rp2350System {
         }
         let mut effects = BusEffects {
             dma_master: Some(if write.is_some() { 3 } else { 2 }),
+            nonsecure: level < 2,
             ..Default::default()
         };
         // Only the DMA master may clear reservations for this write.

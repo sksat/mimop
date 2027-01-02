@@ -71,7 +71,7 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 #[path = "system/apb.rs"]
 mod apb;
 pub mod debug;
-mod direct_flash;
+mod direct_rom;
 mod dma_master;
 mod power;
 #[path = "system/reset.rs"]
@@ -3087,6 +3087,8 @@ impl Rp2350System {
         periph_sysctrl.clocks = crate::sysctrl::Clocks::for_variant(variant);
         let randomised = variant.revision != "A2";
         periph_sysctrl.rom.rosc.set_randomised(randomised, 0);
+        let gpios = if variant.package == "QFN80" { 48 } else { 30 };
+        periph_sysctrl.rom.otp.preload_info(gpios);
         periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(variant);
         Self {
             lenient_mmio: None,
@@ -4346,6 +4348,14 @@ impl Rp2350System {
                 }
                 self.periph.refresh_irq_poll();
             }
+            let s = &mut self.periph.sysctrl;
+            if s.rom.otp.due() <= time && s.clocks.off & gate::REF_OTP == 0 {
+                s.rom.otp.sync(time, self.periph.e28);
+                if s.rom.otp.irq() {
+                    self.pend_level_irq(38);
+                }
+                self.periph.refresh_irq_poll();
+            }
             if self.periph.sysctrl.rom.powman.due() <= self.time().0
                 && self.periph.sysctrl.clocks.off & gate::REF_POWMAN == 0
             {
@@ -5237,7 +5247,7 @@ impl Rp2350System {
                 && let Some((code, name)) = crate::bootrom::unimplemented_function_at(pc_before)
             {
                 if matches!(self.boot_mode, bootrom::BootMode::DirectElf)
-                    && self.direct_flash_call(core_id, code).is_some()
+                    && self.direct_rom_call(core_id, code).is_some()
                 {
                     return true;
                 }
@@ -5995,6 +6005,7 @@ impl Rp2350System {
             || off & gate::PIO2 != 0 && p.pio2.next_due().is_some()
             || off & gate::HSTX != 0 && p.hstx.is_active()
             || off & gate::TRNG != 0 && p.sysctrl.rom.trng.collecting()
+            || off & gate::REF_OTP != 0 && p.sysctrl.rom.otp.busy()
             || off & gate::UART0 != 0 && p.uart0.next_wire_due() != u64::MAX
             || off & gate::UART1 != 0 && p.uart1.next_wire_due() != u64::MAX
     }
@@ -7300,10 +7311,16 @@ impl Rp2350System {
             } else {
                 u64::MAX
             };
+            let otp = if off & gate::REF_OTP == 0 {
+                p.sysctrl.sys_clock.tick(p.sysctrl.rom.otp.due())
+            } else {
+                u64::MAX
+            };
             limit
                 .0
                 .min(power)
                 .min(trng)
+                .min(otp)
                 .min(p.sio.interrupts.running_due(off & gate::REF_TICKS != 0))
                 .min(p.running_serial_due(off))
         } else {
@@ -8076,6 +8093,9 @@ impl<'a, const CORE: usize> CoreBusStorage<'a, CoreCtx<CORE>> for [CoreBusBindin
 #[derive(Debug, Default, PartialEq, Eq)]
 struct BusEffects {
     dma_master: Option<u8>,
+    /// The access carries the Non-secure attribute. The bus sets it for DMA and RISC-V; see
+    /// [`CpuBus::otp_access`] for the Arm cores.
+    nonsecure: bool,
     /// GPIO output / FUNCSEL may have changed (seeded from, and written
     /// back to, `Rp2350System::gpio_dirty`).
     gpio_dirty: bool,
@@ -8391,18 +8411,17 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 {
                     return Some(0);
                 }
-                if (0x40130000..0x40140000).contains(&addr)
-                    && self
-                        .periph
-                        .sysctrl
-                        .rom
-                        .otp
-                        .key_denied(addr, self.periph.e28)
-                {
-                    return (addr & 0x8000 == 0).then_some(u32::MAX);
+                if addr & !0xffff == 0x4013_0000 {
+                    return self.read_otp(ctx, addr, 3).ok();
                 }
-                if (0x40138000..0x4013a000).contains(&addr) {
-                    return self.guarded_otp(addr, true).ok();
+                if addr & !0xfff == 0x4012_0000 {
+                    if !sysctrl::RomMmio::contains(addr) {
+                        return None;
+                    }
+                    let access = self.otp_access(ctx);
+                    let value = self.periph.sysctrl.rom.otp.read(addr & 0xfff, access);
+                    self.periph.refresh_irq_poll();
+                    return value;
                 }
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
@@ -8742,6 +8761,20 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 {
                     return true;
                 }
+                if addr & !0xffff == 0x4013_0000 {
+                    // §13.3.1. Programming goes through the SBPI bridge.
+                    return false;
+                }
+                if addr & !0xfff == 0x4012_0000 {
+                    if !sysctrl::RomMmio::contains(addr) {
+                        return false;
+                    }
+                    let access = self.otp_access(ctx);
+                    let otp = &mut self.periph.sysctrl.rom.otp;
+                    let accepted = otp.write(addr & 0xfff, value, write_kind, access);
+                    self.periph.refresh_irq_poll();
+                    return accepted;
+                }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
                 if addr & !0xfff == 0x40060000
                     && let Some(q) = &mut self.periph.qmi
@@ -9015,8 +9048,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         if self.periph.sysctrl.clocks.blocked(address)
             || self.periph.sysctrl.clocks.infra_off & gate::infra(address) != 0
             || self.periph.sysctrl.crossing_stopped(address, self.tick.0)
-            || address & !0x3fff == 0x40100000
-            || (0x40138000..0x40140000).contains(&address)
+            || address & !0x3fff == 0x4010_0000 && address & 0xfff <= 0xec
+            || address >> 16 == 0x4013
+            || address & !0x3fff == 0x4012_0000 && self.effects.nonsecure
             || sysctrl::usb_address(address)
             || matches!(
                 decode_mmio(address),
@@ -9029,25 +9063,55 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         }
     }
 
-    fn guarded_otp(&mut self, address: u32, pair: bool) -> Result<u32, BusError> {
-        let row = ((address - 0x40138000) / 2) as u16;
-        let otp = &self.periph.sysctrl.rom.otp;
-        if otp.key_denied(address, self.periph.e28) {
-            return Err(BusError::Refused { address });
+    fn otp_access<Ctx>(&mut self, ctx: &Ctx) -> sysctrl::OtpAccess
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        let local = self.local.core(ctx);
+        let s = &self.periph.sysctrl;
+        // §10.6.2. FORCE_CORE_NS turns core 1 into a Non-secure master.
+        self.effects.nonsecure |= local.core_id == 1
+            && local.arm_privileged.is_some()
+            && s.rom.accessctrl.read(4) & 2 != 0;
+        sysctrl::OtpAccess {
+            now: s.sys_clock.time(self.tick.0),
+            nonsecure: self.effects.nonsecure,
+            e28: self.periph.e28,
+            ref_hz: s.clk_ref_hz(self.tick.0),
         }
-        let lo = otp.ecc(row & !1);
-        let hi = otp.ecc(row | 1);
-        let both = pair || self.periph.e17;
-        if (both || row & 1 == 0) && lo.is_none() || (both || row & 1 != 0) && hi.is_none() {
-            self.periph
-                .sysctrl
-                .rom
-                .schedule_halt("unrecoverable guarded OTP ECC error");
-            self.effects.deferred.get_or_insert(Deferred::RomAction);
-            return Err(BusError::Refused { address });
-        }
-        Ok((lo.unwrap_or_default() as u32) | ((hi.unwrap_or_default() as u32) << 16))
     }
+
+    /// Read the word of an OTP data aperture. `lanes` names the 16-bit halves that the access
+    /// consumes. A guarded ECC read only checks those.
+    fn read_otp<Ctx>(&mut self, ctx: &Ctx, address: u32, lanes: u32) -> Result<u32, BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        let access = self.otp_access(ctx);
+        let lanes = if self.periph.e17 { 3 } else { lanes };
+        let otp = &mut self.periph.sysctrl.rom.otp;
+        let value = otp.read_data(address & !3, lanes, access);
+        self.periph.refresh_irq_poll();
+        value.map_err(|()| BusError::Refused { address })
+    }
+
+    /// A narrow read of the OTP data, which needs to know which half it asks for.
+    fn read_otp_lane<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        self.check_peripheral_access(ctx, address, false)?;
+        let core = self.local.core(ctx).core_id;
+        if self.periph.sysctrl.clocks.blocked(address)
+            || stalls_apb(self.periph, self.effects, core, address, self.tick.0)
+        {
+            return Err(BusError::Refused { address });
+        }
+        self.effects.mmio_accessed = true;
+        self.read_otp(ctx, address, 1 << (address >> 1 & 1))
+            .map(|word| word >> ((address & 3) * 8))
+    }
+
     #[inline(never)]
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
@@ -9066,20 +9130,8 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         {
             return Ok(value);
         }
-        if (0x40138000..0x4013a000).contains(&address) {
-            self.check_peripheral_access(ctx, address, false)?;
-            if stalls_apb(
-                self.periph,
-                self.effects,
-                self.local.core(ctx).core_id,
-                address,
-                self.tick.0,
-            ) {
-                return Err(BusError::Refused { address });
-            }
-            return self
-                .guarded_otp(address, false)
-                .map(|v| (v >> ((address & 3) * 8)) as u8);
+        if address >> 16 == 0x4013 {
+            return self.read_otp_lane(ctx, address).map(|v| v as u8);
         }
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let byte_idx = address & 3;
@@ -9153,20 +9205,8 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         {
             return Ok(value);
         }
-        if (0x40138000..0x4013a000).contains(&address) {
-            self.check_peripheral_access(ctx, address, false)?;
-            if stalls_apb(
-                self.periph,
-                self.effects,
-                self.local.core(ctx).core_id,
-                address,
-                self.tick.0,
-            ) {
-                return Err(BusError::Refused { address });
-            }
-            return self
-                .guarded_otp(address, false)
-                .map(|v| (v >> ((address & 3) * 8)) as u16);
+        if address >> 16 == 0x4013 {
+            return self.read_otp_lane(ctx, address).map(|v| v as u16);
         }
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let hw_idx = (address >> 1) & 1;

@@ -29,24 +29,25 @@ fn system_with_store(address: u32, value: u32) -> Rp2350System {
     system
 }
 
+// RP2350 §13.1.1. The read apertures refuse writes.
 #[test]
-fn programming_halts_are_visible_in_step_and_batch() {
-    for (address, value, expected) in [
-        (0x4012_0100, 0x6000_0000, "OTP programming is not modelled"),
-        (0x4013_0000, 1, "OTP programming is not modelled"),
-        (0x4013_4000, 1, "OTP programming is not modelled"),
-    ] {
-        let mut stepped = system_with_store(address, value);
+fn otp_data_writes_fault_in_step_and_batch() {
+    for address in [0x4013_0000, 0x4013_4000, 0x4013_8000, 0x4013_c000] {
+        let mut stepped = system_with_store(address, 1);
         for _ in 0..10 {
             if !stepped.step_one() {
                 break;
             }
         }
-        assert_eq!(stepped.halt_reason(), Some(expected));
+        let reason = stepped.halt_reason().unwrap().to_owned();
+        assert!(
+            reason.contains(&format!("BFAR={address:#010x}")),
+            "{reason}"
+        );
 
-        let mut batched = system_with_store(address, value);
+        let mut batched = system_with_store(address, 1);
         batched.run_until(Tick(10));
-        assert_eq!(batched.halt_reason(), Some(expected));
+        assert_eq!(batched.halt_reason(), Some(&*reason));
     }
 }
 

@@ -155,7 +155,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
     let target = mimop_rp2350::image_def::boot_target(board.system.bus.xip().as_slice()).unwrap();
-    for _ in 0..100_000 {
+    for _ in 0..200_000 {
         if let mimop_rp2350::system::CpuCore::Arm(core) = &board.system.core0
             && core.reg.pc() == target.pc
         {
@@ -204,14 +204,14 @@ fn real_rom_app_entry_state_matches_test_handoff() {
         board.system.periph.sysctrl.rom.accessctrl,
         handoff.system.periph.sysctrl.rom.accessctrl
     );
-    assert_eq!(
-        board.system.periph.sysctrl.rom.powman,
-        handoff.system.periph.sysctrl.rom.powman
-    );
-    assert_eq!(
-        board.system.periph.sysctrl.clocks,
-        handoff.system.periph.sysctrl.clocks
-    );
+    // POWMAN, then CLOCKS.
+    for (base, size) in [(0x4010_0000, 0xf0), (0x4001_0000, 0xd4)] {
+        for address in (base..base + size).step_by(4) {
+            let [rom, direct] = [&mut board, &mut handoff]
+                .map(|board| mimop_rp2350::sysctrl::read_mut(&mut board.system.periph, address, 0));
+            assert_eq!(rom, direct, "{address:#010x}");
+        }
+    }
 }
 
 #[test]
@@ -227,8 +227,8 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     flash.load_elf(&fw.hello_serial).unwrap();
     let mut direct = Pico2::new();
     direct.load_elf(&fw.hello_serial).unwrap();
-    flash.run_until(Tick(2_000_000));
-    direct.run_until(Tick(2_000_000));
+    flash.run_until(Tick(4_000_000));
+    direct.run_until(Tick(4_000_000));
     assert!(!flash.is_halted(), "{:?}", flash.halt_reason());
     assert!(!direct.is_halted(), "{:?}", direct.halt_reason());
     assert_eq!(flash.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
@@ -257,7 +257,7 @@ fn rom_launch_uses_plain_xip_for_hello_serial() {
     let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
-    board.run_until(Tick(2_000_000));
+    board.run_until(Tick(4_000_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
     assert_eq!(board.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
     let qmi = board.system.periph.qmi.as_mut().unwrap();
@@ -283,7 +283,7 @@ fn rom_flash_state_at_scan_app_and_reboot_continues_identically() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut original = board_with_rom(rom.clone());
     original.load_elf(&fw.hello_serial).unwrap();
-    for _ in 0..100_000 {
+    for _ in 0..200_000 {
         let qmi = original.system.periph.qmi.as_ref().unwrap();
         if qmi.direct_enabled() && qmi.cs0_asserted() {
             break;
@@ -301,7 +301,7 @@ fn rom_flash_state_at_scan_app_and_reboot_continues_identically() {
     eprintln!("Pico 2 state bytes: RomFlash={rom_size}, DirectElf={direct_size}");
     for milestone in 0..3 {
         if milestone == 1 {
-            original.run_until(Tick(2_000_000));
+            original.run_until(Tick(4_000_000));
         }
         if milestone == 2 {
             original.system.inject_watchdog_reset();

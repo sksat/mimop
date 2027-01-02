@@ -9,6 +9,8 @@ pub const I2C1: u64 = 1 << 12;
 pub const PIO0: u64 = 1 << 18;
 pub const PIO1: u64 = 1 << 19;
 pub const PIO2: u64 = 1 << 20;
+/// The clock of the OTP registers and the SBPI bridge. Bit 16 is the bus interface.
+pub const REF_OTP: u64 = 1 << 15;
 pub const POWMAN: u64 = 3 << 23;
 pub const PWM: u64 = 1 << 25;
 pub const SHA: u64 = 1 << 30;
@@ -192,7 +194,10 @@ impl Peripherals {
         if off & REF_POWMAN != 0 {
             self.sysctrl.rom.powman.defer(time);
         }
-        if off & (POWMAN | USB) != 0 {
+        if off & REF_OTP != 0 {
+            self.sysctrl.rom.otp.defer(time);
+        }
+        if off & (POWMAN | USB | REF_OTP) != 0 {
             self.refresh_irq_poll();
         }
     }
@@ -220,7 +225,7 @@ impl Rp2350System {
         let before = self.periph.sysctrl.clocks.off;
         self.periph.sysctrl.clocks.select(sleep);
         self.periph.sysctrl.refresh_bus();
-        if (before ^ self.periph.sysctrl.clocks.off) & (USB | TRNG) != 0 {
+        if (before ^ self.periph.sysctrl.clocks.off) & (USB | TRNG | REF_OTP) != 0 {
             self.periph.schedule_usb(self.current_tick.0);
         }
     }
@@ -249,6 +254,7 @@ pub(super) fn irq_endpoint(irq: u8) -> u64 {
         35 => ADC,
         36 => I2C0,
         37 => I2C1,
+        38 => REF_OTP,
         39 => TRNG,
         44 | 45 => REF_POWMAN,
         _ => 0,

@@ -18,6 +18,8 @@ All crates in the workspace share one version and are released together.
   oscillator follows its registers. `--fixed-sys-clock` and `fixed_sys_clock` in `mimop.toml` keep
   the former 125 and 150 MHz. `Board` and the scenarios count time in the same units as before. In the
   library, `Rp2040System::time` and `run_until_time` use these units, `current_tick` counts `clk_sys` cycles.
+- The OTP of the RP2350 can be programmed, through the boot ROM API or the SBPI bridge. Page locks,
+  access keys, critical flags and debug keys take effect as on the chip.
 - On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
   exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read

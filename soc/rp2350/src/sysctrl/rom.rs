@@ -95,7 +95,7 @@ impl RomMmio {
     // images keep ACCESSCTRL defaults (§10.6), blank OTP (§13), disarmed
     // glitch detection (§10.9) and reset TRNG/SHA state (§§12.12–13).
     pub fn image_handoff(&mut self) {
-        // Match STATE and BOOTDIS observed at unsigned Arm entry (§§5.2.2, 6.4).
+        // Match STATE observed at unsigned Arm entry (§§5.2.2, 6.4).
         self.powman.image_handoff();
     }
 
@@ -111,10 +111,13 @@ impl RomMmio {
     pub fn start_rom_boot(&mut self) {
         let bootsel = self.bootsel;
         let rosc = std::mem::take(&mut self.rosc);
+        let mut otp = std::mem::take(&mut self.otp);
+        otp.reset_chip();
         *self = Self {
             rom_boot: true,
             bootsel,
             rosc,
+            otp,
             ..Self::default()
         };
     }
@@ -144,9 +147,6 @@ impl RomMmio {
         }
     }
     pub fn read(&mut self, addr: u32) -> u32 {
-        if (0x4013_0000..0x4014_0000).contains(&addr) {
-            return self.otp.read_data(addr);
-        }
         let off = addr & 0xfff;
         match addr & !0xfff {
             0x5070_0000 if off == 0 => self.trace.status(),
@@ -154,16 +154,11 @@ impl RomMmio {
             0x4006_0000 => self.accessctrl.read(off),
             0x4010_0000 => self.powman.read(off),
             0x400f_8000 => self.sha.read(off),
-            0x4012_0000 => self.otp.read(off),
             0x4015_8000 => self.glitch.read(off),
             _ => unreachable!(),
         }
     }
     pub fn write(&mut self, addr: u32, value: u32, kind: WriteKind) {
-        if (0x4013_0000..0x4014_0000).contains(&addr) {
-            self.pending_action.halt_reason = Some("OTP programming is not modelled");
-            return;
-        }
         let off = addr & 0xfff;
         match addr & !0xfff {
             0x5070_0000 if off == 0 => {
@@ -187,14 +182,9 @@ impl RomMmio {
                 };
                 self.sha.write(off, data);
             }
-            0x4012_0000 => {
-                if self.otp.write(off, value, kind) {
-                    self.pending_action.halt_reason = Some("OTP programming is not modelled");
-                }
-            }
             0x4015_8000 => {
                 self.glitch.write(off, value, kind);
-                if off == 0x14 && value & 0xf != 0 && self.glitch.armed(self.otp.read(0x148)) {
+                if off == 0x14 && value & 0xf != 0 && self.glitch.armed(self.otp.critical_flags()) {
                     self.pending_action.glitch_reset = true;
                 }
             }
@@ -216,18 +206,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn otp_halts_and_armed_glitch_requests_reset() {
+    fn armed_glitch_requests_reset() {
         let mut mmio = RomMmio::default();
-        mmio.write(0x4012_0100, 0x6000_0000, WriteKind::Normal);
-        assert_eq!(
-            mmio.take_pending_action().halt_reason,
-            Some("OTP programming is not modelled")
-        );
-        mmio.write(0x4013_0000, 1, WriteKind::Normal);
-        assert_eq!(
-            mmio.take_pending_action().halt_reason,
-            Some("OTP programming is not modelled")
-        );
         mmio.write(0x4015_8000, 0, WriteKind::Normal);
         mmio.write(0x4015_8014, 0b1000, WriteKind::Normal);
         assert_eq!(mmio.glitch.read(0x10), 0b1000);

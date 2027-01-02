@@ -52,6 +52,29 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
             (0x400e_8000, 0x24),
             (0x4015_8000, 0x14),
         ];
+        for base in [0x4013_0000, 0x4013_4000, 0x4013_8000, 0x4013_c000] {
+            for offset in (0..0x4000u32).step_by(4) {
+                let address = base + offset;
+                // §13.1.1. Page locks have no ECC, which a guarded read insists on.
+                let guarded_lock = base == 0x4013_8000 && offset & 0x1fff >= 0x1f00;
+                if !guarded_lock {
+                    assert!(bus.read32(&(), address).is_ok(), "{address:#010x}");
+                }
+                assert_eq!(
+                    bus.write32(&(), address, 0x1234_5678),
+                    Err(BusError::Refused { address })
+                );
+            }
+        }
+        // Before the sweep, which locks the glitch detector and OTP pages.
+        let glitch = 0x4015_8000;
+        bus.write32(&(), glitch, 0).unwrap();
+        bus.write32(&(), glitch + 0x2000, 3).unwrap();
+        assert_eq!(bus.read32(&(), glitch).unwrap(), 3);
+        bus.write32(&(), glitch + 0x1000, 1).unwrap();
+        assert_eq!(bus.read32(&(), glitch).unwrap(), 2);
+        bus.write32(&(), glitch + 0x3000, 2).unwrap();
+        assert_eq!(bus.read32(&(), glitch).unwrap(), 0);
         for (base, last) in pages {
             for alias in 0..4u32 {
                 for offset in (0..0x1000u32).step_by(4) {
@@ -88,24 +111,6 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
                         );
                     }
                 }
-            }
-        }
-        let glitch = 0x4015_8000;
-        bus.write32(&(), glitch, 0).unwrap();
-        bus.write32(&(), glitch + 0x2000, 3).unwrap();
-        assert_eq!(bus.read32(&(), glitch).unwrap(), 3);
-        bus.write32(&(), glitch + 0x1000, 1).unwrap();
-        assert_eq!(bus.read32(&(), glitch).unwrap(), 2);
-        bus.write32(&(), glitch + 0x3000, 2).unwrap();
-        assert_eq!(bus.read32(&(), glitch).unwrap(), 0);
-        for base in [0x4013_0000, 0x4013_4000, 0x4013_8000, 0x4013_c000] {
-            for offset in (0..0x4000u32).step_by(4) {
-                let address = base + offset;
-                assert!(bus.read32(&(), address).is_ok(), "{address:#010x}");
-                assert!(
-                    bus.write32(&(), address, 0x1234_5678).is_ok(),
-                    "{address:#010x}"
-                );
             }
         }
         for base in [0x400c_8000, 0x400d_0000] {
@@ -155,9 +160,11 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
         _ => panic!("unsupported ROM version"),
     };
     let variant = crate::errata::REGISTRY.variant(stepping, "QFN60").unwrap();
-    let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
-    sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
     for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let errata = crate::errata::ErrataConfig::new(variant);
+        let mut sys = Rp2350System::with_errata(errata).unwrap();
+        sys.set_boot_mode(bootrom::BootMode::RomFlash(rom.clone()))
+            .unwrap();
         sys.set_mmio_policy(policy);
         let mut effects = BusEffects::default();
         let mut store = LenientMmio::default();
@@ -256,7 +263,8 @@ fn direct_elf_state_and_reset_domains() {
     for (addr, expected) in [
         (0x4006_0014, 0xff),
         (0x4010_00b0, 42),
-        (0x4012_0000, 0),
+        // The factory locks page 0 against writing.
+        (0x4012_0000, 5),
         (0x4013_0000, 123),
         (0x400e_801c, 0x8001_1000),
         (0x4015_8000, 0x5bad),
@@ -383,4 +391,81 @@ fn e28_key_page() {
             assert_eq!(b.read32(&(), addr), Ok(0));
         }
     }
+}
+
+// RP2350 §13.9, INTE. Programming takes time, and its end raises OTP_IRQ.
+#[test]
+fn otp_programming_ends_with_an_interrupt() {
+    use mimop::bus::BusAccessor;
+    const OTP: u32 = 0x4012_0000;
+    fn write(sys: &mut Rp2350System, off: u32, value: u32) {
+        let mut effects = BusEffects::default();
+        test_bus(sys, &mut effects)
+            .write32(&(), OTP + off, value)
+            .unwrap();
+    }
+    fn instruction(sys: &mut Rp2350System, word: u32) {
+        write(sys, 0x100, 1 << 30 | 1 << 29 | word);
+        while sys.periph.sysctrl.rom.otp.busy() {
+            sys.step_one();
+        }
+    }
+    let mut ends = Vec::new();
+    for batch in [1, 7, 1000] {
+        let mut sys = Rp2350System::new();
+        sys.bus.sram_mut().load(0x2000_0000, &[0xfe, 0xe7]);
+        let CpuCore::Arm(cpu) = &mut sys.core0 else {
+            panic!("Arm core required")
+        };
+        cpu.reg.set_pc(0x2000_0000);
+        write(&mut sys, 0x168, 1);
+        write(&mut sys, 0x128, 0);
+        for [target, register, value] in [
+            [0x02, 0x3a, 1],
+            [0x3a, 0x3c, 0x0a],
+            [0x02, 0x3c, 0x00],
+            [0x02, 0x3d, 0x04],
+            [0x02, 0x00, 0x5a],
+            [0x02, 0x01, 0xa5],
+            [0x02, 0x20, 0x3c],
+        ] {
+            let command = 0xc0 | register;
+            instruction(&mut sys, 1 << 28 | target << 16 | command << 8 | value);
+        }
+        let start = sys.time().0;
+        write(&mut sys, 0x100, 1 << 30 | 1 << 29 | 0x3a << 16 | 1 << 8);
+        assert!(!sys.nvic0.is_pending(38));
+        while !sys.nvic0.is_pending(38) {
+            assert!(sys.time().0 < start + 20_000, "no interrupt");
+            sys.run_until(Tick(sys.time().0 + batch));
+        }
+        ends.push((sys.time().0 - start) / 1000);
+        write(&mut sys, 0x128, 1);
+        let mut effects = BusEffects::default();
+        let row = test_bus(&mut sys, &mut effects).read32(&(), 0x4013_4000 + 4 * 0x400);
+        assert_eq!(row, Ok(0x3c_a55a));
+    }
+    assert_eq!(ends[0], ends[1]);
+    assert!(ends[0] >= 7 && ends[2] <= ends[0] + 1, "{ends:?}");
+}
+
+// RP2350 §§10.6.2, 13.1.2. The lock of a page has one field for each security state.
+#[test]
+fn forced_nonsecure_core_obeys_the_nonsecure_otp_lock() {
+    use mimop::bus::BusAccessor;
+    let mut sys = Rp2350System::new();
+    sys.periph.sysctrl.rom.otp.preload_row(0x400, 0x1234);
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+    let row = 0x4013_4000 + 4 * 0x400;
+    // ACCESSCTRL OTP open to every master, then SW_LOCK16 inaccessible to Non-secure.
+    bus.write32(&(), 0x4006_00ac, 0xacce_00ff).unwrap();
+    bus.write32(&(), 0x4012_0040, 0b1100).unwrap();
+    bus.write32(&(), 0x4006_0004, 0xacce_0002).unwrap();
+    assert_eq!(bus.read32(&(), row), Ok(0x1234));
+    bus.local.core_id = 1;
+    assert_eq!(bus.read32(&(), row), Ok(u32::MAX));
+    let guarded = row + 0x8000;
+    let refused = Err(BusError::Refused { address: guarded });
+    assert_eq!(bus.read32(&(), guarded), refused);
 }

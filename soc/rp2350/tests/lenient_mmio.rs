@@ -280,13 +280,16 @@ fn direct_elf_uses_hardware_registers_under_both_policies() {
 }
 
 #[test]
-fn lenient_otp_programming_still_halts() {
+fn lenient_otp_data_writes_still_fault() {
     let mut sys = system(MmioPolicy::Lenient);
     cpu(&mut sys).r[1] = OTP_DATA;
     sys.bus.sram_mut().load(PC, &STR.to_le_bytes());
     cpu(&mut sys).set_pc(PC);
     sys.step_one();
-    assert_eq!(sys.halt_reason(), Some("OTP programming is not modelled"));
+    assert_eq!(
+        sys.halt_reason(),
+        Some("core0 cpu error: BusError(Refused { address: 1074987008 })")
+    );
     assert!(sys.lenient_mmio_warnings().is_empty());
 }
 

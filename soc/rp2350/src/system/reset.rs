@@ -16,7 +16,7 @@ impl Rp2350System {
     /// Hosts can use the effective setting to decide which detectors fire.
     pub fn glitch_sensitivity(&self, detector: u8) -> Result<u8, &'static str> {
         let r = &self.periph.sysctrl.rom;
-        r.glitch.sensitivity(detector, r.otp.read(0x148))
+        r.glitch.sensitivity(detector, r.otp.critical_flags())
     }
 
     pub fn inject_glitch(&mut self, detector: u8) -> Result<(), &'static str> {
@@ -25,7 +25,7 @@ impl Rp2350System {
         }
         let g = &mut self.periph.sysctrl.rom.glitch;
         g.write(0x14, 1 << detector, WriteKind::Normal);
-        if g.armed(self.periph.sysctrl.rom.otp.read(0x148)) {
+        if g.armed(self.periph.sysctrl.rom.otp.critical_flags()) {
             self.chip_reset(26);
         }
         Ok(())
@@ -39,6 +39,7 @@ impl Rp2350System {
         } else {
             s.rom.powman.record_reset(bit);
         }
+        s.rom.otp.reset_chip();
         let glitch = s.rom.glitch.clone();
         s.psm = Default::default();
         s.watchdog = Default::default();
@@ -143,7 +144,9 @@ impl Rp2350System {
             s.rom.rosc.reset(time);
         }
         if domains & (1 << 1) != 0 {
-            s.rom.otp.reset_control();
+            s.rom.otp.reset_control(domains & 1 != 0);
+        } else if domains & 1 != 0 {
+            s.rom.otp.reset_processor_controls();
         }
         s.rom.reset_peripherals(peripherals);
         // FRCE_ON cannot stop the PSM sequence on production silicon (§7.4.2).
