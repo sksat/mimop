@@ -171,6 +171,14 @@ impl BusAccessor<()> for HartBus<'_> {
     // Keep permission and mapping resolution on instruction slot refills.
     #[inline(never)]
     fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        // Flash and SRAM without restrictions, the source of most instructions.
+        if matches!(address >> 28, 1 | 2)
+            && self.fetch == Priv::Machine
+            && self.inner.periph.sysctrl.rom.accessctrl.memories_open()
+            && let Some(value) = self.inner.bus.read16_memory(address)
+        {
+            return Ok(value);
+        }
         let rom = self.inner.periph.sysctrl.rom.rom_boot;
         if !rom
             && self.fetch == Priv::Machine
