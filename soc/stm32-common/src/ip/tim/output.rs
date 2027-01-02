@@ -32,9 +32,10 @@ impl<I: TimInstance> Tim<I> {
                 1 => 0x33ff73ff,
                 _ => 0x33ff7fff,
             },
-            reg::CR2 if level > 0 => 0x7f00,
-            reg::CCER if level >= 2 => (0..4)
-                .filter(|&i| self.output_mode(i))
+            reg::CR2 if level > 0 => 0x5_7f00,
+            // Channels 5 and 6 are always outputs.
+            reg::CCER if level >= 2 => (0..6)
+                .filter(|&i| i >= 4 || self.output_mode(i))
                 .fold(0, |mask, i| mask | (10 << (4 * i))),
             reg::CCMR3 if level == 3 => 0x0101_7878,
             reg::CCMR1 | reg::CCMR2 if level == 3 => (0..2)

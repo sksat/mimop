@@ -31,11 +31,12 @@ impl<I: TimInstance> Tim<I> {
         if mask == 0 {
             return None;
         }
-        let old = self.route_register(off);
-        let mut n = super::merge(old, value, lanes, mask);
+        // The notes of TIM1_AF1 and TIM1_AF2 lock every field, ETRSEL included.
         if off != 0x68 && self.get(BDTR) & 0x300 != 0 {
-            n = n & !0x3fff | old & 0x3fff;
+            return None;
         }
+        let old = self.route_register(off);
+        let n = super::merge(old, value, lanes, mask);
         if n == old {
             return None;
         }

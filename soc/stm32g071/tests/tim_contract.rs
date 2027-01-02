@@ -1,3 +1,4 @@
+mod common;
 use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32g071::bus::Stm32g071Bus;
 use mimop_stm32g071::tim::{Tim, TimId};
@@ -575,4 +576,59 @@ fn bidirectional_break_requires_disarm_to_release_open_drain() {
     assert_ne!(b.read32(&(), a + 16).unwrap() & 64, 0);
     assert_eq!(b.read32(&(), t + 68), Ok(bd));
     assert_eq!(b.halt_reason(), None);
+}
+
+// RM0444 §22.4.20, LOCK. The notes of CC5P, OIS5 and ETRSEL refer to it too.
+#[test]
+fn lock_levels_protect_channels_five_and_six_and_the_etr_source() {
+    use mimop::time::Tick;
+    use mimop_stm32g071::tim::{Tim, TimId, reg::*};
+    let attempt = |level: u32| {
+        let mut t = Tim::new(TimId::One);
+        t.set_clock(true, 1, Tick(0));
+        t.write(BDTR, level << 8, !0, Tick(0));
+        for (offset, value) in [
+            (CR2, 5 << 16),
+            (CCER, 0x22 << 16),
+            (0x60, 1 << 14),
+            (0x54, 0x6868),
+        ] {
+            assert_eq!(t.write(offset, value, !0, Tick(0)), None);
+        }
+        [CR2, CCER, 0x60, 0x54].map(|offset| t.peek(offset))
+    };
+    assert_eq!(attempt(0), [5 << 16, 0x22 << 16, 1 << 14, 0x6868]);
+    assert_eq!(attempt(1), [0, 0x22 << 16, 1, 0x6868]);
+    assert_eq!(attempt(2), [0, 0, 1, 0x6868]);
+    assert_eq!(attempt(3), [0, 0, 1, 0]);
+}
+
+// RM0444 §22.4.21. DBA counts registers from CR1, so a burst also loads the
+// registers behind DMAR.
+#[test]
+fn dma_burst_loads_the_registers_behind_dmar() {
+    let mut s = common::program(&[0xe7fe]);
+    let tim = 0x4001_2c00;
+    let values = [0x6868, 20, 30, 1 << 14 | 1, 1 << 9, 1];
+    for (a, v) in [
+        (0x4002_1038, 1),
+        (0x4002_1040, 1 << 11),
+        (0x4002_0800, u32::from(mimop_stm32g071::dma_map::TIM1_UP)),
+        (0x4002_000c, 6),
+        (0x4002_0010, tim + 0x4c),
+        (0x4002_0014, 0x2000_0100),
+        (0x4002_0008, 0xa91),
+        (tim + 0x48, 21 | 5 << 8),
+        (tim + 0x0c, 1 << 8),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    for (i, v) in values.into_iter().enumerate() {
+        s.cpu_write32(0x2000_0100 + 4 * i as u32, v).unwrap();
+    }
+    s.cpu_write32(tim + 0x14, 1).unwrap();
+    s.run_until(mimop::time::Tick(32));
+    for (i, v) in values.into_iter().enumerate() {
+        assert_eq!(s.cpu_read32(tim + 0x54 + 4 * i as u32), Ok(v), "{i}");
+    }
 }
