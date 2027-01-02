@@ -8,7 +8,7 @@ export const ARDUINO_NANO_PINS: Omit<Pins, "bottomPins"> = {
   leftPins: [
     {"pin": 16, "label": "D13/SCK", "color": "spi", "gpio": 5},
     {"pin": 17, "label": "3V3", "color": "pwr"},
-    {"pin": 18, "label": "AREF", "color": "adc"},
+    {"pin": 18, "label": "AREF", "color": "adc", "gpio": 25},
     {"pin": 19, "label": "A0", "color": "adc", "gpio": 8},
     {"pin": 20, "label": "A1", "color": "adc", "gpio": 9},
     {"pin": 21, "label": "A2", "color": "adc", "gpio": 10},
@@ -60,7 +60,7 @@ export const ARDUINO_UNO_PINS: Omit<Pins, "bottomPins"> = {
   rightPins: [
     {"pin": 0, "label": "SCL", "color": "i2c", "gpio": 13},
     {"pin": 0, "label": "SDA", "color": "i2c", "gpio": 12},
-    {"pin": 0, "label": "AREF", "color": "adc"},
+    {"pin": 0, "label": "AREF", "color": "adc", "gpio": 25},
     {"pin": 0, "label": "GND", "color": "gnd"},
     {"pin": 0, "label": "D13/SCK", "color": "spi", "gpio": 5},
     {"pin": 0, "label": "D12/MISO", "color": "spi", "gpio": 4},

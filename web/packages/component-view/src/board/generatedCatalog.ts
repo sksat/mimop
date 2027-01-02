@@ -21,7 +21,7 @@ export const builtinBoards = [
 export const uartPorts = {"arduino-nano": [0], "arduino-uno": [0], "blue-pill": [0, 1, 2], "nrf52840-dk": [0, 1], "nrf52840-dongle": [0, 1], "nucleo-f411re": [0], "nucleo-f446re": [0], "nucleo-g071rb": [0], "nucleo-h743zi2": [0], "nucleo-h753zi": [0], "nucleo-l476rg": [0], "pico": [0, 1], "pico2": [0, 1], "xiao-ch32x035": [0], "xiao-nrf52840": [0, 1], "xiao-rp2040": [0, 1], "xiao-rp2350": [0, 1]} as const;
 export const artButtons = {"nrf52840-dk": {"B1": 11, "B2": 12, "B3": 24, "B4": 25}, "nrf52840-dongle": {"SW1": 38}, "nucleo-f411re": {"B1": 45}, "nucleo-f446re": {"B1": 45}, "nucleo-g071rb": {"B1": 45}, "nucleo-h743zi2": {"B1": 45}, "nucleo-h753zi": {"B1": 45}, "nucleo-l476rg": {"B1": 45}, "xiao-ch32x035": {"R": 28, "B": 49}};
 export const adcPads: Record<string, readonly (number | undefined)[]> = {
-  "atmega328p": [8, 9, 10, 11, 12, 13, 23, 24],
+  "atmega328p": [8, 9, 10, 11, 12, 13, 23, 24, 25],
   "ch32x035": [],
   "nrf52840": [2, 3, 4, 5, 28, 29, 30, 31],
   "rp2040": [26, 27, 28, 29],
