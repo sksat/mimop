@@ -291,9 +291,13 @@ The board uses 32 MHz and 32.768 kHz crystals. The model supplies a fixed 5.0 V
 to VDDH. It does not model USB supply variation, board voltage drop, regulator
 load or regulator ramp behavior.
 
-## Run firmware on your own board
+## Define a custom board
 
-### Start with a TOML file
+A board that mimop does not include can be defined in a TOML file or in Rust. A TOML file needs
+no compilation and covers pins, connectors, LEDs and buttons. Rust supports every MCU and boards
+whose parts need their own behaviour.
+
+### In a TOML file
 
 Copy [board.toml](../examples/custom-board/board.toml) and change the signal names
 and GPIO numbers to match your board. The example connects an active-high LED
@@ -379,8 +383,7 @@ the pull resistor in firmware. Releasing the switch stops driving the pin.
 Use a Rust board for external pull resistors, other MCUs or components that
 need their own behaviour.
 
-### Add a Rust board
-
+### In Rust
 
 Implement the `Wiring` trait of its MCU, for example
 `mimop_stm32f4::Wiring` for an STM32F411, and register the board with the command line

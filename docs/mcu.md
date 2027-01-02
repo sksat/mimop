@@ -1,10 +1,10 @@
 # MCU support
 
-A [board definition](boards.md#run-firmware-on-your-own-board) names the pins
+A [board definition](boards.md#define-a-custom-board) names the pins
 and describes the wiring. The selected MCU determines which pads are bonded,
 which functions they can select and which ADC channels they feed.
 
-The native browser client uses each MCU board’s reported GPIO and UART inputs. See [custom boards](boards.md#run-firmware-on-your-own-board).
+The native browser client uses each MCU board’s reported GPIO and UART inputs. See [custom boards](boards.md#define-a-custom-board).
 GPIO indices count 16 per STM32 port. The second bank covers PE through PH where present in the model. The board’s input mask determines which pins accept a drive.
 
 This page lists the supported features of each MCU. The

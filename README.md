@@ -84,7 +84,7 @@ To run it without installing anything, open <https://mimop.dev>. See [Browser cl
 
 For pinouts, LEDs, buttons and serial ports, see
 [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md).
-You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/main/docs/boards.md#run-firmware-on-your-own-board) or let the browser draw its pins by port.
+Other boards with these MCUs can be [defined in TOML or Rust](https://github.com/sksat/mimop/blob/main/docs/boards.md#define-a-custom-board).
 
 ## MCU features
 

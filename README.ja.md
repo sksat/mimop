@@ -74,7 +74,7 @@ Hello from mimop!
 | nRF52840 Dongle | `nrf52840-dongle` | nRF52840 |
 
 ピン配置、LED、ボタン、シリアルポートなどの詳細は[対応ボード](docs/boards.md)を参照してください。
-Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-firmware-on-your-own-board)できます。省略するとポートごとに端子を描画します。
+表にないボードも、これらの MCU を載せたものは [TOML または Rust で定義](docs/boards.md#define-a-custom-board)できます。
 
 ## MCU ごとの対応機能
 
