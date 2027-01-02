@@ -70,13 +70,19 @@ impl FrameTap {
     pub fn run<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B, until: Tick) {
         while board.current_tick() < until && !board.is_halted() {
             let before = board.current_tick();
-            self.ethernet
-                .run(board, before, until.0, Some(&mut self.timeline))
-                .expect("tap has no fallible writer");
+            self.run_segment(board, until);
             if board.current_tick() <= before {
                 break;
             }
         }
+    }
+
+    /// Run until `until`, or only until the clock changes.
+    pub fn run_segment<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B, until: Tick) {
+        let before = board.current_tick();
+        self.ethernet
+            .run(board, before, until.0, Some(&mut self.timeline))
+            .expect("tap has no fallible writer");
     }
 
     pub fn after_step<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B) {
