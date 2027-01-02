@@ -1,4 +1,5 @@
 use super::{Arc, Factory, OnceLock};
+use mimop::components::spi_nor::FlashChip;
 use mimop::definition::{BoardConfig, Definition};
 use std::path::Path;
 
@@ -105,10 +106,9 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         return Err("identity.state_id is reserved for built-in boards".into());
     }
     let mcu = b.identity.mcu.as_deref().unwrap();
-    let (hz, bytes) = match mcu {
-        "rp2040" => (12_000_000, 2_097_152),
-        "rp2350" => (12_000_000, 4_194_304),
-        "atmega328p" => (16_000_000, 32_768),
+    let hz = match mcu {
+        "rp2040" | "rp2350" => 12_000_000,
+        "atmega328p" => 16_000_000,
         _ => {
             return Err(format!(
                 "identity.mcu: unsupported {mcu}, choose rp2040, rp2350 or atmega328p"
@@ -118,14 +118,32 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
     if e.clocks.as_ref().is_some_and(|c| c.external_hz != hz) {
         return Err(format!("clocks.external_hz: expected {hz}"));
     }
-    if e.flash
-        .as_ref()
-        .is_some_and(|f| f.bytes != bytes || f.jedec.is_some())
-    {
-        return Err(format!(
-            "flash: expected {bytes} bytes and no JEDEC override"
-        ));
-    }
+    let flash = match &e.flash {
+        None => None,
+        Some(f) if mcu == "atmega328p" => {
+            if f.bytes != 32_768 || f.jedec.is_some() {
+                return Err("flash: the ATmega328P has 32768 bytes and no JEDEC ID".into());
+            }
+            None
+        }
+        Some(f) => {
+            // The XIP window of the chip ends at 16 MiB.
+            if !f.bytes.is_power_of_two() || !(1 << 16..=1 << 24).contains(&f.bytes) {
+                return Err("flash.bytes: choose a power of two from 64 KiB to 16 MiB".into());
+            }
+            let mut chip = FlashChip::winbond(f.bytes as usize);
+            if let Some(jedec) = f.jedec {
+                if jedec[2] != chip.jedec[2] {
+                    return Err(format!(
+                        "flash.jedec: the last byte is {} for {} bytes",
+                        chip.jedec[2], f.bytes
+                    ));
+                }
+                chip.jedec = jedec;
+            }
+            Some(chip)
+        }
+    };
     if e.buttons.len() > 4 {
         return Err("buttons: at most four switches".into());
     }
@@ -251,6 +269,7 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         pixel,
         supply,
         regulator_enable,
+        flash,
     })
 }
 
@@ -321,6 +340,32 @@ mod tests {
         ] {
             let err = load("test.toml", &bad).err().unwrap();
             assert!(err.contains("test.toml") && err.contains(key), "{err}");
+        }
+    }
+
+    #[test]
+    fn rp_boards_choose_their_flash() {
+        let board = |flash: &str| {
+            load(
+                "flash.toml",
+                &format!(
+                    "version = 1\n[identity]\nid = \"flash\"\nname = \"Flash\"\nmcu = \"rp2040\"\n\
+                     [electrical]\nflash = {{ {flash} }}\n"
+                ),
+            )
+        };
+        let (config, _) = board("bytes = 16_777_216").unwrap();
+        assert_eq!(config.flash, Some(FlashChip::winbond(16 << 20)));
+        for (flash, message) in [
+            ("bytes = 3_145_728", "power of two"),
+            ("bytes = 33_554_432", "power of two"),
+            (
+                "bytes = 1_048_576, jedec = [200, 64, 21]",
+                "last byte is 20",
+            ),
+        ] {
+            let error = board(flash).err().unwrap();
+            assert!(error.contains(message), "{error}");
         }
     }
 

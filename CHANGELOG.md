@@ -34,6 +34,9 @@ All crates in the workspace share one version and are released together.
 - RUN and 3V3_EN of the Raspberry Pi Pico and Pico 2 can be held low, with the buttons `run` and `3v3_en`
   or a click on the pin in the browser. ADC channel 3 measures a third of VSYS, which
   `adc = "VSYS"` sets, and GPIO24 of the Pico 2 shows VBUS.
+- Each RP2040 and RP2350 board carries its own type of flash chip: the W25Q16JV, W25Q32, GD25Q16C or P25Q16H
+  answers with its identity, SFDP table, status registers, protection and busy times. The XIAO RP2350 has
+  2 MB instead of 4 MB. `flash` in a board definition chooses the size up to 16 MB and the JEDEC ID.
 - On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
   exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read

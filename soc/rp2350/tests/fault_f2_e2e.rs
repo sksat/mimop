@@ -295,8 +295,7 @@ fn boot(code: &[u16]) -> Rp2350System {
 
 #[test]
 fn unmodelled_peripheral_bus_errors_still_halt() {
-    // ldr r1, [r0] with r0 in an unmodelled APB block, and a fetch
-    // from XIP beyond the loaded flash image: silicon answers both, so the
+    // ldr r1, [r0] with r0 in an unmodelled APB block: silicon answers it, so the
     // emulator gap must not be reported to the firmware as a BusFault.
     let mut sys = boot(&[0x6801]);
     sys.scs0.write(0xD24, FAULTS_ENA);
@@ -307,15 +306,19 @@ fn unmodelled_peripheral_bus_errors_still_halt() {
     assert!(sys.lockup().is_none());
     assert_eq!(sys.scs0.cfsr(), 0);
     assert_eq!(sys.scs0.vectactive(), 0);
+}
 
+/// The flash ignores the address bits above its size.
+#[test]
+fn code_above_the_flash_size_comes_from_its_repetition() {
     let mut sys = boot(&[0x4700]); // bx r0
-    sys.scs0.write(0xD24, FAULTS_ENA);
+    let mut flash = vec![0; 0x30_0002];
+    flash[0x30_0000..].copy_from_slice(&0x2342u16.to_le_bytes()); // movs r3, #0x42
+    sys.load_flash_bytes(0x1000_0000, &flash).unwrap();
     arm_mut(&mut sys).reg.r[0] = 0x1070_0001;
     assert!(sys.step_one());
-    assert!(!sys.step_one());
-    let reason = sys.halt_reason().unwrap();
-    assert!(reason.contains("FetchError"), "{reason}");
-    assert_eq!(sys.scs0.cfsr(), 0);
+    assert!(sys.step_one());
+    assert_eq!(arm_mut(&mut sys).reg.r[3], 0x42);
 }
 
 #[test]

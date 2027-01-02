@@ -66,6 +66,11 @@ impl Qspi {
             .validate_restored()
             .map_err(|reason| StateError::InvalidState(reason.into()))
     }
+    /// Solders an erased flash of this type to the bus.
+    pub(crate) fn set_flash(&mut self, chip: mimop::components::spi_nor::FlashChip) {
+        self.flash = SpiNor::chip(chip);
+        self.flash.changed_lines = Some(Default::default());
+    }
     /// Reset the controller while preserving nonvolatile flash state.
     pub fn reset_ssi(&mut self, storage: &mut [u8]) {
         self.ssi.chip_reset(&mut self.flash, storage);

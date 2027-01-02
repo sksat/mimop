@@ -1,7 +1,7 @@
 use super::{Bus, Signal, V7mBus, register};
 use crate::bus::Dma;
 use mimop::{
-    components::spi_nor::{LineLevels, SpiNor},
+    components::spi_nor::{FlashChip, LineLevels, SpiNor},
     state::RestoreState,
 };
 use serde::{Deserialize, Serialize};
@@ -112,9 +112,10 @@ impl Default for Qspi {
 }
 impl Bus {
     pub(crate) fn attach_qspi(&mut self, id: [u8; 3]) {
-        let mut chip = SpiNor::default();
-        chip.jedec_id = id;
-        chip.capacity = 1 << id[2];
+        let chip = SpiNor::chip(FlashChip {
+            bytes: 1 << id[2],
+            jedec: id,
+        });
         self.qspi.flash = Some(Flash {
             chip,
             storage: vec![],

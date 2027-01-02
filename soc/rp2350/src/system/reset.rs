@@ -26,6 +26,9 @@ impl Rp2350System {
         };
         if lost {
             self.bus.sram_mut().as_mut_slice().fill(0);
+            if let Some(qmi) = &mut self.periph.qmi {
+                qmi.flash.power_cycle();
+            }
             let s = &mut self.periph.sysctrl;
             s.usb.clear_ram();
             s.bootram = Default::default();
@@ -510,7 +513,7 @@ mod tests {
     #[test]
     fn xip_domain_resets_qmi_controller_but_keeps_external_flash() {
         let mut sys = Rp2350System::new();
-        let mut qmi = crate::qmi::Qmi::with_capacity(sys.bus.xip().size());
+        let mut qmi = crate::qmi::Qmi::with_flash(sys.flash_chip());
         qmi.write(0x14, 0x6b, sys.bus.xip_mut().as_mut_slice());
         qmi.flash.jedec_id[0] = 0x99;
         sys.periph.qmi = Some(qmi);

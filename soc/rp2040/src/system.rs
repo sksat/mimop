@@ -216,7 +216,7 @@ impl mimop::state::RestoreState for Peripherals {
             mimop::state::RestoreState::validate_restored(stub)?;
         }
         check!(&qspi.io.bank);
-        qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
+        qspi.validate_restored(qspi.flash.capacity)?;
         if !self.sys_clock.valid() || !watchdog.valid() || !self.rosc.valid() {
             return Err(mimop::state::StateError::InvalidState("clocks".into()));
         }
@@ -3095,7 +3095,7 @@ impl Rp2040System {
         let expected_stubs = crate::stubs::create_all_stubs();
         if system.bus.rom().size() != map.rom_size
             || !system.bus.valid_xip_layout()
-            || system.bus.flash().size() != map.xip_size
+            || system.bus.flash().size() != system.periph.qspi.flash.capacity
             || system.bus.sram().size() != map.sram_size
             || system.bus.rom().base() != map.rom_base
             || system.bus.flash().base() != map.xip_base
@@ -3109,7 +3109,7 @@ impl Rp2040System {
                     != mimop_rp_common::dw_apb_ssi::XipReadiness::Ready)
             || (!rom_flash_boot
                 && !system.periph.qspi.needs_lookup()
-                && system.bus.xip().size() != map.xip_size)
+                && system.bus.xip().size() != system.bus.flash().size())
             || system.periph.qspi.io.bank.pin_count() != 6
             || system.periph.qspi.io.bank.base() != 0
             || (rom_flash_boot
@@ -5693,6 +5693,25 @@ impl Rp2040System {
         self.refresh_system_deadline();
     }
 
+    /// Solders an erased flash of this type to the QSPI bus.
+    pub fn set_flash(&mut self, chip: mimop::components::spi_nor::FlashChip) {
+        let old = &self.periph.qspi.flash;
+        if (old.capacity, old.jedec_id) == (chip.bytes, chip.jedec) {
+            return;
+        }
+        self.periph.qspi.set_flash(chip);
+        let erased = if self.periph.rom_flash { 0xff } else { 0 };
+        self.bus.resize_flash(chip.bytes, erased);
+        self.periph.sync_qspi();
+    }
+    pub fn flash_chip(&self) -> mimop::components::spi_nor::FlashChip {
+        let flash = &self.periph.qspi.flash;
+        mimop::components::spi_nor::FlashChip {
+            bytes: flash.capacity,
+            jedec: flash.jedec_id,
+        }
+    }
+
     pub fn configure_xip_cache(&mut self, exact: bool, strict: bool) {
         self.periph.qspi.configure_cache(exact, strict);
         self.bus.set_xip_gate(
@@ -5758,7 +5777,6 @@ impl Rp2040System {
                 *address & 0xff00_0000,
                 0x1000_0000 | 0x1100_0000 | 0x1200_0000 | 0x1300_0000
             )
-            && (*address & 0x00ff_ffff) < 0x0020_0000
             && self.bus.xip().size() == 0
         {
             self.halt_reason = Some(format!(
@@ -7641,7 +7659,7 @@ impl DebugTarget for Rp2040System {
                 .bus
                 .rom()
                 .read8(a)
-                .or_else(|| self.bus.xip().read8(a))
+                .or_else(|| self.bus.peek_xip8(a))
                 .or_else(|| self.bus.sram().read8(a))
             {
                 *byte = v;
@@ -7694,9 +7712,8 @@ impl DebugTarget for Rp2040System {
             return None; // Already set at this address
         }
         // Reject addresses that are not in executable memory regions.
-        // ROM: 0x00000000-0x00003FFF, XIP: 0x10000000-0x101FFFFF, SRAM: 0x20000000-0x2004FFFF
         let executable = self.bus.rom().read8(addr).is_some()
-            || self.bus.xip().read8(addr).is_some()
+            || self.bus.peek_xip8(addr).is_some()
             || self.bus.sram().read8(addr).is_some();
         if !executable {
             return None;

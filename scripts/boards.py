@@ -264,6 +264,11 @@ def static_config(board):
         supply = (f'Some(mimop::definition::SupplyConfig {{ name: "{name}", channel: {gpio[s["signal"]] - 26}, '
                   f'divider: {s["divider"]}, millivolts: {f"Some({mv})" if mv else "None"} }})')
     enable = any(p.get("rail") == "3V3_EN" for h in board["connectors"] for p in h["pins"])
+    flash = "None"
+    if info["mcu"].startswith("rp"):
+        size = e["flash"]["bytes"]
+        flash = (f"Some(mimop::components::spi_nor::FlashChip {{ bytes: {size}, "
+                 f"jedec: {e['flash'].get('jedec', [0xef, 0x40, size.bit_length() - 1])} }})")
     signals = "".join(f"        ({json.dumps(n, ensure_ascii=False)}, {g}),\n" for n, g in gpio.items())
     return f"""pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConfig {{
     id: "{info['id']}",
@@ -278,6 +283,7 @@ def static_config(board):
     pixel: {f"Some(({gpio[pixel['power']]}, {gpio[pixel['data']]}))" if pixel else "None"},
     supply: {supply},
     regulator_enable: {str(enable).lower()},
+    flash: {flash},
 }};
 """
 
@@ -324,6 +330,7 @@ def rust(board, name):
         out += "    const VBUS: Option<u8> = CONFIG.vbus;\n"
         out += "    const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;\n"
         out += "    const REGULATOR_ENABLE: bool = CONFIG.regulator_enable;\n"
+        out += "    const FLASH: mimop::components::spi_nor::FlashChip = CONFIG.flash.unwrap();\n"
         out += """    fn pin_by_name(name: &str) -> Option<u8> {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
             .or_else(|| CONFIG.names.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())).map(|(_,p)|*p))

@@ -89,6 +89,11 @@ impl<W: Wiring> SaveState for Board<W> {
             BootMode::DirectElf => None,
         };
         let mut system = Rp2040System::from_state(soc, boot_rom)?;
+        if system.flash_chip() != self.system.flash_chip() {
+            return Err(StateError::InvalidState(
+                "the state has another flash chip".into(),
+            ));
+        }
         if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }

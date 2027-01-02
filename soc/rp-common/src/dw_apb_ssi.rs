@@ -924,7 +924,7 @@ mod tests {
         let (mut s, mut f, mut d) = setup(4);
         assert_eq!(
             boot2_transaction(&mut s, &mut f, &mut d, &[0x35, 0x35], 0)[1],
-            0
+            2 // QE of the W25Q16JV-IQ
         );
         boot2_transaction(&mut s, &mut f, &mut d, &[0x06], 65);
         boot2_transaction(&mut s, &mut f, &mut d, &[0x01, 0, 2], 98);

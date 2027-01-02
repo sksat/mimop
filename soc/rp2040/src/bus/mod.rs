@@ -19,10 +19,15 @@ pub const RP2040_MEMORY_MAP: MemoryMap = MemoryMap {
     rom_base: 0x0000_0000,
     rom_size: 16 * 1024, // 16KB
     xip_base: 0x1000_0000,
-    xip_size: 2 * 1024 * 1024, // 2MB
+    xip_size: 2 * 1024 * 1024, // W25Q16JV, until a board names its flash
     sram_base: 0x2000_0000,
     sram_size: 264 * 1024, // 264KB
 };
+
+/// The XIP window holds 16 MiB.
+fn valid_flash_size(bytes: usize) -> bool {
+    bytes.is_power_of_two() && bytes <= 1 << 24
+}
 
 /// Range loads compare written bytes; unrestricted mutation invalidates decoded code.
 pub struct FlashMut<'a> {
@@ -703,13 +708,20 @@ impl ArbitratedBus {
         }
     }
 
+    /// Replaces the flash array with one of another size.
+    pub(crate) fn resize_flash(&mut self, bytes: usize, value: u8) {
+        let mut flash = FlatMemory::new(RP2040_MEMORY_MAP.xip_base, bytes, true);
+        flash.as_mut_slice().fill(value);
+        *self.flash_mut() = flash;
+    }
+
     /// A closed gate parks the only flash array and leaves an empty XIP slot.
     pub(crate) fn valid_xip_layout(&self) -> bool {
         let map = RP2040_MEMORY_MAP;
         match &self.parked_flash {
             Some(flash) => {
                 flash.base() == map.xip_base
-                    && flash.size() == map.xip_size
+                    && valid_flash_size(flash.size())
                     && flash.is_read_only()
                     && self.inner.xip().base() == map.xip_base
                     && self.inner.xip().size() == 0
@@ -717,7 +729,7 @@ impl ArbitratedBus {
             }
             None => {
                 self.inner.xip().base() == map.xip_base
-                    && self.inner.xip().size() == map.xip_size
+                    && valid_flash_size(self.inner.xip().size())
                     && self.inner.xip().is_read_only()
             }
         }
@@ -738,6 +750,11 @@ impl ArbitratedBus {
     #[inline]
     pub fn peek_read32(&self, address: u32) -> Option<u32> {
         self.inner.read32_memory(address)
+    }
+
+    /// A byte of the XIP window for the host, see [`SimpleBus::peek_xip8`].
+    pub fn peek_xip8(&self, address: u32) -> Option<u8> {
+        self.inner.peek_xip8(address)
     }
 
     /// Check SRAM bank ownership before a write. Records ownership and returns

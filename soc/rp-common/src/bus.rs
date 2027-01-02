@@ -56,6 +56,15 @@ impl SimpleBus {
         &mut self.mem[i]
     }
 
+    /// A byte of the XIP window for the host. The flash ignores the address bits above its size.
+    pub fn peek_xip8(&self, address: u32) -> Option<u8> {
+        let flash = self.xip().as_slice();
+        let offset = address.wrapping_sub(self.xip().base());
+        (offset < 1 << 24 && !flash.is_empty())
+            .then(|| flash.get(offset as usize % flash.len()).copied())
+            .flatten()
+    }
+
     /// Build the bus for the given SoC memory geometry.
     pub fn with_map(map: &MemoryMap) -> Self {
         Self {

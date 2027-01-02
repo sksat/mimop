@@ -157,14 +157,7 @@ impl BusAccessor<()> for HartBus<'_> {
         if self.check(address, self.data, kind == BusAccessKind::Write)?
             && let Some(q) = &self.inner.periph.qmi
         {
-            return SystemBus::<CoreBusBinding>::probe_xip(
-                q,
-                self.inner.bus,
-                address,
-                width,
-                kind,
-                true,
-            );
+            return SystemBus::<CoreBusBinding>::probe_xip(q, address, width, kind, true);
         }
         self.inner.probe(ctx, address, width, kind)
     }
@@ -204,7 +197,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .periph
                 .qmi
                 .as_ref()
-                .is_some_and(|q| q.probe_xip(self.inner.bus, address, 2, false, false))
+                .is_some_and(|q| q.probe_xip(address, 2, false, false))
         {
             return Err(BusError::AccessViolation { address });
         }

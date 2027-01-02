@@ -1422,7 +1422,7 @@ impl mimop::state::RestoreState for Peripherals {
         );
         i2c_bus.validate_routes(spi_bus)?;
         if let Some(qmi) = qmi
-            && qmi.flash.capacity != RP2350_MEMORY_MAP.xip_size
+            && (!qmi.flash.capacity.is_power_of_two() || qmi.flash.capacity > 1 << 24)
         {
             return Err(mimop::state::StateError::InvalidState(
                 "QMI flash size mismatch".into(),
@@ -3095,7 +3095,9 @@ impl Rp2350System {
                 apb_pads_dirty: false,
                 sysctrl: periph_sysctrl,
                 qmi: Some({
-                    let mut q = crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size);
+                    let mut q = crate::qmi::Qmi::with_flash(
+                        mimop::components::spi_nor::FlashChip::winbond(RP2350_MEMORY_MAP.xip_size),
+                    );
                     q.e11 = errata.has(crate::errata::RP2350_E11);
                     q
                 }),
@@ -3536,12 +3538,37 @@ impl Rp2350System {
             .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
 
+    /// Solders an erased flash of this type to the QMI bus.
+    pub fn set_flash(&mut self, chip: mimop::components::spi_nor::FlashChip) {
+        if self.flash_chip() == chip {
+            return;
+        }
+        let Some(qmi) = &mut self.periph.qmi else {
+            return;
+        };
+        let mut array =
+            mimop_rp_common::memory::FlatMemory::new(RP2350_MEMORY_MAP.xip_base, chip.bytes, true);
+        if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            array.as_mut_slice().fill(0xff);
+        }
+        *self.bus.flash_array_mut() = array;
+        qmi.set_flash(&mut self.bus, chip);
+        self.clear_block_cache();
+    }
+    pub fn flash_chip(&self) -> mimop::components::spi_nor::FlashChip {
+        self.periph.qmi.as_ref().map_or(
+            mimop::components::spi_nor::FlashChip::winbond(RP2350_MEMORY_MAP.xip_size),
+            |qmi| qmi.flash_chip(),
+        )
+    }
+
     /// Reset emulated hardware before a board reload. The cable, serial
     /// queues and host configuration survive the change of firmware.
     pub fn reset_for_load(&mut self) -> Result<(), String> {
         let mut next = Self::with_arch_and_errata(self.arch_sel(), self.errata_config())
             .expect("preserved RP2350 errata");
         next.fix_sys_clock(self.periph.sysctrl.sys_clock.fixed());
+        next.set_flash(self.flash_chip());
         next.set_boot_mode(self.boot_mode().clone())?;
         next.set_fault_policy(self.fault_policy());
         next.set_mmio_policy(self.mmio_policy());
@@ -3706,7 +3733,7 @@ impl Rp2350System {
                 .sysctrl
                 .leniency
                 .record(Leniency::XipCacheUnmodelled);
-            let mut controller = crate::qmi::Qmi::with_capacity(self.bus.xip().size());
+            let mut controller = crate::qmi::Qmi::with_flash(self.flash_chip());
             controller.e11 = self.errata.has(crate::errata::RP2350_E11);
             if let Some(old) = &mut self.periph.qmi {
                 controller.inherit_psram(old);
@@ -7507,12 +7534,10 @@ impl Rp2350System {
         }
         let region = if self.bus.rom().contains(addr) {
             self.bus.rom()
-        } else if self.bus.xip().contains(addr) {
-            self.bus.xip()
         } else if self.bus.sram().contains(addr) {
             self.bus.sram()
         } else {
-            return None;
+            return self.bus.peek_xip8(addr);
         };
         region.read8(addr)
     }
@@ -7599,7 +7624,7 @@ impl RttMemory for Rp2350System {
                 self.bus
                     .rom()
                     .read8(a)
-                    .or_else(|| self.bus.xip().read8(a))
+                    .or_else(|| self.bus.peek_xip8(a))
                     .or_else(|| self.bus.sram().read8(a))
             };
             if let Some(v) = value {
@@ -9005,7 +9030,6 @@ impl<Ctx, L, const WATCH: bool> WindowFetch<Ctx> for CpuBus<'_, L, WATCH> {
 impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     fn probe_xip(
         q: &crate::qmi::Qmi,
-        bus: &SimpleBus,
         address: u32,
         width: AccessWidth,
         kind: BusAccessKind,
@@ -9015,7 +9039,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         if !address.is_multiple_of(len) {
             return Err(BusError::Alignment { address, width });
         }
-        q.probe_xip(bus, address, len, kind == BusAccessKind::Write, ns)
+        q.probe_xip(address, len, kind == BusAccessKind::Write, ns)
             .then_some(())
             .ok_or(if ns {
                 BusError::Refused { address }
@@ -9710,7 +9734,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
             if address >> 28 == 1
                 && let Some(q) = &self.periph.qmi
             {
-                return Self::probe_xip(q, self.bus, address, width, kind, ns);
+                return Self::probe_xip(q, address, width, kind, ns);
             }
         }
         if kind == BusAccessKind::Read && !address.is_multiple_of(mimop::bus::width_bytes(width)) {
@@ -9938,7 +9962,7 @@ mod tests {
     fn qmi_aux_dma_tx_reaches_external_flash() {
         use super::*;
         let mut sys = Rp2350System::new();
-        sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+        sys.periph.qmi = Some(crate::qmi::Qmi::with_flash(sys.flash_chip()));
         sys.periph.qmi.as_mut().unwrap().write_mapped(
             &mut sys.bus,
             0,
@@ -10234,7 +10258,7 @@ mod tests {
     fn fast_words_decline_without_partial_effects() {
         let mut sys = Rp2350System::new();
         let mut effects = BusEffects::default();
-        sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+        sys.periph.qmi = Some(crate::qmi::Qmi::with_flash(sys.flash_chip()));
         let mut bus = test_bus(&mut sys, &mut effects);
         let end = bus.bus.sram().base() + bus.bus.sram().size() as u32;
         bus.monitor.exclusive_read(1, end - 4, 4);
@@ -17715,7 +17739,7 @@ mod host_input_contract_tests {
     #[test]
     fn rom_xip_uncached_translated_alias_reads_plain_and_slow() {
         let mut sys = Rp2350System::new();
-        sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+        sys.periph.qmi = Some(crate::qmi::Qmi::with_flash(sys.flash_chip()));
         sys.bus
             .xip_mut()
             .load(0x1000_0010, &[0x12, 0x34, 0x56, 0x78]);
@@ -18282,12 +18306,11 @@ impl Rp2350System {
         system.halt_reason = state.halt_reason;
         let map = RP2350_MEMORY_MAP;
         if system.bus.rom().size() != map.rom_size
-            || (system.bus.xip().size() != map.xip_size
-                && system
-                    .periph
-                    .qmi
-                    .as_ref()
-                    .is_none_or(|q| q.flash_size(&system.bus) != map.xip_size))
+            || system
+                .periph
+                .qmi
+                .as_ref()
+                .is_none_or(|q| q.flash_size(&system.bus) != q.flash.capacity)
             || system.bus.sram().size() != system.powered_ram().1
             || system.bus.rom().base() != map.rom_base
             || system.bus.xip().base() != map.xip_base

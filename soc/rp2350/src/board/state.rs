@@ -72,6 +72,11 @@ impl<W: Wiring> SaveState for Board<W> {
             crate::bootrom::BootMode::DirectElf => None,
         };
         let mut system = Rp2350System::from_state_with_rom(soc, rom)?;
+        if system.flash_chip() != self.system.flash_chip() {
+            return Err(StateError::InvalidState(
+                "the state has another flash chip".into(),
+            ));
+        }
         if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }

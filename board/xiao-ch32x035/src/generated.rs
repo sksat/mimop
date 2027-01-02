@@ -64,6 +64,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     pixel: None,
     supply: None,
     regulator_enable: false,
+    flash: None,
 };
 impl Wiring for XiaoCh32x035Wiring {
     const ID: &'static str = CONFIG.id;

@@ -16,11 +16,14 @@ pub trait Wiring: Sized {
     const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = None;
     /// Whether the board has a 3V3_EN pin.
     const REGULATOR_ENABLE: bool = false;
+    const FLASH: mimop::components::spi_nor::FlashChip =
+        mimop::components::spi_nor::FlashChip::winbond(2 << 20);
     const RGB: Option<[u8; 3]> = None;
 }
 impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
+        self.system.set_flash(self.flash_chip());
         self.connect_supply();
         self
     }
@@ -54,6 +57,14 @@ impl<W: Wiring> Board<W> {
             })
             .into_iter()
             .collect()
+    }
+
+    /// The QSPI flash on the board.
+    pub(super) fn flash_chip(&self) -> mimop::components::spi_nor::FlashChip {
+        self.config
+            .as_ref()
+            .and_then(|c| c.flash)
+            .unwrap_or(W::FLASH)
     }
 
     /// Applies what the board itself puts on pins.
@@ -193,7 +204,8 @@ impl<W: Wiring> Board<W> {
     pub fn with_resolved(
         resolved: mimop::errata::ResolvedErrata,
     ) -> Result<Self, mimop::errata::ErrataError> {
-        let system = Rp2040System::with_resolved(resolved)?;
+        let mut system = Rp2040System::with_resolved(resolved)?;
+        system.set_flash(W::FLASH);
         Ok(Self::from_soc(system))
     }
     pub fn new() -> Self {
@@ -212,6 +224,7 @@ impl<W: Wiring> Board<W> {
             firmware_fingerprint: None,
             button_labels: Vec::new(),
         };
+        board.system.set_flash(W::FLASH);
         W::connect(&mut board);
         board.connect_supply();
         board

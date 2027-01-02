@@ -41,6 +41,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     pixel: None,
     supply: Some(mimop::definition::SupplyConfig { name: "VSYS", channel: 3, divider: 3, millivolts: Some(4700) }),
     regulator_enable: true,
+    flash: Some(mimop::components::spi_nor::FlashChip { bytes: 2097152, jedec: [239, 64, 21] }),
 };
 impl BoardMeta for PicoMeta {
     const NAME: &'static str = "Raspberry Pi Pico";
@@ -98,6 +99,7 @@ impl Wiring for PicoWiring {
     const VBUS: Option<u8> = CONFIG.vbus;
     const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;
     const REGULATOR_ENABLE: bool = CONFIG.regulator_enable;
+    const FLASH: mimop::components::spi_nor::FlashChip = CONFIG.flash.unwrap();
     fn pin_by_name(name: &str) -> Option<u8> {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
             .or_else(|| CONFIG.names.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())).map(|(_,p)|*p))

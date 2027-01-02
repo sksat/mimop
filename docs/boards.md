@@ -70,7 +70,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | LED | ✅ | GPIO25 |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
-| Flash | ✅ | 2 MB, identifies itself as a Winbond W25Q16JV |
+| Flash | ✅ | 2 MB Winbond W25Q16JV |
 | BOOTSEL button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RUN pin | ✅ | Resets the chip, and stops it while it is [held low](#run-3v3_en-and-vsys) |
 | VSYS measurement | ✅ | ADC channel 3 (GPIO29) reads a third of VSYS, 4.7 V unless [set](#run-3v3_en-and-vsys) |
@@ -85,7 +85,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | LED | ✅ | GPIO25 |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
-| Flash | ✅ | 4 MB, identifies itself as a Winbond W25Q32 |
+| Flash | ✅ | 4 MB Winbond W25Q32RV, with the busy times and the SFDP table of the W25Q32JV |
 | BOOTSEL button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RUN pin | ✅ | Resets the chip, and stops it while it is [held low](#run-3v3_en-and-vsys) |
 | VSYS measurement | ✅ | ADC channel 3 (GPIO29) reads a third of VSYS, 4.7 V unless [set](#run-3v3_en-and-vsys) |
@@ -129,7 +129,7 @@ released. `run` also exists on the XIAO RP2040 and XIAO RP2350, as their RESET b
 | RGB LED (WS2812) | 🟡 | Data on GPIO12, power on GPIO11. Its colour is not decoded |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
-| Flash | 🟡 | 2 MB. It identifies itself as a Winbond chip, while the board has a GigaDevice GD25Q16 |
+| Flash | ✅ | 2 MB GigaDevice GD25Q16C |
 | BOOT button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RESET button | ✅ | |
 
@@ -143,7 +143,7 @@ released. `run` also exists on the XIAO RP2040 and XIAO RP2350, as their RESET b
 | RGB LED (WS2812) | 🟡 | Data on GPIO22, power on GPIO23. Its colour is not decoded |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
-| Flash | 🟡 | 4 MB Winbond. The board has a 2 MB Puya P25Q16H |
+| Flash | ✅ | 2 MB Puya P25Q16H |
 | BOOT button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RESET button | ✅ | |
 | Battery voltage (GPIO29, switched by GPIO19) | ❌ | |
@@ -344,14 +344,25 @@ same board with `mimop_cli::Cli::new().emulator("./board.toml")?`. Pass the
 same file with `--board` when restoring a saved state. The file contents identify
 the wiring, so even a change to a comment invalidates an old state.
 
-The native runner accepts these MCU models. If you specify a clock, package or
-flash size, it must match the model.
+The native runner accepts these MCU models. If you specify a clock or package, it
+must match the model.
 
 | `identity.mcu` | Package | External clock | Flash in bytes | GPIO numbers |
 |---|---|---|---|---|
 | `atmega328p` | PDIP28, TQFP32, VQFN32 | 16 MHz | 32768 | PB0–PB7 are 0–7, PC0–PC6 are 8–14 and PD0–PD7 are 15–22. ADC6 and ADC7 of the 32-lead packages are 23 and 24. |
-| `rp2040` | QFN56 | 12 MHz | 2097152 | GP0–GP29 are 0–29. |
-| `rp2350` | QFN60 | 12 MHz | 4194304 | GP0–GP29 are 0–29. |
+| `rp2040` | QFN56 | 12 MHz | 65536 to 16777216 (2097152) | GP0–GP29 are 0–29. |
+| `rp2350` | QFN60 | 12 MHz | 65536 to 16777216 (4194304) | GP0–GP29 are 0–29. |
+
+The flash of an RP2040 or RP2350 board is a separate chip. Its size is a power of two,
+and the value in parentheses is used when you leave it out. The chip identifies itself as
+a Winbond W25Q. `jedec` chooses another one by the three bytes of its JEDEC ID. The first
+byte is the maker, such as `0xc8` for GigaDevice or `0x85` for Puya, and the last byte has
+to match the size:
+
+```toml
+[electrical]
+flash = { bytes = 1_048_576, jedec = [0xc8, 0x40, 0x14] }
+```
 
 Save this complete file as `tiny.toml` and run
 `mimop run fw.elf --board ./tiny.toml`. It uses the default RP2040 package,

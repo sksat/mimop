@@ -53,6 +53,7 @@ impl Rp2040System {
         if lost {
             self.bus.sram_mut().as_mut_slice().fill(0);
             self.periph.usb.clear_ram();
+            self.periph.qspi.flash.power_cycle();
             self.flush_code_caches();
             if self
                 .boot_params

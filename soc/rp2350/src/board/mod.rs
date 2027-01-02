@@ -17,6 +17,8 @@ pub trait Wiring: Sized {
     const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = None;
     /// Whether the board has a 3V3_EN pin.
     const REGULATOR_ENABLE: bool = false;
+    const FLASH: mimop::components::spi_nor::FlashChip =
+        mimop::components::spi_nor::FlashChip::winbond(4 << 20);
     type Adc: Copy
         + Default
         + AsRef<[Option<u32>]>
@@ -27,6 +29,7 @@ pub trait Wiring: Sized {
 impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
+        self.system.set_flash(self.flash_chip());
         self.connect_supply();
         self
     }
@@ -60,6 +63,14 @@ impl<W: Wiring> Board<W> {
             })
             .into_iter()
             .collect()
+    }
+
+    /// The QSPI flash on the board.
+    pub(super) fn flash_chip(&self) -> mimop::components::spi_nor::FlashChip {
+        self.config
+            .as_ref()
+            .and_then(|c| c.flash)
+            .unwrap_or(W::FLASH)
     }
 
     /// Applies what the board itself puts on pins.
@@ -177,6 +188,7 @@ impl<W: Wiring> Board<W> {
             host_adc: Default::default(),
             firmware_fingerprint: None,
         };
+        board.system.set_flash(W::FLASH);
         W::connect(&mut board);
         board.connect_supply();
         Ok(board)
@@ -200,6 +212,7 @@ impl<W: Wiring> Board<W> {
             host_adc: Default::default(),
             firmware_fingerprint: None,
         };
+        board.system.set_flash(W::FLASH);
         W::connect(&mut board);
         board.connect_supply();
         board
@@ -230,6 +243,7 @@ impl<W: Wiring> Board<W> {
             host_drive: mimop::board_io::GpioDrive::default(),
             host_adc: Default::default(),
         };
+        board.system.set_flash(W::FLASH);
         W::connect(&mut board);
         board.connect_supply();
         board

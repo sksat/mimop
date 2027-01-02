@@ -91,6 +91,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     pixel: None,
     supply: None,
     regulator_enable: false,
+    flash: None,
 };
 pub const LEDS: [u8; 4] = [13, 14, 15, 16];
 impl Wiring for Nrf52840DkWiring {

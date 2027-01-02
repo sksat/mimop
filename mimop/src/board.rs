@@ -311,8 +311,7 @@ impl std::fmt::Display for LockupReport {
 /// the RP2040 SoC crate. `mimop_rp2040::board` re-exports it unchanged.
 pub trait BoardMeta {
     const NAME: &'static str;
-    /// Informational only — actual XIP size is hardcoded in SoC bus (2MB).
-    /// Will be plumbed to SoC constructor when custom boards need different sizes.
+    /// Bytes of the QSPI flash.
     const FLASH_SIZE: usize;
     const PIN_MAP: &'static [PinMapping];
 }

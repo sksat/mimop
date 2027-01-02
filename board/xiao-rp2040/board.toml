@@ -11,7 +11,7 @@ unused = [
   "GP22", "GP23", "GP24",
 ]
 leds = [{ signal = "GP17", active_low = true }, { signal = "GP16", active_low = true }, { signal = "GP25", active_low = true }]
-flash = { bytes = 2_097_152 }
+flash = { bytes = 2_097_152, jedec = [200, 64, 21] }
 clocks = { external_hz = 12_000_000 }
 usb = {}
 pixel = { power = "GP11", data = "GP12" }

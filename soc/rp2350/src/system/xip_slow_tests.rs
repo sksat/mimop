@@ -3,7 +3,7 @@ use super::*;
 use mimop::rtt_poller::RttMemory;
 
 fn park_xip_for_test(sys: &mut Rp2350System) {
-    sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+    sys.periph.qmi = Some(crate::qmi::Qmi::with_flash(sys.flash_chip()));
     sys.bus
         .xip_mut()
         .load(0x1000_0010, &[0x12, 0x34, 0x56, 0x78]);

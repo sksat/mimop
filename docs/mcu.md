@@ -481,9 +481,8 @@ before the first instruction.
 For RP2040 and RP2350, poll the external NOR status register to wait for
 program or erase completion. XIP cache invalidation is a separate operation.
 Timed serial transactions use typical program and
-erase durations from the [W25Q16JV](https://akizukidenshi.com/goodsaffix/w25q16jv.pdf#page=63)
-and [W25Q32JV](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5059/W25Q32JV_RevI_5-4-21.pdf#page=64)
-AC characteristics. Array bytes change before BUSY clears. Direct boot ROM
+erase durations from the AC characteristics of the flash chip that the
+[board](boards.md) carries, such as the [W25Q16JV](https://akizukidenshi.com/goodsaffix/w25q16jv.pdf#page=63). Array bytes change before BUSY clears. Direct boot ROM
 shortcuts skip the serial delay.
 
 On RP2350, use `--component aps6404` for 8 MiB of PSRAM on QMI CS1.

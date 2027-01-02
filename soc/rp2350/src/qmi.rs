@@ -3,7 +3,7 @@
 //! The flat XIP array is exposed only when the configured transaction is
 //! equivalent to a read of that array for every address and protocol state.
 
-use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop::components::spi_nor::{FlashChip, LineLevel, LineLevels, SpiNor};
 use mimop::derived_clock::DerivedClock;
 use mimop_rp_common::bus::SimpleBus;
 use std::collections::VecDeque;
@@ -186,7 +186,10 @@ impl Qmi {
             self.restricted,
         );
         let psram = self.psram.take();
-        *self = Self::with_capacity(flash.capacity);
+        *self = Self::with_flash(FlashChip {
+            bytes: flash.capacity,
+            jedec: flash.jedec_id,
+        });
         (
             self.cache.exact,
             self.cache.strict,
@@ -401,14 +404,29 @@ impl Qmi {
         self.refresh_read_path();
         self.sync_xip(bus);
     }
-    pub fn with_capacity(bytes: usize) -> Self {
-        let mut qmi = Self::default();
-        qmi.flash.capacity = bytes;
-        qmi.flash.jedec_id[2] = bytes.trailing_zeros() as u8;
-        if bytes > 0x0100_0000 {
+    pub fn with_flash(chip: FlashChip) -> Self {
+        let mut qmi = Self {
+            flash: SpiNor::chip(chip),
+            ..Self::default()
+        };
+        qmi.flash.changed_lines = Some(Default::default());
+        if chip.bytes > 0x0100_0000 {
             qmi.read_path = ReadPath::Slow;
         }
         qmi
+    }
+    /// Solders an erased flash of this type to the bus, which holds its array already.
+    pub(crate) fn set_flash(&mut self, bus: &mut SimpleBus, chip: FlashChip) {
+        self.flash = SpiNor::chip(chip);
+        self.flash.changed_lines = Some(Default::default());
+        self.refresh_read_path();
+        self.sync_xip(bus);
+    }
+    pub fn flash_chip(&self) -> FlashChip {
+        FlashChip {
+            bytes: self.flash.capacity,
+            jedec: self.flash.jedec_id,
+        }
     }
 
     pub fn flash_size(&self, bus: &SimpleBus) -> usize {
@@ -485,14 +503,7 @@ impl Qmi {
         out
     }
 
-    pub(crate) fn probe_xip(
-        &self,
-        bus: &SimpleBus,
-        address: u32,
-        width: u32,
-        write: bool,
-        ns: bool,
-    ) -> bool {
+    pub(crate) fn probe_xip(&self, address: u32, width: u32, write: bool, ns: bool) -> bool {
         if !self.allowed_for(address, ns) {
             return false;
         }
@@ -530,7 +541,7 @@ impl Qmi {
                 } else {
                     self.translate_address(offset)
                 };
-                physical.is_some_and(|a| (a + width) as usize <= self.flash_size(bus))
+                physical.is_some()
             }
             _ => false,
         }
@@ -631,9 +642,8 @@ impl Qmi {
         } else {
             offset as u32
         };
-        if physical as usize + N > self.flash_size(bus) {
-            return None;
-        }
+        // The flash ignores the address bits above its size.
+        let physical = physical & (self.flash.capacity as u32 - 1);
         if !self.cache.exact
             && address >> 24 == 0x10
             && self.cache_enabled()
@@ -641,7 +651,7 @@ impl Qmi {
                 .flash
                 .changed_lines
                 .as_ref()
-                .and_then(|lines| lines.get(&(self.translate_address(address)? & !7)))
+                .and_then(|lines| lines.get(&(physical & !7)))
         {
             let old = *old;
             if !self.stale_allowed(address) {
@@ -650,7 +660,11 @@ impl Qmi {
             return old.get(offset % 8..offset % 8 + N)?.try_into().ok();
         }
         if self.read_path() == ReadPath::Plain {
-            return self.plain_bytes(bus)[offset..offset + N].try_into().ok();
+            return self
+                .plain_bytes(bus)
+                .get(physical as usize..)?
+                .first_chunk()
+                .copied();
         }
         Some(self.read_mapped::<N>(bus, physical))
     }
@@ -678,6 +692,7 @@ impl Qmi {
         } else {
             offset
         };
+        let physical = physical & (self.flash.capacity as u32 - 1);
         self.plain_bytes(bus).get(physical as usize).copied()
     }
 
@@ -1179,7 +1194,7 @@ mod tests {
 
     #[test]
     fn rejects_oversized_restored_direct_fifo() {
-        let mut qmi = Qmi::with_capacity(4 * 1024 * 1024);
+        let mut qmi = Qmi::with_flash(FlashChip::winbond(4 * 1024 * 1024));
         let bus = crate::system::Rp2350System::new().bus;
         for _ in 0..5 {
             qmi.rx.push_back(0);
@@ -1211,7 +1226,7 @@ mod tests {
 
     #[test]
     fn pico2_flash_capacity_matches_its_four_megabyte_array() {
-        let q = Qmi::with_capacity(4 * 1024 * 1024);
+        let q = Qmi::with_flash(FlashChip::winbond(4 * 1024 * 1024));
         assert_eq!(q.flash.capacity, 4 * 1024 * 1024);
         assert_eq!(q.flash.jedec_id, [0xef, 0x40, 0x16]);
     }
@@ -1269,7 +1284,11 @@ mod tests {
             (0x0004_92a8, 0xeb, false, false),
         ];
         for (fmt, command, qe, plain) in cases {
-            let mut q = Qmi::default();
+            // QE of this chip starts at zero.
+            let mut q = Qmi::with_flash(FlashChip {
+                bytes: 2 << 20,
+                jedec: [0xc8, 0x40, 21],
+            });
             let mut data = vec![0xff; q.flash.capacity];
             for (i, byte) in data.iter_mut().enumerate() {
                 *byte = (i as u8).wrapping_mul(73).wrapping_add(19);
@@ -1279,8 +1298,9 @@ mod tests {
                 q.write(4, 0x06 | (1 << 20), &mut data);
                 q.write(0, 1, &mut data);
                 q.write(0, 5, &mut data);
-                q.write(4, 0x31 | (1 << 20), &mut data);
-                q.write(4, 2 | (1 << 20), &mut data);
+                for byte in [0x01, 0, 2] {
+                    q.write(4, byte | (1 << 20), &mut data);
+                }
                 q.write(0, 0, &mut data);
             }
             q.write(0x10, fmt, &mut data);
@@ -1429,7 +1449,7 @@ mod tests {
 
     #[test]
     fn controller_reset_restores_plain_xip_storage() {
-        let mut q = Qmi::with_capacity(4 * 1024 * 1024);
+        let mut q = Qmi::with_flash(FlashChip::winbond(4 * 1024 * 1024));
         let mut bus = mimop_rp_common::bus::SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
         q.write_mapped(&mut bus, 0x14, 0xff, LineLevels::default());
         assert_eq!(q.read_path(), ReadPath::Slow);
@@ -1642,7 +1662,7 @@ fn translated_high_window() {
     let mut b = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
     b.xip_mut().load(0x10000000, &[42; 8]);
     q.write_mapped(&mut b, 0x40, 0x0000_0000, LineLevels::default());
-    assert!(q.probe_xip(&b, 0x10c00000, 4, false, false));
+    assert!(q.probe_xip(0x10c00000, 4, false, false));
     assert_eq!(q.read_alias::<1>(&mut b, 0x10c00000), Some([42]));
     assert_eq!(q.read_alias::<1>(&mut b, 0x10c01000), None);
 }

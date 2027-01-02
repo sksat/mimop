@@ -634,6 +634,8 @@ pub struct BoardConfig<N = Vec<(String, u8)>, S = String> {
     pub supply: Option<SupplyConfig<S>>,
     /// Whether the board has a 3V3_EN pin.
     pub regulator_enable: bool,
+    /// The QSPI flash, when the definition names one.
+    pub flash: Option<crate::components::spi_nor::FlashChip>,
 }
 
 impl<N, S> BoardConfig<N, S> {
