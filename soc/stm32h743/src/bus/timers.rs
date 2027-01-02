@@ -413,10 +413,10 @@ impl Stm32h743Bus {
         let wakeup = self.rtc.registers.interrupts()[2];
         let spdif = self.spdif().is_some_and(|rx| rx.frame_sync());
         let levels = self.adc.comp.value & (signal::COMP1 | signal::COMP2)
-            | self.adc.model.watchdog_outputs() * signal::watchdog(1, 1)
-            | u32::from(frames) * signal::SAI1_FS_A & signal::SAI_FS
-            | u32::from(wakeup) * signal::RTC_WAKEUP
-            | u32::from(spdif) * signal::SPDIF_FRAME;
+            | (self.adc.model.watchdog_outputs() * signal::watchdog(1, 1))
+            | ((u32::from(frames) * signal::SAI1_FS_A) & signal::SAI_FS)
+            | (u32::from(wakeup) * signal::RTC_WAKEUP)
+            | (u32::from(spdif) * signal::SPDIF_FRAME);
         let driven = self
             .timer_requests
             .drive(&mut self.tim, !signal::CLOCKS, levels, self.now);

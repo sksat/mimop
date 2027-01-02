@@ -77,7 +77,7 @@ impl Wave {
         let total = u128::from(now.0 - self.from) * u128::from(self.rate) + u128::from(self.phase);
         self.from = now.0;
         self.phase = (total % u128::from(self.unit)) as u64;
-        total / u128::from(self.unit) & 1 != 0
+        (total / u128::from(self.unit)) & 1 != 0
     }
 }
 
