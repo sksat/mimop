@@ -530,3 +530,39 @@ fn lptim1_lsi_wakes_stop() {
     assert!(!s.is_sleeping(), "{:?}", s.halt_reason());
     assert_eq!(s.cpu_read32(t).unwrap() & 2, 2);
 }
+
+// RM0351 §34.4.11. Input 1 clocks the counter without an internal oscillator.
+#[test]
+fn lptim_counts_pulses_in_stop() {
+    use mimop_stm32l476::gpio::PortId;
+    let mut s = deep(0xbf30, 1);
+    let t = LPTIM1_BASE;
+    for (a, v) in [
+        (RCC_BASE + 0x58, 1 << 31 | 1 << 28),
+        (RCC_BASE + 0x4c, 2),
+        (GPIOB_BASE, !0 ^ 1 << 10),
+        (GPIOB_BASE + 0x20, 1 << 20),
+        (t + 8, 2),
+        (t + 12, 1),
+        (t + 16, 1),
+        (t + 24, 10),
+        (t + 16, 5),
+        (0xe000e108, 2),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    let mut pulses = 0;
+    while s.is_sleeping() {
+        pulses += 1;
+        assert!(pulses < 30);
+        for high in [true, false] {
+            s.bus_mut().set_external(PortId::B, 5, Some(high));
+            s.run_until(Tick(s.current_tick().0 + 500));
+        }
+    }
+    // ENABLE and the start consume five edges. ARRM follows the match on 10.
+    assert!((15..=17).contains(&pulses), "{pulses}");
+    assert_ne!(s.cpu_read32(t).unwrap() & 2, 0);
+}

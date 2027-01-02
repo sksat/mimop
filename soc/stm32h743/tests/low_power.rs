@@ -777,3 +777,40 @@ fn lptim1_peripheral_kernel_clock() {
     s.run_until(Tick(45));
     assert_eq!(s.cpu_read32(t + 28), Ok(40));
 }
+
+// RM0433 §43.4.12. Input 1 clocks the counter without an internal oscillator.
+#[test]
+fn lptim_counts_pulses_in_stop() {
+    let mut s = program(&[0xbf30, 0x2001, 0xe7fe]);
+    s.cpu_mut().primask = true;
+    let t = 0x40002400;
+    for (a, v) in [
+        (R + 0xe8, 1 << 9),
+        (R + 0xe0, 8),
+        (0x58020c00, !0 ^ 1 << 24),
+        (0x58020c24, 1 << 16),
+        (t + 8, 2),
+        (t + 12, 1),
+        (t + 16, 1),
+        (t + 24, 10),
+        (t + 16, 5),
+        (NVIC_ISER0 + 8, 1 << 29),
+        (SCR, 4),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    let mut pulses = 0;
+    while s.is_sleeping() {
+        pulses += 1;
+        assert!(pulses < 30);
+        for high in [true, false] {
+            s.bus_mut().gpio_mut(PortId::D).set_external(12, Some(high));
+            s.run_until(Tick(s.current_tick().0 + 2000));
+        }
+    }
+    // ENABLE and the start consume five edges. ARRM follows the match on 10.
+    assert!((15..=17).contains(&pulses), "{pulses}");
+    assert_ne!(s.cpu_read32(t).unwrap() & 2, 0);
+}

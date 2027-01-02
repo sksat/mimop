@@ -158,3 +158,41 @@ fn lptim_encoder_bits_depend_on_the_instance() {
         }
     }
 }
+
+// RM0444 §26.4.12. Input 1 clocks the counter without an internal oscillator.
+#[test]
+fn lptim_counts_pulses_in_stop() {
+    use mimop_stm32g071::gpio::PortId;
+    let mut s = system();
+    s.bus_mut().load_flash(64, &[0x30, 0xbf, 0xfe, 0xe7]);
+    let t = 0x4000_7c00;
+    for (a, v) in [
+        (APB_ENR, 1 << 31),
+        (0x4002_1034, 2),
+        (0x5000_0400, !0 ^ 1 << 10),
+        (0x5000_0420, 5 << 20),
+        (t + 8, 2),
+        (t + 12, 1),
+        (t + 16, 1),
+        (t + 24, 10),
+        (t + 16, 5),
+        (0xe000_e100, 1 << 17),
+        (0xe000_ed10, 4),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(1000));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    let mut pulses = 0;
+    while s.is_sleeping() {
+        pulses += 1;
+        assert!(pulses < 30);
+        for high in [true, false] {
+            s.bus_mut().set_external(PortId::B, 5, Some(high));
+            s.run_until(Tick(s.current_tick().0 + 500));
+        }
+    }
+    // ENABLE and the start consume five edges. ARRM follows the match on 10.
+    assert!((15..=17).contains(&pulses), "{pulses}");
+    assert_ne!(s.cpu_read32(t).unwrap() & 2, 0);
+}
