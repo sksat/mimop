@@ -29,6 +29,7 @@ impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             companion,
+            wired: _, // set again before each run
             wiring: _,
             config: _,
             firmware_fingerprint,
@@ -121,6 +122,7 @@ impl<W: Wiring> SaveState for Board<W> {
             None
         };
         *self = Self {
+            wired: None,
             companion,
             wiring: std::marker::PhantomData,
             config: self.config.clone(),

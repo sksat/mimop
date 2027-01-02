@@ -2,6 +2,7 @@ use mimop::{
     BoardRegistry,
     network::{Delay, Network},
     record::input::*,
+    state::StateCodec,
 };
 use std::time::Duration;
 
@@ -233,4 +234,96 @@ fn a_cable_needs_two_free_connectors() {
         .unwrap();
     let result = network.connect_ethernet(&["a", "b"], Delay::default());
     assert_eq!(result.unwrap_err().to_string(), in_use);
+}
+
+/// Two Picos with every pin of `wires` connected to the other board.
+fn picos(firmware: [&[u8]; 2], wires: &[[&str; 2]]) -> Network {
+    let mut registry = BoardRegistry::new();
+    registry.register("pico", mimop_pico::Pico::new);
+    let mut network = Network::new();
+    for (id, firmware) in ["a", "b"].into_iter().zip(firmware) {
+        let mut emulator = registry.create("pico").unwrap();
+        emulator.load_firmware(firmware).unwrap();
+        network.add(id, emulator).unwrap();
+    }
+    for &[a, b] in wires {
+        network.connect(&[("a", a), ("b", b)]).unwrap();
+    }
+    network
+}
+
+/// Runs the boards ahead of each other and in step, and compares everything they hold.
+fn compare_with_steps(make: impl Fn() -> Network, runs: u32, label: &str) {
+    let (mut ahead, mut steps) = (make(), make());
+    steps.run_in_step();
+    for run in 1..=runs {
+        let time = Duration::from_nanos(37_000 * u64::from(run % 7) + 1);
+        for network in [&mut ahead, &mut steps] {
+            network.run_for(time).unwrap();
+        }
+        for id in ["a", "b"] {
+            let [x, y] = [&ahead, &steps].map(|network| network.board(id).unwrap());
+            assert_eq!(x.current_tick(), y.current_tick(), "{label}: {id} {run}");
+            let [p, q] = [x, y].map(|board| board.save_state_with(StateCodec::Postcard).unwrap());
+            assert!(
+                p == q,
+                "{label}: {id} differs in run {run}\n{}\n{}",
+                x.debug_summary(),
+                y.debug_summary()
+            );
+        }
+        for id in ["a", "b"] {
+            let [x, y] = [&mut ahead, &mut steps].map(|n| n.take_uart_tx(id, 0).unwrap());
+            assert_eq!(x, y, "{label}: {id} {run}");
+        }
+    }
+}
+
+/// `variant` selects what else looks at the pins, see `link_mix.c`.
+fn running_ahead_gives_the_result_of_running_in_step(variant: u32) {
+    for seed in [[1, 77], [2024, 9]] {
+        let build = |seed: u32| {
+            let flags = [format!("-DVARIANT={variant}"), format!("-DSEED={seed}")];
+            mimop_testkit::firmware::build_rp2040_c(
+                "mimop/tests/firmware/link_mix.c",
+                &flags.each_ref().map(String::as_str),
+            )
+        };
+        let (Some(a), Some(b)) = (build(seed[0]), build(seed[1])) else {
+            return;
+        };
+        let wires = [
+            ["GP4", "GP5"],
+            ["GP5", "GP4"],
+            ["GP6", "GP7"],
+            ["GP7", "GP6"],
+        ];
+        let wires = wires.into_iter().chain([["GP8", "GP9"], ["GP9", "GP8"]]);
+        let wires: Vec<_> = wires.take(if variant == 2 { 6 } else { 4 }).collect();
+        compare_with_steps(
+            || picos([&a, &b], &wires),
+            40,
+            &format!("{variant} {seed:?}"),
+        );
+    }
+}
+#[test]
+fn running_ahead_with_uart_and_gpio() {
+    running_ahead_gives_the_result_of_running_in_step(0);
+}
+#[test]
+fn running_ahead_with_gpio_interrupts() {
+    running_ahead_gives_the_result_of_running_in_step(1);
+}
+#[test]
+fn running_ahead_with_pwm_input() {
+    running_ahead_gives_the_result_of_running_in_step(2);
+}
+#[test]
+fn running_ahead_with_changing_baud_rates() {
+    running_ahead_gives_the_result_of_running_in_step(3);
+}
+#[test]
+fn running_ahead_with_watchdog_resets() {
+    running_ahead_gives_the_result_of_running_in_step(4);
 }

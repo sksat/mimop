@@ -680,6 +680,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         // === Load/Store Multiple ===
         DecodedInsn::Ldm { rn, register_list } => {
             let mut addr = state.read_reg(rn);
+            bus.before_transfer(ctx, addr, register_list.count_ones())?;
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
                     let value = bus.read32(ctx, addr)?;
@@ -694,6 +695,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         }
         DecodedInsn::Stm { rn, register_list } => {
             let mut addr = state.read_reg(rn);
+            bus.before_transfer(ctx, addr, register_list.count_ones())?;
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
                     bus.write32(ctx, addr, state.read_reg(i))?;
@@ -708,6 +710,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Push { register_list, lr } => {
             let count = register_list.count_ones() + lr as u32;
             let mut addr = state.sp().wrapping_sub(count * 4);
+            bus.before_transfer(ctx, addr, count)?;
             state.set_sp(addr);
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
@@ -721,6 +724,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         }
         DecodedInsn::Pop { register_list, pc } => {
             let mut addr = state.sp();
+            bus.before_transfer(ctx, addr, register_list.count_ones() + pc as u32)?;
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
                     let value = bus.read32(ctx, addr)?;

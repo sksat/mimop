@@ -180,6 +180,34 @@ pub fn build_h743_eth_ping_with_flags(flags: &[&str]) -> Option<Vec<u8>> {
     Some(read_elf(&elf))
 }
 
+/// Build C for the RP2040 that starts at `reset_handler` and uses `pico.h` of the CLI tests.
+/// `source` is relative to the workspace.
+pub fn build_rp2040_c(source: &str, flags: &[&str]) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc"]) {
+        return None;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let out = build_scratch_dir();
+    let elf = out.join("firmware.elf");
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .current_dir(root)
+            .args(["-mcpu=cortex-m0plus", "-mthumb", "-nostdlib"])
+            .args([
+                "-ffreestanding",
+                "-Os",
+                "-fno-jump-tables",
+                "-Wl,--build-id=none",
+            ])
+            .arg("-Tsoc/rp2040/tests/firmware/minimal.ld")
+            .arg("-Icli/tests/fixtures/scenario")
+            .args(flags)
+            .args(["cli/tests/fixtures/scenario/_startup.s", source, "-o"])
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
+}
+
 fn build_stm32_asm(
     manifest_dir: &str,
     name: &str,

@@ -67,6 +67,14 @@ impl Rp2040System {
 pub(super) struct ScsBus<'a, const WATCH: bool = true>(pub(super) CpuBus<'a, WATCH>);
 
 impl<const WATCH: bool> BusAccessor<MasterId> for ScsBus<'_, WATCH> {
+    fn before_transfer(
+        &mut self,
+        ctx: &MasterId,
+        address: u32,
+        words: u32,
+    ) -> Result<(), BusError> {
+        self.0.before_transfer(ctx, address, words)
+    }
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
         self.0.read8(ctx, address)
     }

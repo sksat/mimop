@@ -148,6 +148,8 @@ pub struct Board<W: Wiring> {
     wiring: std::marker::PhantomData<W>,
     config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Rp2040System,
+    /// Pins wired to other boards, and until when their levels are known.
+    wired: Option<(u32, Tick)>,
     bootsel_pressed: bool,
     circuit: Option<GpioComponents>,
     host_drive: mimop::board_io::GpioDrive,
@@ -206,6 +208,7 @@ impl<W: Wiring> Board<W> {
     pub fn new() -> Self {
         let mut board = Self {
             companion: None,
+            wired: None,
             wiring: std::marker::PhantomData,
             config: None,
             system: Rp2040System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
@@ -232,6 +235,7 @@ impl<W: Wiring> Board<W> {
     pub fn from_soc(system: Rp2040System) -> Self {
         let mut board = Self {
             companion: None,
+            wired: None,
             wiring: std::marker::PhantomData,
             config: None,
             firmware_fingerprint: None,
@@ -380,6 +384,10 @@ impl<W: Wiring> Board<W> {
     pub fn run_until(&mut self, limit: Tick) {
         // Fast path: no circuit to propagate — run the tight SoC loop
         // without per-step circuit checks and Option construction.
+        if let Some((pins, known)) = self.wired {
+            self.system.run_ahead(limit, pins, known);
+            return;
+        }
         if self.circuit.is_none() && self.companion.is_none() {
             self.system.run_until_time(limit);
             return;
@@ -825,6 +833,20 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         pin: u8,
         level: Option<bool>,
     ) -> Result<(), mimop::board_io::InputError> {
+        self.drive_gpio_at(pin, level, self.system.time())
+    }
+    fn run_ahead(&mut self, pins: u64, known_until: Tick) -> bool {
+        // A circuit and a USB device are stepped together with the board.
+        let alone = self.circuit.is_none() && self.companion.is_none();
+        self.wired = (alone && pins != 0).then_some((pins as u32, known_until));
+        alone
+    }
+    fn drive_gpio_at(
+        &mut self,
+        pin: u8,
+        level: Option<bool>,
+        at: Tick,
+    ) -> Result<(), mimop::board_io::InputError> {
         if pin >= 30 {
             return Err(mimop::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
@@ -845,8 +867,8 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
                 self.host_drive.level &= !bit;
             }
         }
-        self.system
-            .set_gpio_drive(self.host_drive.drive as u32, self.host_drive.level as u32);
+        let (mask, level) = (self.host_drive.drive as u32, self.host_drive.level as u32);
+        self.system.set_gpio_drive_at(mask, level, at);
         Ok(())
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), mimop::board_io::InputError> {

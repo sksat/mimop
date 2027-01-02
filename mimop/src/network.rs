@@ -1,10 +1,11 @@
 //! Boards that run together, with wires between their pins.
 //!
-//! The board that is furthest behind runs one instruction at a time. What an instruction does
-//! to a pad takes effect at its end, and another board sees it at the first instruction
-//! boundary at or after that moment. The result does not depend on the order of the boards.
-//! Boards without wires run further at a time, as nothing reaches them before the
-//! [latency](Delay::latency) of the cable.
+//! What an instruction does to a pad takes effect at its end, and another board sees it at the
+//! first instruction boundary at or after that moment. The result does not depend on the order
+//! of the boards. The wires are known up to the board that is furthest behind. A board that can
+//! [run ahead](crate::board_io::BoardInput::run_ahead) goes on from there until it needs a newer
+//! level, the others run one instruction at a time. Boards without wires run further, as nothing
+//! reaches them before the [latency](Delay::latency) of the cable.
 use crate::{
     Emulator, InputError, RunError, SessionBoard,
     board_io::PadDrive,
@@ -129,9 +130,17 @@ struct Member {
     inbox: BTreeMap<(Time, usize, u64), Vec<u8>>,
 }
 impl Member {
+    /// Whether the board may pass `known`, the time before which its wires are known.
+    fn run_ahead(&mut self, known: Time) -> bool {
+        let pins = self.pads.iter().filter(|pad| pad.pin < 64);
+        let pins = pins.fold(0, |pins, pad| pins | 1 << pad.pin);
+        let known = Tick(self.timeline.due_tick(known));
+        self.session.runs_segments() && self.board.run_ahead(pins, known)
+    }
     /// Run until `until`, or one instruction if that is not in the future. A change of the
-    /// clock ends the run early, so that its ticks can be told in time.
-    fn run(&mut self, until: Time) -> Result<(), RunError> {
+    /// clock ends the run early, so that its ticks can be told in time. So does a level that a
+    /// board which runs ahead has to wait for.
+    fn run(&mut self, until: Time, ahead: bool) -> Result<(), RunError> {
         let before = self.board.current_tick();
         let limit = self.timeline.due_tick(until).max(before.0 + 1);
         self.session
@@ -144,7 +153,7 @@ impl Member {
                 reason: self.board.halt_reason().unwrap_or("halted").into(),
             });
         }
-        if tick <= before {
+        if tick <= before && !ahead {
             return Err(RunError::NoProgress(tick));
         }
         Ok(())
@@ -192,6 +201,7 @@ pub struct Network {
     conflicts: Vec<Conflict>,
     /// The end of the last run, which the boards may have overshot.
     end: Time,
+    in_step: bool,
 }
 
 /// What the drives add up to, and whether outputs disagree. Low wins such a conflict, as it
@@ -265,6 +275,13 @@ impl Network {
             inbox: BTreeMap::new(),
         });
         Ok(())
+    }
+
+    /// Run one instruction at a time on every wired board, the reference for
+    /// [running ahead](crate::board_io::BoardInput::run_ahead).
+    #[doc(hidden)]
+    pub fn run_in_step(&mut self) {
+        self.in_step = true;
     }
 
     /// Connect pins, given as the name of the board and of its pin.
@@ -445,6 +462,7 @@ impl Network {
         while self.now() < self.end {
             self.advance(Some(self.end))?;
         }
+        self.deliver()?;
         Ok(())
     }
 
@@ -452,6 +470,7 @@ impl Network {
     /// [`run_for`](Self::run_for) counts from there.
     pub fn step(&mut self) -> Result<(), NetworkError> {
         self.advance(None)?;
+        self.deliver()?;
         self.end = self.end.max(self.now());
         Ok(())
     }
@@ -465,10 +484,19 @@ impl Network {
         let first = peers.map(|&peer| self.members[peer].now).min();
         first.map_or(Time::MAX, |now| now + attoseconds(lan.delay.latency))
     }
-    /// Run each board as far as the others allow, up to `end`, or one instruction on those that
-    /// are furthest behind.
-    fn advance(&mut self, end: Option<Time>) -> Result<(), NetworkError> {
-        let now = self.now();
+    /// The time before which every change on the wires of a board has reached it.
+    fn known_until(&self, index: usize) -> Time {
+        let wired = self.members.iter().enumerate();
+        let others = wired.filter(|(i, member)| *i != index && !member.pads.is_empty());
+        // A change comes at the end of an instruction, so after the time that its board shows.
+        let now = others.map(|(_, member)| member.now).min();
+        let now = now.map_or(Time::MAX, |now| now + 1);
+        let next = self.pending.first_key_value();
+        next.map_or(now, |(&(at, ..), _)| now.min(at))
+    }
+    /// Bring to the other boards every change up to the time that all wired boards have reached.
+    /// Returns that time.
+    fn deliver(&mut self) -> Result<Time, NetworkError> {
         let wired = self.members.iter().filter(|m| !m.pads.is_empty());
         let wired = wired.map(|m| m.now).min().unwrap_or(Time::MAX);
         // No board can change a pad at or before `wired` any more.
@@ -492,25 +520,35 @@ impl Network {
                 self.settle(net, at).map_err(|e| self.input_error(e))?;
             }
         }
+        Ok(wired)
+    }
+    /// Run each board as far as the others allow, up to `end`, or one instruction on those that
+    /// are furthest behind.
+    fn advance(&mut self, end: Option<Time>) -> Result<(), NetworkError> {
+        let now = self.now();
+        let wired = self.deliver()?;
         for index in 0..self.members.len() {
             let horizon = self.lan_horizon(index);
+            let known = self.known_until(index);
             let member = &mut self.members[index];
+            let runs = match end {
+                None => member.now == now,
+                Some(end) => member.now < end.min(horizon),
+            };
+            if !runs {
+                continue;
+            }
+            let wired_board = !member.pads.is_empty();
+            let ahead = wired_board && !self.in_step && member.run_ahead(known);
             let until = match end {
-                None if member.now == now => now,
-                Some(end) if member.now < end.min(horizon) => {
-                    if member.pads.is_empty() {
-                        end.min(horizon)
-                    } else if member.now == wired {
-                        wired
-                    } else {
-                        continue;
-                    }
-                }
+                Some(end) if ahead || !wired_board => end.min(horizon),
+                None => now,
+                _ if member.now == wired => wired,
                 _ => continue,
             };
             member.receive_frames();
             let arrival = member.inbox.keys().next().map_or(Time::MAX, |key| key.0);
-            if let Err(source) = member.run(until.min(arrival)) {
+            if let Err(source) = member.run(until.min(arrival), ahead) {
                 member.now = member.timeline.time_at(member.board.current_tick().0);
                 return Err(NetworkError::Run {
                     board: member.id.clone(),
@@ -605,9 +643,10 @@ impl Network {
                 continue;
             }
             pad.input = level;
+            let at = Tick(member.timeline.due_tick(at));
             member
                 .board
-                .drive_gpio(pad.pin, level)
+                .drive_gpio_at(pad.pin, level, at)
                 .map_err(|error| (index, error))?;
         }
         if conflict && !self.nets[net].conflict && self.conflicts.len() < MAX_CONFLICTS {

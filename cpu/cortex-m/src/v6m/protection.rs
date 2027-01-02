@@ -221,6 +221,9 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
 }
 
 impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> BusAccessor<Ctx> for ProtectedBus<B, Ctx, N> {
+    fn before_transfer(&mut self, ctx: &Ctx, address: u32, words: u32) -> Result<(), BusError> {
+        self.inner.before_transfer(ctx, address, words)
+    }
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
         self.check(address, 1, Access::Read)?;
         self.inner.read8(ctx, address)

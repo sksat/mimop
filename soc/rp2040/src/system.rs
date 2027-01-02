@@ -6,6 +6,7 @@ pub mod reset;
 mod sysctrl;
 mod usb;
 mod usb_boot;
+mod wired;
 use std::collections::HashMap;
 
 use mimop::board::{FaultPolicy, LockupReport, UartRxAccept};
@@ -736,6 +737,24 @@ pub(crate) struct StepEffects {
     batch_break: bool,
     #[serde(skip)]
     rtc_lazy: bool,
+    /// The tick from which on the levels of pins wired to other boards are unknown.
+    #[serde(skip)]
+    inputs_known_until: KnownUntil,
+    /// Set by an access that needs such a level, and was not made.
+    #[serde(skip)]
+    waits_for_input: bool,
+    /// Set by every CPU access that may write a register.
+    #[serde(skip)]
+    wrote: bool,
+}
+/// A tick; everything is known by default.
+#[derive(Clone, Copy)]
+struct KnownUntil(u64);
+
+impl Default for KnownUntil {
+    fn default() -> Self {
+        Self(u64::MAX)
+    }
 }
 
 impl StepEffects {
@@ -4473,6 +4492,9 @@ impl Rp2040System {
             self.effects.batch_break = false;
             if !self.core0.is_parked() {
                 self.step_cpu(0);
+                if self.effects.waits_for_input {
+                    return true;
+                }
                 if self.effects.batch_break {
                     self.batch_exits += 1;
                     self.tick_body::<false, true>();
@@ -4862,6 +4884,9 @@ impl Rp2040System {
             return true;
         }
         if let Some(result) = slow_result {
+            if self.effects.waits_for_input {
+                return true;
+            }
             self.batch_exits += 1;
             self.finish_cpu_step::<CHECKED>(CORE, result);
             if self.effects.batch_break {
@@ -6050,6 +6075,9 @@ impl Rp2040System {
         result: Result<(), execute::CpuError>,
     ) {
         if let Err(e) = result {
+            if self.effects.waits_for_input {
+                return;
+            }
             self.handle_cpu_error(core_id, e);
         }
         let requests = if core_id == 0 {
@@ -6951,26 +6979,30 @@ impl Rp2040System {
         if self.periph.io_bank0.irq_enabled() {
             self.sample_gpio_irq();
         }
-        let pin_levels = self.gpio_pin_level();
-        let hi = u64::from(self.periph.sio.gpio_hi_in) << 32;
-        self.periph.syscfg.inputs.edge(
-            self.current_tick.0,
-            hi | u64::from(previous),
-            hi | u64::from(pin_levels),
-        );
-        self.periph.sio.gpio.set_input(pin_levels);
-        let time = self.time().0;
-        let p = &mut self.periph;
-        p.io_bank0
-            .sample_uart_inputs(time, pin_levels.into(), &mut p.uart0, &mut p.uart1);
+        self.enter_pin_levels(previous, self.current_tick.0);
         self.periph
             .spi_bus
-            .pads(&self.periph.io_bank0, pin_levels.into());
+            .pads(&self.periph.io_bank0, self.gpio_pin_level().into());
         self.sample_strip();
         if self.periph.i2c_bus.wired() {
             self.periph.sync_i2c(self.current_tick.0);
         }
         self.periph.sample_usb_power();
+    }
+
+    /// Bring new pad levels to GPIO_IN and the UART receivers as of `tick`.
+    fn enter_pin_levels(&mut self, previous: u32, tick: u64) {
+        let pin_levels = self.gpio_pin_level();
+        let hi = u64::from(self.periph.sio.gpio_hi_in) << 32;
+        self.periph
+            .syscfg
+            .inputs
+            .edge(tick, hi | u64::from(previous), hi | u64::from(pin_levels));
+        self.periph.sio.gpio.set_input(pin_levels);
+        let p = &mut self.periph;
+        let time = p.sys_clock.time(tick);
+        p.io_bank0
+            .sample_uart_inputs(time, pin_levels.into(), &mut p.uart0, &mut p.uart1);
     }
 
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
@@ -8111,6 +8143,10 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     /// tick and stay window-local, with a core 0 read setting the timer
     /// dispatch hint.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        if self.current_tick.0 >= self.effects.inputs_known_until.0 && !self.effects.allows(address)
+        {
+            return None;
+        }
         if self.periph.clocks.off != 0 && self.periph.clocks.off & gate::endpoint(address) != 0 {
             return None;
         }
@@ -8274,6 +8310,11 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
     /// effects (GPIO dirty, FIFO events) propagate to the step loop.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        self.effects.wrote = true;
+        if self.current_tick.0 >= self.effects.inputs_known_until.0 && !self.effects.allows(address)
+        {
+            return false;
+        }
         if self.periph.clocks.off != 0 && self.periph.clocks.off & gate::endpoint(address) != 0 {
             return false;
         }
@@ -8539,6 +8580,22 @@ impl<const WATCH: bool> CpuBus<'_, WATCH> {
 }
 
 impl<'a, const WATCH: bool> BusAccessor<MasterId> for CpuBus<'a, WATCH> {
+    #[inline(always)]
+    fn before_transfer(
+        &mut self,
+        _ctx: &MasterId,
+        address: u32,
+        words: u32,
+    ) -> Result<(), BusError> {
+        if !Self::is_memory_candidate(address)
+            && self.current_tick.0 >= self.effects.inputs_known_until.0
+            && !(0..words).all(|i| self.effects.allows(address.wrapping_add(i * 4)))
+        {
+            return Err(BusError::Unmapped { address });
+        }
+        Ok(())
+    }
+
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
         if WATCH && self.periph.clocks.bus_until > self.current_tick.0 {
             self.check_bus(ctx, address, 2)?;

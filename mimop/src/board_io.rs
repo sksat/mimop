@@ -1,5 +1,6 @@
 use crate::bus_component::{BusComponentInfo, BusComponentSpec};
 use crate::fault::{Fault, FaultCapabilities};
+use crate::time::Tick;
 use std::fmt;
 
 /// One board-held host stimulus layer, independent of circuit and fixed wiring.
@@ -293,6 +294,20 @@ pub trait BoardInput {
     }
     fn drive_gpio(&mut self, _pin: u8, _level: Option<bool>) -> Result<(), InputError> {
         Err(InputError::Unsupported("GPIO drive".into()))
+    }
+    /// Say which pins are wired to other boards and that their levels are final before
+    /// `known_until`, which is in the future. Whether [`Board::run_until`] may then pass that
+    /// tick. It returns early when what the board does to one of these pins changes, and before
+    /// it does anything that depends on a level it does not know yet. This holds until the next
+    /// call, which may name no pins.
+    ///
+    /// [`Board::run_until`]: crate::board::Board::run_until
+    fn run_ahead(&mut self, _pins: u64, _known_until: Tick) -> bool {
+        false
+    }
+    /// Change what drives a pin from `_at` on, which is past for a board that ran ahead.
+    fn drive_gpio_at(&mut self, pin: u8, level: Option<bool>, _at: Tick) -> Result<(), InputError> {
+        self.drive_gpio(pin, level)
     }
     fn set_button(&mut self, _name: &str, _pressed: bool) -> Result<(), InputError> {
         Err(InputError::Unsupported("button".into()))

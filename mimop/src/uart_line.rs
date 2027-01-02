@@ -41,14 +41,23 @@ impl RxFrame {
     }
 }
 
-impl Frame {
-    /// The middle of a bit, counted from the start bit.
-    fn sample_tick(&self, bit: u8) -> u64 {
-        let (num, den) = self.timing.bit_ticks;
+impl FrameTiming {
+    /// The middle of a bit, counted from the start bit, of a frame that starts at `start`.
+    fn sample_tick(&self, start: u64, bit: u8) -> u64 {
+        let (num, den) = self.bit_ticks;
         let ticks =
             (u128::from(2 * u16::from(bit) + 1) * u128::from(num)).div_ceil(2 * u128::from(den));
-        self.start
-            .saturating_add(ticks.try_into().unwrap_or(u64::MAX))
+        start.saturating_add(ticks.try_into().unwrap_or(u64::MAX))
+    }
+    /// When the stop bit of a frame that starts at `start` is sampled.
+    fn due(&self, start: u64) -> u64 {
+        self.sample_tick(start, self.bits + 1)
+    }
+}
+
+impl Frame {
+    fn sample_tick(&self, bit: u8) -> u64 {
+        self.timing.sample_tick(self.start, bit)
     }
     fn level(&self, bit: u8) -> bool {
         let at = self.sample_tick(bit);
@@ -78,19 +87,22 @@ impl RxLine {
         } else if let Some(timing) = timing
             && !high
         {
-            let mut frame = Frame {
+            self.frame = Some(Frame {
                 start: now,
                 timing,
                 edges: vec![],
-                due: 0,
-            };
-            frame.due = frame.sample_tick(timing.bits + 1);
-            self.frame = Some(frame);
+                due: timing.due(now),
+            });
         }
     }
     /// When the stop bit of the current frame is sampled.
     pub fn due(&self) -> Option<u64> {
         self.frame.as_ref().map(|frame| frame.due)
+    }
+    /// When the next frame can be complete at the earliest, if every level before `known` is
+    /// known. Edges may still be [`set`](Self::set) for a time from `known` on.
+    pub fn earliest_due(&self, known: u64, timing: FrameTiming) -> u64 {
+        self.due().unwrap_or_else(|| timing.due(known))
     }
     /// Take the current frame if its stop bit has been sampled.
     pub fn take(&mut self, now: u64) -> Option<RxFrame> {

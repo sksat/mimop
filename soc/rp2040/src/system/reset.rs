@@ -307,6 +307,7 @@ impl Rp2040System {
         self.refresh_watchdog_debug_pause();
         self.effects = StepEffects {
             gpio_dirty: true,
+            inputs_known_until: self.effects.inputs_known_until,
             ..StepEffects::default()
         };
         self.batch_dma_escaped = false;

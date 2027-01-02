@@ -134,6 +134,11 @@ pub trait BusAccessor<Ctx> {
     fn core_id(&self, _ctx: &Ctx) -> Option<usize> {
         None
     }
+    /// Called before an instruction moves `words` words from or to `address` on. After an
+    /// error it has changed nothing, so it can be executed again.
+    fn before_transfer(&mut self, _ctx: &Ctx, _address: u32, _words: u32) -> Result<(), BusError> {
+        Ok(())
+    }
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>;
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError>;
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>;

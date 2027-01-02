@@ -128,6 +128,12 @@ impl IoBank0 {
         }
         selected
     }
+    pub fn txd_pins(&self, uart: usize) -> u64 {
+        self.uart_pins(4 * uart)
+    }
+    pub fn rxd_pins(&self, uart: usize) -> u64 {
+        self.uart_pins(4 * uart + 1)
+    }
     /// What the transmitters drive onto their pads, as levels and output enables.
     pub fn txd_outputs(&self, now: u64, ports: [&crate::pl011::Uart; 2]) -> (u64, u64) {
         let (mut out, mut oe) = (0, 0);

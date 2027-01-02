@@ -642,13 +642,17 @@ impl<'a> Session<'a> {
         }
         Ok(true)
     }
+    /// Whether [`Self::advance_segment`] may run more than one instruction.
+    pub(crate) fn runs_segments(&self) -> bool {
+        !self.opts.step_mode && self.recorder.is_none()
+    }
     /// Advance to a tick, or only until the clock changes or an input is due.
     pub(crate) fn advance_segment<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         limit: u64,
     ) -> Result<(), String> {
-        if self.opts.step_mode || self.recorder.is_some() {
+        if !self.runs_segments() {
             self.step(board)?;
             return Ok(());
         }

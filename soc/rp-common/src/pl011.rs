@@ -844,6 +844,29 @@ impl Uart {
         }
     }
 
+    /// When the next bit of the current character starts on TXD, as [`Self::tx_pad`] shows it.
+    pub fn next_tx_bit(&self, now: u64) -> Option<u64> {
+        let (Some((_, due)), Some((num, den))) = (self.tx_shift, self.programmed_bit_ticks())
+        else {
+            return None;
+        };
+        let (num, den) = (u128::from(num), u128::from(den));
+        let carry = den - 1;
+        // Bits that are left, in the unit of `num`, as `tx_pad` rounds them.
+        let left = |rest: u128| rest.saturating_sub(carry).div_ceil(num);
+        let phase = u128::from(self.tx_frame_phase_acc);
+        let rest = u128::from(due.saturating_sub(now)) * den + phase;
+        let fewer = left(rest).checked_sub(1)? * num + carry;
+        let before = fewer.saturating_sub(phase) / den;
+        Some(due.saturating_sub(before.try_into().unwrap_or(u64::MAX)))
+    }
+
+    /// When the frame on TX ends, if there is one.
+    #[inline]
+    pub fn tx_frame_end(&self) -> Option<u64> {
+        self.tx_shift.map(|(_, due)| due)
+    }
+
     /// Earliest TX transition; an idle transmitter with queued data starts at `now`.
     pub fn next_tx_due(&self, now: u64) -> Option<u64> {
         if !self.tx_wire_enabled {
@@ -1077,18 +1100,31 @@ impl Uart {
             return;
         }
         self.finish_line_frame(now);
-        let receiving = self.is_enabled() && self.is_rx_enabled() && self.cr & CR_LBE == 0;
-        let timing = self
-            .programmed_bit_ticks()
-            .filter(|_| receiving)
-            .map(|bit_ticks| FrameTiming {
-                bit_ticks,
-                bits: (self.data_bits() + u32::from(self.lcr_h & LCR_H_PEN != 0)) as u8,
-            });
+        let timing = self.rx_timing();
         self.rx_line
             .get_or_insert_with(|| RxLine::new(true))
             .set(high, now, timing);
         self.refresh_wire_state();
+    }
+
+    /// What the receiver expects on RXD, or `None` while it does not look at the pin.
+    fn rx_timing(&self) -> Option<FrameTiming> {
+        let receiving = self.is_enabled() && self.is_rx_enabled() && self.cr & CR_LBE == 0;
+        let bit_ticks = self.programmed_bit_ticks().filter(|_| receiving)?;
+        Some(FrameTiming {
+            bit_ticks,
+            bits: (self.data_bits() + u32::from(self.lcr_h & LCR_H_PEN != 0)) as u8,
+        })
+    }
+
+    /// Until when no change of RXD from `known` on can show anywhere in the block. A frame does
+    /// so when its stop bit is sampled.
+    pub fn rx_line_free_until(&self, known: u64) -> u64 {
+        match (&self.rx_line, self.rx_timing()) {
+            (Some(line), Some(timing)) => line.earliest_due(known, timing),
+            (None, Some(timing)) => RxLine::new(true).earliest_due(known, timing),
+            (_, None) => u64::MAX,
+        }
     }
 
     fn data_bits(&self) -> u32 {
@@ -1368,6 +1404,28 @@ mod tests {
         uart.write(0x030, 0x301);
         uart.set_rx_line(true, 61 * bit);
         assert_eq!(uart.next_wire_due(), u64::MAX);
+    }
+
+    #[test]
+    fn the_next_bit_is_the_next_change_of_the_line() {
+        for divisor in [26 * 64 + 3, 67 * 64 + 52, 64] {
+            let mut uart = Uart::new();
+            uart.write(0x24, divisor >> 6);
+            uart.write(0x28, divisor & 63);
+            uart.write(0x2c, 0x60);
+            uart.write(0x30, 0x301);
+            // It differs from the start bit, and each bit from the one before.
+            uart.write(0, 0x55);
+            uart.commit_due_tx(0);
+            let mut now = 0;
+            for _ in 0..9 {
+                let next = uart.next_tx_bit(now).unwrap();
+                assert!(next > now);
+                assert_eq!(uart.tx_pad(next - 1), uart.tx_pad(now));
+                assert_ne!(uart.tx_pad(next), uart.tx_pad(now), "{divisor} {next}");
+                now = next;
+            }
+        }
     }
 
     #[test]

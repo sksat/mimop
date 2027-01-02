@@ -49,6 +49,7 @@ impl Retention {
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Synchronizer {
     tick: u64,
+    /// Levels of the pins in `changed`, one and two samples ago.
     before: u64,
     last: u64,
     changed: u64,
@@ -58,10 +59,21 @@ impl Synchronizer {
         if old == new {
             return;
         }
+        if now < self.tick {
+            // An edge that comes in after later ones on other pins.
+            if self.tick - now == 1 {
+                let first = (old ^ new) & !self.changed;
+                self.before = (self.before & !first) | (old & first);
+                self.last = (self.last & !first) | (new & first);
+                self.changed |= first;
+            }
+            return;
+        }
         if now != self.tick {
-            self.before = self.sample(now, old, 0);
-            self.last = old;
-            self.changed = self.before ^ old;
+            let before = self.sample(now, old, 0);
+            self.changed = before ^ old;
+            self.before = before & self.changed;
+            self.last = old & self.changed;
             self.tick = now;
         }
         // The initial sample may be high. Keep the first level across same-tick edges.
@@ -87,6 +99,20 @@ impl Synchronizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_late_edge_keeps_those_after_it() {
+        let (a, b) = (1, 2);
+        let mut in_order = Synchronizer::default();
+        in_order.edge(60, 0, a);
+        in_order.edge(61, a, a | b);
+        let mut late = Synchronizer::default();
+        late.edge(61, 0, b);
+        late.edge(60, b, a | b);
+        for tick in 61..65 {
+            let sampled = [&in_order, &late].map(|s| s.sample(tick, a | b, 0));
+            assert_eq!(sampled[0], sampled[1], "tick {tick}");
+        }
+    }
     #[test]
     fn memory_retains_but_requires_twenty_ns_to_wake() {
         // RP2040 §2.21 and RP2350 §12.15.2, MEMPOWERDOWN.
