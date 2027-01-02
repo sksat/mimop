@@ -102,7 +102,7 @@ Other boards with these MCUs can be [defined in TOML or Rust](https://github.com
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [SPI][support-connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | [🟡][support-stm32-serial-interfaces] | [🟡][support-stm32-serial-interfaces] | [🟡][support-stm32-serial-interfaces] | [🟡][support-stm32-serial-interfaces] | [🟡][support-stm32-serial-interfaces] | ✅ | ✅ |
 | I2S | · | · | · | [🟡][support-stm32-serial-interfaces] | · | [🟡][support-stm32-serial-interfaces] | · | [🟡][support-stm32-serial-interfaces] | · | ✅ |
-| [I2C][support-connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [I2C][support-connecting-spi-and-i2c-components] | [🟡][support-atmega328p-supported-functions] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Timer / PWM | ✅ | ✅ | ✅ | ✅ | ✅ | [✅ / 🟡][support-stm32-timers-and-watchdogs] | ✅ | [🟡][support-stm32-timers-and-watchdogs] | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
@@ -130,7 +130,7 @@ Other boards with these MCUs can be [defined in TOML or Rust](https://github.com
 | Trace (ITM, ETM) | · | · | [🟡][support-raspberry-pi-other-peripherals] | · | [❌][support-stm32-dma-memory-and-other-peripherals] | [❌][support-stm32-dma-memory-and-other-peripherals] | [❌][support-stm32-dma-memory-and-other-peripherals] | [❌][support-stm32-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840-supported-functions] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| Other functions | ✅ | [🟡][support-raspberry-pi-other-peripherals] | [🟡][support-raspberry-pi-other-peripherals] | [🟡][support-stm32-dma-memory-and-other-peripherals] | [❌][support-stm32-dma-memory-and-other-peripherals] | [❌ / 🟡][support-stm32-dma-memory-and-other-peripherals] | [🟡][support-stm32-dma-memory-and-other-peripherals] | [🟡][support-stm32-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840-supported-functions] |
+| Other functions | [🟡][support-atmega328p-supported-functions] | [🟡][support-raspberry-pi-other-peripherals] | [🟡][support-raspberry-pi-other-peripherals] | [🟡][support-stm32-dma-memory-and-other-peripherals] | [❌][support-stm32-dma-memory-and-other-peripherals] | [❌ / 🟡][support-stm32-dma-memory-and-other-peripherals] | [🟡][support-stm32-dma-memory-and-other-peripherals] | [🟡][support-stm32-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840-supported-functions] |
 <!-- support:end -->
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].
@@ -500,6 +500,7 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-xip]: https://github.com/sksat/mimop/blob/main/docs/mcu/raspberry-pi.md#flash-controller-and-xip
 [mcu-timer-gaps]: https://github.com/sksat/mimop/blob/main/docs/mcu/stm32.md#timer-gaps-by-instance
 <!-- support:begin links -->
+[support-atmega328p-supported-functions]: https://github.com/sksat/mimop/blob/main/docs/mcu/atmega328p.md#supported-functions
 [support-connecting-spi-and-i2c-components]: https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components
 [support-mcu-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes
 [support-nrf52840-supported-functions]: https://github.com/sksat/mimop/blob/main/docs/mcu/nrf52840.md#supported-functions

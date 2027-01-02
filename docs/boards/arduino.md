@@ -18,7 +18,8 @@ and in the USB serial converter.
 | UART 0 | ✅ | ✅ |
 | USB serial converter | 🟡 | 🟡 |
 | Bootloader | ❌ | ❌ |
-| AREF pin | ❌ | ❌ |
+| AREF pin | ✅ | ✅ |
+| 5V pin | ✅ | ✅ |
 <!-- support:end -->
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this board

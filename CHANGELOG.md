@@ -16,6 +16,9 @@ All crates in the workspace share one version and are released together.
   connects Ethernet connectors through a switch with a latency and jitter of your choice. In the library, `mimop::network::Network` does so, and
   `mimop::project::Project` lists its `boards`.
 - Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
+- The SPI, USART and TWI of the ATmega328P use their pins, so a display or a flash chip works with the Arduino
+  boards. The supply voltage, AREF, brown-out reset, `OSCCAL`, `PUD`, `DIDR` and the delays of the input
+  synchronizers follow the datasheet. In the library, `GpioPort::ddr` is a method, and `set_ddr` changes it.
 - nRF52840 Dongle (`nrf52840-dongle`): LEDs, buttons, native USB and the supply from VBUS through REGOUT0.
   Applications linked at 0x1000 start without the bootloader of the board.
 - The RP2040 and RP2350 run at the `clk_sys` frequency that the firmware selects, and their ring

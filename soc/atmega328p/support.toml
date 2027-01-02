@@ -17,7 +17,7 @@ timers = "full"
 pwm = "full"
 timer2-async = "full"
 uart-spi = "full"
-twi = "full"
+twi = { status = "partial", note = "The bits of a transfer do not appear on SDA and SCL." }
 twi-arbitration = "full"
 adc = "full"
 adc-triggers = "full"
@@ -26,3 +26,5 @@ eeprom = "full"
 flash = { status = "full", note = "mimop halts on duplicate buffer loads, reserved signature reads or blocked RWW accesses. Section 27 gives no result for these cases." }
 clock-fuses = { status = "full", note = "CLKPR takes effect at the write boundary. The ripple counter phase is unspecified." }
 sleep = "full"
+supply = { status = "full", note = "Typical levels and the typical curve of the oscillator. [Details](docs/mcu/atmega328p.md#supply-voltage-and-oscillator)" }
+programming = "missing"

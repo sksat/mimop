@@ -92,7 +92,7 @@ Hello from mimop!
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | ✅ | ✅ |
 | I2S | · | · | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | ✅ |
-| [I2C](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [I2C](docs/connecting.md#spi-and-i2c-components) | [🟡](docs/mcu/atmega328p.md#supported-functions) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Timer / PWM | ✅ | ✅ | ✅ | ✅ | ✅ | [✅ / 🟡](docs/mcu/stm32.md#timers-and-watchdogs) | ✅ | [🟡](docs/mcu/stm32.md#timers-and-watchdogs) | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
@@ -120,7 +120,7 @@ Hello from mimop!
 | トレース (ITM、ETM) | · | · | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | · | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu/nrf52840.md#supported-functions) |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| その他の機能 | ✅ | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌ / 🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu/nrf52840.md#supported-functions) |
+| その他の機能 | [🟡](docs/mcu/atmega328p.md#supported-functions) | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌ / 🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu/nrf52840.md#supported-functions) |
 <!-- support:end -->
 
 CH32X035 の PIO 行は [PIOC](docs/mcu/ch32x035.md) を示します。

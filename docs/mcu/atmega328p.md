@@ -27,8 +27,10 @@ See [errata](#errata) for the differences.
 | Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ | |
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ | |
 | UART, SPI | ✅ | |
-| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ | |
+| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | 🟡 | The bits of a transfer do not appear on SDA and SCL. |
 | Electrical bus arbitration | ✅ | |
+| Supply voltage, brown-out reset and `OSCCAL` | ✅ | Typical levels and the typical curve of the oscillator. [Details](#supply-voltage-and-oscillator) |
+| Programming over SPI (ISP) or the parallel interface | ❌ | |
 | ADC: single conversions, free running mode | ✅ | |
 | ADC: all seven interrupt flag triggers | ✅ | |
 | Analog comparator, external interrupts, watchdog | ✅ | |
@@ -112,7 +114,7 @@ interrupt entry if SREG.I is set. The handler runs before the instruction
 following `SLEEP`. With I clear, execution resumes there without an ISR.
 A timed MCUCR.BODS/BODSE sequence adds about 60 µs in the four deepest modes
 when BOD is enabled. BODLEVEL selects 4.3, 2.7 or 1.8 V or disables detection.
-The supply stays at 5 V. Standby and Extended Standby require the resonator.
+Standby and Extended Standby require the resonator.
 Power-down and Power-save use the oscillator start-up counts in
 [Tables 9-4, 9-6, 9-12 and 9-14][atmega328p]. Internal RC sources take six oscillator cycles.
 
@@ -122,8 +124,9 @@ Power-down and Power-save use the oscillator start-up counts in
 The master clock follows `TWBR` and `TWPS`. Each address or data byte takes nine
 clocks including ACK. START, repeated START and STOP each take one clock.
 A pending `TWINT` pauses the next phase until firmware clears the flag.
-The model works at byte boundaries. It has no pin waveforms, rise times or
-shorts. Submit `I2cTransfer` requests at the same tick as each other or the
+While TWEN is set, SDA and SCL leave the port and read high, as with the pull-ups of a
+bus. SCL is low while `TWINT` stretches the clock, and SDA is low after a START. The bits of a
+transfer do not appear on the pins. There are no rise times or shorts. Submit `I2cTransfer` requests at the same tick as each other or the
 firmware START to compete. Later host requests return a busy error. The first
 differing address, direction, data or reader ACK bit decides the winner. Zero
 wins. Losing hosts return their partial results. AVR loss gives `0x38` or, if
@@ -131,10 +134,58 @@ the winning address selects the AVR, `0x68`, `0x78` or `0xB0`. The clock
 model uses symmetric periods rounded to CPU cycles during contention.
 Conflicting STOP, repeated START and data phases warn and abort the transfer.
 
+## Pins
+
+An input passes the synchronizer and the edge detectors of the [datasheet][atmega328p]. Firmware that writes
+PORTx, DDRx or PINx and reads PINx in the next instruction gets the old level, as on the chip, and needs
+a `nop` in between. A pin change sets PCIFx after three clocks, and the noise canceler of ICP1 takes four
+equal samples. INTF0 and INTF1 are set at the clock that samples the edge.
+
+## SPI and USART
+
+Both show their signals on the pins, one edge at a time, so a display or a flash works with the SPI and
+with the SPI mode of the USART. SS of a master turns it into a slave when the pin is an input and goes
+low. The datasheet leaves some cases open:
+
+| Case | mimop |
+|---|---|
+| XCK of a synchronous master between frames | The clock keeps running |
+| USART in SPI mode with DDR of XCK cleared | XCK does not leave the chip, and the transfer runs |
+| UMSEL = 2 (reserved) | Works as the asynchronous mode |
+| A frame that arrives while the receive buffer and the shift register are full | The shift register keeps the old frame, and DOR is set |
+| RXD with nothing connected | Idle |
+
+## Supply voltage and oscillator
+
+VCC is 5 V until an input changes it. In a file for [`--input`](../testing.md#timed-input) and in scenarios, it is the analog input `VCC`:
+
+```toml
+[[event]]
+t = "10ms"
+adc = "VCC"
+volts = 2.5
+```
+
+| Supply | Effect |
+|---|---|
+| Below the level that BODLEVEL selects (4.3, 2.7 or 1.8 V) by more than 25 mV | Brown-out reset with BORF. SRAM keeps its contents |
+| Above the level by 25 mV | The start-up time of the fuses begins |
+| Below 1.3 V | Power-on reset with PORF. The registers and the SRAM are lost, and read zero afterwards. The chip starts again above 1.4 V |
+| Too low for the clock, such as 16 MHz at 3.3 V | A warning. The chip keeps running |
+
+The levels are the typical ones of [tables 29-11 and 29-12][atmega328p]. AVCC, which the ADC can use as its reference,
+follows VCC. A chip that sleeps with the detector turned off by BODS checks the supply when it wakes up.
+
+With the internal RC oscillator, `OSCCAL` sets the clock along the typical curve for 25 °C ([figure 31-370][atmega328p]), from
+4.2 to 13.4 MHz in two overlapping ranges. Its reset value, which is also the calibration byte of the signature row, is
+`0xB2` and gives 8 MHz. It is different on each real chip. The oscillator also times the writes to EEPROM and flash, whatever
+clock the CPU uses.
+
 ## Flash writing
 
 SPM erases and writes 128-byte pages, and each operation takes 4.5 ms. Flash bytes that
-were not loaded read as `0xFF`. The oscillator calibration byte is always `0x80`.
+were not loaded read as `0xFF`. The calibrated RC oscillator times the operation, so
+[OSCCAL](#supply-voltage-and-oscillator) changes its length.
 
 SPM in the application section has no effect. The emulator halts on a duplicate word load, a reserved
 signature address, and a read or fetch from the blocked RWW section.
@@ -172,7 +223,7 @@ edges in VCD. The SoC always counts CPU cycles.
 
 Firmware loading starts at reset release. External and watchdog resets hold
 execution for oscillator start-up plus 14 oscillator cycles and the selected
-5 V delay (65 ms on the default UNO). EEPROM programming takes 3.4 ms for an
+delay (65 ms on the default UNO). EEPROM programming takes 3.4 ms for an
 atomic write or 1.8 ms for either half. Independent deadlines round up to a
 CPU cycle when the divider changes.
 

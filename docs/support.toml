@@ -573,6 +573,8 @@ timer2-async = { name = "Timer2 from a watch crystal or external clock (`ASSR`)"
 uart-spi = { name = "UART, SPI", row = ["uart", "spi"] }
 twi = { name = "TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match", row = "i2c" }
 twi-arbitration = { name = "Electrical bus arbitration", row = "i2c" }
+supply = { name = "Supply voltage, brown-out reset and `OSCCAL`", row = "other" }
+programming = { name = "Programming over SPI (ISP) or the parallel interface", row = "other" }
 adc = { name = "ADC: single conversions, free running mode", row = "adc" }
 adc-triggers = { name = "ADC: all seven interrupt flag triggers", row = "adc" }
 comparator-watchdog = { name = "Analog comparator, external interrupts, watchdog", row = ["analog", "gpio", "watchdog"] }

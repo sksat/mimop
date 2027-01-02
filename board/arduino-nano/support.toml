@@ -28,5 +28,10 @@ details = "A sketch starts at address 0. The [fuse options](docs/mcu/atmega328p.
 
 [[part]]
 name = "AREF pin"
-status = "missing"
-details = "The ADC reference is always 5 V"
+status = "full"
+details = "External reference for the ADC. Scenarios and `--input` files set its voltage with `adc = \"AREF\"`"
+
+[[part]]
+name = "5V pin"
+status = "full"
+details = "Supply of the chip. `adc = \"VCC\"` [lowers it](docs/mcu/atmega328p.md#supply-voltage-and-oscillator), for a brown-out reset for example"
