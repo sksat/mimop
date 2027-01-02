@@ -500,7 +500,8 @@ impl<I: TimInstance> Tim<I> {
     }
     pub(super) fn broken(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| {
-            b.breaks != 0
+            b.breaks & 6 != 0
+                || b.breaks & 1 != 0 && self.get(reg::BDTR) & 0x1000 != 0
                 || (1..=2)
                     .any(|p| b.aux[p] && (self.uses_aux(p) || b.internal_break & (1 << p) != 0))
         })

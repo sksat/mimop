@@ -17,6 +17,7 @@ const BDTR: [u32; 5] = [
     0x4001_4444,
     0x4001_4844,
 ];
+const BKE: u32 = 1 << 12;
 const MOE: u32 = 1 << 15;
 
 /// Flash holds `b .` at reset and an NMI handler that returns at once.
@@ -50,7 +51,7 @@ fn run(s: &mut System, ticks: u64) {
 /// Whether the break holds MOE of all timers with a break input low.
 fn broken(s: &mut System) -> bool {
     let low = BDTR.map(|a| {
-        s.cpu_write32(a, MOE).unwrap();
+        s.cpu_write32(a, BKE | MOE).unwrap();
         s.cpu_read32(a).unwrap() & MOE == 0
     });
     assert!(low.iter().all(|x| *x == low[0]), "{low:?}");

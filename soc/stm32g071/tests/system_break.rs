@@ -14,6 +14,7 @@ const PWR_SR2: u32 = 0x4000_7014;
 const CFGR2: u32 = 0x4001_0018;
 const EXTI: u32 = 0x4002_1800;
 const BDTR: [u32; 4] = [0x4001_2c44, 0x4001_4044, 0x4001_4444, 0x4001_4844];
+const BKE: u32 = 1 << 12;
 const MOE: u32 = 1 << 15;
 
 /// Flash holds `b .` at reset and an NMI handler that returns at once.
@@ -47,7 +48,7 @@ fn write(s: &mut System, writes: &[(u32, u32)]) {
 /// Whether the break holds MOE of TIM1, TIM15, TIM16 and TIM17 low.
 fn broken(s: &mut System) -> bool {
     let low = BDTR.map(|a| {
-        s.cpu_write32(a, MOE).unwrap();
+        s.cpu_write32(a, BKE | MOE).unwrap();
         s.cpu_read32(a).unwrap() & MOE == 0
     });
     assert!(low.iter().all(|x| *x == low[0]), "{low:?}");

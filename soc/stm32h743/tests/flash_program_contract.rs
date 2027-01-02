@@ -1039,12 +1039,12 @@ fn flash_double_error_break() {
     w(&mut b, R + 0xf4, 2);
     w(&mut b, R + 0xf0, 1);
     w(&mut b, 0x58000418, 8);
-    w(&mut b, 0x40010044, 0x8000);
+    w(&mut b, 0x40010044, 0x9000);
     assert!(b.read32(&(), A).is_err());
-    assert_eq!(r(&mut b, 0x40010044), 0);
+    assert_eq!(r(&mut b, 0x40010044), 0x1000);
     w(&mut b, SR + 4, 1 << 26);
-    w(&mut b, 0x40010044, 0x8000);
-    assert_eq!(r(&mut b, 0x40010044), 0x8000);
+    w(&mut b, 0x40010044, 0x9000);
+    assert_eq!(r(&mut b, 0x40010044), 0x9000);
 }
 
 #[test]

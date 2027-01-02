@@ -812,6 +812,9 @@ impl<I: TimInstance> Tim<I> {
                     self.disarm_break(1);
                     self.disarm_break(2);
                 }
+                if old & 0x1000 == 0 && n & 0x1000 != 0 {
+                    self.apply_system_break();
+                }
                 if self.broken() {
                     self.set(offset, self.get(offset) & !0x8000);
                 }
@@ -836,12 +839,7 @@ impl<I: TimInstance> Tim<I> {
                 return Some("unsupported: TIM DMA burst through DMAR");
             }
             reg::SR => {
-                let held = if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) {
-                    self.system_break_flag()
-                } else {
-                    0
-                };
-                self.set(offset, old & (value | !lanes) | held);
+                self.set(offset, old & (value | !lanes) | self.held_break_flag());
             }
             reg::EGR => {
                 if n & 32 != 0 {
@@ -998,7 +996,8 @@ impl<I: TimInstance> Tim<I> {
             128
         }
     }
-    /// A system break bypasses the application break filter and enable.
+    /// CSS, and on newer chips the lockable sources. They bypass the filter and
+    /// the polarity. BKE gates their effect but not SBIF (RM0444 figure 144).
     pub fn system_break(&mut self, active: bool, now: Tick) {
         if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) == active {
             return;
@@ -1007,11 +1006,28 @@ impl<I: TimInstance> Tim<I> {
         let bridge = self.bridge.get_or_insert_with(Default::default);
         if active {
             bridge.breaks |= 1;
-            self.break_request(1);
-            self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
-            self.set(reg::SR, self.get(reg::SR) | self.system_break_flag());
+            self.apply_system_break();
         } else {
             bridge.breaks &= !1;
+        }
+    }
+    fn system_break_held(&self) -> bool {
+        self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0)
+    }
+    fn apply_system_break(&mut self) {
+        self.set(reg::SR, self.get(reg::SR) | self.held_break_flag());
+        if self.system_break_held() && self.get(reg::BDTR) & 0x1000 != 0 {
+            self.break_request(1);
+            self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
+        }
+    }
+    /// The flag that the level of the system break keeps set.
+    fn held_break_flag(&self) -> u32 {
+        let flag = self.system_break_flag();
+        if self.system_break_held() && (flag != 128 || self.get(reg::BDTR) & 0x1000 != 0) {
+            flag
+        } else {
+            0
         }
     }
     /// Whether the break interrupt is pending.

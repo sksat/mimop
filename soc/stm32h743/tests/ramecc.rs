@@ -78,7 +78,7 @@ fn axi_double_error_holds_system_break_until_monitor_clear() {
         (R + 0xf0, 1 | (1 << 29)),
         (cfg, 1 << 15),
         (cfg, 0),
-        (tim + 0x44, 0x8000),
+        (tim + 0x44, 0x9000),
         (tim + 12, 128),
         (h + 0x390, 32),
         (h + 0xe4, 32),
@@ -90,37 +90,37 @@ fn axi_double_error_holds_system_break_until_monitor_clear() {
     assert_eq!(r(&mut b, cfg), 1 << 15);
     assert!(b.report_ram_error(0x24000000, RamError::Single));
     assert!(b.report_ram_error(0x38000000, RamError::Double));
-    assert_eq!(r(&mut b, tim + 0x44), 0x8000);
+    assert_eq!(r(&mut b, tim + 0x44), 0x9000);
     assert_ne!(r(&mut b, h + 0x84) & (1 << 18), 0);
     assert!(b.report_ram_error(0x24000000, RamError::Double));
-    assert_eq!(r(&mut b, tim + 0x44), 0);
+    assert_eq!(r(&mut b, tim + 0x44), 0x1000);
     assert_eq!(r(&mut b, h + 0x84) & (1 << 18), 0);
     assert_eq!(r(&mut b, h + 0x388), 32);
     assert!(b.irq_line(109));
     assert!(b.irq_line(24));
     w(&mut b, tim + 16, 0);
-    w(&mut b, tim + 0x44, 0x8000);
+    w(&mut b, tim + 0x44, 0x9000);
     assert_eq!(r(&mut b, tim + 16), 1 << 13);
-    assert_eq!(r(&mut b, tim + 0x44), 0);
+    assert_eq!(r(&mut b, tim + 0x44), 0x1000);
     w(&mut b, D1 + 0x24, 0);
     w(&mut b, tim + 16, 0);
-    w(&mut b, tim + 0x44, 0x8000);
+    w(&mut b, tim + 0x44, 0x9000);
     w(&mut b, h + 0x38c, 32);
-    assert_eq!(r(&mut b, tim + 0x44), 0x8000);
+    assert_eq!(r(&mut b, tim + 0x44), 0x9000);
     assert!(!b.irq_line(24));
     assert!(!b.irq_line(109));
 }
 
 // RM0433 §12.3.6. CM7L also applies when HardFault itself faults.
 #[test]
-fn lockup_break_bypasses_bke() {
+fn lockup_break_outlasts_the_ecc_flags() {
     let mut s = program(&[0xde00]);
     s.bus_mut().load_flash(0x200, &0xde00u16.to_le_bytes());
     for (a, v) in [
         (R + 0xf4, 2),
         (R + 0xf0, 1),
         (0x58000418, 64 | (1 << 15)),
-        (0x40010044, 0x8000),
+        (0x40010044, 0x9000),
     ] {
         s.cpu_write32(a, v).unwrap();
     }
@@ -130,13 +130,13 @@ fn lockup_break_bypasses_bke() {
         "{:?}",
         s.halt_reason()
     );
-    assert_eq!(s.cpu_read32(0x40010044), Ok(0));
+    assert_eq!(s.cpu_read32(0x40010044), Ok(0x1000));
     // Clearing an ECC flag must not release the lockup break.
     assert!(s.bus_mut().report_ram_error(0x24000000, RamError::Double));
-    for (a, v) in [(D1 + 0x24, 0), (0x40010010, 0), (0x40010044, 0x8000)] {
+    for (a, v) in [(D1 + 0x24, 0), (0x40010010, 0), (0x40010044, 0x9000)] {
         s.cpu_write32(a, v).unwrap();
     }
-    assert_eq!(s.cpu_read32(0x40010044), Ok(0));
+    assert_eq!(s.cpu_read32(0x40010044), Ok(0x1000));
 }
 
 // RM0433 §§6.8.1 and 12.3.6. PVDL protects PVDE and PLS independently of DBP.

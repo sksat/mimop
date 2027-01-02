@@ -252,7 +252,7 @@ fn core_lockup_drives_system_break() {
         s.cpu_write32(SYSCFG_BASE + 0x1c, 0).unwrap();
         let timers = [TIM1_BASE, TIM8_BASE, TIM15_BASE, TIM16_BASE, TIM17_BASE];
         for base in timers {
-            s.cpu_write32(base + 0x44, 0x8000).unwrap();
+            s.cpu_write32(base + 0x44, 0x9000).unwrap();
             s.cpu_write32(base + 12, 128).unwrap();
         }
         s.run_until(Tick(20));
@@ -278,7 +278,7 @@ fn core_lockup_drives_system_break() {
         s.cpu_write32(0x4002_2018, 1 << 31).unwrap();
         for base in timers {
             s.cpu_write32(base + 16, 0).unwrap();
-            s.cpu_write32(base + 0x44, 0x8000).unwrap();
+            s.cpu_write32(base + 0x44, 0x9000).unwrap();
             assert_eq!(s.cpu_read32(base + 0x44).unwrap() & 0x8000 != 0, !connected);
         }
     }

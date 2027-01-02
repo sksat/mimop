@@ -17,6 +17,7 @@ const BDTR: [u32; 5] = [
     TIM16_BASE + 0x44,
     TIM17_BASE + 0x44,
 ];
+const BKE: u32 = 1 << 12;
 const MOE: u32 = 1 << 15;
 
 /// Flash holds `b .` at reset and an NMI handler that returns at once.
@@ -56,7 +57,7 @@ fn run(s: &mut System, ticks: u64) {
 /// Whether the break holds MOE of all timers with a break input low.
 fn broken(s: &mut System) -> bool {
     let low = BDTR.map(|a| {
-        s.cpu_write32(a, MOE).unwrap();
+        s.cpu_write32(a, BKE | MOE).unwrap();
         s.cpu_read32(a).unwrap() & MOE == 0
     });
     assert!(low.iter().all(|x| *x == low[0]), "{low:?}");
@@ -189,4 +190,25 @@ fn sram2_parity_error_needs_the_option_and_the_lock() {
     write(&mut s, &[(CFGR2, 1 << 8)]);
     assert_eq!(s.cpu_read32(CFGR2), Ok(2));
     assert!(!broken(&mut s));
+}
+
+/// RM0351 §30.3.16 and TIMx_BDTR.BKE. SBIF shows a break that BKE holds back.
+#[test]
+fn bke_gates_the_system_break() {
+    let mut s = system();
+    write(&mut s, &[(CR, 1 | 1 << 16 | 1 << 19)]);
+    for a in BDTR {
+        s.cpu_write32(a, MOE).unwrap();
+    }
+    assert!(s.inject_hse_failure());
+    for (i, a) in BDTR.into_iter().enumerate() {
+        let sr = a - 0x44 + 0x10;
+        let flag = if i < 2 { 1 << 13 } else { 0 };
+        assert_eq!(s.cpu_read32(a), Ok(MOE));
+        assert_eq!(s.cpu_read32(sr).unwrap() & 0x2180, flag);
+        s.cpu_write32(a, BKE | MOE).unwrap();
+        assert_eq!(s.cpu_read32(a), Ok(BKE));
+        let flag = if i < 2 { 1 << 13 } else { 1 << 7 };
+        assert_eq!(s.cpu_read32(sr).unwrap() & 0x2180, flag);
+    }
 }

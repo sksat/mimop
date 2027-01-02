@@ -422,7 +422,7 @@ fn masked_systick_sleep() {
     }
 }
 
-// RM0444 §§8.1.2, 21.3.16, 25.4.13. System break bypasses the BKIN enable.
+// RM0444 §§8.1.2, 21.3.16, 25.4.13.
 #[test]
 fn lockup_break_survives_restore_and_cannot_be_disconnected() {
     use mimop::{state::SaveState, time::Tick};
@@ -441,7 +441,7 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
             .unwrap();
         let ids = [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen];
         for id in ids {
-            s.cpu_write32(id.base() + reg::BDTR, 0x8000).unwrap();
+            s.cpu_write32(id.base() + reg::BDTR, 0x9000).unwrap();
             s.cpu_write32(id.base() + reg::DIER, 128).unwrap();
             s.cpu_write32(id.base(), 1).unwrap();
         }
@@ -477,7 +477,7 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
             assert!(sys.inject_flash_ecc(0x0800_0008, true));
             sys.cpu_write32(0x4002_2018, 1 << 31).unwrap();
             for id in ids {
-                sys.cpu_write32(id.base() + reg::BDTR, 0x8000).unwrap();
+                sys.cpu_write32(id.base() + reg::BDTR, 0x9000).unwrap();
                 let moe = sys.bus().tim[id.index()].peek(reg::BDTR) & 0x8000 != 0;
                 assert_eq!(moe, !connected);
             }
