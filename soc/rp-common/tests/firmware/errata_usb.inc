@@ -83,7 +83,18 @@ usb_wait_status:
 2:  ands r0, r3
     bx lr
 
-@ 12 MHz crystal * 100 / 5 / 5.
+@ Makes 12 MHz * \feedback / \div1 / \div2. The PLL is out of reset.
+.macro pll_start pll, feedback, div1, div2
+    poke \pll, 1                     @ REFDIV
+    poke \pll + 0x8, \feedback
+    poke \pll + 0xC, \div1 << 16 | \div2 << 12
+    poke \pll + 0x4, 1 << 3          @ power up all but the post dividers
+1:  peek \pll
+    asrs r0, #31                    @ LOCK
+    beq 1b
+    poke \pll + 0x4, 0
+.endm
+
 .thumb_func
 usb_clock_start:
     poke XOSC, 0xFABAA0
@@ -91,14 +102,7 @@ usb_clock_start:
     asrs r0, #31                    @ STABLE
     beq 1b
     poke RESETS_CLR, RESET_PLL_USB | RESET_USBCTRL
-    poke PLL_USB, 1                 @ REFDIV
-    poke PLL_USB + 0x8, 100         @ FBDIV
-    poke PLL_USB + 0xC, 5 << 16 | 5 << 12
-    poke PLL_USB + 0x4, 1 << 3      @ power up all but the post dividers
-1:  peek PLL_USB
-    asrs r0, #31                    @ LOCK
-    beq 1b
-    poke PLL_USB + 0x4, 0
+    pll_start PLL_USB, 100, 5, 5    @ 48 MHz
     poke CLK_USB_CTRL, 1 << 11      @ ENABLE, from PLL_USB
     bx lr
 

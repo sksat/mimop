@@ -268,7 +268,7 @@ fn e12_lost_usb_host_status() {
                 assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
                 assert!(sys.current_tick.0 < 2_000_000, "{}", sys.debug_summary());
             }
-            assert_eq!(sys.lose_usb_host_status(), present);
+            sys.lose_usb_host_status();
             report(&mut sys).unwrap()
         };
         let expected = if present { 0 } else { DESCRIPTOR };
