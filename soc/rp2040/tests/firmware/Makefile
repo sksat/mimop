@@ -6,7 +6,8 @@ CFLAGS = -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os
 LDSCRIPT = minimal.ld
 
 # Assembly-only firmware (each .s file that is NOT a *_startup.s produces an ELF)
-ASM_SRCS := $(filter-out %_startup.s, $(wildcard *.s))
+# errata_e2e.rs builds the errata firmware, with and without the workaround.
+ASM_SRCS := $(filter-out %_startup.s errata_%.s, $(wildcard *.s))
 ASM_ELFS := $(ASM_SRCS:.s=.elf)
 
 # C firmware with startup assembly (each .c file has a matching *_startup.s)
