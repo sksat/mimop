@@ -13,6 +13,8 @@ pub(super) struct Bridge {
     pub(super) gate: bool,
     pub(super) triggered: bool,
     pub(super) cleared: u8,
+    // Channels that OCxFE holds at the compare level until the update.
+    pub(super) forced: u8,
     pub(super) aux: [bool; 3],
     // ETR combines the pad and the on-chip signals before the filter.
     pub(super) etr: [bool; 2],
@@ -164,8 +166,27 @@ impl<I: TimInstance> Tim<I> {
             _ => own,
         }
     }
+    /// Outputs that a trigger forces (RM0383 §12.3.17). OCxFE needs one-pulse
+    /// mode and acts only in PWM modes 1 and 2.
+    pub(super) fn fast_channels(&self) -> u8 {
+        if self.get(reg::CR1) & 8 == 0 {
+            return 0;
+        }
+        (0..self.id.capabilities().channels as usize)
+            .filter(|&i| {
+                let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                ccmr >> ((i % 2) * 8) & 7 == 4 && matches!(self.channel_mode(i), 6 | 7)
+            })
+            .fold(0, |mask, i| mask | 1 << i)
+    }
+    fn forced(&self, channel: usize) -> bool {
+        self.bridge
+            .as_ref()
+            .is_some_and(|b| b.forced & (1 << channel) != 0)
+    }
     fn raw_reference(&self, channel: usize, mode: u32) -> bool {
         match mode {
+            6 | 7 if self.forced(channel) => (self.get(reg::CR1) & 16 != 0) ^ (mode == 7),
             4 => false,
             5 => true,
             8 | 9 if !self.bridge.as_ref().is_some_and(|b| b.triggered) => {
@@ -272,7 +293,10 @@ impl<I: TimInstance> Tim<I> {
         self.pad_deadline(routed)
     }
     fn pad_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
-        if self.bridge.as_ref().is_none_or(|b| b.cleared == 0)
+        if self
+            .bridge
+            .as_ref()
+            .is_none_or(|b| b.cleared | b.forced == 0)
             && self.get(reg::CR1) & 0x70 == 0
             && self.get(reg::BDTR) == 0
             && self.counting()
@@ -348,7 +372,7 @@ impl<I: TimInstance> Tim<I> {
         if self
             .bridge
             .as_ref()
-            .is_some_and(|b| b.cleared != 0 && !b.aux[0])
+            .is_some_and(|b| b.cleared != 0 && !b.aux[0] || b.forced != 0)
             && self.get(reg::CR1) & 2 == 0
         {
             return self.event_deadline(1);

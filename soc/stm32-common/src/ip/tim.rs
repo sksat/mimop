@@ -425,6 +425,7 @@ impl<I: TimInstance> Tim<I> {
         if let Some(b) = self.bridge.as_mut() {
             b.extra.active = b.extra.programmed;
             b.triggered = false;
+            b.forced = 0;
             if !hold {
                 b.cleared = 0;
             }
@@ -541,6 +542,7 @@ impl<I: TimInstance> Tim<I> {
                     if let Some(b) = self.bridge.as_mut() {
                         b.extra.active = b.extra.programmed;
                         b.triggered = false;
+                        b.forced = 0;
                         if !hold {
                             b.cleared = 0;
                         }

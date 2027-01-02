@@ -87,6 +87,7 @@ impl<I: TimInstance> Tim<I> {
         match self.sms() {
             1..=3 if source < 2 => true,
             4..=8 if self.trigger_pin() == Some(source) => true,
+            _ if source == 0 && self.ts() == 4 && self.uses_trigger() => true,
             _ => (0..self.id.capabilities().channels as usize)
                 .any(|ch| self.input_source(ch) == Some(source)),
         }
@@ -159,6 +160,19 @@ impl<I: TimInstance> Tim<I> {
         }
     }
     pub(super) fn trigger(&mut self, active: bool) -> bool {
+        let forced = if active { self.fast_channels() } else { 0 };
+        if forced == 0 {
+            return self.slave_action(active);
+        }
+        let before = std::array::from_fn(|i| self.reference(i));
+        let reset = self.slave_action(active);
+        self.bridge.get_or_insert_with(Default::default).forced = forced;
+        if self.get(reg::BDTR) & 255 != 0 {
+            self.bridge_edges(before, false);
+        }
+        reset
+    }
+    fn slave_action(&mut self, active: bool) -> bool {
         let sms = self.sms();
         if !active && sms != 5 {
             return false;
@@ -558,7 +572,11 @@ impl<I: TimInstance> Tim<I> {
         if !self.enabled {
             return (0, false);
         }
-        let changed = self.capture_channels(Some(source), level);
+        let mut changed = self.capture_channels(Some(source), level);
+        // Every TI1F edge is a pulse on TRC (RM0383 §12.3.18).
+        if source == 0 && self.ts() == 4 {
+            changed |= self.capture_channels(None, true);
+        }
         let reset = self.slave_edge(source, level);
         (changed, reset)
     }
@@ -572,7 +590,12 @@ impl<I: TimInstance> Tim<I> {
             } {
                 continue;
             }
-            let polarity = self.get(reg::CCER) >> (ch * 4) & 0xa;
+            // CCxP selects edges of TIxFP, not of TRC.
+            let polarity = if pin.is_some() {
+                self.get(reg::CCER) >> (ch * 4) & 0xa
+            } else {
+                0
+            };
             let selected = match polarity {
                 0 => level,
                 2 => !level,
@@ -617,7 +640,7 @@ impl<I: TimInstance> Tim<I> {
                 continue;
             }
             let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
-            if ccmr & 3 == 3 && self.itr().is_none() && !self.external_itr() {
+            if ccmr & 3 == 3 && self.ts() != 4 && self.itr().is_none() && !self.external_itr() {
                 return Some("unsupported: TIM TRC input capture");
             }
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {

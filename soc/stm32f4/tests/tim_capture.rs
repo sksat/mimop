@@ -501,3 +501,98 @@ fn etrf_latches_clear_through_the_rest_of_the_cycle() {
     t.sync(Tick(10));
     assert_eq!(t.output(0), Some(true));
 }
+
+/// RM0383 §12.3.18. The interfacing timer of a Hall sensor captures the time
+/// between two changes of the combined inputs and restarts from 0.
+#[test]
+fn hall_interface_captures_ti1f_ed_before_the_reset() {
+    for filter in [0, 1 << 4] {
+        for polarity in [0, 2, 10] {
+            let mut t = Tim::new(TimId::Two);
+            t.set_clock(true, 1, Tick(0));
+            for (r, v) in [
+                (tim::CR2, 128),
+                (tim::CCMR1, 3 | filter),
+                (tim::SMCR, 4 << 4 | 4),
+                (tim::CCER, 1 | polarity),
+                (tim::CR1, 1),
+            ] {
+                assert_eq!(t.write(r, v, !0, Tick(0)), None);
+            }
+            let delay = if filter == 0 { 0 } else { 2 };
+            let mut last = 0;
+            for (i, (tick, pin, high)) in [
+                (50, 0, true),
+                (120, 1, true),
+                (200, 2, true),
+                (330, 0, false),
+                (420, 1, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                t.sample_input(pin, high, Tick(tick));
+                t.sync(Tick(tick + delay));
+                let wait = if i == 0 { delay as u32 } else { 0 };
+                assert_eq!(t.peek(tim::CCR1), (tick - last) as u32 + wait, "{tick}");
+                assert_eq!(t.peek(tim::CNT), 0);
+                assert_eq!(t.read(tim::SR, Tick(tick + delay)) & 2, 2);
+                t.write(tim::SR, 0, !0, Tick(tick + delay));
+                last = tick;
+            }
+        }
+    }
+}
+
+/// RM0383 §12.3.17. With OCxFE the trigger starts the pulse without the delay.
+#[test]
+fn fast_enable_forces_the_compare_level_until_the_update() {
+    // PWM mode 2 goes active at the match, PWM mode 1 inactive.
+    for (mode, fast, before, pulse) in [
+        (7, 0, [false; 2], [false, true]),
+        (7, 4, [false; 2], [true, true]),
+        (6, 0, [true; 2], [true, false]),
+        (6, 4, [true; 2], [false, false]),
+    ] {
+        let mut t = Tim::new(TimId::Two);
+        t.set_clock(true, 1, Tick(0));
+        for (r, v) in [
+            (tim::ARR, 99),
+            (tim::CCR1, 40),
+            (tim::CCMR1, mode << 4 | fast),
+            (tim::SMCR, 6 << 4 | 6),
+            (tim::CCER, 1),
+            (tim::CR1, 8),
+        ] {
+            assert_eq!(t.write(r, v, !0, Tick(0)), None);
+        }
+        assert_eq!(t.output(0), Some(before[0]));
+        t.sample_input(1, true, Tick(10));
+        let routed = [true, false, false, false];
+        let mut level = t.output(0);
+        for tick in 10..130 {
+            t.sync(Tick(tick));
+            let now = t.output(0);
+            assert_eq!(
+                now,
+                Some(match tick {
+                    10..50 => pulse[0],
+                    50..110 => pulse[1],
+                    _ => before[1],
+                }),
+                "{mode} {fast} {tick}"
+            );
+            assert_eq!(now, level, "{mode} {fast} {tick}");
+            // The deadline announces every change of the pad.
+            level = match t.output_deadline(&routed) {
+                Some(d) if d == Tick(tick + 1) => {
+                    let mut next = t.clone();
+                    next.sync(d);
+                    next.output(0)
+                }
+                _ => now,
+            };
+        }
+        assert_eq!(t.peek(tim::CR1) & 1, 0);
+    }
+}
