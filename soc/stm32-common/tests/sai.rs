@@ -199,6 +199,52 @@ fn release_inactive_slot() {
     }
 }
 
+// RM0390 §§28.3.6 and 28.3.9. One 16-bit slot in a 64-bit frame.
+#[test]
+fn padding_after_the_last_slot() {
+    for tristate in [false, true] {
+        let mut s = Sai::default();
+        for base in [4, 36] {
+            s.write(base + 4, u32::from(tristate) << 4, !0).unwrap();
+            s.write(base + 8, 63, !0).unwrap();
+            s.write(base + 12, 1 << 16, !0).unwrap();
+        }
+        s.write(32, 0xffff, !0).unwrap();
+        s.write(36, 0x10483, !0).unwrap();
+        s.write(4, 0x10080, !0).unwrap();
+        for t in 0..64 {
+            let pins = s.clock(0, false, Tick(t));
+            assert_eq!((pins.sd, pins.released), (t < 16, tristate && t >= 16));
+            // Noise in the padding must not reach the receiver.
+            s.clock(1, pins.sd || t >= 16, Tick(t));
+        }
+        assert_eq!(s.read(56) >> 16, 1);
+        assert_eq!(s.read(64), 0xffff);
+    }
+}
+
+// RM0390 §§28.3.6 and 28.3.13. MCLK needs a power of two from 8 on, other modes take any length.
+#[test]
+fn wrong_clock_configuration() {
+    for (frame, mode, wrong) in [
+        (48, 0, true),
+        (64, 0, false),
+        (48, 1 << 19, false),
+        (48, 2, false),
+    ] {
+        let mut s = Sai::default();
+        s.write(8, 0, !0).unwrap();
+        s.write(12, frame - 1, !0).unwrap();
+        s.write(16, 0x30100, !0).unwrap();
+        s.write(20, 4, !0).unwrap();
+        s.write(4, 0x10080 | mode, !0).unwrap();
+        assert_eq!(s.read(4) & 0x10000 == 0, wrong, "{frame} {mode:x}");
+        assert_eq!((s.read(24) & 4 != 0, s.irq()), (wrong, wrong));
+        s.write(28, 4, !0).unwrap();
+        assert!(!s.irq());
+    }
+}
+
 // RM0433 §51.4.10. Two frames separate PDMDLY programming and the new sample.
 #[test]
 fn pdm_live_delay() {

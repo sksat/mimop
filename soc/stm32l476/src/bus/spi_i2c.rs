@@ -491,7 +491,7 @@ impl Stm32l476Bus {
             let enabled = self.clocked((0x60, 21 + i as u8));
             let Some(a) = &mut self.links.sai else { return };
             if self.rcc.read(0x40) & (1 << (21 + i)) != 0 {
-                a.reset(i);
+                a.reset(i, &mut self.gpio);
                 continue;
             }
             a.gate(i, enabled);

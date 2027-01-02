@@ -954,7 +954,7 @@ impl Stm32h743Bus {
                 (APB2ENR, 22 + i as u32)
             };
             if self.rcc.link_reset(gate) {
-                a.sai.reset(i);
+                a.sai.reset(i, &mut self.gpio);
                 continue;
             }
             let enabled = self.rcc.link_enabled(gate);

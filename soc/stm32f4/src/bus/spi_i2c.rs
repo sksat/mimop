@@ -825,6 +825,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 .port(i, j),
         )
     }
+    /// Applies a change of the RCC registers.
+    pub(super) fn rebind_sai(&mut self) {
+        if self.ports.audio.is_some() {
+            self.bind_sai();
+            self.ports.update_sai();
+            self.invalidate_ports();
+        }
+    }
     fn bind_sai(&mut self) {
         let Some(a) = &mut self.ports.audio else {
             return;
@@ -832,7 +840,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         for i in 0..2 {
             let bit = 1 << (22 + i);
             if self.rcc.read(36) & bit != 0 {
-                a.sai.reset(i);
+                a.sai.reset(i, &mut self.gpio);
                 continue;
             }
             let enabled = self.rcc.read(68) & bit != 0;

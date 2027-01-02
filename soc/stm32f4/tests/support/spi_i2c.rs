@@ -751,6 +751,46 @@ fn sai2_hsi_stereo() {
     assert_eq!(port.take().unwrap().value, 0x3456);
 }
 
+// RM0390 §§6.3.9 and 28.5.1. Neither register of the SAI is accessed after the RCC write.
+#[test]
+fn rcc_resets_a_running_sai() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    fn clock(b: &mut Bus, cycles: usize) {
+        for _ in 0..cycles {
+            b.gpio_mut(PortId::C).set_external(9, Some(false));
+            b.gpio_mut(PortId::C).set_external(9, Some(true));
+        }
+    }
+    for (register, value) in [(36, 1 << 22), (68, 0)] {
+        let mut b = Bus::new(None);
+        w(&mut b, RCC + 48, 6);
+        w(&mut b, RCC + 68, 1 << 22);
+        w(&mut b, RCC + 0x8c, 3 << 20);
+        w(&mut b, PA + 0x800 + 36, 5 << 4);
+        w(&mut b, PA + 0x800, 2 << 18);
+        w(&mut b, PA + 0x400 + 32, 6 << 8);
+        w(&mut b, PA + 0x400, 2 << 4);
+        let a = 0x40015800;
+        w(&mut b, a + 12, 15);
+        w(&mut b, a + 16, 1 << 16);
+        w(&mut b, a + 32, 0xffff);
+        b.sai_port(0, 0).unwrap();
+        w(&mut b, a + 4, 0x90080);
+        clock(&mut b, 8);
+        assert_eq!(b.gpio(PortId::B).af_output(2), Some(true));
+        w(&mut b, RCC + register, value);
+        clock(&mut b, 32);
+        assert_eq!(b.sai_port(0, 0).unwrap().take(), None);
+        if register == 36 {
+            assert_eq!(b.gpio(PortId::B).af_output(2), None);
+            w(&mut b, RCC + register, 0);
+            assert_eq!(r(&mut b, a + 4), 64);
+        }
+    }
+}
+
 // RM0383 §20.3 and RM0390 §26. NSS releases a partial byte independently of SCK.
 #[test]
 fn spi1_gpio_deselect() {

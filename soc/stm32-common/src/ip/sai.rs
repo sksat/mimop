@@ -1,6 +1,7 @@
 //! SAI serial blocks. The caller supplies bit strobes or biphase unit intervals.
 mod compand;
 mod pads;
+use crate::ip::gpio::{GpioPort, GpioPortInstance};
 use mimop::{
     components::audio::{AudioPort, AudioSample},
     time::Tick,
@@ -86,6 +87,15 @@ impl Block {
             _ => 0,
         }
     }
+    /// Slots of a free-protocol frame. Bits after the last one are padding.
+    fn slots(&self) -> u16 {
+        (self.cfg[3] >> 8 & 15) as u16 + 1
+    }
+    /// A master needs a whole number of MCLK periods in each bit (RM0433 §51.4.6).
+    fn wrong_clock(&self) -> bool {
+        let n = self.length();
+        self.cfg[0] & (2 | 1 << 19) == 0 && self.protocol() == 0 && (n < 8 || !n.is_power_of_two())
+    }
     fn check(&self) -> Result<(), &'static str> {
         if self.cfg[1] & 7 > 4 || self.cfg[0] >> 10 & 3 == 3 {
             return Err("reserved SAI threshold or synchronization");
@@ -95,10 +105,9 @@ impl Block {
         }
         match self.protocol() {
             0 => {
-                let count = ((self.cfg[3] >> 8) & 15) + 1;
                 if self.width() == 0
                     || self.width() + (self.cfg[3] & 31) as u16 > self.slot()
-                    || u32::from(self.slot()) * count != u32::from(self.length())
+                    || self.slot() * self.slots() > self.length()
                 {
                     return Err("invalid SAI frame or slot size");
                 }
@@ -163,7 +172,10 @@ impl Block {
                 } else if self.protocol() == 0 && self.cfg[1] & 0x8000 != 0 {
                     self.cfg[0] = self.cfg[0] & !224 | 64;
                 }
-                if self.cfg[0] & EN != 0
+                if self.cfg[0] & EN != 0 && self.wrong_clock() {
+                    self.cfg[0] &= !EN;
+                    self.flags |= 4;
+                } else if self.cfg[0] & EN != 0
                     && let Err(e) = self.check()
                 {
                     self.cfg[0] &= !EN;
@@ -235,6 +247,11 @@ impl Block {
             )
         };
         self.pins.released = false;
+        if !ac && slot >= self.slots() {
+            self.pins.sd = false;
+            self.pins.released = self.cfg[1] & 16 != 0;
+            return;
+        }
         if (!ac || slot != 0) && (self.cfg[3] & (1 << (16 + slot)) == 0 || ac && self.not_ready) {
             self.pins.sd = false;
             self.pins.released = self.cfg[1] & 16 != 0;
@@ -291,7 +308,8 @@ impl Block {
             } else {
                 slot + 1
             };
-            self.pins.released = self.cfg[3] & (1 << (16 + next)) == 0;
+            self.pins.released =
+                !ac && next >= self.slots() || self.cfg[3] & (1 << (16 + next)) == 0;
         }
         if pos + 1 != end {
             return;
@@ -562,7 +580,13 @@ impl Fabric {
             }
         }
     }
-    pub fn reset(&mut self, i: usize) {
+    /// Resets one SAI and releases its pins.
+    pub fn reset<P: GpioPortInstance>(&mut self, i: usize, gpio: &mut [GpioPort<P>]) {
+        self.release(i, gpio);
+        self.clear(i);
+    }
+
+    fn clear(&mut self, i: usize) {
         if let Some(s) = &mut self.devices[i] {
             let ports = s.blocks.each_mut().map(|b| b.port.take());
             if ports.iter().all(Option::is_none) {
@@ -628,7 +652,7 @@ impl Fabric {
 
     pub fn reset_all(&mut self) {
         for i in 0..self.devices.len() {
-            self.reset(i);
+            self.clear(i);
         }
     }
 

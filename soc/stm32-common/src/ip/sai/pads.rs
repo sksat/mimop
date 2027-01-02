@@ -216,6 +216,16 @@ impl Fabric {
         c.schedule(b, t);
         self.drive(gpio);
     }
+    pub(super) fn release<P: GpioPortInstance>(&self, i: usize, gpio: &mut [GpioPort<P>]) {
+        for c in &self.clocks[i] {
+            c.route.publish(gpio, None);
+        }
+        for &key in self.devices[i].iter().flat_map(|s| &s.pdm.clocks).flatten() {
+            if let Some(port) = gpio.get_mut(usize::from(key / 16)) {
+                port.set_af_output(usize::from(key % 16), None);
+            }
+        }
+    }
     fn drive<P: GpioPortInstance>(&self, gpio: &mut [GpioPort<P>]) {
         for (i, dev) in self.devices.iter().enumerate() {
             let Some(s) = dev else { continue };

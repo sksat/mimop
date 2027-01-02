@@ -2590,6 +2590,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.invalidate_adc_deadline();
         self.invalidate_all_tim_deadlines();
         self.refresh_ports();
+        self.rebind_sai();
         self.refresh_i2c_dma();
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
