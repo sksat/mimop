@@ -39,7 +39,7 @@
   <circle class="xiao-user-led" cx="266" cy="48" r="3.5" fill="#143f23"/>
   <!-- PB8, WS2812B-2020 -->
   <rect x="188" y="231" width="24" height="24" rx="2" fill="#e9eae6"/>
-  <circle cx="200" cy="243" r="9" fill="#c3c5bf" stroke="white"/>
+  <circle class="board-pixel" cx="200" cy="243" r="9" fill="#c3c5bf" stroke="white"/>
   <path d="M196 243h8" stroke="#817764" stroke-width="3"/>
 
   <!-- Shield -->

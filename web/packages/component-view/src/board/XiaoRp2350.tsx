@@ -49,10 +49,8 @@ function xiaoUserLedTransform(svg: string): string {
  *   `XiaoRp2350Meta::PIN_MAP` (board/xiao-rp2350/src/lib.rs:47).
  * - **LEDs.** The RP2040 board breaks out three discrete R/G/B dies
  *   (hence its RGB channel readout); the RP2350 has one yellow user LED
- *   on GP25 (active-low) plus a serial WS2812 on GP22 that no on/off
- *   triple can describe. So this board takes the plain `ledOn` path and
- *   labels it accordingly, matching `XiaoRp2350::led_states`
- *   returning `LedStates::Single`.
+ *   on GP25 (active-low), so this board takes the plain `ledOn` path.
+ *   `GpioState.pixels` has the colour of the WS2812 on GP22.
  *
  * Note the RP2350 exposes 48 GPIOs but only GP0-GP28 reach the header,
  * so the hi bank of the snapshot never lights a label here.

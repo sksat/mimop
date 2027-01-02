@@ -1,4 +1,6 @@
 export interface GpioState {
+  /** Red, green and blue of each addressable LED on the board. */
+  pixels?: number[];
   upper?: number[];
   upperEnable?: number[];
   pinCount: number;

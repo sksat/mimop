@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { XiaoRp2350Board } from "./XiaoRp2350";
 import { XiaoBoard } from "./Xiao";
@@ -79,6 +79,17 @@ describe("XiaoRp2350Board", () => {
     expect(off.querySelector(".led-status-text")?.textContent).toContain("OFF");
     const { container: on } = render(<XiaoRp2350Board ledOn={true} />);
     expect(on.querySelector(".led-status-text")?.textContent).toContain("ON");
+  });
+
+  it("shows the colour of the WS2812", () => {
+    const gpio = { pinCount: 48, outputLo: 0, outputEnableLo: 0 };
+    const art = () => container.querySelector<SVGElement>(".board-pixel")!.style.fill;
+    const { container, rerender } = render(<XiaoRp2350Board ledOn={false} gpio={{ ...gpio, pixels: [0, 0, 0] }} />);
+    expect(screen.getByRole("img", { name: "WS2812: #000000" })).toBeInTheDocument();
+    expect(art()).toBe("");
+    rerender(<XiaoRp2350Board ledOn={false} gpio={{ ...gpio, pixels: [0, 16, 255] }} />);
+    expect(screen.getByRole("img", { name: "WS2812: #0010ff" })).toBeInTheDocument();
+    expect(art()).toMatch(/#0010ff|rgb\(0, 16, 255\)/);
   });
 
   it("has no RGB channel indicators (single user LED board)", () => {

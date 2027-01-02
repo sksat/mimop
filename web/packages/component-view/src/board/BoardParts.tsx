@@ -116,6 +116,15 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   );
 }
 
+export function PixelStatus({ colour }: { colour: string }) {
+  return (
+    <div className="board-pixel-status" role="img" aria-label={"WS2812: " + colour} title={colour}>
+      <span>WS2812: </span>
+      <span className="board-pixel-swatch" style={{ backgroundColor: colour }} />
+    </div>
+  );
+}
+
 export function LedStatus({ label, on, color = "var(--run)" }: { label: string; on: boolean; color?: string }) {
   return (
     <div className="led-status-text" style={{ color: on ? color : "var(--muted)" }}>

@@ -8,7 +8,7 @@ import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInpu
 import { PinBadge } from "./PinBadge";
 import { ComponentPins } from "./ComponentPins";
 import { wireTarget } from "./headerSignal";
-import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
+import { HeaderPin, LedStatus, PixelStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {
   x: number;
@@ -78,19 +78,31 @@ interface BoardRendererProps {
   input?: BoardInput;
 }
 
+const OFF = "#000000";
+/** The colour of LED `index` in a comma-separated list of components. */
+const pixelColour = (pixels: string | undefined, index: number) => {
+  const rgb = pixels?.split(",").slice(index * 3, index * 3 + 3);
+  return rgb?.length === 3 ? "#" + rgb.map(n => Number(n).toString(16).padStart(2, "0")).join("") : undefined;
+};
+
 export function BoardRenderer({ ledOn, ledStatuses, config, gpio, input }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
   const connected = useContext(ComponentPins);
   const rowY = (side: "left" | "right", i: number) => layout[side].rows?.[i] ?? (layout[side].startY ?? layout.startY) + i * layout.spacing;
   const box = config.resetBox;
+  const pixels = gpio?.pixels?.join();
   const pendingReset = (!input || input.pendingReset) && config.artId === "rp-pico";
 
   const boardSvgHtml = useMemo(() => {
     const raw = config.svgRaw ?? "";
-    if (ledOn !== true || !config.ledSvgTransform) return raw;
-    return config.ledSvgTransform(raw);
-  }, [ledOn, config]);
+    let pixel = 0;
+    const lit = raw.replace(/class="board-pixel"/g, attribute => {
+      const colour = pixelColour(pixels, pixel++);
+      return colour && colour !== OFF ? `${attribute} style="fill:${colour};filter:drop-shadow(0 0 7px ${colour})"` : attribute;
+    });
+    return ledOn === true && config.ledSvgTransform ? config.ledSvgTransform(lit) : lit;
+  }, [ledOn, config, pixels]);
 
   const toggleLabels = useCallback(() => {
     setShowLabels((prev) => !prev);
@@ -197,6 +209,7 @@ export function BoardRenderer({ ledOn, ledStatuses, config, gpio, input }: Board
           {ledStatuses
             ? ledStatuses.map(status => <LedStatus key={status.label} {...status} />)
             : ledOn !== undefined && <LedStatus label={config.ledLabel} on={ledOn} />}
+          {gpio?.pixels?.length === 3 && <PixelStatus colour={pixelColour(pixels, 0)!} />}
         </div>
 
         <ViewOptions>

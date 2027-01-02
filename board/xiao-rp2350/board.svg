@@ -42,7 +42,7 @@
 
   <!-- WS2812: data on GPIO22, power switch on GPIO23 -->
   <rect x="258" y="30" width="16" height="17" rx="1" fill="#e9eae6" stroke="#9b9ea1"/>
-  <circle cx="266" cy="38.5" r="5" fill="#c3c5bf" stroke="#fff"/><circle cx="266" cy="38.5" r="1.7" fill="#4a4d50"/>
+  <circle class="board-pixel" cx="266" cy="38.5" r="5" fill="#c3c5bf" stroke="#fff"/><circle cx="266" cy="38.5" r="1.7" fill="#4a4d50"/>
   <text transform="rotate(-90 269 51)" x="269" y="51" font-size="7.5" text-anchor="end" font-family="sans-serif" fill="#e8eaea">RGB</text>
 
   <!-- RF shield, which reaches the board edge between the buttons -->

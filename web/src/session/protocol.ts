@@ -124,6 +124,8 @@ export interface GpioSnapshot {
   /** Bit mask over `InputCapabilities.pinFunctions[pin]` for each pin. */
   functions?: number[];
   ws2812?: number[];
+  /** As `ws2812`, for the LEDs on the board itself. */
+  pixels?: number[];
   padLo?: number;
   padHi?: number;
   padUpper?: number[];

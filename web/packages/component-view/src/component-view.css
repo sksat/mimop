@@ -100,7 +100,18 @@
 }
 
 /* ── LED Status Text ── */
-.led-status-text {
+.board-pixel-status { color: var(--muted); }
+.board-pixel-swatch {
+  display: inline-block;
+  width: 20px;
+  height: 10px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.led-status-text,
+.board-pixel-status {
   font-family: var(--font-mono);
   font-size: 10px;
   text-transform: uppercase;
