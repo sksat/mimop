@@ -1703,6 +1703,11 @@ fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
 /// Returns `None` if clang or avr-ld is not available.
 /// Panics if the toolchain is present but the build fails (to avoid silent skip).
 pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_avr_asm_with(manifest_dir, name, &[])
+}
+
+/// [`build_avr_asm`] with macros such as `WORKAROUND=1`.
+pub fn build_avr_asm_with(manifest_dir: &str, name: &str, macros: &[&str]) -> Option<Vec<u8>> {
     let dir = avr_firmware_dir(manifest_dir);
     let out = build_scratch_dir();
     let src = dir.join(format!("{name}.S"));
@@ -1741,6 +1746,7 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
             "-nostdlib",
             "-Wl,-e,__start",
         ])
+        .args(macros.iter().map(|m| format!("-D{m}")))
         .arg(&src)
         .arg("-o")
         .arg(&elf)

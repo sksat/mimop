@@ -270,6 +270,16 @@ impl Atmega328pSystem {
     pub fn errata(&self) -> mimop::errata::ErrataSet {
         self.silicon.set
     }
+    /// Whether the firmware met the condition of this erratum, which prints a warning.
+    pub fn erratum_warned(&self, erratum: mimop::errata::ErratumIndex) -> bool {
+        use crate::errata::{ACME_MUX, OSC32K, TWI_SETUP};
+        match erratum {
+            OSC32K => self.timer2.warned_osc,
+            TWI_SETUP => self.silicon.warned,
+            ACME_MUX => self.adc.warned_disconnect,
+            _ => false,
+        }
+    }
     pub fn with_errata(
         config: mimop::errata::ErrataConfig,
     ) -> Result<Self, mimop::errata::ErrataError> {

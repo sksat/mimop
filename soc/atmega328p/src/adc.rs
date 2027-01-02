@@ -57,7 +57,7 @@ const FIRST_CONVERSION_ADC_CLOCKS: u32 = 25;
 pub struct AvrAdc {
     pub(crate) mux_erratum: bool,
     disconnected: bool,
-    warned_disconnect: bool,
+    pub(crate) warned_disconnect: bool,
     /// ADMUX: REFS[7:6], ADLAR[5], MUX[3:0]
     admux: u8,
     /// ADCSRA: ADEN, ADSC, ADATE, ADIF, ADIE, ADPS[2:0]
