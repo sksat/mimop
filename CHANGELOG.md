@@ -11,6 +11,9 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- A project can hold several boards. `[[wires]]` in `mimop.toml` connects their pins, and `mimop run`
+  runs them in one virtual time. In the library, `mimop::network::Network` does so, and
+  `mimop::project::Project` lists its `boards`.
 - Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
 - nRF52840 Dongle (`nrf52840-dongle`): LEDs, buttons, native USB and the supply from VBUS through REGOUT0.
   Applications linked at 0x1000 start without the bootloader of the board.

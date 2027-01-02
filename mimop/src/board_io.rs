@@ -11,6 +11,25 @@ pub struct GpioDrive {
     pub level: u64,
 }
 
+/// What a chip applies to one of its pads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PadDrive {
+    #[default]
+    Floating,
+    PullUp,
+    PullDown,
+    Low,
+    High,
+}
+impl PadDrive {
+    pub const fn output(high: bool) -> Self {
+        if high { Self::High } else { Self::Low }
+    }
+    pub const fn is_output(self) -> bool {
+        matches!(self, Self::Low | Self::High)
+    }
+}
+
 /// Inputs a board can apply truthfully through its current SoC model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InputCapabilities {
@@ -383,6 +402,23 @@ pub trait BoardSignals {
             output_enable: 0,
             pin_count: 0,
         }
+    }
+
+    /// What the chip applies to a pad, without the host drive. Boards that do not report
+    /// their pull resistors return `Floating` for a pad that is not an output.
+    fn pad_drive(&self, pin: u8) -> PadDrive {
+        let state = match pin {
+            0..64 => self.gpio_output_state(),
+            _ => match self.gpio_upper_state() {
+                Some(state) => state,
+                None => return PadDrive::Floating,
+            },
+        };
+        let bit = 1u64 << (pin % 64);
+        if state.output_enable & bit == 0 {
+            return PadDrive::Floating;
+        }
+        PadDrive::output(state.output & bit != 0)
     }
 
     /// Functions that firmware can select for a pin, at most 32. The list does

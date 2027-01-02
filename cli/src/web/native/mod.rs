@@ -566,11 +566,13 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         let text = std::fs::read_to_string(inside("mimop.toml")?).map_err(|e| e.to_string())?;
         let mut p =
             mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?;
-        if p.board.kind.ends_with(".toml") {
-            p.board.kind = crate::cli::definition::install(&inside(&p.board.kind)?)?.into();
+        p.single_board().map_err(|e| e.to_string())?;
+        let config = &mut p.boards[0].config;
+        if config.kind.ends_with(".toml") {
+            config.kind = crate::cli::definition::install(&inside(&config.kind)?)?.into();
         }
-        if let Some(spec) = &p.board.usb_peer {
-            p.board.usb_peer = Some(crate::resolve_project::project_peer(&root, spec)?)
+        if let Some(spec) = &config.usb_peer {
+            config.usb_peer = Some(crate::resolve_project::project_peer(&root, spec)?)
         }
         Some(p)
     } else {
@@ -578,50 +580,55 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
     };
     let mut n = Native::new(
         board
-            .or_else(|| project.as_ref().map(|p| p.board.kind.as_str()))
+            .or_else(|| project.as_ref().map(|p| p.boards[0].config.kind.as_str()))
             .unwrap_or("pico"),
     )?;
     if let Some(p) = &project {
-        if n.board != p.board.kind {
+        let member = &p.boards[0];
+        if n.board != member.config.kind {
             return Err("--board conflicts with project".into());
         }
-        if p.board.load_addr.is_some()
-            || p.board.revision.is_some()
-            || p.board.package.is_some()
-            || p.board.xip_cache_exact
-            || p.board.xip_strict
-            || p.board.gpin0_hz.is_some()
-            || p.board.gpin1_hz.is_some()
-            || p.board.timer2_clock.is_some()
-            || !p.board.errata.is_empty()
-            || p.board.boot.as_deref().is_some_and(|s| s != "direct")
+        if member.config.load_addr.is_some()
+            || member.config.revision.is_some()
+            || member.config.package.is_some()
+            || member.config.xip_cache_exact
+            || member.config.xip_strict
+            || member.config.gpin0_hz.is_some()
+            || member.config.gpin1_hz.is_some()
+            || member.config.timer2_clock.is_some()
+            || !member.config.errata.is_empty()
+            || member.config.boot.as_deref().is_some_and(|s| s != "direct")
         {
             return Err(
                 "serve does not support project load_addr, revision, package, XIP options, GPIN clocks, timer2_clock, errata or ROM boot".into(),
             );
         }
-        if let Some(m) = &p.board.mmio {
+        if let Some(m) = &member.config.mmio {
             n.emu.set_mmio_policy(policy(m)?)?
         }
-        n.emu.set_fixed_sys_clock(p.board.fixed_sys_clock)?;
+        n.emu.set_fixed_sys_clock(member.config.fixed_sys_clock)?;
         n.emu.set_components(
-            &p.components
+            &member
+                .components
                 .iter()
                 .map(|(_, s)| s.to_string())
                 .collect::<Vec<_>>()
                 .join("\n"),
         )?;
         let at: serde_json::Map<_, _> = p
-            .arrangement()
+            .arrangement(member)
             .into_iter()
             .map(|(k, p)| (k, json!({"x":p.x,"y":p.y})))
             .collect();
         n.project = json!({"name":p.name,"at":at});
-        path = &p.firmware;
+        path = &member.firmware;
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     n.emu.load_elf(&bytes)?;
-    if let Some(spec) = project.as_ref().and_then(|p| p.board.usb_peer.as_ref()) {
+    if let Some(spec) = project
+        .as_ref()
+        .and_then(|p| p.boards[0].config.usb_peer.as_ref())
+    {
         n.emu.usb_input(crate::resolve_project::peer_input(spec)?)?;
     }
     n.firmware = Some((

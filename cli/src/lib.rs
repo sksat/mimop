@@ -28,6 +28,8 @@ mod limit;
 #[cfg(feature = "cli")]
 mod live;
 #[cfg(feature = "cli")]
+mod network_cmd;
+#[cfg(feature = "cli")]
 mod output;
 #[cfg(feature = "cli")]
 mod pace;

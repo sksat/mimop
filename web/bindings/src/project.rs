@@ -15,7 +15,8 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let p = mimop::project::parse(text, |_, path| Ok::<_, String>(path.to_owned()))
         .map_err(|e| e.to_string())?;
-    let board = &p.board;
+    let member = p.single_board().map_err(|e| e.to_string())?;
+    let board = &member.config;
     if board.load_addr.is_some()
         || board.revision.is_some()
         || board.gpin0_hz.is_some()
@@ -28,20 +29,24 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
         return Err("This project needs board settings unavailable in the browser.".into());
     }
     let at: serde_json::Map<_, _> = p
-        .arrangement()
+        .arrangement(member)
         .into_iter()
         .map(|(key, pt)| (key, json!({"x":pt.x,"y":pt.y})))
         .collect();
-    let specs: Vec<_> = p.components.iter().map(|(_, s)| s.to_string()).collect();
+    let specs: Vec<_> = member
+        .components
+        .iter()
+        .map(|(_, s)| s.to_string())
+        .collect();
     Ok(json!({
-        "title":p.name, "description":p.description.unwrap_or_default(),
-        "boards":[board.kind], "file":p.firmware,
+        "title":p.name, "description":p.description.as_deref().unwrap_or_default(),
+        "boards":[board.kind], "file":member.firmware,
         "view":board.view,
         "fixedSysClock":board.fixed_sys_clock,
          "usbPeer":board.usb_peer,
         "components":specs,"at":at,
         "scenario":p.scenario.as_ref().map(|(file,_)|file),
-        "seed":p.scenario.and_then(|(_,seed)|seed).map(|n|n.to_string())
+        "seed":p.scenario.as_ref().and_then(|(_,seed)|*seed).map(|n|n.to_string())
     }))
 }
 

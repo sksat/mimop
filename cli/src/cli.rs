@@ -25,16 +25,15 @@ pub(crate) fn variants(name: &str) -> Option<BoardVariants> {
 pub(crate) mod definition;
 mod view;
 fn factory(id: &str) -> Option<&'static Factory> {
-    if let Some((config, f)) = definition::installed()
-        && config.id == id
-    {
-        return Some(f);
+    if let Some((_, factory)) = definition::find(id) {
+        return Some(factory);
     }
     RUNNER.get()?.boards.get(id).map(AsRef::as_ref)
 }
 pub(crate) fn state_board(state_id: &str) -> Option<&'static str> {
     if let Some((c, _)) = definition::installed()
-        && state_id == c.state_id
+        .into_iter()
+        .find(|(c, _)| c.state_id == state_id)
     {
         return Some(c.id);
     }
@@ -66,13 +65,11 @@ pub(crate) fn registered_ids() -> Vec<&'static str> {
         .get()
         .into_iter()
         .flat_map(|cli| cli.boards.keys().copied())
-        .chain(definition::installed().map(|(c, _)| c.id))
+        .chain(definition::installed().into_iter().map(|(c, _)| c.id))
         .collect()
 }
 pub(crate) fn registered(name: &str) -> Option<&'static str> {
-    if let Some((c, _)) = definition::installed()
-        && name == c.id
-    {
+    if let Some((c, _)) = definition::find(name) {
         return Some(c.id);
     }
     RUNNER.get()?.boards.get_key_value(name).map(|(&id, _)| id)
@@ -156,7 +153,7 @@ impl Cli {
     }
 }
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 #[cfg(feature = "license-notice")]
 #[allow(
@@ -213,7 +210,8 @@ pub(crate) enum Commands {
 }
 
 fn dispatch() -> ! {
-    let cli = Arguments::parse();
+    let matches = Arguments::command().get_matches();
+    let cli = Arguments::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     #[cfg(feature = "license-notice")]
     if cli.license_notice {
         use std::io::{self, Write};
@@ -234,6 +232,18 @@ fn dispatch() -> ! {
     if let Err(error) = resolved {
         eprintln!("error: {error}");
         process::exit(2);
+    }
+    if let Commands::Run(run::RunArgs {
+        network: Some(n), ..
+    })
+    | Commands::Check(check::CheckArgs {
+        run_args: run::RunArgs {
+            network: Some(n), ..
+        },
+        ..
+    }) = &command
+    {
+        process::exit(crate::network_cmd::run(n, matches.subcommand().unwrap()));
     }
 
     let exit_code = match command {

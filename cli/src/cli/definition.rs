@@ -1,14 +1,21 @@
-use super::{Arc, Factory, OnceLock};
+use super::{Arc, Factory};
 use mimop::components::spi_nor::FlashChip;
 use mimop::components::ws2812::{PixelConfig, Strip};
 use mimop::definition::{BoardConfig, Definition};
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{OnceLock, RwLock},
+};
 
-static FILE: OnceLock<(Arc<BoardConfig>, Factory)> = OnceLock::new();
+type Installed = (Arc<BoardConfig>, Factory);
+static FILES: RwLock<Vec<&'static Installed>> = RwLock::new(Vec::new());
 
-pub(super) fn installed() -> Option<(&'static BoardConfig, &'static Factory)> {
-    FILE.get()
-        .map(|(config, factory)| (config.as_ref(), factory))
+/// The boards that were read from files, one for each ID.
+pub(super) fn installed() -> Vec<&'static Installed> {
+    FILES.read().unwrap().clone()
+}
+pub(super) fn find(id: &str) -> Option<&'static Installed> {
+    installed().into_iter().find(|(c, _)| c.id == id)
 }
 
 pub(crate) fn unknown_state(id: &str) -> String {
@@ -30,12 +37,17 @@ pub(crate) fn install(path: &Path) -> Result<&'static str, String> {
         return Err(format!("{}: board name already registered", config.id));
     }
     let id = config.id;
-    if let Err((other, _)) = FILE.set((config, factory))
-        && FILE.get().unwrap().0.state_id != other.state_id
-    {
-        return Err("conflicting board definitions".into());
+    let mut files = FILES.write().unwrap();
+    match files.iter().find(|(c, _)| c.id == id) {
+        Some((other, _)) if other.state_id != config.state_id => {
+            Err(format!("{}: another board is named '{id}'", path.display()))
+        }
+        Some(_) => Ok(id),
+        None => {
+            files.push(Box::leak(Box::new((config, factory))));
+            Ok(id)
+        }
     }
-    Ok(id)
 }
 
 pub(super) fn read(path: &Path) -> Result<(Arc<BoardConfig>, Factory), String> {

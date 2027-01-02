@@ -202,8 +202,9 @@ fn a_project_brings_its_controls_and_positions() {
         .unwrap()
         .replace("[scenario]", "position = { x = 9, y = -4 }\n[scenario]");
     let p = mimop::project::parse(&text, |_, f| Ok::<_, String>(f.to_owned())).unwrap();
-    args.project_view = Some((p.name.clone(), p.arrangement()));
-    args.component = p.components.into_iter().map(|(_, c)| c).collect();
+    let b = p.single_board().unwrap();
+    args.project_view = Some((p.name.clone(), p.arrangement(b)));
+    args.component = b.components.iter().map(|(_, c)| c.clone()).collect();
     let board = mimop_pico::Pico::new();
     let v = metadata(&board, "id", "rp-pico", None, &args);
     let spec = "button,pin=GP2,name=Press";

@@ -49,6 +49,7 @@ pub mod exec_observe;
 pub mod fault;
 pub mod hex;
 pub mod lenient_mmio;
+pub mod network;
 pub mod op_limits;
 pub mod profile;
 pub mod rtt;

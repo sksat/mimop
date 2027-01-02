@@ -1,7 +1,8 @@
 # Projects
 
 A project is a directory that holds a firmware file, the board it runs on, the
-components wired to it and, optionally, a scenario. Its `mimop.toml` describes them:
+components wired to it and, optionally, a scenario. It can also hold
+[several boards](#several-boards) that are wired together. Its `mimop.toml` describes them:
 
 ```toml
 format_version = 1
@@ -50,11 +51,11 @@ mimop check examples/press --verbose
 
 ### `[[boards]]`
 
-A project has one board.
+One entry for each board.
 
 | Key | |
 |---|---|
-| `id` | A name of your choice |
+| `id` | A name of your choice. With several boards, without a dot |
 | `type` | The board, as for [`--board`](boards.md) |
 | `firmware` | The firmware file |
 | `fixed_sys_clock` | `true` keeps the system clock of an RP2040 or RP2350 at 125 or 150 MHz, whatever the firmware selects |
@@ -79,8 +80,14 @@ A project has one board.
 | `width`, `height` | Size of a display or WS2812 matrix in pixels |
 | `order` | WS2812 colour order, `"grb"` (default) or `"rgb"` |
 | `x_offset`, `y_offset` | First visible column and row in ST7789 memory, both 0 by default |
-| `board` | `id` of the board |
+| `board` | `id` of the board. Required in a project with several boards |
 | `position` | See [positions](#positions) |
+
+### `[[wires]]`
+
+| Key | |
+|---|---|
+| `connect` | The pins that the wire connects, each as `board.pin`, for example `["a.GP2", "b.D2"]` |
 
 ### `[scenario]`
 
@@ -101,6 +108,53 @@ command line take precedence over `mimop.toml`: `--errata` replaces the whole li
 `--component` adds to the components. `--board` may only repeat the board of the project.
 `--load-state` cannot be used in a project directory.
 
+## Several boards
+
+Each `[[boards]]` entry has its own firmware and components, and `[[wires]]` connects their
+pins. This Pico and Arduino UNO have a wire in each direction:
+
+```toml
+format_version = 1
+name = "Round trips"
+
+[[boards]]
+id = "pico"
+type = "pico"
+firmware = "ping.elf"
+
+[[boards]]
+id = "uno"
+type = "arduino-uno"
+firmware = "echo.hex"
+
+[[wires]]
+connect = ["pico.GP2", "uno.D2"]
+
+[[wires]]
+connect = ["uno.D8", "pico.GP3"]
+```
+
+`mimop run` prints UART0 of every board, each line with the `id` of the board:
+
+```console
+$ mimop run --timeout 3ms
+pico: 10 round trips
+```
+
+The boards start together and share one virtual time. An instruction that changes a pin does so
+at its end, and the other boards see the new level at their next instruction. If two
+outputs drive a wire to different levels, `mimop run` prints a warning with the time, and the
+wire is low.
+
+| | |
+|---|---|
+| End of the run | After 10 ms, or after `--timeout` as a time such as `200ms`. A board that halts ends the run with status 1 |
+| Options | `--timeout`, `--verbose`, `--mmio`, `--op-limits` and `--fault-policy`. They hold for all boards |
+| Not supported yet | Scenarios, `mimop check`, saved states, debuggers and the browser client |
+| Wires | Digital levels of outputs. A pull-up resistor of one board does not reach the others yet |
+
+In Rust, `mimop::network::Network` runs the same boards and wires.
+
 ## In the browser
 
 **Project → Sample projects** opens a sample with its board, wiring and scenario. If you have
@@ -110,5 +164,5 @@ file. **Project → Open…** opens it again, and after unpacking, `mimop run` a
 
 If you load other firmware, the components and their wiring stay as they are.
 
-Projects that set `mmio`, `boot`, `revision`, `package`, `errata` or `load_addr` run only on the command
+Projects with several boards, and projects that set `mmio`, `boot`, `revision`, `package`, `errata` or `load_addr` run only on the command
 line.

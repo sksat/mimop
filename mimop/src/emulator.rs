@@ -166,6 +166,38 @@ impl<W> Output<W> {
     }
 }
 
+/// The input that presses a button component, or else a button of the board.
+pub(crate) fn button_action<B: Board + ?Sized>(
+    board: &B,
+    components: &[ComponentSpec],
+    name: &str,
+    pressed: bool,
+) -> Result<Action, InputError> {
+    for spec in components {
+        if let ComponentSpec::Button(c) = spec
+            && c.name == name
+        {
+            let pin = &c.pins[0].1;
+            return Ok(Action::Gpio {
+                pin: PinRef::Number(
+                    board
+                        .pin_by_name(pin)
+                        .ok_or_else(|| InputError::Unsupported(pin.clone()))?,
+                ),
+                level: if pressed == c.high {
+                    Level::High
+                } else {
+                    Level::Low
+                },
+            });
+        }
+    }
+    Ok(Action::Button {
+        name: name.into(),
+        pressed,
+    })
+}
+
 type Factory<B> = Rc<dyn Fn() -> Result<Box<B>, BuildError>>;
 /// A board and its input queue, UART transcript and virtual clock.
 pub struct Emulator<B: ?Sized> {
@@ -297,21 +329,11 @@ impl<B: Board + BoardInput + ?Sized> Emulator<B> {
         })
     }
     pub fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
-        for spec in &self.components {
-            if let ComponentSpec::Button(c) = spec
-                && c.name == name
-            {
-                let pin = self
-                    .board
-                    .pin_by_name(&c.pins[0].1)
-                    .ok_or_else(|| InputError::Unsupported(c.pins[0].1.clone()))?;
-                return self.drive_gpio(pin, Some(pressed == c.high));
-            }
-        }
-        self.input(Action::Button {
-            name: name.into(),
-            pressed,
-        })
+        let action = button_action(self.board.as_ref(), &self.components, name, pressed)?;
+        self.input(action)
+    }
+    pub(crate) fn into_parts(self) -> (Box<B>, Session<'static>, Vec<ComponentSpec>) {
+        (self.board, self.session, self.components)
     }
     /// Record the next run, including synthetic UART edges at its end.
     pub fn record_vcd(
@@ -451,7 +473,8 @@ impl Emulator<dyn SessionBoard> {
     ) -> Result<Self, crate::ProjectError> {
         use crate::ProjectError;
         let project = crate::project::load(path)?;
-        let b = project.board;
+        let board = project.single_board()?;
+        let b = &board.config;
         for (unsupported, key) in [
             (b.load_addr.is_some(), "load_addr"),
             (b.revision.is_some(), "revision"),
@@ -464,13 +487,13 @@ impl Emulator<dyn SessionBoard> {
             }
         }
         let mut emu = registry.create(&b.kind)?;
-        emu.components = project
+        emu.components = board
             .components
-            .into_iter()
-            .map(|(_, spec)| spec)
+            .iter()
+            .map(|(_, spec)| spec.clone())
             .collect();
-        let data = std::fs::read(&project.firmware).map_err(|source| ProjectError::Read {
-            path: project.firmware,
+        let data = std::fs::read(&board.firmware).map_err(|source| ProjectError::Read {
+            path: board.firmware.clone(),
             source,
         })?;
         emu.load_firmware(&data)?;

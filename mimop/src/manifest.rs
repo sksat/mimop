@@ -10,21 +10,42 @@ pub struct Project<F> {
     pub description: Option<String>,
     pub source: Option<String>,
     pub license: Option<String>,
-    pub board: Board,
-    pub firmware: F,
-    pub components: Vec<(String, ComponentSpec)>,
+    /// At least one.
+    pub boards: Vec<ProjectBoard<F>>,
+    pub wires: Vec<Wire>,
     pub scenario: Option<(F, Option<u64>)>,
     pub positions: BTreeMap<String, Position>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ProjectBoard<F> {
+    pub config: Board,
+    pub firmware: F,
+    pub components: Vec<(String, ComponentSpec)>,
+}
+
+/// Pins that are connected, as (board, pin).
+pub type Wire = Vec<(String, String)>;
+
 impl<F> Project<F> {
-    /// Positions by what a drawing knows: "board", or the text of a component.
-    pub fn arrangement(&self) -> BTreeMap<String, Position> {
-        let components = self
+    /// The board of a project that has only one.
+    pub fn single_board(&self) -> Result<&ProjectBoard<F>, ProjectError> {
+        match &self.boards[..] {
+            [board] => Ok(board),
+            _ => Err(ProjectError::Invalid(format!(
+                "the project '{}' has {} boards, and this needs a project with one",
+                self.name,
+                self.boards.len()
+            ))),
+        }
+    }
+    /// Positions by what the drawing of a board knows: "board", or the text of a component.
+    pub fn arrangement(&self, board: &ProjectBoard<F>) -> BTreeMap<String, Position> {
+        let components = board
             .components
             .iter()
             .map(|(id, spec)| (id, spec.to_string()));
-        std::iter::once((&self.board.id, "board".to_owned()))
+        std::iter::once((&board.config.id, "board".to_owned()))
             .chain(components)
             .filter_map(|(id, key)| Some((key, *self.positions.get(id)?)))
             .collect()
@@ -39,38 +60,21 @@ struct Manifest {
     description: Option<String>,
     source: Option<String>,
     license: Option<String>,
-    #[serde(deserialize_with = "one_board")]
-    boards: Board,
+    boards: Vec<Board>,
+    #[serde(default)]
+    wires: Vec<WireEntry>,
     #[serde(default)]
     components: Vec<Component>,
     scenario: Option<Scenario>,
 }
 
-// Reject even an incomplete second board before decoding its options.
-fn one_board<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Board, D::Error> {
-    use serde::de::{Error, IgnoredAny, SeqAccess, Visitor};
-    struct OneBoard;
-    impl<'de> Visitor<'de> for OneBoard {
-        type Value = Board;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("one [[boards]] entry")
-        }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Board, A::Error> {
-            let board = seq
-                .next_element()?
-                .ok_or_else(|| A::Error::custom("boards requires one entry"))?;
-            if seq.next_element::<IgnoredAny>()?.is_some() {
-                return Err(A::Error::custom(
-                    "boards: connected boards are not supported yet",
-                ));
-            }
-            Ok(board)
-        }
-    }
-    d.deserialize_seq(OneBoard)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireEntry {
+    connect: Spanned<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Board {
     pub view: Option<String>,
@@ -284,7 +288,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<Project<PathBuf>, ProjectError> {
             source,
         })?;
     let mut project = parse(&text, |_, name| inside(name))?;
-    for (_, component) in &mut project.components {
+    for (_, component) in project.boards.iter_mut().flat_map(|b| &mut b.components) {
         if let ComponentSpec::Memory(m) = component
             && let Some(name) = &m.image
         {
@@ -317,11 +321,25 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
             m.format_version.get_ref()
         )));
     }
-    let board = m.boards;
-    if board.id.trim().is_empty() || board.kind.trim().is_empty() || m.name.trim().is_empty() {
-        return Err(ProjectError::Invalid(
-            "mimop.toml: name, boards.id and boards.type must be nonempty".into(),
-        ));
+    let invalid = |message: String| ProjectError::Invalid(format!("mimop.toml: {message}"));
+    let several = m.boards.len() > 1;
+    let mut ids = HashSet::new();
+    if m.boards.is_empty() {
+        return Err(invalid("boards requires an entry".into()));
+    }
+    for board in &m.boards {
+        if board.id.trim().is_empty() || board.kind.trim().is_empty() || m.name.trim().is_empty() {
+            return Err(invalid(
+                "name, boards.id and boards.type must be nonempty".into(),
+            ));
+        }
+        // `board.pin` names a pin of one of several boards.
+        if several && board.id.contains('.') {
+            return Err(invalid(format!("boards.id '{}' contains a dot", board.id)));
+        }
+        if !ids.insert(board.id.clone()) {
+            return Err(invalid(format!("duplicate boards.id '{}'", board.id)));
+        }
     }
     let mut positions = BTreeMap::new();
     let mut place = |id: &str, position: Option<Position>| {
@@ -335,10 +353,26 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
         }
         Ok::<(), ProjectError>(())
     };
-    place(&board.id, board.position)?;
+    for board in &m.boards {
+        place(&board.id, board.position)?;
+    }
+    let mut wires = Vec::new();
+    for entry in &m.wires {
+        let context = format!("line {}: wires", line(entry.connect.span().start));
+        let mut wire = Wire::new();
+        for end in entry.connect.get_ref() {
+            let Some((board, pin)) = end.split_once('.') else {
+                return Err(invalid(format!("{context}: '{end}' is not board.pin")));
+            };
+            if !m.boards.iter().any(|b| b.id == board) {
+                return Err(invalid(format!("{context}: unknown board '{board}'")));
+            }
+            wire.push((board.to_owned(), pin.to_owned()));
+        }
+        wires.push(wire);
+    }
     let mut names = HashSet::new();
-    let mut ids = HashSet::new();
-    let mut components = Vec::new();
+    let mut components: Vec<Vec<_>> = m.boards.iter().map(|_| vec![]).collect();
     for component in m.components {
         let id = component.id.get_ref();
         let context = format!(
@@ -348,25 +382,31 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
         if id.trim().is_empty() {
             return Err(ProjectError::Invalid(format!("{context}: empty id")));
         }
-        if id == &board.id || !ids.insert(id.clone()) {
+        if !ids.insert(id.clone()) {
             return Err(ProjectError::Invalid(format!("{context}: duplicate id")));
         }
-        if let Some(b) = &component.board
-            && b != &board.id
-        {
-            return Err(ProjectError::Invalid(format!(
-                "{context}: unknown board '{b}'"
-            )));
-        }
+        let owner = match &component.board {
+            Some(b) => m
+                .boards
+                .iter()
+                .position(|board| &board.id == b)
+                .ok_or_else(|| ProjectError::Invalid(format!("{context}: unknown board '{b}'")))?,
+            None if several => {
+                return Err(ProjectError::Invalid(format!(
+                    "{context}: board is required in a project with several boards"
+                )));
+            }
+            None => 0,
+        };
         place(id, component.position)?;
         if let Some(name) = &component.name
-            && !names.insert(name.clone())
+            && !names.insert((owner, name.clone()))
         {
             return Err(ProjectError::Invalid(format!(
                 "{context}: duplicate name '{name}'"
             )));
         }
-        components.push((
+        components[owner].push((
             id.clone(),
             component.spec().map_err(|e| format!("{context}: {e}"))?,
         ));
@@ -391,7 +431,14 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
             source: e.into(),
         })
     };
-    let firmware = file(Asset::Firmware, &board.firmware)?;
+    let mut boards = vec![];
+    for (config, components) in m.boards.into_iter().zip(components) {
+        boards.push(ProjectBoard {
+            firmware: file(Asset::Firmware, &config.firmware)?,
+            config,
+            components,
+        });
+    }
     let scenario = match m.scenario {
         Some(s) => Some((file(Asset::Scenario, &s.file)?, s.seed)),
         None => None,
@@ -401,9 +448,8 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
         description: m.description,
         source: m.source,
         license: m.license,
-        board,
-        firmware,
-        components,
+        boards,
+        wires,
         scenario,
         positions,
     })

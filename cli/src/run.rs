@@ -7,7 +7,7 @@ use clap::{Args, ValueEnum};
 use mimop::board::Board as BoardTrait;
 use mimop::board::Registers;
 use mimop::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
-use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::board_io::BoardSignals;
 use mimop::components::component::ComponentSpec;
 use mimop::hex as ihex_parser;
 use mimop::profile::ProfileCounters;
@@ -16,7 +16,6 @@ use mimop::record::replay::{InputSchedule, apply};
 use mimop::record::session::{Session, SessionOptions};
 use mimop::record::vcd::reader::VcdCapture;
 use mimop::record::{signal, stimulus};
-use mimop::state::SaveState;
 use mimop::time::Tick;
 use mimop_arduino_nano::ArduinoNano;
 use mimop_arduino_uno::ArduinoUno;
@@ -181,6 +180,10 @@ pub struct RunArgs {
         String,
         std::collections::BTreeMap<String, mimop::project::Position>,
     )>,
+
+    /// The boards of a project that has several.
+    #[arg(skip)]
+    pub(crate) network: Option<crate::network_cmd::Network>,
 
     /// Board to emulate
     #[arg(long, value_parser=parse_board)]
@@ -480,7 +483,7 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
     items.into_iter().collect()
 }
 
-pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
+pub trait CliBoard: mimop::SessionBoard + BoardSignals {
     fn semihost_until(
         &mut self,
         _host: &mut mimop::semihosting::Semihost,
@@ -1595,11 +1598,20 @@ pub fn execute(
     })
 }
 
-fn execute_inner(
-    args: &RunArgs,
-    failure: &mut RunFailure,
-    check: impl FnOnce(&dyn CliBoard, &[u8], &[u8]) -> bool,
-) -> Result<Execution, String> {
+/// A board with its firmware, its components and the inputs that hold from the start.
+pub(crate) struct Prepared {
+    pub board: Board,
+    pub sys: Box<dyn CliBoard>,
+    pub components: Vec<ComponentSpec>,
+    data: Vec<u8>,
+    warnings: WarningPrinter,
+    collector: Option<Collector>,
+    pressed_labels: Vec<String>,
+    #[cfg(feature = "scenario")]
+    scenario_source: Option<mimop_scenario_ts::ts::CompiledScript>,
+}
+
+pub(crate) fn prepare(args: &RunArgs) -> Result<Prepared, String> {
     validate_state_options(args, false)?;
     let state_bytes = if let Some(path) = &args.load_state {
         Some(
@@ -1678,7 +1690,6 @@ fn execute_inner(
             );
         }
     }
-    let components = components.as_slice();
     if (args.gdb.is_some() || args.bmp.or(args.probe_port).is_some())
         && (args.vcd.is_some()
             || !args.input.is_empty()
@@ -1831,7 +1842,7 @@ fn execute_inner(
             args.component_error(format!("{} does not support --component", board_id(board)))
         );
     }
-    let mut collector = if observed_requested(args) {
+    let collector = if observed_requested(args) {
         if !is_elf(&data) {
             return Err("coverage/profile output requires ELF firmware; raw binary, UF2, and Intel HEX are unsupported".into());
         }
@@ -1864,7 +1875,7 @@ fn execute_inner(
         sys.set_firmware_fingerprint(Some(mimop::state::firmware_fingerprint(&data)));
     }
 
-    mimop::components::component::attach_components(sys.as_mut(), components)
+    mimop::components::component::attach_components(sys.as_mut(), &components)
         .map_err(|e| args.component_error(format!("--component {e}")))?;
     let mut pressed_labels = Vec::new();
     for &index in &args.press_button {
@@ -1923,6 +1934,36 @@ fn execute_inner(
         }
     }
 
+    Ok(Prepared {
+        board,
+        sys,
+        components,
+        data,
+        warnings,
+        collector,
+        pressed_labels,
+        #[cfg(feature = "scenario")]
+        scenario_source,
+    })
+}
+
+fn execute_inner(
+    args: &RunArgs,
+    failure: &mut RunFailure,
+    check: impl FnOnce(&dyn CliBoard, &[u8], &[u8]) -> bool,
+) -> Result<Execution, String> {
+    let Prepared {
+        board,
+        mut sys,
+        components,
+        data,
+        warnings,
+        mut collector,
+        pressed_labels,
+        #[cfg(feature = "scenario")]
+        scenario_source,
+    } = prepare(args)?;
+    let components = components.as_slice();
     if let Some(gdb_port) = args.gdb {
         if args.rtt {
             return Err("--gdb and --rtt cannot be used together (RTT polling is not supported in GDB server mode)".to_string());

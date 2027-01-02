@@ -53,10 +53,54 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
         inside(&root, &root.join(name))
     })
     .map_err(|e| format!("{}: {e}", root.display()))?;
-    args.project_view = Some((project.name.clone(), project.arrangement()));
-    let config = project.board;
+    if project.boards.len() > 1 {
+        if args.board.is_some() {
+            return Err("--board is for one board, and the project has several".into());
+        }
+        let boards = project
+            .boards
+            .iter()
+            .map(|member| {
+                let mut one = args.clone();
+                board_args(&mut one, &root, member)?;
+                Ok((member.config.id.clone(), one))
+            })
+            .collect::<Result<_, String>>()?;
+        if project.scenario.is_some() {
+            return Err("mimop.toml: a scenario needs a project with one board".into());
+        }
+        args.network = Some(crate::network_cmd::Network {
+            boards,
+            wires: project.wires,
+            timeout: args.timeout,
+            verbose: args.verbose,
+        });
+        return Ok(());
+    }
+    let member = project.single_board().map_err(|e| e.to_string())?;
+    args.project_view = Some((project.name.clone(), project.arrangement(member)));
+    board_args(args, &root, member)?;
+    #[cfg(feature = "scenario")]
+    if let Some((file, seed)) = project.scenario {
+        args.scenario = Some(file);
+        args.seed = args.seed.or(seed);
+    }
+    #[cfg(not(feature = "scenario"))]
+    if project.scenario.is_some() {
+        return Err("mimop.toml: scenario requires the scenario feature".into());
+    }
+    Ok(())
+}
+
+/// Fill in what the manifest says about one board. Options of the command line win.
+fn board_args(
+    args: &mut RunArgs,
+    root: &Path,
+    member: &mimop::project::ProjectBoard<PathBuf>,
+) -> Result<(), String> {
+    let config = &member.config;
     let board = if config.kind.ends_with(".toml") {
-        let file = inside(&root, &root.join(&config.kind))?;
+        let file = inside(root, &root.join(&config.kind))?;
         crate::cli::definition::install(&file).map(crate::run::Board::Custom)
     } else {
         crate::run::parse_board(&config.kind)
@@ -70,22 +114,33 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     }
     args.board = Some(board);
     if args.usb_peer.is_none()
-        && let Some(spec) = config.usb_peer
+        && let Some(spec) = &config.usb_peer
     {
-        args.usb_peer = Some(project_peer(&root, &spec)?);
+        args.usb_peer = Some(project_peer(root, spec)?);
     }
-    args.firmware = Some(project.firmware);
+    args.firmware = Some(member.firmware.clone());
     args.load_addr = args.load_addr.or(config.load_addr);
     args.xip_cache_exact |= config.xip_cache_exact;
     args.xip_strict |= config.xip_strict;
     args.fixed_sys_clock |= config.fixed_sys_clock;
     args.gpin0_hz = args.gpin0_hz.or(config.gpin0_hz);
     args.gpin1_hz = args.gpin1_hz.or(config.gpin1_hz);
-    args.timer2_clock = args.timer2_clock.take().or(config.timer2_clock);
-    args.variant.package = args.variant.package.take().or(config.package);
-    args.variant.revision = args.variant.revision.take().or(config.revision);
+    args.timer2_clock = args
+        .timer2_clock
+        .take()
+        .or_else(|| config.timer2_clock.clone());
+    args.variant.package = args
+        .variant
+        .package
+        .take()
+        .or_else(|| config.package.clone());
+    args.variant.revision = args
+        .variant
+        .revision
+        .take()
+        .or_else(|| config.revision.clone());
     if args.variant.overrides.is_empty() {
-        for item in config.errata {
+        for item in &config.errata {
             args.variant.overrides.push(
                 item.parse()
                     .map_err(|e| format!("mimop.toml boards.errata: {e}"))?,
@@ -93,33 +148,24 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
         }
     }
     if args.mmio.is_none()
-        && let Some(mmio) = config.mmio
+        && let Some(mmio) = &config.mmio
     {
         args.mmio = Some(
-            MmioPolicyArg::from_str(&mmio, false)
+            MmioPolicyArg::from_str(mmio, false)
                 .map_err(|e| format!("mimop.toml boards.mmio: {e}"))?,
         );
     }
     if args.boot.is_none()
-        && let Some(boot) = config.boot
+        && let Some(boot) = &config.boot
     {
         args.boot = Some(
-            BootArg::from_str(&boot, false).map_err(|e| format!("mimop.toml boards.boot: {e}"))?,
+            BootArg::from_str(boot, false).map_err(|e| format!("mimop.toml boards.boot: {e}"))?,
         );
     }
-    let (ids, mut components): (Vec<_>, Vec<_>) = project.components.into_iter().unzip();
+    let (ids, mut components): (Vec<_>, Vec<_>) = member.components.iter().cloned().unzip();
     args.project_ids = ids;
     components.append(&mut args.component);
     args.component = components;
-    #[cfg(feature = "scenario")]
-    if let Some((file, seed)) = project.scenario {
-        args.scenario = Some(file);
-        args.seed = args.seed.or(seed);
-    }
-    #[cfg(not(feature = "scenario"))]
-    if project.scenario.is_some() {
-        return Err("mimop.toml: scenario requires the scenario feature".into());
-    }
     Ok(())
 }
 

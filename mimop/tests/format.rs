@@ -4,6 +4,43 @@ const BASE: &str =
     "format_version=1\nname='demo'\n[[boards]]\nid='main'\ntype='pico'\nfirmware='fw.elf'\n";
 const COMPONENT: &str = "[[components]]\nid='key'\ntype='button'\nname='Key'\npins={pin='GP2'}\n";
 
+const OTHER: &str = "[[boards]]\nid='two'\ntype='arduino-uno'\nfirmware='b'\n";
+
+#[test]
+fn boards_and_wires() {
+    let text = format!(
+        "{BASE}{OTHER}{COMPONENT}board='two'\n{}board='main'
+[[wires]]
+connect=['main.GP0','two.P0.13']
+[[wires]]
+connect=['main.GP1','two.D2','main.GP2']",
+        COMPONENT.replace("'key'", "'key2'")
+    );
+    let p = parse::<_, String>(&text, |_, path| Ok(path.to_owned())).unwrap();
+    let boards: Vec<_> = p
+        .boards
+        .iter()
+        .map(|b| {
+            (
+                b.config.id.as_str(),
+                b.firmware.as_str(),
+                b.components[0].0.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(boards, [("main", "fw.elf", "key2"), ("two", "b", "key")]);
+    let end = |board: &str, pin: &str| (board.to_owned(), pin.to_owned());
+    assert_eq!(
+        p.wires,
+        [
+            vec![end("main", "GP0"), end("two", "P0.13")],
+            vec![end("main", "GP1"), end("two", "D2"), end("main", "GP2")],
+        ]
+    );
+    let error = p.single_board().unwrap_err().to_string();
+    assert!(error.contains("2 boards"), "{error}");
+}
+
 #[test]
 fn in_memory_files_and_wiring() {
     let text = format!(
@@ -31,23 +68,26 @@ seed=9"
         _ => Err(path.into()),
     })
     .unwrap();
-    assert_eq!(p.firmware, 1);
+    assert_eq!(p.boards[0].firmware, 1);
     assert_eq!(p.scenario.unwrap(), (2, Some(9)));
     assert_eq!(
-        p.components[0].1,
+        p.boards[0].components[0].1,
         "button,pin=GP2,name=Key".parse().unwrap()
     );
     assert_eq!(
-        p.components[1].1,
+        p.boards[0].components[1].1,
         "24c02@0x50,scl=PB8,sda=PB9,i2c=1".parse().unwrap()
     );
-    assert_eq!(p.components[2].1.to_string(), "led,pin=GP2,name=D");
+    assert_eq!(
+        p.boards[0].components[2].1.to_string(),
+        "led,pin=GP2,name=D"
+    );
     assert_eq!(p.positions["main"].x, -50.0);
     assert_eq!(p.positions["key"].y, 2.5);
-    let at = p.arrangement();
+    let at = p.arrangement(p.single_board().unwrap());
     assert_eq!(at.len(), 2);
     assert_eq!(at["board"].x, -50.0);
-    assert_eq!(at[&p.components[0].1.to_string()].y, 2.5);
+    assert_eq!(at[&p.boards[0].components[0].1.to_string()].y, 2.5);
 }
 
 #[test]
@@ -57,13 +97,35 @@ fn diagnostics() {
             format!("{BASE}{COMPONENT}").replace("pins={pin='GP2'}", ""),
             "component 'key'",
         ),
-        (format!("{BASE}[[boards]]\nid='other'"), "connected boards"),
+        (
+            "format_version=1\nname='demo'\nboards=[]".to_owned(),
+            "boards requires an entry",
+        ),
+        (
+            format!(
+                "{BASE}{}",
+                BASE.split_once('\n').unwrap().1.split_once('\n').unwrap().1
+            ),
+            "duplicate boards.id 'main'",
+        ),
         (BASE.replace("version=1", "version=2"), "format_version"),
         (format!("{BASE}typo=true"), "typo"),
+        (
+            format!("{BASE}[[wires]]\nconnect=['GP0','main.GP1']"),
+            "line 8: wires: 'GP0' is not board.pin",
+        ),
+        (
+            format!("{BASE}[[wires]]\nconnect=['main.GP0','two.GP1']"),
+            "unknown board 'two'",
+        ),
+        (
+            format!("{BASE}{}", OTHER.replace("'two'", "'a.b'")),
+            "contains a dot",
+        ),
         (format!("{BASE}{COMPONENT}{COMPONENT}"), "duplicate id"),
         (
-            format!("{BASE}[[boards]]\nid='two'\ntype='pico'\nfirmware='b'"),
-            "connected boards",
+            format!("{BASE}{OTHER}{COMPONENT}"),
+            "component 'key': board is required",
         ),
         (format!("{BASE}{COMPONENT}").replace("pin=", "bad="), "key"),
         (
@@ -109,7 +171,7 @@ pins={{ck='PA5',ws='PA4',sdout='PA7',sdin='PA6',mck='PC4'}}",
     );
     let p = parse::<_, String>(&text, |_, _| Ok(())).unwrap();
     assert_eq!(
-        p.components[0].1,
+        p.boards[0].components[0].1,
         "audio,ck=PA5,ws=PA4,sdout=PA7,sdin=PA6,mck=PC4,i2s=1"
             .parse()
             .unwrap()
@@ -127,7 +189,7 @@ fn audio_clock_source_and_sai_block_are_component_fields() {
         );
         let p = parse::<_, String>(&text, |_, _| Ok(())).unwrap();
         assert_eq!(
-            p.components[0].1,
+            p.boards[0].components[0].1,
             format!("audio,ck=PB13,ws=PB12,sdin=PB15,{flag}")
                 .parse()
                 .unwrap()

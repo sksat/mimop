@@ -1,0 +1,113 @@
+//! `mimop run` with projects of several boards.
+use mimop_testkit::scratch::ScratchDir;
+use std::process::{Command, Output};
+
+/// An Arduino UNO whose D8 follows D2, as a raw image.
+const ECHO: [u16; 6] = [
+    0x9a20, // sbi DDRB, 0
+    0x994a, // sbic PIND, 2
+    0x9a28, // sbi PORTB, 0
+    0x9b4a, // sbis PIND, 2
+    0x9828, // cbi PORTB, 0
+    0xcffb, // rjmp .-8
+];
+const MANIFEST: &str = "format_version = 1
+name = 'Round trips'
+[[boards]]
+id = 'a'
+type = 'pico'
+firmware = 'ping.elf'
+[[boards]]
+id = 'b'
+type = 'arduino-uno'
+firmware = 'echo.bin'
+[[wires]]
+connect = ['a.GP2', 'b.D2']
+[[wires]]
+connect = ['b.D8', 'a.GP3']
+";
+
+fn project(name: &str, manifest: &str) -> Option<ScratchDir> {
+    let ping = mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "link_ping")?;
+    let dir = ScratchDir::new(name);
+    std::fs::write(dir.join("ping.elf"), ping).unwrap();
+    let echo: Vec<u8> = ECHO.iter().flat_map(|w| w.to_le_bytes()).collect();
+    std::fs::write(dir.join("echo.bin"), echo).unwrap();
+    std::fs::write(dir.join("mimop.toml"), manifest).unwrap();
+    Some(dir)
+}
+fn mimop(dir: &ScratchDir, args: &[&str]) -> (Output, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .args(args)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+    (output, stderr)
+}
+
+#[test]
+fn boards_run_together() {
+    let Some(dir) = project("network-run", MANIFEST) else {
+        return;
+    };
+    let (output, stderr) = mimop(&dir, &["run", "--timeout", "3ms", "--verbose"]);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(output.stdout, b"a: 10 round trips\n");
+    assert!(stderr.contains("Elapsed: 3ms"), "{stderr}");
+}
+
+#[test]
+fn outputs_on_one_wire_are_reported() {
+    let text = MANIFEST
+        .replace("'a.GP2', 'b.D2'", "'a.GP2', 'b.D8'")
+        .replace("'b.D8', 'a.GP3'", "'b.D2', 'a.GP3'");
+    let Some(dir) = project("network-conflict", &text) else {
+        return;
+    };
+    let (output, stderr) = mimop(&dir, &["run"]);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("warning: two outputs drive a.GP2 and b.D8 to different levels at "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_halt_names_the_board() {
+    let Some(dir) = project("network-halt", MANIFEST) else {
+        return;
+    };
+    let reserved = 0x9404u16.to_le_bytes();
+    std::fs::write(dir.join("echo.bin"), reserved).unwrap();
+    let (output, stderr) = mimop(&dir, &["run"]);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("HALTED: b: "), "{stderr}");
+}
+
+#[test]
+fn errors() {
+    let Some(dir) = project("network-errors", MANIFEST) else {
+        return;
+    };
+    for (args, message) in [
+        (&["run", "--timeout", "100tick"][..], "--timeout as a time"),
+        (&["run", "--board", "pico"], "--board is for one board"),
+        (&["run", "--vcd", "x.vcd"], "--vcd is for one board"),
+        (&["check"], "needs a project with one board"),
+    ] {
+        let (output, stderr) = mimop(&dir, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+    for (from, to, message) in [
+        ("a.GP2", "a.GP99", "a: no pin named \"GP99\""),
+        ("'b.D2'", "'a.GP3'", "a.GP3 is already wired"),
+        ("'pico'", "'pica'", "pica"),
+    ] {
+        std::fs::write(dir.join("mimop.toml"), MANIFEST.replace(from, to)).unwrap();
+        let (output, stderr) = mimop(&dir, &["run"]);
+        assert_eq!(output.status.code(), Some(2), "{to}: {stderr}");
+        assert!(stderr.contains(message), "{to}: {stderr}");
+    }
+}
