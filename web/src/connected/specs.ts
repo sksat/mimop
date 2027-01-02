@@ -1,6 +1,19 @@
 export const isControl = (spec: string) => /^(led|button|joystick|ws2812),/.test(spec);
 export const MAX_CONTROLS = 8;
 export const MAX_BUS_COMPONENTS = 8;
+/** What a board can have several of. Each group has its own limit. */
+const GROUPS = {
+  control: { max: MAX_CONTROLS, label: "controls" },
+  strip: { max: 1, label: "chain of RGB LEDs" },
+  bus: { max: MAX_BUS_COMPONENTS, label: "bus components" },
+};
+const groupOf = (spec: string) => GROUPS[/^ws2812\b/.test(spec) ? "strip" : isControl(spec) ? "control" : "bus"];
+
+/** The limit that adding a component of this kind would exceed. */
+export function fullGroup(specs: string[], spec: string): string | undefined {
+  const group = groupOf(spec);
+  if (specs.filter(old => groupOf(old) === group).length >= group.max) return `${group.max} ${group.label}`;
+}
 export const MAX_SPEC_LENGTH = 128;
 
 export function addComponent(specs: string[], input: string): string[] {
@@ -19,13 +32,14 @@ export function componentFlags(specs: string[]): string {
 }
 
 export function validComponentSpecs(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= MAX_BUS_COMPONENTS + MAX_CONTROLS && value.every(spec =>
-    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec)) && value.filter(isControl).length <= MAX_CONTROLS && value.filter(s => !isControl(s)).length <= MAX_BUS_COMPONENTS;
+  return Array.isArray(value) && value.every(spec =>
+    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec)) &&
+    Object.values(GROUPS).every(group => value.filter(spec => groupOf(spec) === group).length <= group.max);
 }
 
 export function componentLimitError(specs: string[], spec: string) {
-  if (isControl(spec) && specs.filter(isControl).length >= MAX_CONTROLS) return "Maximum of 8 controls.";
-  if (!isControl(spec) && specs.filter(s => !isControl(s)).length >= MAX_BUS_COMPONENTS) return `Maximum of ${MAX_BUS_COMPONENTS} bus components.`;
+  const full = fullGroup(specs, spec);
+  if (full) return `Maximum of ${full}.`;
   if (!validComponentSpecs([spec])) return `Enter one line of up to ${MAX_SPEC_LENGTH} characters.`;
 }
 

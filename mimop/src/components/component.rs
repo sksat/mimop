@@ -287,7 +287,7 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
     if buses == components.len() {
         return Ok(());
     }
-    if components.len() - buses > MAX_CONTROLS {
+    if components.len() - buses - usize::from(strip) > MAX_CONTROLS {
         return Err(format!("at most {MAX_CONTROLS} controls allowed"));
     }
     let caps = board.input_capabilities();
