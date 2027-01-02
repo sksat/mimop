@@ -1,4 +1,8 @@
-use mimop::{BoardRegistry, network::Network, record::input::*};
+use mimop::{
+    BoardRegistry,
+    network::{Delay, Network},
+    record::input::*,
+};
 use std::time::Duration;
 
 /// An Arduino UNO whose D8 follows D2.
@@ -108,4 +112,125 @@ fn uarts_talk_over_wires() {
         }
         assert!(network.take_conflicts().is_empty());
     }
+}
+
+#[test]
+fn ethernet_carries_frames_between_boards() {
+    use mimop_testkit::firmware::build_h743_eth_ping_with_flags as build;
+    let (Some(ping), Some(pong)) = (build(&[]), build(&["-DANSWER"])) else {
+        return;
+    };
+    let mut registry = BoardRegistry::new();
+    registry.register("nucleo-h743zi2", mimop_nucleo_h743zi2::NucleoH743zi2::new);
+    let network = |order: [&str; 2], delay: &Delay| {
+        let mut network = Network::new();
+        for id in order {
+            let mut emulator = registry.create("nucleo-h743zi2").unwrap();
+            let firmware = if id == "ping" { &ping } else { &pong };
+            emulator.load_firmware(firmware).unwrap();
+            network.add(id, emulator).unwrap();
+        }
+        network
+            .connect_ethernet(&["pong", "ping"], delay.clone())
+            .unwrap();
+        network
+    };
+    let run = |order, delay, slices: u32| {
+        let mut network = network(order, delay);
+        for _ in 0..slices {
+            network
+                .run_for(Duration::from_millis(204) / slices)
+                .unwrap();
+        }
+        ["ping", "pong"].map(|id| {
+            let output = String::from_utf8(network.take_uart_tx(id, 0).unwrap()).unwrap();
+            (output, network.board(id).unwrap().debug_summary())
+        })
+    };
+    // Two ARP and two UDP frames pass before this answer.
+    let answered = |delay: &Delay| {
+        let mut network = network(["ping", "pong"], delay);
+        let mut output = vec![];
+        while !output.ends_with(b"pong 1") {
+            network.run_for(Duration::from_micros(20)).unwrap();
+            output.extend(network.take_uart_tx("ping", 0).unwrap());
+            assert!(network.time() < Duration::from_millis(150));
+        }
+        network.time()
+    };
+    let fixed = Delay::default();
+    let random = |seed| Delay {
+        jitter: Duration::from_micros(500),
+        seed,
+        ..Delay::default()
+    };
+    let results = run(["ping", "pong"], &fixed, 1);
+    let reordered = run(["pong", "ping"], &fixed, 1);
+    assert_eq!(results, reordered, "the order of the boards");
+    let sliced = run(["ping", "pong"], &fixed, 3);
+    assert_eq!(results, sliced, "the length of a run");
+    assert_eq!(
+        run(["ping", "pong"], &random(1), 1),
+        run(["pong", "ping"], &random(1), 1)
+    );
+
+    let first = answered(&fixed);
+    let slow = Delay {
+        latency: Duration::from_micros(1010),
+        ..fixed
+    };
+    let added = answered(&slow) - first;
+    assert!(
+        added.abs_diff(Duration::from_millis(4)) < Duration::from_micros(100),
+        "{added:?}"
+    );
+    let jitter = [1, 2].map(|seed| answered(&random(seed)) - first);
+    assert!(
+        jitter
+            .iter()
+            .all(|&time| time < Duration::from_micros(2100)),
+        "{jitter:?}"
+    );
+    assert!(
+        jitter[0].abs_diff(jitter[1]) > Duration::from_micros(50),
+        "{jitter:?}"
+    );
+
+    let [(ping, _), (pong, _)] = &results;
+    assert_eq!(
+        ping,
+        "ready\r\nlink up\r\narp 192.168.1.1 is 02:00:00:00:00:02\r\n\
+         reply: pong 1\r\nreply: pong 2\r\nreply: pong 3\r\ndone\r\n"
+    );
+    assert_eq!(
+        pong,
+        "ready\r\nlink up\r\n\
+         received: ping 1\r\nreceived: ping 2\r\nreceived: ping 3\r\n"
+    );
+}
+
+#[test]
+fn a_cable_needs_two_free_connectors() {
+    let mut registry = BoardRegistry::new();
+    registry.register("nucleo", mimop_nucleo_h743zi2::NucleoH743zi2::new);
+    registry.register("pico", mimop_pico::Pico::new);
+    let mut network = Network::new();
+    for (id, board) in [("a", "nucleo"), ("b", "nucleo"), ("pico", "pico")] {
+        network.add(id, registry.create(board).unwrap()).unwrap();
+    }
+    let in_use = "the Ethernet connector of a is already in use";
+    for (boards, error) in [
+        (&["a"][..], "a cable needs at least two boards"),
+        (&["a", "pico"], "pico has no Ethernet connector"),
+        (&["a", "a"], in_use),
+        (&["a", "c"], "no board named \"c\""),
+    ] {
+        let result = network.connect_ethernet(boards, Delay::default());
+        assert_eq!(result.unwrap_err().to_string(), error);
+    }
+    network
+        .connect_ethernet(&["a", "b"], Delay::default())
+        .unwrap();
+    let result = network.connect_ethernet(&["a", "b"], Delay::default());
+    assert_eq!(result.unwrap_err().to_string(), in_use);
 }

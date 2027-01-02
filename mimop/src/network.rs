@@ -3,6 +3,8 @@
 //! The board that is furthest behind runs one instruction at a time. What an instruction does
 //! to a pad takes effect at its end, and another board sees it at the first instruction
 //! boundary at or after that moment. The result does not depend on the order of the boards.
+//! Boards without wires run further at a time, as nothing reaches them before the
+//! [latency](Delay::latency) of the cable.
 use crate::{
     Emulator, InputError, RunError, SessionBoard,
     board_io::PadDrive,
@@ -13,6 +15,7 @@ use crate::{
         session::Session,
         time::Timeline,
     },
+    scenario::rng::Rng,
     time::Tick,
 };
 use std::{collections::BTreeMap, time::Duration};
@@ -37,6 +40,14 @@ pub enum NetworkError {
     PinInUse { board: String, pin: String },
     #[error("a wire needs at least two pins")]
     ShortWire,
+    #[error("a cable needs at least two boards")]
+    ShortCable,
+    #[error("the latency of a cable is 1 ns to 1 h, and its jitter up to 1 h")]
+    Delay,
+    #[error("{0} has no Ethernet connector")]
+    NoEthernet(String),
+    #[error("the Ethernet connector of {0} is already in use")]
+    EthernetInUse(String),
     #[error("{board}: {source}")]
     Input {
         board: String,
@@ -59,6 +70,52 @@ pub struct Conflict {
     pub pins: Vec<String>,
 }
 
+/// The time that an Ethernet switch takes to forward a frame, between its last bit on the cable
+/// of the sender and its first bit on the cable of a receiver that has no other frame waiting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delay {
+    /// The shortest time. Zero would leave the boards no time to run without each other.
+    pub latency: Duration,
+    /// Each frame takes up to this much longer. Frames of one sender stay in order.
+    pub jitter: Duration,
+    /// Seed of the jitter.
+    pub seed: u64,
+}
+impl Default for Delay {
+    fn default() -> Self {
+        Self {
+            latency: Duration::from_micros(10),
+            jitter: Duration::ZERO,
+            seed: 0,
+        }
+    }
+}
+impl Delay {
+    pub fn is_valid(&self) -> bool {
+        let limit = Duration::from_secs(3600);
+        !self.latency.is_zero() && self.latency <= limit && self.jitter <= limit
+    }
+}
+struct Lan {
+    boards: Vec<usize>,
+    delay: Delay,
+}
+/// An Ethernet connector.
+struct Port {
+    /// Index of its LAN.
+    lan: usize,
+    times: Rng,
+    sent: u64,
+    /// When its last frame arrives.
+    last: Time,
+}
+impl Port {
+    fn delay(&mut self, delay: &Delay) -> Time {
+        let jitter = self.times.int(0, delay.jitter.as_nanos() as i64);
+        attoseconds(delay.latency) + jitter.unwrap_or(0) as Time * ATTO_PER_NS
+    }
+}
+
 struct Member {
     id: String,
     board: Box<dyn SessionBoard>,
@@ -67,12 +124,18 @@ struct Member {
     timeline: Timeline,
     now: Time,
     pads: Vec<Pad>,
+    port: Option<Port>,
+    /// Frames on their way to this board, by time, sender and order.
+    inbox: BTreeMap<(Time, usize, u64), Vec<u8>>,
 }
 impl Member {
-    fn step(&mut self) -> Result<(), RunError> {
+    /// Run until `until`, or one instruction if that is not in the future. A change of the
+    /// clock ends the run early, so that its ticks can be told in time.
+    fn run(&mut self, until: Time) -> Result<(), RunError> {
         let before = self.board.current_tick();
+        let limit = self.timeline.due_tick(until).max(before.0 + 1);
         self.session
-            .advance(self.board.as_mut(), before.0 + 1)
+            .advance_segment(self.board.as_mut(), limit)
             .map_err(RecordError::Session)?;
         let tick = self.board.current_tick();
         if self.board.is_halted() {
@@ -85,6 +148,18 @@ impl Member {
             return Err(RunError::NoProgress(tick));
         }
         Ok(())
+    }
+    /// Hand over the frames that have arrived. One for an unplugged or silent board is lost.
+    fn receive_frames(&mut self) {
+        while let Some(entry) = self.inbox.first_entry()
+            && entry.key().0 <= self.now
+        {
+            let data = entry.remove();
+            if let Some(port) = self.board.ethernet() {
+                let _ = port.push_frame(data);
+                port.take_lost_frames();
+            }
+        }
     }
 }
 struct Pad {
@@ -113,13 +188,14 @@ pub struct Network {
     nets: Vec<Net>,
     /// Changes that have not reached the other boards, by time, board and pad.
     pending: BTreeMap<(Time, usize, usize), PadDrive>,
+    lans: Vec<Lan>,
     conflicts: Vec<Conflict>,
     /// The end of the last run, which the boards may have overshot.
     end: Time,
 }
 
-/// The level of a wire, and whether outputs disagree. Low wins such a conflict, as it usually
-/// does between two push-pull outputs.
+/// What the drives add up to, and whether outputs disagree. Low wins such a conflict, as it
+/// usually does between two push-pull outputs.
 fn resolve(drives: impl Iterator<Item = PadDrive>) -> (PadDrive, bool) {
     let (mut low, mut high, mut up, mut down) = (false, false, false, false);
     for drive in drives {
@@ -185,6 +261,8 @@ impl Network {
             session,
             components,
             pads: vec![],
+            port: None,
+            inbox: BTreeMap::new(),
         });
         Ok(())
     }
@@ -236,6 +314,44 @@ impl Network {
         });
         let now = self.now();
         self.settle(net, now).map_err(|e| self.input_error(e))
+    }
+    /// Connect the Ethernet connectors of boards through a switch. A frame reaches the other
+    /// boards once it has been sent completely and forwarded.
+    pub fn connect_ethernet(&mut self, boards: &[&str], delay: Delay) -> Result<(), NetworkError> {
+        if !delay.is_valid() {
+            return Err(NetworkError::Delay);
+        }
+        if boards.len() < 2 {
+            return Err(NetworkError::ShortCable);
+        }
+        let mut lan = vec![];
+        for &id in boards {
+            let index = self.index(id)?;
+            let member = &mut self.members[index];
+            if member.board.ethernet().is_none() {
+                return Err(NetworkError::NoEthernet(id.to_owned()));
+            }
+            if member.port.is_some() || lan.contains(&index) {
+                return Err(NetworkError::EthernetInUse(id.to_owned()));
+            }
+            lan.push(index);
+        }
+        for &index in &lan {
+            let member = &mut self.members[index];
+            member.port = Some(Port {
+                lan: self.lans.len(),
+                times: Rng::new(delay.seed, &member.id),
+                sent: 0,
+                last: 0,
+            });
+            if let Some(port) = member.board.ethernet() {
+                // What it sent before had nowhere to go.
+                port.take_frames();
+                port.set_cable(true);
+            }
+        }
+        self.lans.push(Lan { boards: lan, delay });
+        Ok(())
     }
     fn input_error(&self, (index, source): (usize, InputError)) -> NetworkError {
         NetworkError::Input {
@@ -325,9 +441,9 @@ impl Network {
     /// Run every board for a time, counted from the end of the last run. Instructions are not
     /// split, so [`time`](Self::time) may be a little later. A board that halts stops the run.
     pub fn run_for(&mut self, duration: Duration) -> Result<(), NetworkError> {
-        self.end += duration.as_nanos() * ATTO_PER_NS;
+        self.end += attoseconds(duration);
         while self.now() < self.end {
-            self.step_boards()?;
+            self.advance(Some(self.end))?;
         }
         Ok(())
     }
@@ -335,15 +451,29 @@ impl Network {
     /// Run one instruction on each board that is furthest behind. The next
     /// [`run_for`](Self::run_for) counts from there.
     pub fn step(&mut self) -> Result<(), NetworkError> {
-        self.step_boards()?;
+        self.advance(None)?;
         self.end = self.end.max(self.now());
         Ok(())
     }
-    fn step_boards(&mut self) -> Result<(), NetworkError> {
+    /// The latest time of a board's peers at which nothing they send can reach it yet.
+    fn lan_horizon(&self, index: usize) -> Time {
+        let Some(port) = &self.members[index].port else {
+            return Time::MAX;
+        };
+        let lan = &self.lans[port.lan];
+        let peers = lan.boards.iter().filter(|&&peer| peer != index);
+        let first = peers.map(|&peer| self.members[peer].now).min();
+        first.map_or(Time::MAX, |now| now + attoseconds(lan.delay.latency))
+    }
+    /// Run each board as far as the others allow, up to `end`, or one instruction on those that
+    /// are furthest behind.
+    fn advance(&mut self, end: Option<Time>) -> Result<(), NetworkError> {
         let now = self.now();
-        // No board can change a pad at or before `now` any more.
+        let wired = self.members.iter().filter(|m| !m.pads.is_empty());
+        let wired = wired.map(|m| m.now).min().unwrap_or(Time::MAX);
+        // No board can change a pad at or before `wired` any more.
         while let Some(entry) = self.pending.first_entry()
-            && entry.key().0 <= now
+            && entry.key().0 <= wired
         {
             let at = entry.key().0;
             let mut nets = vec![];
@@ -363,14 +493,30 @@ impl Network {
             }
         }
         for index in 0..self.members.len() {
+            let horizon = self.lan_horizon(index);
             let member = &mut self.members[index];
-            if member.now != now {
-                continue;
+            let until = match end {
+                None if member.now == now => now,
+                Some(end) if member.now < end.min(horizon) => {
+                    if member.pads.is_empty() {
+                        end.min(horizon)
+                    } else if member.now == wired {
+                        wired
+                    } else {
+                        continue;
+                    }
+                }
+                _ => continue,
+            };
+            member.receive_frames();
+            let arrival = member.inbox.keys().next().map_or(Time::MAX, |key| key.0);
+            if let Err(source) = member.run(until.min(arrival)) {
+                member.now = member.timeline.time_at(member.board.current_tick().0);
+                return Err(NetworkError::Run {
+                    board: member.id.clone(),
+                    source: Box::new(source),
+                });
             }
-            member.step().map_err(|source| NetworkError::Run {
-                board: member.id.clone(),
-                source: Box::new(source),
-            })?;
             let board = &member.board;
             for &(tick, level, enabled) in board.gpio_step_edges() {
                 let at = member.timeline.time_at(tick);
@@ -388,9 +534,28 @@ impl Network {
                     }
                 }
             }
+            let mut frames = vec![];
+            if let Some(port) = &mut member.port
+                && let Some(host) = member.board.ethernet()
+            {
+                let delay = &self.lans[port.lan].delay;
+                for frame in host.take_frames() {
+                    let at = member.timeline.time_at(frame.end.0) + port.delay(delay);
+                    port.last = port.last.max(at);
+                    frames.push(((port.last, index, port.sent), frame.data));
+                    port.sent += 1;
+                }
+            }
+            let board = &member.board;
             let tick = board.current_tick().0;
             member.now = member.timeline.time_at(tick);
             member.timeline.note(tick, board.sys_clk_hz());
+            if let Some(port) = member.port.as_ref().filter(|_| !frames.is_empty()) {
+                let lan = &self.lans[port.lan];
+                for &peer in lan.boards.iter().filter(|&&peer| peer != index) {
+                    self.members[peer].inbox.extend(frames.iter().cloned());
+                }
+            }
             self.sample(index);
         }
         Ok(())
@@ -462,6 +627,10 @@ impl Network {
         self.nets[net].conflict = conflict;
         Ok(())
     }
+}
+
+fn attoseconds(time: Duration) -> Time {
+    time.as_nanos() * ATTO_PER_NS
 }
 
 fn duration(time: Time) -> Duration {

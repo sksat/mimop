@@ -74,6 +74,7 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
         args.network = Some(crate::network_cmd::Network {
             boards,
             wires: project.wires,
+            ethernet: project.ethernet,
             timeout: args.timeout,
             verbose: args.verbose,
         });

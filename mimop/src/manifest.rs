@@ -1,7 +1,10 @@
 //! Version 1 mimop projects. File handles are supplied by the host.
-use crate::components::component::ComponentSpec;
+use crate::{components::component::ComponentSpec, network::Delay, record::time::parse_time_fs};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 use toml::Spanned;
 
 #[derive(Debug)]
@@ -13,6 +16,8 @@ pub struct Project<F> {
     /// At least one.
     pub boards: Vec<ProjectBoard<F>>,
     pub wires: Vec<Wire>,
+    /// The boards on each Ethernet network, and the delay of its switch.
+    pub ethernet: Vec<(Vec<String>, Delay)>,
     pub scenario: Option<(F, Option<u64>)>,
     pub positions: BTreeMap<String, Position>,
 }
@@ -30,7 +35,7 @@ pub type Wire = Vec<(String, String)>;
 impl<F> Project<F> {
     /// Whether the project needs a [`Network`](crate::network::Network) to run.
     pub fn is_network(&self) -> bool {
-        self.boards.len() > 1 || !self.wires.is_empty()
+        self.boards.len() > 1 || !self.wires.is_empty() || !self.ethernet.is_empty()
     }
     /// The board of a project that has only one, without wires between its own pins.
     pub fn single_board(&self) -> Result<&ProjectBoard<F>, ProjectError> {
@@ -72,6 +77,8 @@ struct Manifest {
     #[serde(default)]
     wires: Vec<WireEntry>,
     #[serde(default)]
+    cables: Vec<CableEntry>,
+    #[serde(default)]
     components: Vec<Component>,
     scenario: Option<Scenario>,
 }
@@ -80,6 +87,39 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 struct WireEntry {
     connect: Spanned<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CableEntry {
+    ethernet: Spanned<Vec<String>>,
+    latency: Option<String>,
+    jitter: Option<String>,
+    #[serde(default)]
+    seed: u64,
+}
+
+impl CableEntry {
+    fn delay(&self) -> Result<Delay, String> {
+        let time = |text: &Option<String>, default| {
+            let Some(text) = text else {
+                return Ok(default);
+            };
+            let ns =
+                u64::try_from(parse_time_fs(text)? / 1_000_000).map_err(|_| "time overflow")?;
+            Ok::<_, String>(Duration::from_nanos(ns))
+        };
+        let default = Delay::default();
+        let delay = Delay {
+            latency: time(&self.latency, default.latency)?,
+            jitter: time(&self.jitter, default.jitter)?,
+            seed: self.seed,
+        };
+        if !delay.is_valid() {
+            return Err("expected a latency of 1 ns to 1 h and a jitter up to 1 h".into());
+        }
+        Ok(delay)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -379,6 +419,20 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
         }
         wires.push(wire);
     }
+    let mut ethernet = Vec::new();
+    for entry in m.cables {
+        let context = format!("line {}: cables", line(entry.ethernet.span().start));
+        let delay = entry
+            .delay()
+            .map_err(|e| invalid(format!("{context}: {e}")))?;
+        let ends = entry.ethernet.into_inner();
+        for end in &ends {
+            if !m.boards.iter().any(|b| &b.id == end) {
+                return Err(invalid(format!("{context}: unknown board '{end}'")));
+            }
+        }
+        ethernet.push((ends, delay));
+    }
     let mut names = HashSet::new();
     let mut components: Vec<Vec<_>> = m.boards.iter().map(|_| vec![]).collect();
     for component in m.components {
@@ -458,6 +512,7 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
         license: m.license,
         boards,
         wires,
+        ethernet,
         scenario,
         positions,
     })

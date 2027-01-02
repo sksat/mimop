@@ -1,7 +1,10 @@
 //! `mimop run` for a project with several boards or wires between pins.
 use crate::{limit::Limit, run::RunArgs};
 use clap::{ArgMatches, CommandFactory, parser::ValueSource};
-use mimop::{network::NetworkError, project::Wire};
+use mimop::{
+    network::{Delay, NetworkError},
+    project::Wire,
+};
 use std::{io::Write, sync::atomic::Ordering, time::Duration};
 
 #[derive(Clone)]
@@ -9,6 +12,7 @@ pub(crate) struct Network {
     /// The effective options of each board, by its ID.
     pub boards: Vec<(String, RunArgs)>,
     pub wires: Vec<Wire>,
+    pub ethernet: Vec<(Vec<String>, Delay)>,
     pub timeout: Option<Limit>,
     pub verbose: bool,
 }
@@ -68,6 +72,12 @@ fn execute(args: &Network, command: &str, given: &ArgMatches) -> Result<i32, Str
     for wire in &args.wires {
         let pins: Vec<_> = wire.iter().map(|(b, p)| (b.as_str(), p.as_str())).collect();
         network.connect(&pins).map_err(|e| format!("wires: {e}"))?;
+    }
+    for (boards, delay) in &args.ethernet {
+        let boards: Vec<_> = boards.iter().map(String::as_str).collect();
+        network
+            .connect_ethernet(&boards, delay.clone())
+            .map_err(|e| format!("cables: {e}"))?;
     }
     let interrupt = crate::interrupt::install()?;
     let mut failure = None;

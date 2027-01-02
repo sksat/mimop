@@ -2757,6 +2757,8 @@ F7P6 用ビルド設定を共有し、両パッケージに共通の端子を使
 
 UART は、送信側の TXD の波形を `pad_drive` で見て、受信側がビットの中央で判定する (`mimop::uart_line::RxLine`)。byte を直接渡す経路は使わない。baud rate のずれ、framing error、parity error、break が実機と同じ理由で起きる。
 
+Ethernet の接続は store-and-forward のスイッチとして扱う。送信が終わったフレームは `latency` と、0 から `jitter` までの乱数を足した時刻に相手へ届く。乱数は `seed` とボードの ID から決まるので、ボードの順番や `run_for` の区切りには依存しない。1 つの送信元のフレームは追い越さない。相手の影響は最短でも `latency` 後なので、線のないボードは、同じ LAN の最も遅れたボードの時刻に `latency` を足した時刻までまとめて進める (conservative lookahead)。
+
 ## 11. CLI ツール
 
 ### 11.1 目的

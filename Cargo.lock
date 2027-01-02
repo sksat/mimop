@@ -2141,6 +2141,7 @@ dependencies = [
  "crc32fast",
  "defmt-decoder",
  "mimop-arduino-uno",
+ "mimop-nucleo-h743zi2",
  "mimop-pico",
  "mimop-pico2",
  "mimop-rp-common",

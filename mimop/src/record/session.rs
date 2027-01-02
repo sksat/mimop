@@ -642,6 +642,32 @@ impl<'a> Session<'a> {
         }
         Ok(true)
     }
+    /// Advance to a tick, or only until the clock changes or an input is due.
+    pub(crate) fn advance_segment<B: Board + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        limit: u64,
+    ) -> Result<(), String> {
+        if self.opts.step_mode || self.recorder.is_some() {
+            self.step(board)?;
+            return Ok(());
+        }
+        self.apply_due(board)?;
+        let before = board.current_tick();
+        self.timeline
+            .get_or_insert_with(|| Timeline::new(before.0, board.sys_clk_hz()));
+        // An instruction takes the board past a boundary that is too close.
+        let stop = self
+            .next_stop()
+            .map_or(limit, |stop| stop.clamp(before.0 + 1, limit));
+        self.ethernet
+            .run(board, before, stop, self.timeline.as_mut())?;
+        self.drain_uart(board, board.current_tick().0)?;
+        if !board.is_halted() {
+            self.apply_due(board)?;
+        }
+        Ok(())
+    }
     pub fn take_uart_tx(&mut self, port: u8) -> Vec<u8> {
         self.uart_tx
             .get_mut(port as usize)

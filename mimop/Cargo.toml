@@ -35,6 +35,7 @@ regex = "1"
 [dev-dependencies]
 mimop-rp-common = { path = "../soc/rp-common" }
 mimop-arduino-uno = { path = "../board/arduino-uno" }
+mimop-nucleo-h743zi2 = { path = "../board/nucleo-h743zi2" }
 mimop-pico = { path = "../board/pico" }
 mimop-pico2 = { path = "../board/pico2" }
 mimop-testkit = { path = "../testkit" }

@@ -42,6 +42,40 @@ connect=['main.GP1','two.D2','main.GP2']",
 }
 
 #[test]
+fn ethernet_cables() {
+    use std::time::Duration;
+    let cable = |keys: &str| {
+        let text = format!("{BASE}{OTHER}[[cables]]\nethernet=['main','two']\n{keys}");
+        parse::<_, String>(&text, |_, _| Ok(())).map_err(|e| e.to_string())
+    };
+    let project = cable("").unwrap();
+    assert!(project.is_network());
+    let (boards, delay) = &project.ethernet[0];
+    assert_eq!(boards, &["main", "two"]);
+    assert_eq!(delay, &mimop::network::Delay::default());
+    let project = cable("latency='2us'\njitter='1.5ms'\nseed=7").unwrap();
+    let delay = &project.ethernet[0].1;
+    assert_eq!(delay.latency, Duration::from_micros(2));
+    assert_eq!(delay.jitter, Duration::from_micros(1500));
+    assert_eq!(delay.seed, 7);
+    for (keys, message) in [
+        ("latency='0ns'", "line 12: cables: expected a latency"),
+        ("latency='3'", "line 12: cables: missing unit"),
+        ("jitter='2000000s'", "line 12: cables: expected a latency"),
+        ("jiter='2us'", "unknown field"),
+    ] {
+        let error = cable(keys).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+    let text = format!("{BASE}{OTHER}[[cables]]\nethernet=['main','three']");
+    let error = parse::<_, String>(&text, |_, _| Ok(())).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown board 'three'"),
+        "{error}"
+    );
+}
+
+#[test]
 fn in_memory_files_and_wiring() {
     let text = format!(
         "{BASE}position={{x=-50,y=0}}

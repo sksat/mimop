@@ -88,6 +88,13 @@ static void arm(unsigned i) {
     d->status = OWN | (1 << 24);
 }
 
+#ifdef ANSWER
+/* The other end: answers each "ping" on UDP port 4001 with a "pong". */
+static const byte mac[] = {2, 0, 0, 0, 0, 2}, ip[] = {192, 168, 1, 1}, host[] = {192, 168, 1, 2};
+#else
+static const byte mac[] = {2, 0, 0, 0, 0, 1}, ip[] = {192, 168, 1, 2}, host[] = {192, 168, 1, 1};
+#endif
+
 static void init(void) {
     RCC_AHB4ENR |= 0x4f;
     RCC_APB1LENR |= 1 << 18;
@@ -106,7 +113,7 @@ static void init(void) {
     DMAMR = 1;
     while (DMAMR & 1) {}
     while (phy(0) & 0x8000) {}
-    MACA0HR = 0x0100;
+    MACA0HR = mac[5] << 8;
     MACA0LR = 2;
     MTLTXQOMR |= 2;
     MTLRXQOMR |= 32;
@@ -125,7 +132,6 @@ static void init(void) {
     SYST_CSR = 5;
 }
 
-static const byte mac[] = {2, 0, 0, 0, 0, 1}, ip[] = {192, 168, 1, 2}, host[] = {192, 168, 1, 1};
 static void copy(byte *d, const byte *s, unsigned n) {
     while (n--) *d++ = *s++;
 }
@@ -206,6 +212,17 @@ static void receive(const byte *p, unsigned len) {
         || (get(p + 20) & 0xbfff) || n < 8 || 34 + n > len || get(p + 16) != 20 + n
         || checksum(p + 14, 20, 0) || (get(p + 40) && checksum(p + 26, 8 + n, 17 + n))) return;
     if (get(p + 36) == 7) udp(p + 6, p + 26, 7, get(p + 34), p + 42, n-8);
+#ifdef ANSWER
+    if (get(p + 36) == 4001 && n >= 12) {
+        byte pong[6];
+        copy(pong, p + 42, 6);
+        pong[1] = 'o';
+        print("received: ");
+        for (unsigned i = 0; i < 6; i++) emit(p[42 + i]);
+        print("\r\n");
+        udp(p + 6, p + 26, 4001, get(p + 34), pong, 6);
+    }
+#endif
     if (get(p + 36) == 4000 && stage && stage <= 3) {
         print("reply: ");
         for (unsigned i = 8; i < n; i++) emit(p[34 + i]);
@@ -241,8 +258,12 @@ void reset(void) {
             DMACTXCR = (1 << 16) | 1;
             DMACRXCR = (1 << 16) | (1536 << 1) | 1;
             print("link up\r\n");
+#ifndef ANSWER
             stage = 0;
             previous = 4;
+#else
+            stage = previous = 4;
+#endif
         }
         if (!up) continue;
         u32 status = dma->rx[rx].status;

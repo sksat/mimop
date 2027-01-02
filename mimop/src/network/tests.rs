@@ -99,7 +99,7 @@ impl Board for Scripted {
         true
     }
     fn run_until(&mut self, limit: Tick) {
-        while self.tick < limit.0 {
+        while self.tick < limit.0 && !self.is_halted() {
             self.step_one();
         }
     }
@@ -324,7 +324,7 @@ fn a_halted_board_stops_the_run() {
     script.add_halting(&mut network, "b", 7);
     let error = network.run_for(100 * NS).unwrap_err().to_string();
     assert!(error.starts_with("b: board halted at Tick(7)"), "{error}");
-    assert_eq!(network.time(), 6 * NS);
+    assert_eq!(network.time(), 7 * NS);
 }
 
 fn script() -> impl Strategy<Value = Script> {

@@ -189,3 +189,29 @@ fn uart_example() {
         "pong: ping 001\nping: pong 001\npong: ping 002\nping: pong 002\n"
     );
 }
+
+#[test]
+fn ethernet_example() {
+    const SOURCE: &str = "board/nucleo-h743zi2/tests/firmware/eth_ping.c";
+    let flags = [
+        "-mcpu=cortex-m7",
+        "-Tboard/nucleo-h743zi2/tests/firmware/h743.ld",
+    ];
+    let Some(dir) = example(
+        "ethernet-ping-pong",
+        &flags,
+        [("ping.elf", &[SOURCE]), ("pong.elf", &["-DANSWER", SOURCE])],
+    ) else {
+        return;
+    };
+    let (output, stderr) = mimop(&dir, &["run", "--timeout", "210ms"]);
+    assert!(output.status.success(), "{stderr}");
+    let output = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "ping: arp 192.168.1.1 is 02:00:00:00:00:02",
+        "pong: received: ping 3",
+        "ping: reply: pong 3",
+    ] {
+        assert!(output.lines().any(|l| l == line), "{output}");
+    }
+}

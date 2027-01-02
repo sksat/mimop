@@ -89,6 +89,15 @@ One entry for each board.
 |---|---|
 | `connect` | The pins that the wire connects, each as `board.pin`, for example `["a.GP2", "b.D2"]`. They may be on one board |
 
+### `[[cables]]`
+
+| Key | |
+|---|---|
+| `ethernet` | The `id` of each board on an Ethernet network, for example `["a", "b"]` |
+| `latency` | The time in which the switch forwards a frame. Default `"10us"` |
+| `jitter` | Each frame takes up to this much longer. Default none |
+| `seed` | Seed of the jitter. Default `0` |
+
 ### `[scenario]`
 
 | Key | |
@@ -111,7 +120,7 @@ command line take precedence over `mimop.toml`: `--errata` replaces the whole li
 ## Several boards
 
 Each `[[boards]]` entry has its own firmware and components. `[[wires]]` connects their
-pins. This Pico and Arduino UNO have a wire in each direction:
+pins and `[[cables]]` their Ethernet connectors. This Pico and Arduino UNO have a wire in each direction:
 
 ```toml
 format_version = 1
@@ -152,6 +161,7 @@ wire is low.
 | Options | `--timeout`, `--verbose`, `--mmio`, `--op-limits` and `--fault-policy`. They hold for all boards |
 | Not supported yet with several boards or `[[wires]]` | Scenarios, `mimop check`, saved states, debuggers and the browser client |
 | Wires | Digital levels of outputs. On the RP2040 and RP2350, also pull resistors and the UART in both directions. Other MCUs do not receive a UART over a wire yet, and no MCU SPI or I2C |
+| Ethernet | The boards are connected through a switch: a frame reaches the other boards after it has been sent completely, `latency` and `jitter` have passed, and earlier frames are out of the way. Frames from one board stay in order |
 
 ### Examples
 
@@ -175,7 +185,18 @@ pong: ping 002
 ping: pong 002
 ```
 
-In Rust, `mimop::network::Network` runs the same boards and wires.
+[examples/ethernet-ping-pong](../examples/ethernet-ping-pong/) has two Nucleo-H743ZI2 boards that
+exchange UDP packets:
+
+```sh
+gcc="arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -nostdlib -ffreestanding -Os"
+firmware=board/nucleo-h743zi2/tests/firmware
+$gcc -T $firmware/h743.ld $firmware/eth_ping.c -o examples/ethernet-ping-pong/ping.elf
+$gcc -T $firmware/h743.ld -DANSWER $firmware/eth_ping.c -o examples/ethernet-ping-pong/pong.elf
+mimop run examples/ethernet-ping-pong --timeout 210ms
+```
+
+In Rust, `mimop::network::Network` runs the same boards, wires and cables.
 
 ## In the browser
 
