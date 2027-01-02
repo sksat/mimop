@@ -4,6 +4,7 @@
 
 pub(crate) mod clock;
 mod observe;
+pub(crate) mod supply;
 use mimop::board::UartRxAccept;
 use mimop::time::Tick;
 
@@ -12,7 +13,7 @@ use crate::analog_comparator::AvrAnalogComparator;
 use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{self, Decoded, DecodedInsn};
 use crate::cpu::decode_cache::{self, Class, DecodeCache};
-use crate::cpu::execute::{self, ExecError, ExecResult};
+use crate::cpu::execute::{self, ExecError, ExecResult, PC_MASK};
 use crate::cpu::state::AvrCpuState;
 use crate::eeprom::AvrEeprom;
 use crate::extint::AvrExtInt;
@@ -515,13 +516,13 @@ impl Atmega328pSystem {
         if self.flash_blocks_fetch() {
             return (!self.halted).then_some(self.current_tick);
         }
-        let pc = self.cpu.pc as usize;
+        let mut pc = self.cpu.pc as usize;
         let packed = match Self::fetch(&self.flash, pc) {
             Some(packed) => packed,
             None => {
-                self.halted = true;
-                self.halt_reason = Some(format!("PC 0x{:04X} out of flash range", pc));
-                return None;
+                self.cpu.pc &= PC_MASK;
+                pc = self.cpu.pc as usize;
+                Self::fetch(&self.flash, pc)?
             }
         };
 
@@ -544,7 +545,9 @@ impl Atmega328pSystem {
         {
             self.current_tick.0 += 2;
             self.advance_peripherals(2);
+            let before = self.gpio.read_pins();
             self.gpio.io_write(32 + u32::from(a), 1 << b);
+            self.gpio.note_write(before, self.current_tick.0);
             self.finish_step(i_flag_before);
             return (!self.halted).then_some(self.current_tick);
         }
@@ -552,6 +555,7 @@ impl Atmega328pSystem {
         if !fast {
             self.bus.reg_shadow = self.cpu.r;
             self.sync_io_to_bus();
+            self.show_synchronized_pins(insn);
             self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
         }
 
@@ -576,7 +580,7 @@ impl Atmega328pSystem {
                 let mut step_cycles = cycles as u64;
 
                 if skip_next {
-                    let skip_pc = self.cpu.pc as usize;
+                    let skip_pc = (self.cpu.pc & PC_MASK) as usize;
                     let skip_byte = skip_pc * 2;
                     if skip_byte + 1 < self.flash.len() {
                         let skip_word =
@@ -678,16 +682,9 @@ impl Atmega328pSystem {
         if self.flash_blocks_fetch() {
             return (!self.halted).then_some(self.current_tick);
         }
-        let pc = self.cpu.pc as usize;
-        let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
-
-        let word1 = if byte_addr + 1 < self.flash.len() {
-            u16::from_le_bytes([self.flash[byte_addr], self.flash[byte_addr + 1]])
-        } else {
-            self.halted = true;
-            self.halt_reason = Some(format!("PC 0x{:04X} out of flash range", pc));
-            return None;
-        };
+        self.cpu.pc &= PC_MASK;
+        let byte_addr = self.cpu.pc as usize * 2;
+        let word1 = u16::from_le_bytes([self.flash[byte_addr], self.flash[byte_addr + 1]]);
 
         let word2 = if byte_addr + 3 < self.flash.len() {
             u16::from_le_bytes([self.flash[byte_addr + 2], self.flash[byte_addr + 3]])
@@ -706,6 +703,7 @@ impl Atmega328pSystem {
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
         self.bus.reg_shadow = self.cpu.r;
         self.sync_io_to_bus();
+        self.show_synchronized_pins(insn);
         self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
 
         let result = self.execute_slow(insn);
@@ -723,7 +721,7 @@ impl Atmega328pSystem {
                 let mut step_cycles = cycles as u64;
 
                 if skip_next {
-                    let skip_pc = self.cpu.pc as usize;
+                    let skip_pc = (self.cpu.pc & PC_MASK) as usize;
                     let skip_byte = skip_pc * 2;
                     if skip_byte + 1 < self.flash.len() {
                         let skip_word =
@@ -895,9 +893,7 @@ impl Atmega328pSystem {
         }
     }
     fn coupled(&self) -> bool {
-        self.adc.source() != 0
-            || self.timer1.capture_samples != 0
-            || self.timer1.capture_level != self.capture_input()
+        self.adc.source() != 0 || !self.timer1.capture_settled(self.capture_input())
     }
     #[cold]
     fn observe_trigger(&mut self) {
@@ -964,6 +960,7 @@ impl Atmega328pSystem {
             self.eeprom.next_event_in(),
             self.flash_controller.next_event_in(self.current_tick.0),
             self.wdt.next_event_in(),
+            self.extint.next_flag().saturating_sub(self.current_tick.0),
         ]
         .into_iter()
         .min()
@@ -1058,7 +1055,7 @@ impl Atmega328pSystem {
                 };
                 let mut step_cycles = u64::from(cycles);
                 if skip_next {
-                    let skip_pc = cpu.pc as usize;
+                    let skip_pc = (cpu.pc & PC_MASK) as usize;
                     if skip_pc < flash_len / 2 {
                         let skip_byte = skip_pc * 2;
                         let skip_word =
@@ -1101,6 +1098,9 @@ impl Atmega328pSystem {
             }
             .unwrap();
             self.bus.io_write(io.addr, byte);
+            if io.register == IoRegister::ReadOnly {
+                self.show_synchronized_pins(insn);
+            }
         }
         let snapshot = if io.register == IoRegister::Adcl {
             self.adc.observable_result()
@@ -1122,7 +1122,7 @@ impl Atmega328pSystem {
             };
         let mut step_cycles = u64::from(cycles);
         if skip_next {
-            let skip_pc = self.cpu.pc as usize;
+            let skip_pc = (self.cpu.pc & PC_MASK) as usize;
             if skip_pc < flash_len / 2 {
                 let skip_byte = skip_pc * 2;
                 let skip_word =
@@ -1170,15 +1170,19 @@ impl Atmega328pSystem {
         }
         let byte = self.bus.io_read(addr);
         match io.register {
-            Gpio => match addr {
-                0x24 => self.gpio.portb.set_ddr(byte),
-                0x25 => self.gpio.portb.set_port(byte),
-                0x27 => self.gpio.portc.set_ddr(byte),
-                0x28 => self.gpio.portc.set_port(byte),
-                0x2a => self.gpio.portd.set_ddr(byte),
-                0x2b => self.gpio.portd.set_port(byte),
-                _ => unreachable!(),
-            },
+            Gpio => {
+                let before = self.gpio.read_pins();
+                match addr {
+                    0x24 => self.gpio.portb.set_ddr(byte),
+                    0x25 => self.gpio.portb.set_port(byte),
+                    0x27 => self.gpio.portc.set_ddr(byte),
+                    0x28 => self.gpio.portc.set_port(byte),
+                    0x2a => self.gpio.portd.set_ddr(byte),
+                    0x2b => self.gpio.portd.set_port(byte),
+                    _ => unreachable!(),
+                }
+                self.gpio.note_write(before, self.current_tick.0);
+            }
             Gpior => {}
             Timer0 => {
                 if addr == 0x45 {
@@ -1397,10 +1401,9 @@ impl Atmega328pSystem {
     #[inline(always)]
     fn observe_extint_pins(&mut self) {
         self.observe_serial();
-        let pinb = self.gpio.portb.read_pin();
-        let pinc = self.gpio.portc.read_pin();
-        let pind = self.gpio.portd.read_pin();
-        self.extint.observe_ports(pinb, pinc, pind);
+        self.gpio.portc.connect(self.twi.pins());
+        self.extint
+            .sample(self.gpio.read_pins(), true, self.current_tick.0);
         if self.adc.source() != 0 {
             self.observe_trigger();
         }
@@ -1491,12 +1494,7 @@ impl Atmega328pSystem {
             0xc0..=0xc2 | 0xc4..=0xc6 => self.usart0.io_read(addr),
             0xb8..=0xbd => self.twi.io_read_raw(addr),
             0x78..=0x7c | 0x7e => self.adc.io_read_raw(addr),
-            0x50 | 0x7f => self.ac.io_read_raw(
-                addr,
-                self.adc.acme(),
-                self.adc.aden(),
-                self.adc.selected_channel_mv(),
-            ),
+            0x50 | 0x7f => self.ac.io_read_raw(addr),
             0x53 => Some(self.power.smcr),
             0x61 => Some(self.power.clock.register(self.current_tick.0)),
             0x64 => Some(self.power.prr),
@@ -1507,6 +1505,20 @@ impl Atmega328pSystem {
             0x54 | 0x60 => self.wdt.io_read_raw(addr),
             0x4c..=0x4e => self.spi.io_read_raw(addr),
             _ => None,
+        }
+    }
+
+    /// Give an instruction that reads PINx in its first clock what the synchronizer holds then.
+    #[inline]
+    fn show_synchronized_pins(&mut self, insn: DecodedInsn) {
+        if matches!(
+            insn,
+            DecodedInsn::In { .. } | DecodedInsn::Sbic { .. } | DecodedInsn::Sbis { .. }
+        ) {
+            let [pinb, pinc, pind] = self.gpio.synchronized(self.current_tick.0);
+            self.bus.io_write(0x23, pinb);
+            self.bus.io_write(0x26, pinc);
+            self.bus.io_write(0x29, pind);
         }
     }
 
@@ -1559,14 +1571,8 @@ impl Atmega328pSystem {
         mirror!(self.usart0, io_read, [0xc0, 0xc1, 0xc2, 0xc4, 0xc5, 0xc6]);
         mirror!(self.twi, io_read_raw, [0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd]);
         mirror!(self.adc, io_read_raw, [0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7e]);
-        let acme = self.adc.acme();
-        let aden = self.adc.aden();
-        let channel_mv = self.adc.selected_channel_mv();
         for addr in [0x50, 0x7f] {
-            self.bus.io_write(
-                addr,
-                self.ac.io_read_raw(addr, acme, aden, channel_mv).unwrap(),
-            );
+            self.bus.io_write(addr, self.ac.io_read_raw(addr).unwrap());
         }
         self.bus.io_write(0x55, self.mcucr());
         self.bus.io_write(0x57, self.flash_controller.csr());
@@ -1603,6 +1609,8 @@ impl Atmega328pSystem {
             self.cpu.sreg = io[0x3F];
         }
 
+        let before = self.gpio.read_pins();
+        let mut written = (0x24..=0x2b).any(|addr| self.bus.is_io_dirty(addr));
         // Only PORT writes can change the released-pin pull-up cache.
         self.gpio.portb.set_ddr(io[0x04]);
         if self.bus.is_io_dirty(0x25) {
@@ -1630,7 +1638,11 @@ impl Atmega328pSystem {
             let (dirty, toggle) = self.bus.pinx_toggle(i);
             if dirty {
                 port.set_port(port.port() ^ toggle);
+                written = true;
             }
+        }
+        if written {
+            self.gpio.note_write(before, self.current_tick.0);
         }
 
         let mut usart = false;
@@ -1760,6 +1772,9 @@ impl Atmega328pSystem {
         }
         if self.bus.is_io_dirty(0x61) {
             self.write_clkpr(io[0x41]);
+        }
+        if self.bus.is_io_dirty(0x66) {
+            self.write_osccal(io[0x46]);
         }
         if self.bus.is_io_dirty(0x64) {
             self.power.prr = io[0x44] & 0xef;
@@ -2291,7 +2306,9 @@ impl Atmega328pSystem {
         system.halted = state.halted;
         system.halt_reason = state.halt_reason;
         system.power = state.power;
-        system.power.paused = system.reset_remaining() != 0 || system.sleep_mode().is_some();
+        system.power.paused = system.reset_remaining() != 0
+            || system.power.supply.is_low()
+            || system.sleep_mode().is_some();
         system.irq_inhibit = state.irq_inhibit;
         system.timer1_tcnt_h_snap = state.timer1_tcnt_h_snap;
         system.timer1_icr_h_snap = state.timer1_icr_h_snap;
@@ -3639,10 +3656,12 @@ mod tests {
         sys.ac.set_ain0_mv(3000);
         sys.ac.set_ain1_mv(500);
 
-        // LDS R20, ACSR(0x50)
+        // NOP (synchronization of ACO) ; LDS R20, ACSR(0x50)
         let (w1, w2) = encode_lds(20, 0x50);
-        sys.load_flash(0, &w1.to_le_bytes());
-        sys.load_flash(2, &w2.to_le_bytes());
+        sys.load_flash(0, &[0; 2]);
+        sys.load_flash(2, &w1.to_le_bytes());
+        sys.load_flash(4, &w2.to_le_bytes());
+        sys.step_one();
         sys.step_one();
         assert!(
             sys.cpu.r[20] & (1 << 5) != 0,
@@ -3661,12 +3680,13 @@ mod tests {
         let (w1, w2) = encode_sts(0x50, 16);
         sys.load_flash(2, &w1.to_le_bytes());
         sys.load_flash(4, &w2.to_le_bytes());
-        // LDS R20, ACSR
+        // NOP (synchronization of ACO) ; LDS R20, ACSR
         let (w1, w2) = encode_lds(20, 0x50);
-        sys.load_flash(6, &w1.to_le_bytes());
-        sys.load_flash(8, &w2.to_le_bytes());
+        sys.load_flash(6, &[0; 2]);
+        sys.load_flash(8, &w1.to_le_bytes());
+        sys.load_flash(10, &w2.to_le_bytes());
 
-        for _ in 0..3 {
+        for _ in 0..4 {
             sys.step_one();
         }
         assert!(
@@ -3774,12 +3794,13 @@ mod tests {
         let (w1, w2) = encode_sts(0x7B, 16);
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
-        // LDS R20, ACSR
+        // NOP (synchronization of ACO) ; LDS R20, ACSR
+        emit(&mut sys, &mut pc, 0);
         let (w1, w2) = encode_lds(20, 0x50);
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
 
-        for _ in 0..3 {
+        for _ in 0..4 {
             sys.step_one();
         }
         assert!(
@@ -3790,8 +3811,10 @@ mod tests {
         // Now lower the mux below AIN0 and re-read.
         sys.adc.inject_channel_mv(0, 500);
         let (w1, w2) = encode_lds(21, 0x50);
+        emit(&mut sys, &mut pc, 0); // NOP
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
+        sys.step_one();
         sys.step_one();
         assert!(
             sys.cpu.r[21] & (1 << 5) != 0,
@@ -3828,6 +3851,7 @@ mod tests {
         let (w1, w2) = encode_sts(0x7C, 17);
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0); // NOP (synchronization of ACO)
         // LDS R20, ACSR
         let (w1, w2) = encode_lds(20, 0x50);
         emit(&mut sys, &mut pc, w1);
@@ -3837,12 +3861,13 @@ mod tests {
         let (w1, w2) = encode_sts(0x7C, 18);
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0);
         // LDS R21, ACSR
         let (w1, w2) = encode_lds(21, 0x50);
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
 
-        for _ in 0..8 {
+        for _ in 0..10 {
             sys.step_one();
         }
         assert!(
@@ -4257,7 +4282,7 @@ mod tests {
     }
 
     #[test]
-    fn pcint0_self_driven_pin_change_observed_same_step() {
+    fn pcint0_sees_a_change_of_an_output_after_three_clocks() {
         // Regression: when firmware drives a PCINT-enabled pin via OUT/STS
         // PORTx (or DDRx), the resulting edge must be visible to PCINT in the
         // same instruction step — i.e. PCIF0 must be set by the time
@@ -4310,6 +4335,9 @@ mod tests {
         // OUT PORTB(0x05), R16 — the self-driven edge under test.
         // OUT A, Rr → 1011_1AAr_rrrr_AAAA, A=0x05, Rr=16
         emit(&mut sys, &mut pc, 0xB905);
+        for _ in 0..3 {
+            emit(&mut sys, &mut pc, 0); // NOP
+        }
 
         // Run reset RJMP + first 7 setup instructions (LDI/STS PCMSK0,
         // LDI/STS PCICR, LDI/STS PCIFR, LDI for the OUT value), leaving the
@@ -4322,14 +4350,15 @@ mod tests {
             "PCIF0 should be clear before the OUT instruction (sanity)"
         );
 
-        // Single step: the OUT must drive PB3 high *and* PCINT0 must observe
-        // the change within the same step.
+        // OUT drives PB3 high, and PCIF0 follows after the three clocks of figure 13-1.
         sys.step_one();
         assert_eq!(sys.gpio.portb.port(), 1 << 3, "OUT PORTB must update PORTB");
-        assert!(
-            sys.extint.pcint_pending(0),
-            "PCIF0 must be set in the same step as the OUT that drove PB3 high"
-        );
+        for _ in 0..2 {
+            sys.step_one();
+            assert!(!sys.extint.pcint_pending(0));
+        }
+        sys.step_one();
+        assert!(sys.extint.pcint_pending(0));
     }
 
     /// Helper: enable a tiny WDT timeout (16 cycles) for fast tests.

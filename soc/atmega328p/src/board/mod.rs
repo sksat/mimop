@@ -43,6 +43,8 @@ type ArduinoUno = Board<TestWiring>;
 
 /// The AREF pin in the list of analog inputs, after ADC0-ADC7.
 const AREF_CHANNEL: u8 = 8;
+/// Input channel of the supply, VCC and AVCC.
+const VCC_CHANNEL: u8 = 9;
 
 /// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
 /// (D13 LED on PB5).
@@ -51,7 +53,7 @@ pub struct Board<W> {
     config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Atmega328pSystem,
     host_drive: mimop::board_io::GpioDrive,
-    host_adc: [Option<u32>; AREF_CHANNEL as usize + 1],
+    host_adc: [Option<u32>; VCC_CHANNEL as usize + 1],
     firmware_fingerprint: Option<[u8; 32]>,
     mmio_policy: MmioPolicy,
 }
@@ -197,7 +199,7 @@ impl<W: Wiring> Board<W> {
 
     /// ADC6 and ADC7 have pins on the 32-lead packages only.
     fn adc_channels(&self) -> u32 {
-        (1 << AREF_CHANNEL)
+        (1 << AREF_CHANNEL | 1 << VCC_CHANNEL)
             | if self.system.variant().package.ends_with("32") {
                 0xff
             } else {
@@ -687,11 +689,13 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             ethernet: false,
             usb: false,
             can: 0,
-            supplies: vec![mimop::board_io::Supply {
-                name: "AREF".into(),
-                channel: AREF_CHANNEL,
-                divider: 1,
-            }],
+            supplies: [("AREF", AREF_CHANNEL), ("VCC", VCC_CHANNEL)]
+                .map(|(name, channel)| mimop::board_io::Supply {
+                    name: name.into(),
+                    channel,
+                    divider: 1,
+                })
+                .into(),
             reset: true,
         }
     }
@@ -742,7 +746,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         channel: u8,
         volts: f64,
     ) -> Result<(), mimop::board_io::InputError> {
-        if channel > AREF_CHANNEL
+        if channel > VCC_CHANNEL
             || self.adc_channels() >> channel & 1 == 0
             || !volts.is_finite()
             || volts < 0.0
@@ -754,13 +758,22 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         }
         let mv = (volts * 1000.0 + 0.5) as u32;
         if channel == AREF_CHANNEL {
-            if mv > 5000 {
+            let vcc = self.system.supply_mv();
+            if mv > vcc {
                 return Err(mimop::board_io::InputError::InvalidArgument(format!(
-                    "AREF voltage {volts}: the supply of the chip, 5 V, is the limit"
+                    "AREF voltage {volts}: the supply of the chip, {} V, is the limit",
+                    f64::from(vcc) / 1000.0
                 )));
             }
             // Zero takes the source off the pin.
             self.system.adc.set_aref_mv((mv > 0).then_some(mv));
+        } else if channel == VCC_CHANNEL {
+            if mv > 5500 {
+                return Err(mimop::board_io::InputError::InvalidArgument(format!(
+                    "VCC voltage {volts}: the chip allows up to 5.5 V"
+                )));
+            }
+            self.system.set_supply_mv(mv);
         } else {
             self.system.adc.set_channel_input_mv(channel as usize, mv);
         }
@@ -1024,9 +1037,22 @@ mod board_io_detail_tests {
     }
 
     #[test]
+    fn vcc_is_an_input_that_resets_the_chip() {
+        let mut board = ArduinoUno::new();
+        board.system.flash_controller.fuses.extended = 0xfd;
+        let caps = board.input_capabilities();
+        let vcc = caps.supply("vcc").unwrap().channel;
+        assert!(board.set_adc_voltage(vcc, 5.6).is_err());
+        board.set_adc_voltage(vcc, 2.0).unwrap();
+        assert_eq!(board.host_adc_millivolts(vcc), Some(2000));
+        let fork = board.fork().unwrap();
+        assert_eq!((fork.system.supply_mv(), fork.system.wdt.mcusr()), (2000, 5));
+    }
+
+    #[test]
     fn adc_channels_accept_voltage_and_reject_invalid_values() {
         let mut board = ArduinoUno::new();
-        assert_eq!(board.input_capabilities().adc_channels, 0b1_0011_1111);
+        assert_eq!(board.input_capabilities().adc_channels, 0b11_0011_1111);
         board.set_adc_voltage(0, 1.1).unwrap();
         board.soc_mut().adc.io_write(0x7C, 0xC0);
         board.soc_mut().adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);

@@ -233,8 +233,10 @@ impl AvrWatchdog {
         }
     }
 
-    /// Force a specific reset-cause bit set. Used by the system layer to
-    /// record power-on / external / brown-out resets when they are modeled.
+    pub(crate) fn clear_mcusr(&mut self) {
+        self.mcusr = 0;
+    }
+
     /// Apply the WDTON fuse, which locks WDE to 1 and WDIE to 0 (section 11.8.2).
     pub(crate) fn set_always_on(&mut self, on: bool) {
         self.always_on = on;

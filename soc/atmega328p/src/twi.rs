@@ -212,6 +212,7 @@ impl I2cBus for EmptyBus {
 }
 
 mod line;
+use crate::gpio::Pins;
 use mimop::components::i2c_bus::{Event, Owner, Reply};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -288,6 +289,24 @@ impl AvrTwi {
     /// Override master phase timing for register fixtures.
     pub fn set_action_cycles(&mut self, cycles: u32) {
         self.line.action_cycles = Some(cycles.max(1))
+    }
+    /// SDA and SCL on PC4 and PC5. The pins are open-drain and the bus has pull-up resistors. SCL
+    /// is low while TWINT stretches it, and SDA is low after START; the bits of a transfer do not
+    /// show.
+    #[inline]
+    pub(crate) fn pins(&self) -> Pins {
+        const PINS: u8 = 0x30;
+        if !self.enabled() {
+            return Pins::default();
+        }
+        let started = matches!(self.status, TW_START | TW_REP_START);
+        let holds = self.twint && self.line.bus.owner().is_some();
+        let low = u8::from(holds) << 5 | u8::from(holds && started) << 4;
+        Pins {
+            direction: (PINS, low),
+            output: (PINS, 0),
+            wires: (PINS, PINS),
+        }
     }
     pub(crate) fn enabled(&self) -> bool {
         self.twcr_ctrl & (1 << TWEN) != 0

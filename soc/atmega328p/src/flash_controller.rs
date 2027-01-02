@@ -1,4 +1,5 @@
 //! ATmega328P self-programming (DS40002061B §27).
+use crate::system::clock::ProgrammingClock;
 
 // SPMCSR command encodings (§27.9.1), including SPMEN.
 const LOAD: u8 = 0x01;
@@ -26,7 +27,8 @@ enum Operation {
 
 pub const NRWW: u32 = 0x3800;
 /// The calibration byte of the RC oscillator in the signature row.
-pub(crate) const OSCCAL_CALIBRATION: u8 = 0x80;
+/// It gives 8 MHz on the typical curve, which `clock::rc_hz` follows.
+pub(crate) const OSCCAL_CALIBRATION: u8 = 178;
 fn page(z: u16) -> usize {
     usize::from(z & 0x7f80)
 }
@@ -56,7 +58,7 @@ pub struct AvrFlashController {
     mcucr: u8,
     iv_deadline: u64,
     deadline: u64,
-    clock: u32,
+    timing: ProgrammingClock,
     #[serde(with = "mimop::state::array")]
     buffer: [u8; 128],
     loaded: u64,
@@ -71,7 +73,7 @@ impl Default for AvrFlashController {
             mcucr: 0,
             iv_deadline: 0,
             deadline: u64::MAX,
-            clock: 16_000_000,
+            timing: ProgrammingClock::default(),
             buffer: [255; 128],
             loaded: 0,
             pending: None,
@@ -89,8 +91,13 @@ impl AvrFlashController {
             None => !self.enabled() || self.deadline.saturating_sub(now) <= 4,
         };
         valid_command
+            && self.timing.valid()
             && if self.enabled() {
-                self.deadline > now && self.deadline - now <= PROGRAM_CYCLES
+                self.deadline > now
+                    && self.deadline - now
+                        <= self
+                            .timing
+                            .rescale(PROGRAM_CYCLES, ProgrammingClock::default())
             } else {
                 self.deadline == u64::MAX
             }
@@ -102,11 +109,10 @@ impl AvrFlashController {
             0
         }
     }
-    pub(crate) fn retime(&mut self, now: u64, old: u32, hz: u32) {
-        self.clock = hz;
+    pub(crate) fn retime(&mut self, now: u64, timing: ProgrammingClock) {
+        let old = std::mem::replace(&mut self.timing, timing);
         if self.pending.is_some() {
-            self.deadline =
-                now + crate::system::clock::rescale(self.deadline.saturating_sub(now), old, hz);
+            self.deadline = now + timing.rescale(self.deadline.saturating_sub(now), old);
         }
     }
     pub fn reset(&mut self) {
@@ -319,11 +325,10 @@ impl AvrFlashController {
                     }
                     _ => Operation::Lock(data as u8),
                 });
-                self.deadline = now.saturating_add(crate::system::clock::rescale(
-                    PROGRAM_CYCLES,
-                    16_000_000,
-                    self.clock,
-                ));
+                let cycles = self
+                    .timing
+                    .rescale(PROGRAM_CYCLES, ProgrammingClock::default());
+                self.deadline = now.saturating_add(cycles);
                 return Ok(());
             }
             // Any other combination has no effect (section 27.9.1).

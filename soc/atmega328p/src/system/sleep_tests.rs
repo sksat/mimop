@@ -94,6 +94,8 @@ fn enabled_sources_and_startup() {
                     mode == 0
                 }
             };
+            // In Idle mode the pin change passes its synchronizer.
+            let delay = delay + if (source, mode) == (6, 0) { 3 } else { 0 };
             s.step_one().unwrap();
             assert_eq!(s.cpu.pc, 2);
             s.run_until(Tick(6 + delay));

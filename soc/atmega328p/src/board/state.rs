@@ -17,7 +17,7 @@ struct ArduinoUnoState {
     soc: Atmega328pState,
     host_drive_mask: u64,
     host_drive_level: u64,
-    host_adc: [Option<u32>; 9],
+    host_adc: [Option<u32>; 10],
 }
 
 impl<W: Wiring> SaveState for Board<W> {
@@ -120,7 +120,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "23bd1453b2e7d28b1af0b2ddf722a4275baa529e1a84ad680e56561cc4c4ede1",
+            hash, "1631c3bdaaa43d5642d54ef8e1dc0a46a894e9345e1a52c310f4e4ce489b3fee",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

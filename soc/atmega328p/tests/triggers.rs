@@ -41,15 +41,19 @@ fn masked_flags_trigger_once() {
                 s.gpio.portb.set_pin_input(1);
             }
         }
+        // The edge detector of the capture unit takes three samples.
+        let delay = if i == 7 { 2 } else { 0 };
+        s.run_until(Tick(delay));
+        assert!(!s.adc.is_converting(), "ADTS {i}");
         s.step_one();
         assert!(s.adc.is_converting(), "ADTS {i}");
         s.run_until(Tick(59));
         s.adc.set_channel_raw(0, 123);
-        s.run_until(Tick(60));
+        s.run_until(Tick(60 + delay));
         s.adc.set_channel_raw(0, 456);
         s.run_until(Tick(105));
         assert!(s.adc.is_converting(), "ADTS {i}");
-        s.run_until(Tick(106));
+        s.run_until(Tick(106 + delay));
         assert_eq!(s.adc.observable_result(), 123);
         s.adc.clear_irq();
         s.run_until(Tick(230));
@@ -101,9 +105,10 @@ fn capture_filters_short_comparator_pulses() {
     s.ac.set_ain0_mv(0);
     s.step_one();
     s.ac.set_ain0_mv(1);
-    s.run_until(Tick(7));
+    // Four equal samples of the noise canceler, then three of the edge detector.
+    s.run_until(Tick(10));
     assert!(!s.adc.is_converting());
     s.step_one();
-    assert_eq!(s.timer1.icr, 8);
+    assert_eq!(s.timer1.icr, 11);
     assert!(s.adc.is_converting());
 }

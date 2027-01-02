@@ -102,7 +102,12 @@ pub struct AvrExtInt {
     /// Held as `Option` so the very first sample does not synthesise spurious
     /// edges for whatever the reset-state pin levels happen to be.
     prev_pins: Option<[u8; 3]>,
+    /// When the first and the last of the changes on their way set each PCIFx.
+    changes: [Option<(u64, u64)>; 3],
 }
+
+/// Clocks from a pin change to PCIFx (figure 13-1).
+const PCINT_DELAY: u64 = 3;
 
 impl Default for AvrExtInt {
     fn default() -> Self {
@@ -155,6 +160,26 @@ impl AvrExtInt {
             pcmsk1: 0,
             pcmsk2: 0,
             prev_pins: None,
+            changes: [None; 3],
+        }
+    }
+
+    /// The next time at which a pin change sets its flag.
+    #[inline]
+    pub(crate) fn next_flag(&self) -> u64 {
+        let first = |change: Option<(u64, u64)>| change.map_or(u64::MAX, |(first, _)| first);
+        let [b, c, d] = self.changes;
+        first(b).min(first(c)).min(first(d))
+    }
+
+    fn settle(&mut self, now: u64) {
+        for (port, change) in self.changes.iter_mut().enumerate() {
+            if let Some((first, last)) = *change
+                && first <= now
+            {
+                self.pcifr |= 1 << port;
+                *change = (last > now).then_some((last, last));
+            }
         }
     }
 
@@ -166,17 +191,22 @@ impl AvrExtInt {
         self.update_level_flags(pind);
     }
 
-    /// Observe the current pin levels of PORTB/PORTC/PORTD and update the
-    /// internal flag registers. Should be called each system cycle by the
-    /// scheduler so edge detection is deterministic and gap-free.
+    /// Show the current pin levels of PORTB/PORTC/PORTD and let every flag settle.
     pub fn observe_ports(&mut self, pinb: u8, pinc: u8, pind: u8) {
-        self.sample(pinb, pinc, pind, true);
+        self.sample([pinb, pinc, pind], true, 0);
+        self.settle(u64::MAX);
     }
     pub(crate) fn level_mode(&self, idx: u8) -> bool {
         matches!(self.isc_mode(idx), IscMode::LowLevel)
     }
-    pub(crate) fn sample(&mut self, pinb: u8, pinc: u8, pind: u8, edges: bool) {
-        let curr = [pinb, pinc, pind];
+    /// Sample PINB, PINC and PIND. Without `clocked`, the I/O clock stands still: INT0 and INT1
+    /// do not see edges, and pin changes wake the chip asynchronously.
+    #[inline]
+    pub(crate) fn sample(&mut self, curr: [u8; 3], clocked: bool, now: u64) {
+        let pind = curr[2];
+        if self.changes != [None; 3] {
+            self.settle(if clocked { now } else { u64::MAX });
+        }
         let prev = match self.prev_pins {
             Some(p) => p,
             None => {
@@ -202,7 +232,7 @@ impl AvrExtInt {
                 IscMode::FallingEdge => was_high && !now_high,
                 IscMode::RisingEdge => !was_high && now_high,
             };
-            if edges && edge_event {
+            if clocked && edge_event {
                 self.eifr |= 1 << idx;
             }
         }
@@ -215,7 +245,11 @@ impl AvrExtInt {
         for port_idx in 0..3 {
             let changed =
                 (curr[port_idx] ^ prev[port_idx]) & masks[port_idx] & port_masks[port_idx];
-            if changed != 0 {
+            if changed != 0 && clocked {
+                let due = now + PCINT_DELAY;
+                let first = self.changes[port_idx].map_or(due, |(first, _)| first);
+                self.changes[port_idx] = Some((first, due));
+            } else if changed != 0 {
                 self.pcifr |= 1 << port_idx;
             }
         }

@@ -2120,7 +2120,7 @@ mod tests {
         for (name, mask, max_mv) in [
             ("pico", 0b1111u32, 5000),
             ("xiao-rp2040", 0b1111, 5000),
-            ("arduino-uno", 0b11_1111, 5000),
+            ("arduino-uno", 0b11_0011_1111, 5000),
             ("pico2", 0b1111, 5000),
             ("xiao-rp2350", 0b111, 5000),
             ("nucleo-f411re", 0xffff, 3300),

@@ -3,7 +3,7 @@
 //! initialised). The CPU waits for oscillator and reset start-up (§9).
 
 use crate::system::Atmega328pSystem;
-use crate::watchdog::{MCUSR_EXTRF, MCUSR_WDRF};
+use crate::watchdog::{MCUSR_BORF, MCUSR_EXTRF, MCUSR_PORF, MCUSR_WDRF};
 
 /// Warm reset source; selects the MCUSR flag it latches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +12,10 @@ pub enum AvrResetCause {
     External,
     /// Watchdog system reset (MCUSR.WDRF).
     Watchdog,
+    /// A supply voltage below the level of the detector (MCUSR.BORF).
+    BrownOut,
+    /// A supply voltage below the power-on threshold (MCUSR.PORF).
+    PowerOn,
 }
 
 impl Atmega328pSystem {
@@ -49,6 +53,7 @@ impl Atmega328pSystem {
         self.gpio.portb.connect(self.spi.pins());
         self.gpio.portd.connect(self.usart0.pins());
         self.twi.reset();
+        self.gpio.portc.connect(self.twi.pins());
         self.silicon.twdr_tick = None;
         self.eeprom.reset();
         self.extint.reset(
@@ -59,6 +64,8 @@ impl Atmega328pSystem {
         self.wdt.reset(match cause {
             AvrResetCause::External => MCUSR_EXTRF,
             AvrResetCause::Watchdog => MCUSR_WDRF,
+            AvrResetCause::BrownOut => MCUSR_BORF,
+            AvrResetCause::PowerOn => MCUSR_PORF,
         });
         self.bus.reset(&self.cpu.r);
         self.timer1_tcnt_h_snap = 0;
@@ -68,7 +75,7 @@ impl Atmega328pSystem {
         self.halted = false;
         self.halt_reason = None;
         let old = self.sys_clk_hz();
-        self.power = Default::default();
+        self.power = crate::system::Power::after_reset(self.power.supply);
         self.init_clock(old, true);
         self.irq_inhibit = false;
     }
@@ -225,9 +232,9 @@ mod tests {
         ac.set_ain1_mv(1000);
         ac.io_write(0x50, 0x08);
         ac.reset();
-        assert_eq!(ac.io_read_raw(0x50, false, false, None), Some(0x20));
+        assert_eq!(ac.io_read_raw(0x50), Some(0x20));
         assert!(!ac.tick(false, false, None));
-        assert_eq!(ac.io_read_raw(0x50, false, false, None), Some(0x20));
+        assert_eq!(ac.io_read_raw(0x50), Some(0x20));
 
         let mut spi = AvrSpi::new();
         spi.io_write(0x4c, 0x50);

@@ -38,6 +38,7 @@
 //!   "EEPROM is idle and the firmware wants to be told". This matches the real
 //!   hardware behavior: the ISR is expected to either clear EERIE or start a
 //!   new write to deassert the IRQ, otherwise it would fire forever.
+use crate::system::clock::ProgrammingClock;
 
 /// EE_READY interrupt vector (0-indexed). Word address = 22 * 2 = 0x2C,
 /// byte address 0x58.
@@ -126,7 +127,7 @@ pub struct AvrEeprom {
     pending: Option<PendingWrite>,
     /// Program/erase duration (system clocks). Configurable for test speed.
     write_cycles: u32,
-    clock: u32,
+    timing: ProgrammingClock,
     /// CPU stall cycles owed to the system layer from the most recent read.
     /// Drained by [`take_pending_cpu_stall_cycles`] after instruction execution.
     pending_cpu_stall: u8,
@@ -141,16 +142,16 @@ impl Default for AvrEeprom {
 impl AvrEeprom {
     pub(crate) fn valid_saved_state(&self) -> bool {
         self.cells.len() == EEPROM_SIZE
+            && self.timing.valid()
             && self.eear < EEPROM_SIZE as u16
             && self
                 .pending
                 .is_none_or(|write| (write.addr as usize) < EEPROM_SIZE)
     }
-    pub(crate) fn retime(&mut self, old: u32, hz: u32) {
-        self.clock = hz;
+    pub(crate) fn retime(&mut self, timing: ProgrammingClock) {
+        let old = std::mem::replace(&mut self.timing, timing);
         if let Some(w) = &mut self.pending {
-            w.cycles_remaining =
-                crate::system::clock::rescale(w.cycles_remaining.into(), old, hz) as u32;
+            w.cycles_remaining = timing.rescale(w.cycles_remaining.into(), old) as u32;
         }
     }
     pub fn reset(&mut self) {
@@ -160,7 +161,7 @@ impl AvrEeprom {
             eear: self.eear,
             pending,
             write_cycles: self.write_cycles,
-            clock: self.clock,
+            timing: self.timing,
             ..Self::new()
         };
         if let Some(write) = pending {
@@ -202,7 +203,7 @@ impl AvrEeprom {
             eempe_countdown: 0,
             pending: None,
             write_cycles: DEFAULT_WRITE_CYCLES,
-            clock: 16_000_000,
+            timing: ProgrammingClock::default(),
             pending_cpu_stall: 0,
         }
     }
@@ -393,7 +394,7 @@ impl AvrEeprom {
                 mode: EepromMode::from_eecr(new_eepm),
                 cycles_remaining: if self.write_cycles == DEFAULT_WRITE_CYCLES {
                     let us = if new_eepm == 0 { 3400 } else { 1800 };
-                    crate::system::clock::rescale(us, 1_000_000, self.clock) as u32
+                    self.timing.rescale(16 * us, ProgrammingClock::default()) as u32
                 } else {
                     self.write_cycles
                 },

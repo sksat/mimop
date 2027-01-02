@@ -13,6 +13,7 @@ pub enum SleepMode {
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Power {
     pub(super) clock: clock::Clock,
+    pub(crate) supply: supply::Supply,
     // The scheduler can check reset and sleep at one boundary.
     #[serde(skip)]
     pub(super) paused: bool,
@@ -21,12 +22,19 @@ pub(crate) struct Power {
     bod_change: u64,
     bod_active: u64,
     mode: Option<SleepMode>,
-    bod_off: bool,
+    pub(super) bod_off: bool,
     ready: Option<u64>,
     wake_vector: Option<u32>,
 }
 
 impl Power {
+    pub(crate) fn after_reset(supply: supply::Supply) -> Self {
+        Self {
+            supply,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn valid_at(&self, now: u64) -> bool {
         self.clock.valid()
             && self.smcr & !15 == 0
@@ -314,12 +322,8 @@ impl Atmega328pSystem {
             n -= step;
             let pads = self.gpio.pads();
             if old != pads {
-                self.extint.sample(
-                    self.gpio.portb.read_pin(),
-                    self.gpio.portc.read_pin(),
-                    self.gpio.portd.read_pin(),
-                    c.io,
-                );
+                self.extint
+                    .sample(self.gpio.read_pins(), c.io, self.current_tick.0 - n);
                 if let Some(edges) = &mut self.pin_edges {
                     edges.push((
                         self.current_tick.0 - n,
@@ -480,6 +484,9 @@ impl Atmega328pSystem {
             .next_event_in()
             .min(self.eeprom.next_event_in())
             .min(self.flash_controller.next_event_in(now).max(1));
+        if c.io {
+            n = n.min(self.extint.next_flag().saturating_sub(now));
+        }
         if self.timer_pins() || self.serial_pins() {
             n = n.min(self.pin_deadline(c));
         }
@@ -512,19 +519,16 @@ impl Atmega328pSystem {
 
     #[cold]
     pub(super) fn advance_sleep_to(&mut self, limit: u64) {
-        if self.reset_remaining() != 0 {
+        if self.reset_remaining() != 0 || self.power.supply.is_low() {
             self.advance_reset(limit);
             return;
         }
         let m = self.power.mode.unwrap();
         let c = Clocks::sleeping(self.stopped_modules(), m, self.timer2.asynchronous());
         loop {
-            self.extint.sample(
-                self.gpio.portb.read_pin(),
-                self.gpio.portc.read_pin(),
-                self.gpio.portd.read_pin(),
-                c.io,
-            );
+            self.gpio.portc.connect(self.twi.pins());
+            self.extint
+                .sample(self.gpio.read_pins(), c.io, self.current_tick.0);
             if self.wdt.take_pending_reset() {
                 self.wdt_system_reset();
                 return;
@@ -534,6 +538,12 @@ impl Atmega328pSystem {
                 self.power.ready = None;
                 self.power.paused = false;
                 self.power.mode = None;
+                if std::mem::take(&mut self.power.bod_off) {
+                    self.check_supply();
+                    if self.power.supply.is_low() {
+                        return;
+                    }
+                }
                 self.timer2.resume_async();
                 let start = self.current_tick.0;
                 self.check_interrupts();

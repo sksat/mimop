@@ -205,6 +205,8 @@ pub struct AvrGpio {
     pub portb: GpioPort,
     pub portc: GpioPort,
     pub portd: GpioPort,
+    /// When software last wrote a port, and what PINB, PINC and PIND read before.
+    written: (u64, [u8; 3]),
 }
 
 impl AvrGpio {
@@ -212,6 +214,23 @@ impl AvrGpio {
         self.portb.reset();
         self.portc.reset();
         self.portd.reset();
+    }
+    pub(crate) fn read_pins(&self) -> [u8; 3] {
+        [&self.portb, &self.portc, &self.portd].map(GpioPort::read_pin)
+    }
+    /// Note that software wrote a port at `now`.
+    pub(crate) fn note_write(&mut self, before: [u8; 3], now: u64) {
+        self.written = (now, before);
+    }
+    /// PINB, PINC and PIND as an instruction reads them in the clock that starts at `now`. The
+    /// synchronizer shows what software wrote one clock late (section 14.2.4).
+    pub(crate) fn synchronized(&self, now: u64) -> [u8; 3] {
+        // No instruction ends at 0.
+        if now != 0 && self.written.0 == now {
+            self.written.1
+        } else {
+            self.read_pins()
+        }
     }
     pub(crate) fn set_pull_ups_off(&mut self, off: bool) {
         for port in [&mut self.portb, &mut self.portc, &mut self.portd] {

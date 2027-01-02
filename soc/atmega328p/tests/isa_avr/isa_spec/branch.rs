@@ -114,7 +114,7 @@ avr_brb_spec!(AVR_BRBC, "AVR BRBC s, k", 0xF400, AVR_BRBC_PROPERTIES);
 
 fn prop_rjmp_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let signed_k = rel12_signed_k(ops);
-    let expected = (pre.cpu.pc as i32).wrapping_add(1 + signed_k) as u32;
+    let expected = (pre.cpu.pc as i32).wrapping_add(1 + signed_k) as u32 & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {
@@ -159,7 +159,7 @@ pub const AVR_RJMP: InstructionSpec<AvrTestState> = InstructionSpec {
 
 fn prop_rcall_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let signed_k = rel12_signed_k(ops);
-    let expected = (pre.cpu.pc as i32).wrapping_add(1 + signed_k) as u32;
+    let expected = (pre.cpu.pc as i32).wrapping_add(1 + signed_k) as u32 & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {
@@ -296,7 +296,7 @@ fn prop_ret_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<
         .wrapping_sub(pre.sram_window_base) as usize;
     let lo = pre.sram_window[lo_offset] as u32;
     let hi = pre.sram_window[hi_offset] as u32;
-    let expected = (hi << 8) | lo;
+    let expected = ((hi << 8) | lo) & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {
@@ -417,7 +417,7 @@ pub const AVR_RETI: InstructionSpec<AvrTestState> = InstructionSpec {
 // so "all GPRs unchanged" still holds.)
 
 fn prop_ijmp_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
-    let expected = pre.cpu.z_reg() as u32;
+    let expected = pre.cpu.z_reg() as u32 & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {
@@ -463,7 +463,7 @@ pub const AVR_IJMP: InstructionSpec<AvrTestState> = InstructionSpec {
 // Push (pre.PC + 1) high-byte-first to stack; SP -= 2; PC ← pre.Z.
 
 fn prop_icall_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
-    let expected = pre.cpu.z_reg() as u32;
+    let expected = pre.cpu.z_reg() as u32 & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {
@@ -573,7 +573,7 @@ pub const AVR_ICALL: InstructionSpec<AvrTestState> = InstructionSpec {
 // jump to an arbitrary target, not advance linearly).
 
 fn prop_jmp_pc(_pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let expected = ops[0] as u32 & 0x3F_FFFF;
+    let expected = ops[0] as u32 & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {
@@ -617,7 +617,7 @@ pub const AVR_JMP: InstructionSpec<AvrTestState> = InstructionSpec {
 };
 
 fn prop_call_pc(_pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let expected = ops[0] as u32 & 0x3F_FFFF;
+    let expected = ops[0] as u32 & PC_MASK;
     if post.cpu.pc == expected {
         Ok(())
     } else {

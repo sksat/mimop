@@ -396,6 +396,41 @@ pub fn timer2_vector(irq: TimerIrq) -> u32 {
 
 // === Timer1 (16-bit) ===
 
+/// The input of the capture unit: a noise canceler and the edge detector of T1 (section 16.6).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Capture {
+    /// Output of the noise canceler, which follows the pin while it is off.
+    filtered: bool,
+    /// Successive samples that differ from `filtered`.
+    count: u8,
+    samples: u8,
+}
+
+impl Capture {
+    fn settled(&self, level: bool) -> bool {
+        self.filtered == level && self.count == 0 && self.samples & 7 == if level { 7 } else { 0 }
+    }
+    /// Take the sample of one clock. Returns the level after an edge.
+    fn sample(&mut self, level: bool, cancel_noise: bool) -> Option<bool> {
+        let input = if cancel_noise { self.filtered } else { level };
+        self.samples = (self.samples << 1 | u8::from(input)) & 15;
+        self.count = if self.filtered == level {
+            0
+        } else {
+            self.count + 1
+        };
+        if !cancel_noise || self.count == 4 {
+            self.filtered = level;
+            self.count = 0;
+        }
+        match self.samples >> 2 {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+}
+
 /// 16-bit Timer/Counter1.
 ///
 /// AVR 16-bit timer registers use a shared TEMP register for atomic access:
@@ -410,8 +445,7 @@ pub struct Timer16 {
     pub ocra: u16,
     pub ocrb: u16,
     pub icr: u16,
-    pub(crate) capture_level: bool,
-    pub(crate) capture_samples: u8,
+    capture: Capture,
     pub timsk: u8,
     pub tifr: u8,
     pub(crate) prescaler_count: u32,
@@ -528,17 +562,15 @@ impl Timer16 {
             n,
         );
     }
+    /// Whether the capture unit has nothing left to do for this level.
+    #[inline]
+    pub(crate) fn capture_settled(&self, level: bool) -> bool {
+        self.capture.settled(level)
+    }
     pub(crate) fn capture(&mut self, level: bool) {
-        if self.capture_level == level {
-            self.capture_samples = 0;
+        let Some(level) = self.capture.sample(level, self.tccrb & 128 != 0) else {
             return;
-        }
-        self.capture_samples += 1;
-        if self.tccrb & 128 != 0 && self.capture_samples < 4 {
-            return;
-        }
-        self.capture_samples = 0;
-        self.capture_level = level;
+        };
         let mode = (self.tccra & 3) | ((self.tccrb & 24) >> 1);
         if level == (self.tccrb & 64 != 0) && !matches!(mode, 8 | 10 | 12 | 14) {
             self.icr = self.tcnt;
@@ -710,7 +742,7 @@ impl mimop::state::RestoreState for Timer8 {
 
 impl mimop::state::RestoreState for Timer16 {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        if self.capture_samples > 3 {
+        if self.capture.count > 3 || self.capture.samples > 15 {
             return Err(mimop::state::StateError::InvalidState(
                 "Timer1 capture".into(),
             ));

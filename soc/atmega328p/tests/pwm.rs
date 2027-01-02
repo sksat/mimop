@@ -280,6 +280,7 @@ fn asynchronous_oc_and_pin_interrupt() {
     assert_eq!(s.gpio.portb.read_pin(), 0);
     s.step_one();
     assert_eq!(s.gpio.portb.read_pin(), 8);
+    s.run_until(Tick(99));
     assert_ne!(s.extint.io_read_raw(0x3b).unwrap() & 1, 0);
     assert_eq!(s.timer2.tifr & 2, 0);
     s.run_until(Tick(115));

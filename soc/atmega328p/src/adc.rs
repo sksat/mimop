@@ -56,8 +56,6 @@ const FIRST_CONVERSION_ADC_CLOCKS: u32 = 25;
 /// Every conversion ends 11.5 ADC clocks after sample and hold (table 24-1).
 const HALF_CLOCKS_AFTER_SAMPLE: u32 = 23;
 
-/// AVCC of the Arduino boards, which the REFS bits connect to the ADC and to the AREF pin.
-const AVCC_MV: u32 = 5000;
 /// The output of the temperature sensor at 25 °C (table 24-2).
 const TEMPERATURE_MV: u32 = 314;
 
@@ -92,6 +90,8 @@ pub struct AvrAdc {
     voltage_channels: u8,
     /// The voltage that an external source holds the AREF pin at.
     aref_mv: Option<u32>,
+    /// AVCC, which the REFS bits connect to the ADC and to the AREF pin.
+    avcc_mv: u32,
     warned_reference: bool,
     /// The REFS and MUX bits of the conversion in progress.
     locked: u8,
@@ -129,6 +129,7 @@ impl AvrAdc {
             channel_inputs_mv: self.channel_inputs_mv,
             voltage_channels: self.voltage_channels,
             aref_mv: self.aref_mv,
+            avcc_mv: self.avcc_mv,
             warned_reference: self.warned_reference,
             ..Self::new()
         };
@@ -199,6 +200,7 @@ impl AvrAdc {
             channel_inputs_mv: [0; 8],
             voltage_channels: 0,
             aref_mv: None,
+            avcc_mv: crate::system::supply::VCC_MV,
             warned_reference: false,
             locked: 0,
             convert_countdown: 0,
@@ -281,6 +283,10 @@ impl AvrAdc {
         self.aref_mv = mv;
     }
 
+    pub(crate) fn set_avcc_mv(&mut self, mv: u32) {
+        self.avcc_mv = mv;
+    }
+
     /// VREF, which is the voltage of the AREF pin (section 24.5.2).
     fn reference_mv(&self, refs: u8) -> u32 {
         // A source on the pin overrides the switch to AVCC and the reference amplifier.
@@ -288,7 +294,7 @@ impl AvrAdc {
             // Only the capacitor of the board is left on the pin.
             0 => 0,
             3 => crate::analog_comparator::BANDGAP_MV,
-            _ => AVCC_MV,
+            _ => self.avcc_mv,
         })
     }
 

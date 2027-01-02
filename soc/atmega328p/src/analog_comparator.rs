@@ -222,18 +222,6 @@ impl AvrAnalogComparator {
         !prev_aci && (self.acsr & (1 << ACI) != 0)
     }
 
-    /// Synthesize the ACSR value with ACO recomputed live for an observer.
-    /// Uses the supplied ACME/ADEN/ADC-mux mV to derive ACO so the value is
-    /// consistent with the ADC peripheral state at read time.
-    fn acsr_with_aco(&self, acme: bool, aden: bool, adc_mv: Option<u32>) -> u8 {
-        let base = self.acsr & !(1 << ACO);
-        if self.compute_aco(acme, aden, adc_mv) {
-            base | (1 << ACO)
-        } else {
-            base
-        }
-    }
-
     /// Whether an AC interrupt is pending (ACIE && ACI && enabled).
     /// ACD=1 inhibits the interrupt even if ACI happens to be set (per datasheet
     /// "Comparator Output (ACO)" / disable behavior).
@@ -250,18 +238,11 @@ impl AvrAnalogComparator {
         self.didr1
     }
 
-    /// Side-effect-free read of ACSR / DIDR1 (for the bus snapshot path).
-    /// Caller supplies ACME/ADEN and the ADC-mux selected mV (when ACME routes
-    /// it) to compute the live ACO bit. Returns None for unhandled addresses.
-    pub fn io_read_raw(
-        &self,
-        addr: u32,
-        acme: bool,
-        aden: bool,
-        adc_mv: Option<u32>,
-    ) -> Option<u8> {
+    /// Read ACSR or DIDR1. ACO follows the inputs after one clock of synchronization
+    /// (section 23.2).
+    pub fn io_read_raw(&self, addr: u32) -> Option<u8> {
         match addr {
-            0x50 => Some(self.acsr_with_aco(acme, aden, adc_mv)),
+            0x50 => Some(self.acsr & !(1 << ACO) | u8::from(self.last_aco) << ACO),
             0x7F => Some(self.didr1),
             _ => None,
         }
@@ -324,7 +305,9 @@ mod tests {
         ac.set_ain0_mv(2000);
         ac.set_ain1_mv(1000);
         assert!(ac.compute_aco(NO_ACME, NO_ADEN, None));
-        assert!(ac.io_read_raw(0x50, NO_ACME, NO_ADEN, None).unwrap() & (1 << 5) != 0);
+        assert_eq!(ac.io_read_raw(0x50).unwrap() & (1 << 5), 0);
+        ac.tick(NO_ACME, NO_ADEN, None);
+        assert!(ac.io_read_raw(0x50).unwrap() & (1 << 5) != 0);
     }
 
     #[test]
@@ -333,10 +316,7 @@ mod tests {
         ac.set_ain0_mv(1000);
         ac.set_ain1_mv(2000);
         assert!(!ac.compute_aco(NO_ACME, NO_ADEN, None));
-        assert_eq!(
-            ac.io_read_raw(0x50, NO_ACME, NO_ADEN, None).unwrap() & (1 << 5),
-            0
-        );
+        assert_eq!(ac.io_read_raw(0x50).unwrap() & (1 << 5), 0);
     }
 
     #[test]
@@ -545,7 +525,7 @@ mod tests {
         ac.io_write(0x50, 1 << 5); // try to set ACO
         // ACO must reflect the live comparison, not the written value.
         assert_eq!(
-            ac.io_read_raw(0x50, NO_ACME, NO_ADEN, None).unwrap() & (1 << 5),
+            ac.io_read_raw(0x50).unwrap() & (1 << 5),
             0,
             "ACO is read-only and reflects the live comparison"
         );
@@ -583,11 +563,7 @@ mod tests {
     fn didr1_masks_to_two_bits() {
         let mut ac = AvrAnalogComparator::new();
         ac.io_write(0x7F, 0xFF);
-        assert_eq!(
-            ac.io_read_raw(0x7F, NO_ACME, NO_ADEN, None),
-            Some(0x03),
-            "DIDR1 only bits 0-1"
-        );
+        assert_eq!(ac.io_read_raw(0x7F), Some(0x03), "DIDR1 only bits 0-1");
     }
 
     #[test]

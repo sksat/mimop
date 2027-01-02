@@ -8,7 +8,7 @@ impl Atmega328pSystem {
     /// A watchdog reset is visible when MCUSR.WDRF rises; repeated resets while
     /// that sticky bit remains set cannot be distinguished from ordinary steps.
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> Option<Tick> {
-        let sleeping = self.sleep_mode().is_some() || self.reset_remaining() != 0;
+        let sleeping = self.sleep_mode().is_some() || self.power.paused;
         let pc = self.cpu.pc;
         let sp = self.cpu.sp;
         let i_enabled = self.cpu.flag(SREG_I);

@@ -1241,7 +1241,10 @@ pub(super) use avr_widearith_spec;
 // to the pre-execute-incremented PC. With `pre.pc = 0` set in setup,
 // negative offsets produce u32-wrapped post.pc values; the property
 // helper [`brb_expected_pc`] mirrors the executor's
-// `(pc as i32 + k as i32) as u32` cast exactly.
+// signed addition on the 14-bit program counter.
+
+/// The program counter has 14 bits (section 8.2).
+pub(super) const PC_MASK: u32 = 0x3fff;
 
 /// Encoded fields for BRBS/BRBC: `s` at bits[2:0] (3 bits), `k` at
 /// bits[9:3] (7 bits, signed 2's complement).
@@ -1286,7 +1289,7 @@ pub(super) fn brb_signed_k(ops: &[u64]) -> i32 {
 #[inline]
 pub(super) fn brb_expected_pc(pre: &AvrTestState, ops: &[u64], taken: bool) -> u32 {
     let advance = 1 + if taken { brb_signed_k(ops) } else { 0 };
-    (pre.cpu.pc as i32).wrapping_add(advance) as u32
+    (pre.cpu.pc as i32).wrapping_add(advance) as u32 & PC_MASK
 }
 
 pub(super) fn avr_setup_brb_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {

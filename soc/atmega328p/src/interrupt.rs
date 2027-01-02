@@ -26,7 +26,7 @@ pub fn enter_interrupt<Ctx>(
     vector_num: u32,
 ) -> Result<u8, BusError> {
     // Push PC (return address) — 2 bytes, high byte first
-    let ret_pc = cpu.pc as u16;
+    let ret_pc = (cpu.pc & crate::cpu::execute::PC_MASK) as u16;
     bus.write8(ctx, cpu.sp as u32, (ret_pc >> 8) as u8)?;
     cpu.sp = cpu.sp.wrapping_sub(1);
     bus.write8(ctx, cpu.sp as u32, ret_pc as u8)?;

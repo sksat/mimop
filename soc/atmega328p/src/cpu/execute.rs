@@ -40,6 +40,9 @@ impl From<BusError> for ExecError {
     }
 }
 
+/// The program counter has 14 bits and wraps at the end of the flash (section 8.2).
+pub(crate) const PC_MASK: u32 = 0x3fff;
+
 /// Registers in the SBI/CBI range where a written 1 acts on its bit: PINx toggles,
 /// and TIFRx, PCIFR and EIFR clear. SBI and CBI touch "the specified bit" only (§7).
 fn write_one_acts(addr: u32) -> bool {
@@ -427,18 +430,18 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
         }
 
         DecodedInsn::Rjmp { k } => {
-            cpu.pc = (cpu.pc as i32 + k as i32) as u32;
+            cpu.pc = cpu.pc.wrapping_add_signed(k.into()) & PC_MASK;
             ok(2)
         }
 
         DecodedInsn::Rcall { k } => {
             // Push PC (2 bytes, big-endian: high byte first)
-            let ret = cpu.pc as u16;
+            let ret = (cpu.pc & PC_MASK) as u16;
             bus.write8(ctx, cpu.sp as u32, (ret >> 8) as u8)?;
             cpu.sp = cpu.sp.wrapping_sub(1);
             bus.write8(ctx, cpu.sp as u32, ret as u8)?;
             cpu.sp = cpu.sp.wrapping_sub(1);
-            cpu.pc = (cpu.pc as i32 + k as i32) as u32;
+            cpu.pc = cpu.pc.wrapping_add_signed(k.into()) & PC_MASK;
             ok(3)
         }
 
@@ -447,7 +450,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             let lo = bus.read8(ctx, cpu.sp as u32)? as u16;
             cpu.sp = cpu.sp.wrapping_add(1);
             let hi = bus.read8(ctx, cpu.sp as u32)? as u16;
-            cpu.pc = ((hi << 8) | lo) as u32;
+            cpu.pc = ((hi << 8) | lo) as u32 & PC_MASK;
             ok(4)
         }
 
@@ -456,29 +459,29 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             let lo = bus.read8(ctx, cpu.sp as u32)? as u16;
             cpu.sp = cpu.sp.wrapping_add(1);
             let hi = bus.read8(ctx, cpu.sp as u32)? as u16;
-            cpu.pc = ((hi << 8) | lo) as u32;
+            cpu.pc = ((hi << 8) | lo) as u32 & PC_MASK;
             cpu.set_flag(SREG_I, true);
             ok(4)
         }
 
         DecodedInsn::Ijmp => {
-            cpu.pc = cpu.z_reg() as u32;
+            cpu.pc = cpu.z_reg() as u32 & PC_MASK;
             ok(2)
         }
 
         DecodedInsn::Icall => {
-            let ret = cpu.pc as u16;
+            let ret = (cpu.pc & PC_MASK) as u16;
             bus.write8(ctx, cpu.sp as u32, (ret >> 8) as u8)?;
             cpu.sp = cpu.sp.wrapping_sub(1);
             bus.write8(ctx, cpu.sp as u32, ret as u8)?;
             cpu.sp = cpu.sp.wrapping_sub(1);
-            cpu.pc = cpu.z_reg() as u32;
+            cpu.pc = cpu.z_reg() as u32 & PC_MASK;
             ok(3)
         }
 
         DecodedInsn::Brbs { s, k } => {
             if cpu.flag(s) {
-                cpu.pc = (cpu.pc as i32 + k as i32) as u32;
+                cpu.pc = cpu.pc.wrapping_add_signed(k.into()) & PC_MASK;
                 ok(2)
             } else {
                 ok(1)
@@ -487,7 +490,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
 
         DecodedInsn::Brbc { s, k } => {
             if !cpu.flag(s) {
-                cpu.pc = (cpu.pc as i32 + k as i32) as u32;
+                cpu.pc = cpu.pc.wrapping_add_signed(k.into()) & PC_MASK;
                 ok(2)
             } else {
                 ok(1)
@@ -756,17 +759,17 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
         DecodedInsn::Break => ok(1),
 
         DecodedInsn::Jmp { k } => {
-            cpu.pc = k;
+            cpu.pc = k & PC_MASK;
             ok(3)
         }
 
         DecodedInsn::Call { k } => {
-            let ret = cpu.pc as u16;
+            let ret = (cpu.pc & PC_MASK) as u16;
             bus.write8(ctx, cpu.sp as u32, (ret >> 8) as u8)?;
             cpu.sp = cpu.sp.wrapping_sub(1);
             bus.write8(ctx, cpu.sp as u32, ret as u8)?;
             cpu.sp = cpu.sp.wrapping_sub(1);
-            cpu.pc = k;
+            cpu.pc = k & PC_MASK;
             ok(4)
         }
 
