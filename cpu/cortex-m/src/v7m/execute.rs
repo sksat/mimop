@@ -1011,27 +1011,16 @@ fn read_special_reg<P: V7mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     if state.coproc.enabled() && sysm >= 0x80 {
         return state.coproc.read_ns_sysreg(sysm);
     }
-    // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
-    // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
-    // EPSR: T (bit 24), ITSTATE (bits 26..25, 15..10). Never contains NZCV.
-    // IPSR: exception number (bits 8..0) — not tracked.
+    // EPSR reads as zero in every view (DDI0403E B5.2.2, DDI0553B.n C2.4.121).
     let apsr_bits = state.apsr.to_xpsr_bits();
-    let epsr_bits = {
-        let x = state.xpsr();
-        x & ((1 << 24) | (0x3 << 25) | (0x3F << 10))
-    };
     let ipsr_bits = (state.exception_number as u32) & 0x1FF;
 
     match sysm {
-        0 => apsr_bits,                         // APSR
-        1 => apsr_bits | ipsr_bits,             // IAPSR
-        2 => apsr_bits | epsr_bits,             // EAPSR
-        3 => apsr_bits | epsr_bits | ipsr_bits, // xPSR (full)
-        5 => ipsr_bits,                         // IPSR
-        6 => epsr_bits,                         // EPSR
-        7 => epsr_bits | ipsr_bits,             // IEPSR
-        8 => state.sp_main(),                   // MSP
-        9 => state.sp_process(),                // PSP
+        0 | 2 => apsr_bits,             // APSR, EAPSR
+        1 | 3 => apsr_bits | ipsr_bits, // IAPSR, XPSR
+        5 | 7 => ipsr_bits,             // IPSR, IEPSR
+        8 => state.sp_main(),           // MSP
+        9 => state.sp_process(),        // PSP
         10 => {
             if P::ARCH.is_v7() {
                 0

@@ -1127,14 +1127,9 @@ pub const MRS_IPSR: InstructionSpec<CpuState> = InstructionSpec {
 // — MRS EPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
-// Read the EPSR (Execution Program Status Register, sysm = 6). EPSR
-// contains the T bit (always 1 in Thumb) and the ITSTATE bits split
-// across xPSR[26:25] (ITSTATE[1:0]) and xPSR[15:10] (ITSTATE[7:2]).
-//
-// MRS reads `state.xpsr() & ((1 << 24) | (0x3 << 25) | (0x3F << 10))`.
-// The init_rp2350_state runner contract pins it_state = 0, but this
-// spec restores the bit by overriding it_state via an env operand to
-// exercise the EPSR pack/unpack across non-trivial ITSTATE values.
+// Read the EPSR (Execution Program Status Register, sysm = 6). Software
+// reads it as zero (DDI0553B.n C2.4.121, MRS: "EPSR reads as zero"),
+// whatever T and ITSTATE hold. The env operand seeds ITSTATE to show that.
 //
 // Encoding (sysm = 6):
 //   hw1 = 0xF3EF (fixed)
@@ -1142,7 +1137,7 @@ pub const MRS_IPSR: InstructionSpec<CpuState> = InstructionSpec {
 //   Base u32 = 0x8006_F3EF, Rd at u32 [27:24]
 //
 // Operation:
-//   Rd = (1 << 24) | ((it_state & 0x03) << 25) | ((it_state >> 2) << 10)
+//   Rd = 0
 // PC += 4. No flag updates.
 
 const MRS_EPSR_FIELDS: &[OperandField] = &[OperandField {
@@ -1170,14 +1165,11 @@ fn setup_mrs_epsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     state.reg.it_state = (ops[1] as u8) << 4;
 }
 
-fn prop_mrs_epsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let it = pre.reg.it_state as u32;
-    let expected = (1u32 << 24) | ((it & 0x03) << 25) | (((it >> 2) & 0x3F) << 10);
-    if post.reg.r[rd] == expected {
+fn prop_mrs_epsr_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.r[ops[0] as usize] == 0 {
         Ok(())
     } else {
-        Err(PropFailure::new("MRS EPSR Rd != T bit | ITSTATE pack"))
+        Err(PropFailure::new("MRS EPSR Rd != 0"))
     }
 }
 
@@ -1195,7 +1187,7 @@ fn prop_mrs_epsr_it_unchanged(
 
 const MRS_EPSR_PROPERTIES: &[Property<CpuState>] = &[
     Property {
-        name: "Rd == T bit | ITSTATE pack(pre.it_state)",
+        name: "Rd == 0",
         check: PropertyCheck::Custom(prop_mrs_epsr_result),
     },
     Property {
@@ -1240,19 +1232,16 @@ pub const MRS_EPSR: InstructionSpec<CpuState> = InstructionSpec {
 // — MRS xPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
-// Read the full xPSR (sysm = 3). Combines APSR (NZCV/Q/GE) + EPSR
-// (T bit + ITSTATE) + IPSR (exception number, always 0 in this
-// emulator). This is the most comprehensive special-register read,
-// exercising the full xpsr() bit-pack pipeline.
+// Read the full xPSR (sysm = 3). Combines APSR (NZCV/Q/GE) and IPSR
+// (the exception number, 0 in Thread mode). The EPSR bits read as zero.
 //
 // Layout (per ARMv8-M ARM):
 //   bits [31:28] = N Z C V
 //   bit  [27]    = Q
-//   bits [26:25] = ITSTATE[1:0]
-//   bit  [24]    = T   (always 1 in Thumb)
+//   bits [26:24] = EPSR, reads as zero
 //   bits [19:16] = GE[3:0]
-//   bits [15:10] = ITSTATE[7:2]
-//   bits [8:0]   = exception number  (not modeled → 0)
+//   bits [15:10] = EPSR, reads as zero
+//   bits [8:0]   = exception number
 //
 // The init_it_high env operand toggles ITSTATE[7:4] across all 16
 // values with ITSTATE[3:0]=0 to satisfy the IT-block-inactive runner
@@ -1262,7 +1251,7 @@ pub const MRS_EPSR: InstructionSpec<CpuState> = InstructionSpec {
 //   Base u32 = 0x8003_F3EF, Rd at u32 [27:24]
 //
 // Operation:
-//   Rd = pack(N,Z,C,V,Q,GE) | (T<<24) | (ITSTATE pack) | 0 (IPSR)
+//   Rd = pack(N,Z,C,V,Q,GE) | IPSR
 
 const MRS_XPSR_FIELDS: &[OperandField] = &[OperandField {
     name: "Rd",
@@ -1323,14 +1312,10 @@ fn prop_mrs_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
         expected |= 1 << 27;
     }
     expected |= ((pre.reg.apsr.ge & 0xF) as u32) << 16;
-    expected |= 1 << 24; // T bit always set
-    let it = pre.reg.it_state as u32;
-    expected |= (it & 0x03) << 25;
-    expected |= ((it >> 2) & 0x3F) << 10;
     if post.reg.r[rd] == expected {
         Ok(())
     } else {
-        Err(PropFailure::new("MRS xPSR Rd != APSR | T | ITSTATE pack"))
+        Err(PropFailure::new("MRS xPSR Rd != APSR | IPSR"))
     }
 }
 
