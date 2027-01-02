@@ -36,6 +36,7 @@ export interface EmulatorBridgeLike {
   state_requirements_json?(data: Uint8Array): string;
   load_elf(data: Uint8Array): void;
   boot_drive?(): string | undefined;
+  held_pins?(): string[];
   copy_uf2?(data: Uint8Array): boolean;
   save_state(compressed: boolean): Uint8Array;
   restore_state(data: Uint8Array): void;
@@ -494,9 +495,10 @@ export function createHandler(
     const ledMask = packed === undefined ? undefined : packed & 0xff;
     const linkMbps = (packed ?? 0) >>> 8;
     const bootDrive = emu!.boot_drive?.() ?? null;
-    if (linkMbps === lastMbps) return { ledMask, bootDrive };
+    const heldPins = emu!.held_pins?.() ?? [];
+    if (linkMbps === lastMbps) return { ledMask, bootDrive, heldPins };
     lastMbps = linkMbps;
-    return { ledMask, linkMbps, bootDrive };
+    return { ledMask, linkMbps, bootDrive, heldPins };
   }
 
   function readState() {

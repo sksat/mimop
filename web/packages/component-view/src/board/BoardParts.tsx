@@ -4,7 +4,7 @@ import { ComponentPins } from "./ComponentPins";
 import { headerSignal, wireTarget } from "./headerSignal";
 import type { GpioState } from "./pinState";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
-import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
+import { holdPin, holdPinProps, pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 
 export interface PinDef {
@@ -67,7 +67,9 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const target = wireTarget(connected, p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
-  const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)].filter(Boolean).join(" · ");
+  const hold = holdPin(input, p.label);
+  const holdTitle = hold && `${p.label}: ${hold.held ? "held low. Click to release" : "click to hold low"}`;
+  const title = [holdTitle, mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)].filter(Boolean).join(" · ");
   const outer = side === "left" ? x : x + width;
   const pad = 2;
   const small = fontSize * 0.7;
@@ -83,14 +85,15 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const measured = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
   const millivolts = p.adc && measured !== undefined ? Math.round(measured * p.adc.divider / 100) * 100 : measured;
   // A wired control shows its own state, and its wire would cover the badge.
-  const level = pinEnabled(input, p.gpio) && !mark?.control ? input?.driven?.get(p.gpio!) : undefined;
+  const level = hold?.held ? "low" : pinEnabled(input, p.gpio) && !mark?.control ? input?.driven?.get(p.gpio!) : undefined;
   const start = x + pad;
   const end = x + width - pad;
   const name = p.label;
   return (
     <g data-physical={p.pin || undefined} data-pin-label={p.label} data-gpio-active={active || undefined}
       pointerEvents={tooltip ? "all" : undefined}
-      {...pinButtonProps(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)}>
+      {...pinButtonProps(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)}
+      {...holdPinProps(input, p.label)}>
       {title && <title>{title}</title>}
       <rect {...box} fill={PIN_COLORS[p.color]} opacity="1" />
       {active && <rect {...box} className="pico-board-gpio-active" fill="rgba(255, 220, 60, 0.55)"

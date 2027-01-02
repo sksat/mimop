@@ -138,6 +138,7 @@ function Workbench({
     onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
     onButton,
+    heldPins: emu.heldPins,
     onBootsel: emu.loaded && emu.inputCaps?.buttons.includes("bootsel") ? () => {
       onButton("bootsel", true);
       sendBoardInput({ kind: "reset" });

@@ -200,6 +200,23 @@ describe("PicoBoard", () => {
   });
 });
 
+it("holds RUN low until the pin is clicked again", () => {
+  const onButton = vi.fn();
+  const input = { enabled: true, driven: new Map(), onButton, buttons: ["bootsel", "run", "3v3_en"] };
+  const { rerender } = render(<PicoBoard ledOn={false} input={input} />);
+  const run = screen.getByRole("switch", { name: "Hold RUN low" });
+  expect(run).not.toBeChecked();
+  fireEvent.click(run);
+  expect(onButton).toHaveBeenLastCalledWith("run", true);
+  rerender(<PicoBoard ledOn={false} input={{ ...input, heldPins: ["run"] }} />);
+  expect(run).toBeChecked();
+  expect(screen.getByRole("switch", { name: "Hold 3V3_EN low" })).not.toBeChecked();
+  fireEvent.keyDown(run, { key: "Enter" });
+  expect(onButton).toHaveBeenLastCalledWith("run", false);
+  rerender(<PicoBoard ledOn={false} input={{ ...input, buttons: [] }} />);
+  expect(screen.queryByRole("switch")).toBeNull();
+});
+
 it("reserves RUN's place while board capabilities are pending", () => {
   const { container, rerender } = render(<PicoBoard ledOn={undefined} />);
   const reset = container.querySelector(".board-reset");

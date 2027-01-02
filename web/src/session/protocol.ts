@@ -202,6 +202,8 @@ export type EventPayload =
       halted: boolean;
       haltReason: string | undefined;
       bootDrive?: string | null;
+      /** Pins that stop the chip, such as `run`, and that are low. */
+      heldPins?: string[];
       running: boolean;
       speed: number | undefined;
       targetSpeed: SpeedTarget;
@@ -237,6 +239,8 @@ export type EventPayload =
       halted: boolean;
       haltReason: string | undefined;
       bootDrive?: string | null;
+      /** Pins that stop the chip, such as `run`, and that are low. */
+      heldPins?: string[];
       /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */
       gpio?: GpioSnapshot;
     }

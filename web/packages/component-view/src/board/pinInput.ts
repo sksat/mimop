@@ -12,6 +12,8 @@ export interface BoardInput {
   onPin?: (pin: number, label: string, anchor: SVGGElement) => void;
   buttons?: readonly string[];
   onButton?: (name: string, pressed: boolean) => void;
+  /** Buttons that stay low, such as `run`. */
+  heldPins?: readonly string[];
   usbCable?: boolean;
   onUsbCable?: (plugged: boolean) => void;
   onReset?: () => void;
@@ -20,6 +22,35 @@ export interface BoardInput {
 }
 
 export const NucleoInputs = createContext<BoardInput | undefined>(undefined);
+
+const HOLD_PINS: Record<string, string> = { RUN: "run", "3V3_EN": "3v3_en" };
+
+/** The button of a pin that stops the chip while it is low. */
+export function holdPin(input: BoardInput | undefined, label: string) {
+  const action = HOLD_PINS[label];
+  if (!action || !input?.onButton || !input.buttons?.includes(action)) return undefined;
+  return { action, held: !!input.heldPins?.includes(action) };
+}
+
+export function holdPinProps(input: BoardInput | undefined, label: string) {
+  const pin = holdPin(input, label);
+  if (!pin || !input) return {};
+  const toggle = () => { if (input.enabled) input.onButton?.(pin.action, !pin.held); };
+  return {
+    role: "switch" as const,
+    tabIndex: input.enabled ? 0 : -1,
+    "aria-label": `Hold ${label} low`,
+    "aria-checked": pin.held,
+    "aria-disabled": !input.enabled,
+    "aria-description": input.disabledReason,
+    onClick: toggle,
+    onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      if (!event.repeat) toggle();
+    },
+  };
+}
 
 export function pinEnabled(input: BoardInput | undefined, pin: number | undefined): boolean {
   return !!input && pin !== undefined && (!input.pins || input.pins.has(pin));

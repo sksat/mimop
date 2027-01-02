@@ -87,6 +87,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [haltReason, setHaltReason] = useState<string | undefined>(undefined);
   /** The USB drive that the board shows in BOOTSEL mode. */
   const [bootDrive, setBootDrive] = useState<string | null>(null);
+  const [heldPins, setHeldPins] = useState<readonly string[]>([]);
   const copyRef = useRef<{ data: Uint8Array; name: string; resolve: (program: boolean) => void } | null>(null);
   const failCopy = useCallback(() => {
     copyRef.current?.resolve(false);
@@ -241,6 +242,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       setHalted(event.halted);
       setHaltReason(event.haltReason);
       setBootDrive(event.bootDrive ?? null);
+      setHeldPins(event.heldPins ?? []);
       setRunning(event.running);
       if (event.speed !== undefined) {
         setSpeed(event.speed);
@@ -575,6 +577,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           setBootDrive(event.bootDrive ?? null);
+          setHeldPins(event.heldPins ?? []);
           if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "debug_snapshot":
@@ -941,7 +944,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     running,
     halted,
     haltReason,
-    bootDrive, copyUf2,
+    bootDrive, heldPins, copyUf2,
     tick,
     sysClkHz,
     speed,

@@ -108,16 +108,16 @@
   text-align: center;
 }
 
-.pico-board-labels [role="button"] {
+.pico-board-labels :is([role="button"], [role="switch"]) {
   pointer-events: all;
   cursor: pointer;
 }
 
-.pico-board-labels [role="button"][aria-disabled="true"] {
+.pico-board-labels :is([role="button"], [role="switch"])[aria-disabled="true"] {
   cursor: default;
 }
 
-.pico-board-labels [role="button"]:focus-visible > rect:first-of-type {
+.pico-board-labels :is([role="button"], [role="switch"]):focus-visible > rect:first-of-type {
   stroke: var(--text);
   stroke-width: 3px;
 }
@@ -136,7 +136,7 @@
 .board-switch { pointer-events: all; touch-action: none; cursor: pointer; }
 .board-switch[aria-disabled=true] { cursor: not-allowed; }
 /* Chromium draws a ring around focused SVG elements after a click too. */
-.pico-board-svg-wrapper [role="button"]:focus:not(:focus-visible) { outline: none; }
+.pico-board-svg-wrapper :is([role="button"], [role="switch"]):focus:not(:focus-visible) { outline: none; }
 .board-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* The external drawings keep their own switch artwork underneath the hit area. */
