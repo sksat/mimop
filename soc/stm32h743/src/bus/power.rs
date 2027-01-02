@@ -37,6 +37,9 @@ impl Stm32h743Bus {
         self.update_pvd();
     }
     pub(crate) fn fail_hse(&mut self) -> bool {
+        if self.power.deep() {
+            return false;
+        }
         self.sync_rtc(self.now);
         match self.rcc.fail_hse().and_then(|failed| {
             if failed {

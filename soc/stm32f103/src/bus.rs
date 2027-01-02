@@ -1221,9 +1221,28 @@ impl Stm32f103Bus {
             *self.rtc = Default::default();
             self.sync_rtc();
         }
+        self.clock_tree_changed();
+    }
+    fn clock_tree_changed(&mut self) {
         self.bind_rtc();
         self.sync_watchdogs(self.now);
         self.refresh_rcc();
+        // RM0008 §14.3.12. CSS is the only internal break source.
+        self.tim[TimId::One.index()].system_break(self.rcc.clock_failed(), self.now);
+    }
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        if self.stopped {
+            return false;
+        }
+        self.sync_rtc();
+        let failed = self.rcc.fail_hse();
+        if failed {
+            self.clock_tree_changed();
+        }
+        failed
+    }
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.rcc.clock_failed()
     }
 
     /// Mutably access RCC; reset and APB clock effects apply when the guard is dropped.

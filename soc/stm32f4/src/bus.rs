@@ -49,8 +49,16 @@ pub(crate) const IRQ_PORTS: u16 = 1 << 5;
 pub(crate) const IRQ_FLASH: u16 = 1 << 7;
 pub(crate) const IRQ_USB: u16 = 1 << 8;
 pub(crate) const IRQ_WATCHDOG: u16 = 1 << 9;
-const IRQ_ALL: u16 =
-    IRQ_WATCHDOG | IRQ_FLASH | IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
+pub(crate) const IRQ_CSS: u16 = 1 << 10;
+const IRQ_ALL: u16 = IRQ_CSS
+    | IRQ_WATCHDOG
+    | IRQ_FLASH
+    | IRQ_PORTS
+    | IRQ_EXTI
+    | IRQ_ADC
+    | IRQ_SERIAL
+    | IRQ_TIM
+    | IRQ_DMA;
 
 fn default_events_dirty() -> std::cell::Cell<bool> {
     std::cell::Cell::new(true)
@@ -2311,9 +2319,34 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.rtc.advance(self.now, !self.stopped);
             self.update_rtc(old);
         }
+        self.clock_tree_changed();
+    }
+    fn clock_tree_changed(&mut self) {
         self.sync_watchdogs(self.now);
         self.refresh_rcc();
         self.bind_rtc();
+        // RM0383 §12.3.12 and RM0390 §16.3.12. CSS is the only internal break source.
+        let failed = self.rcc.clock_failed();
+        if failed {
+            self.irq_sample_mask |= IRQ_CSS;
+        }
+        for id in [crate::tim::TimId::One, crate::tim::TimId::Eight] {
+            self.tim[id.index()].system_break(failed, self.now);
+        }
+    }
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        if self.stopped {
+            return false;
+        }
+        self.sync_rtc();
+        let failed = self.rcc.fail_hse();
+        if failed {
+            self.clock_tree_changed();
+        }
+        failed
+    }
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.rcc.clock_failed()
     }
 
     /// Mutably access RCC; reset and APB clock effects apply when the guard is dropped.

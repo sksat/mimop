@@ -203,6 +203,12 @@ impl<C: F4Chip> Stm32f4System<C> {
     pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.bus.last_watchdog_reset
     }
+    /// Stop the HSE clock while the clock security system watches it. Without
+    /// CSSON and HSERDY the failure is not detected and nothing changes.
+    pub fn inject_hse_failure(&mut self) -> bool {
+        self.boundary_dirty = true;
+        self.bus.fail_hse()
+    }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
     }
@@ -700,6 +706,14 @@ impl<C: F4Chip> Stm32f4System<C> {
                             if level {
                                 rearm |= source;
                             }
+                        }
+                    }
+                    crate::bus::IRQ_CSS => {
+                        // The NMI repeats until firmware clears CSSF (RM0383 §6.2.7).
+                        let failed = self.bus.clock_failed();
+                        self.scs.hold_nmi(failed);
+                        if failed {
+                            rearm |= source;
                         }
                     }
                     crate::bus::IRQ_ADC => {

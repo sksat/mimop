@@ -48,6 +48,9 @@ impl Stm32g071Bus {
         true
     }
     pub(crate) fn fail_hse(&mut self) -> bool {
+        if self.stopped {
+            return false;
+        }
         self.invalidate_event_cache();
         self.serial.sync(self.tick);
         self.sync_rtc();

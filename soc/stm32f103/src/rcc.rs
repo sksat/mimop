@@ -27,6 +27,7 @@ pub mod bit {
     pub const BDCR_LSEON: u32 = 1;
     pub const BDCR_LSERDY: u32 = 1 << 1;
     pub const CR_CSSON: u32 = 1 << 19;
+    pub const CIR_CSSF: u32 = 1 << 7;
     pub const CFGR_PLLSRC: u32 = 1 << 16;
     pub const CFGR_PLLXTPRE: u32 = 1 << 17;
 }
@@ -240,6 +241,32 @@ impl Rcc {
         }
         self.regs[offset as usize / 4] = n;
         self.ready();
+    }
+    /// A failure of HSE that the clock security system sees (RM0008 §7.2.7).
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        const WATCHED: u32 = CR_CSSON | CR_HSERDY;
+        if self.read(CR) & WATCHED != WATCHED {
+            return false;
+        }
+        let cfg = self.read(CFGR);
+        let sysclk = cfg >> 2 & 3;
+        let pll = sysclk == 2 && cfg & CFGR_PLLSRC != 0;
+        let cr = &mut self.regs[CR as usize / 4];
+        *cr &= !CR_HSEON;
+        if sysclk == 1 || pll {
+            *cr |= CR_HSION;
+            if pll {
+                *cr &= !CR_PLLON;
+            }
+            self.regs[CFGR as usize / 4] &= !15;
+        }
+        self.regs[CIR as usize / 4] |= CIR_CSSF;
+        self.ready();
+        true
+    }
+    /// CSSF holds the NMI and the break input.
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.read(CIR) & CIR_CSSF != 0
     }
     pub(crate) fn pll_hz(&self) -> Option<u64> {
         let cfg = self.read(CFGR);

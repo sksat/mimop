@@ -242,6 +242,12 @@ impl Stm32f103System {
     pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.bus.last_watchdog_reset
     }
+    /// Stop the HSE clock while the clock security system watches it. Without
+    /// CSSON and HSERDY the failure is not detected and nothing changes.
+    pub fn inject_hse_failure(&mut self) -> bool {
+        self.boundary_dirty = true;
+        self.bus.fail_hse()
+    }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
     }
@@ -645,6 +651,8 @@ impl Stm32f103System {
             self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
         }
         self.sleep.event |= self.bus.take_exti_event();
+        // The NMI repeats until firmware clears CSSF (RM0008 §7.2.7).
+        self.scs.hold_nmi(self.bus.clock_failed());
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();
         if self.bus.attention_pending() {

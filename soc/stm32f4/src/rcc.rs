@@ -55,6 +55,8 @@ pub mod bit {
     pub const CR_HSEON: u32 = 1 << 16;
     pub const CR_HSERDY: u32 = 1 << 17;
     pub const CR_HSEBYP: u32 = 1 << 18;
+    pub const CR_CSSON: u32 = 1 << 19;
+    pub const CIR_CSSF: u32 = 1 << 7;
     pub const CR_PLLON: u32 = 1 << 24;
     pub const CR_PLLRDY: u32 = 1 << 25;
     pub const CR_PLLI2SON: u32 = 1 << 26;
@@ -501,8 +503,9 @@ impl<C: F4Chip> F4Rcc<C> {
                 }
             }
             reg::CIR => {
-                // Only interrupt enables persist. Clear strobes never read back.
-                n &= C::rcc_writable_mask(reg::CIR) & 0xff00;
+                // Clear strobes never read back.
+                let cleared = (value & lanes) >> 16;
+                n = n & C::rcc_writable_mask(reg::CIR) & 0xff00 | old & bit::CIR_CSSF & !cleared;
             }
             reg::CSR => {
                 n = (old & !1) | (n & 1);
@@ -514,6 +517,31 @@ impl<C: F4Chip> F4Rcc<C> {
         }
         self.regs[(offset / 4) as usize] = n;
         self.ready();
+    }
+
+    /// A failure of HSE that the clock security system sees (RM0383 §6.2.7).
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        const WATCHED: u32 = bit::CR_CSSON | bit::CR_HSERDY;
+        if self.regs[0] & WATCHED != WATCHED {
+            return false;
+        }
+        let sysclk = self.regs[reg::CFGR as usize / 4] >> 2 & 3;
+        let pll = self.regs[reg::PLLCFGR as usize / 4] & bit::PLLCFGR_PLLSRC != 0;
+        self.regs[0] &= !bit::CR_HSEON;
+        if sysclk == 1 || sysclk != 0 && pll {
+            self.regs[0] |= bit::CR_HSION;
+            self.regs[reg::CFGR as usize / 4] &= !0xf;
+            if sysclk != 1 {
+                self.regs[0] &= !(bit::CR_PLLON | bit::CR_PLLI2SON);
+            }
+        }
+        self.regs[reg::CIR as usize / 4] |= bit::CIR_CSSF;
+        self.ready();
+        true
+    }
+    /// CSSF holds the NMI and the break input.
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.regs[reg::CIR as usize / 4] & bit::CIR_CSSF != 0
     }
 
     fn ready(&mut self) {

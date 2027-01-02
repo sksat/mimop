@@ -53,6 +53,9 @@ impl Stm32l476Bus {
         true
     }
     pub(crate) fn fail_hse(&mut self) -> bool {
+        if self.power.stopped() {
+            return false;
+        }
         self.rcc.sync(self.now);
         self.sync_rtc();
         if !self.rcc.fail_hse() {
