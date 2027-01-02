@@ -48,7 +48,7 @@ impl Wiring for Pico2Wiring {
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     const STATE_ID: &'static str = CONFIG.state_id;
     const LED: u8 = CONFIG.leds[0].unwrap().0;
-    const PIXEL: Option<(u8, u8)> = CONFIG.pixel;
+    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;
     const ACTIVE_LOW: bool = CONFIG.leds[0].unwrap().1;
     type Adc = [Option<u32>; 4];
     const VBUS: Option<u8> = CONFIG.vbus;

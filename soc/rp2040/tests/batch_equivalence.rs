@@ -7728,10 +7728,8 @@ fn ws2812_strip_pio() {
     };
     let start = || {
         let mut sys = elf_system(&elf);
-        sys.periph.strip = Some(Box::new((
-            16,
-            Strip::new(4, 2, Order::Grb, 125_000_000).unwrap(),
-        )));
+        let strip = Strip::new(4, 2, Order::Grb, 125_000_000).unwrap();
+        sys.periph.strips.attach(16, strip).unwrap();
         sys
     };
     let (mut slow, mut fast) = (start(), start());
@@ -7744,17 +7742,11 @@ fn ws2812_strip_pio() {
         }
         fast.run_until(end);
         assert_eq!(
-            format!("{:?}", slow.periph.strip),
-            format!("{:?}", fast.periph.strip)
+            format!("{:?}", slow.periph.strips),
+            format!("{:?}", fast.periph.strips)
         );
     }
-    let frame = fast
-        .periph
-        .strip
-        .as_ref()
-        .unwrap()
-        .1
-        .frame(fast.current_tick.0);
+    let frame = fast.periph.strips.frame(fast.current_tick.0).unwrap();
     assert_eq!(
         frame.rgb888,
         (0..8u8)

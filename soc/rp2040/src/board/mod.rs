@@ -7,7 +7,7 @@ pub trait Wiring: Sized {
     const STATE_ID: &'static str = Self::ID;
     const SCHEMA_VERSION: u32 = crate::state::RP2040_STATE_SCHEMA_VERSION;
     const LED: u8 = 25;
-    const PIXEL: Option<(u8, u8)> = None;
+    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = None;
     fn connect(_board: &mut Board<Self>) {}
     fn pin_by_name(name: &str) -> Option<u8> {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
@@ -24,6 +24,7 @@ impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
         self.system.set_flash(self.flash_chip());
+        self.connect_pixels();
         self.connect_supply();
         self
     }
@@ -79,17 +80,11 @@ impl<W: Wiring> Board<W> {
         }
     }
 
-    pub fn neopixel_power_on(&self) -> bool {
-        self.config
-            .as_ref()
-            .map_or(W::PIXEL, |c| c.pixel)
-            .is_some_and(|(pin, _)| self.system.resolved_gpio.is_output_high(pin))
-    }
-    pub fn neopixel_data_high(&self) -> bool {
-        self.config
-            .as_ref()
-            .map_or(W::PIXEL, |c| c.pixel)
-            .is_some_and(|(_, pin)| self.system.resolved_gpio.is_output_high(pin))
+    /// Solders the addressable LEDs of the board.
+    fn connect_pixels(&mut self) {
+        let config = self.config.as_ref().map_or(W::PIXEL, |c| c.pixel);
+        let strips = &mut self.system.periph.strips;
+        strips.set_board(config, crate::timer::SYS_CLK_HZ);
     }
 
     fn rgb(&self, n: usize) -> bool {
@@ -226,6 +221,7 @@ impl<W: Wiring> Board<W> {
         };
         board.system.set_flash(W::FLASH);
         W::connect(&mut board);
+        board.connect_pixels();
         board.connect_supply();
         board
     }
@@ -247,6 +243,7 @@ impl<W: Wiring> Board<W> {
             button_labels: Vec::new(),
         };
         W::connect(&mut board);
+        board.connect_pixels();
         board.connect_supply();
         board
     }
@@ -649,16 +646,10 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
                 "invalid WS2812 wiring".into(),
             ));
         }
-        if let Some(old) = &self.system.periph.strip {
-            if old.0 == pin && old.1.matches(&strip) {
-                return Ok(());
-            }
-            return Err(mimop::board_io::InputError::InvalidArgument(
-                "WS2812 wiring differs from saved state".into(),
-            ));
-        }
-        self.system.periph.strip = Some(Box::new((pin, strip)));
-        Ok(())
+        let strips = &mut self.system.periph.strips;
+        strips
+            .attach(pin, strip)
+            .map_err(mimop::board_io::InputError::InvalidArgument)
     }
     fn attach_bus_component(
         &mut self,
@@ -954,11 +945,10 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         )
     }
     fn strip_frame(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
-        self.system
-            .periph
-            .strip
-            .as_ref()
-            .map(|chain| chain.1.frame(self.system.time().0))
+        self.system.periph.strips.frame(self.system.time().0)
+    }
+    fn board_pixels(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
+        self.system.periph.strips.board_frame(self.system.time().0)
     }
     fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()

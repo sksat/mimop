@@ -76,7 +76,7 @@ mod rom_flash_wiring_tests;
 /// disjointly from the `LocalDmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
-    pub strip: Option<Box<(u8, mimop::components::ws2812::Strip)>>,
+    pub strips: mimop::components::ws2812::Strips,
     pub spi_bus: mimop_rp_common::spi::SpiBus,
     pub qspi: crate::qspi::Qspi,
     pub busctrl: mimop_rp_common::busctrl::BusCtrl<false>,
@@ -170,7 +170,7 @@ impl mimop::state::RestoreState for Peripherals {
             adc,
             uart0,
             uart1,
-            strip,
+            strips,
             spi_bus,
             spi0,
             spi1,
@@ -203,14 +203,7 @@ impl mimop::state::RestoreState for Peripherals {
             pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
             leniency, psm, resets, vreg
         );
-        if let Some(chain) = strip {
-            if chain.0 >= 30 || !chain.1.uses_clock(crate::timer::SYS_CLK_HZ) {
-                return Err(mimop::state::StateError::InvalidState(
-                    "invalid WS2812 wiring".into(),
-                ));
-            }
-            check!(&chain.1);
-        }
+        strips.validate(crate::timer::SYS_CLK_HZ, 30)?;
         i2c_bus.validate_routes(spi_bus)?;
         for stub in stubs {
             mimop::state::RestoreState::validate_restored(stub)?;
@@ -241,7 +234,7 @@ impl mimop::state::RestoreState for Peripherals {
             adc,
             uart0,
             uart1,
-            strip: _,
+            strips: _,
             spi_bus,
             spi0,
             spi1,
@@ -3220,7 +3213,7 @@ impl Rp2040System {
                 adc: Adc::new(),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
-                strip: None,
+                strips: Default::default(),
                 spi_bus: Default::default(),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
@@ -4081,10 +4074,10 @@ impl Rp2040System {
 
     #[inline(always)]
     fn sample_strip(&mut self) {
-        if let Some(chain) = &mut self.periph.strip {
-            chain.1.edge(
+        if !self.periph.strips.is_empty() {
+            self.periph.strips.sample(
                 self.periph.sys_clock.time(self.current_tick.0),
-                self.periph.sio.gpio.input() & (1u32 << chain.0) != 0,
+                self.periph.sio.gpio.input().into(),
             );
         }
     }
@@ -5332,8 +5325,8 @@ impl Rp2040System {
             pio_due = pio_due.min(self.periph.pio1.next_due_or_max());
         }
         // Leave just the tick that can change DIN to the ordinary GPIO tail.
-        if let Some(chain) = &self.periph.strip {
-            match self.periph.io_bank0.funcsel(chain.0.into()) {
+        for pin in self.periph.strips.pins() {
+            match self.periph.io_bank0.funcsel(pin.into()) {
                 6 if off & gate::PIO0 == 0 => end = end.min(self.periph.pio0.next_due_or_max()),
                 7 if off & gate::PIO1 == 0 => end = end.min(self.periph.pio1.next_due_or_max()),
                 _ => {}
@@ -7531,10 +7524,8 @@ impl DebugTarget for Rp2040System {
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
         let now = self.time().0;
-        let mut strip = self.periph.strip.take();
-        if let Some(chain) = &mut strip {
-            chain.1.rebase(now);
-        }
+        let mut strips = std::mem::take(&mut self.periph.strips);
+        strips.rebase(now);
         let spi_bus = std::mem::take(&mut self.periph.spi_bus);
         let mut i2c_bus = std::mem::take(&mut self.periph.i2c_bus);
         let usb = std::mem::take(&mut self.periph.usb);
@@ -7553,7 +7544,7 @@ impl DebugTarget for Rp2040System {
 
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
-        self.periph.strip = strip;
+        self.periph.strips = strips;
         self.periph.spi_bus = spi_bus;
         self.periph.i2c_bus.inherit_targets(&mut i2c_bus);
         self.periph.usb = usb;

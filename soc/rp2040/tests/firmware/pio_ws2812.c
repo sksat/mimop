@@ -19,7 +19,9 @@
 #define RESETS_RESET_DONE (*(volatile uint32_t *)(RESETS_BASE + 0x08))
 
 #define IO_BANK0_BASE     0x40014000
+#ifndef WS2812_PIN
 #define WS2812_PIN        16
+#endif
 #define GPIO_CTRL(n)      (*(volatile uint32_t *)(IO_BANK0_BASE + (n)*8 + 4))
 
 #define PIO0_BASE          0x50200000
@@ -50,6 +52,11 @@ void reset_handler(void) {
     while ((RESETS_RESET_DONE & 0x01ffffffu) != 0x01ffffffu)
         ;
 
+#ifdef POWER_PIN
+    *(volatile uint32_t *)0xD0000014u = 1u << POWER_PIN;
+    *(volatile uint32_t *)0xD0000024u = 1u << POWER_PIN;
+    GPIO_CTRL(POWER_PIN) = 5; // FUNCSEL = SIO
+#endif
     GPIO_CTRL(WS2812_PIN) = 6; // FUNCSEL = PIO0
 
     for (int i = 0; i < 4; i++) {

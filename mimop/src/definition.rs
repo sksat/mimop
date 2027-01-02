@@ -60,8 +60,9 @@ record!(Bridge {
 });
 record!(Flash { bytes: u32, jedec: Option<[u8;3]> });
 record!(Pixel {
-    power: String,
-    data: String
+    power: Option<String>, data: String,
+    width: Option<u16>, height: Option<u16>,
+    #[serde(default)] order: crate::components::ws2812::Order,
 });
 record!(Header {
     id: String, side: Option<String>, at: Option<Point>,
@@ -459,7 +460,9 @@ impl Definition {
                 }
             }
             if let Some(p) = &e.pixel {
-                check("pixel.power", &p.power)?;
+                if let Some(power) = &p.power {
+                    check("pixel.power", power)?;
+                }
                 check("pixel.data", &p.data)?;
             }
             if let Some(b) = &e.serial_bridge {
@@ -630,7 +633,7 @@ pub struct BoardConfig<N = Vec<(String, u8)>, S = String> {
     pub leds: [Option<(u8, bool)>; 4],
     pub buttons: [Option<ButtonConfig<S>>; 4],
     pub vbus: Option<u8>,
-    pub pixel: Option<(u8, u8)>,
+    pub pixel: Option<crate::components::ws2812::PixelConfig>,
     pub supply: Option<SupplyConfig<S>>,
     /// Whether the board has a 3V3_EN pin.
     pub regulator_enable: bool,

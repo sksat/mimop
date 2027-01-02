@@ -6,8 +6,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Order {
+    #[default]
     Grb,
     Rgb,
 }
@@ -139,6 +141,176 @@ impl Strip {
             rgb888: if show { &self.pending } else { &self.visible },
         }
     }
+
+    /// Without power the pixels are dark and forget what they received.
+    fn lose_power(&mut self, now: u64, high: bool) {
+        if self.received > 0 || self.visible.iter().any(|&v| v != 0) {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.visible.fill(0);
+        self.pending.fill(0);
+        (self.received, self.bits, self.word) = (0, 0, 0);
+        (self.since, self.high) = (now, high);
+    }
+}
+
+/// The addressable LEDs of a board definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelConfig {
+    pub data: u8,
+    /// A pin that supplies the LEDs while it is high.
+    pub power: Option<u8>,
+    pub width: u16,
+    pub height: u16,
+    pub order: Order,
+}
+
+/// A chain and the pins that it is soldered or wired to.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Chain {
+    data: u8,
+    power: Option<u8>,
+    powered: bool,
+    strip: Strip,
+}
+
+impl Chain {
+    fn take(&mut self, now: u64, powered: bool, high: bool) {
+        self.powered = powered;
+        if powered {
+            self.strip.edge(now, high);
+        } else {
+            self.strip.lose_power(now, high);
+        }
+    }
+}
+
+/// The chains that a SoC drives: the LEDs of the board itself and one that the user wired.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Strips {
+    board: Option<Box<Chain>>,
+    wired: Option<Box<Chain>>,
+}
+
+impl Strips {
+    fn chains(&self) -> impl Iterator<Item = &Chain> {
+        [&self.board, &self.wired]
+            .into_iter()
+            .flatten()
+            .map(|c| &**c)
+    }
+    fn chains_mut(&mut self) -> impl Iterator<Item = &mut Chain> {
+        [&mut self.board, &mut self.wired]
+            .into_iter()
+            .flatten()
+            .map(|c| &mut **c)
+    }
+    /// The pins whose edges matter. Every window of the SoC asks, and most boards have none.
+    #[inline(always)]
+    pub fn pins(&self) -> impl Iterator<Item = u8> + use<> {
+        let mut pins = if self.is_empty() { 0 } else { self.pin_mask() };
+        std::iter::from_fn(move || {
+            let pin = (pins != 0).then(|| pins.trailing_zeros() as u8);
+            pins &= pins.wrapping_sub(1);
+            pin
+        })
+    }
+    #[inline(never)]
+    fn pin_mask(&self) -> u64 {
+        self.chains()
+            .flat_map(|c| [Some(c.data), c.power])
+            .flatten()
+            .fold(0, |mask, pin| mask | 1 << pin)
+    }
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.board.is_none() && self.wired.is_none()
+    }
+
+    /// Solders the LEDs of the board, if it has any.
+    pub fn set_board(&mut self, config: Option<PixelConfig>, hz: u64) {
+        self.board = config.map(|c| {
+            Box::new(Chain {
+                data: c.data,
+                power: c.power,
+                powered: c.power.is_none(),
+                strip: Strip::new(c.width, c.height, c.order, hz).expect("checked definition"),
+            })
+        });
+    }
+    /// Wires a chain. A restored state already has it.
+    pub fn attach(&mut self, data: u8, strip: Strip) -> Result<(), String> {
+        if let Some(old) = &self.wired {
+            return if old.data == data && old.strip.matches(&strip) {
+                Ok(())
+            } else {
+                Err("WS2812 wiring differs from saved state".into())
+            };
+        }
+        self.wired = Some(Box::new(Chain {
+            data,
+            power: None,
+            powered: true,
+            strip,
+        }));
+        Ok(())
+    }
+
+    /// Takes the levels of all pins after a change.
+    #[inline(never)]
+    pub fn sample(&mut self, now: u64, levels: u64) {
+        for chain in self.chains_mut() {
+            let powered = chain.power.is_none_or(|pin| levels >> pin & 1 != 0);
+            chain.take(now, powered, levels >> chain.data & 1 != 0);
+        }
+    }
+    /// Takes the level of one pin, for a SoC that reports each pin on its own.
+    pub fn edge(&mut self, now: u64, pin: u8, high: bool) {
+        for chain in self.chains_mut() {
+            if chain.power == Some(pin) {
+                chain.take(now, high, chain.strip.high);
+            } else if chain.data == pin {
+                chain.take(now, chain.powered, high);
+            }
+        }
+    }
+    /// See [`Strip::rebase`].
+    pub fn rebase(&mut self, now: u64) {
+        for chain in self.chains_mut() {
+            chain.strip.rebase(now);
+        }
+    }
+
+    pub fn frame(&self, now: u64) -> Option<Framebuffer<'_>> {
+        Some(self.wired.as_ref()?.strip.frame(now))
+    }
+    pub fn board_frame(&self, now: u64) -> Option<Framebuffer<'_>> {
+        Some(self.board.as_ref()?.strip.frame(now))
+    }
+
+    /// Whether a restored state has the same LEDs on the board.
+    pub fn same_board(&self, other: &Self) -> bool {
+        match (&self.board, &other.board) {
+            (Some(a), Some(b)) => {
+                (a.data, a.power) == (b.data, b.power) && a.strip.matches(&b.strip)
+            }
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+
+    /// Checks a restored state against a chip with this clock and number of pins.
+    pub fn validate(&self, hz: u64, pins: u8) -> Result<(), StateError> {
+        for chain in self.chains() {
+            if chain.data >= pins
+                || chain.power.is_some_and(|pin| pin >= pins)
+                || !chain.strip.uses_clock(hz)
+            {
+                return Err(StateError::InvalidState("invalid WS2812 wiring".into()));
+            }
+            chain.strip.validate_restored()?;
+        }
+        Ok(())
+    }
 }
 
 impl RestoreState for Strip {
@@ -227,6 +399,97 @@ mod tests {
         let end = pixel(&mut strip, 500, [4, 5, 6], |_| 4);
         assert_eq!(strip.frame(end).rgb888, [2, 1, 3]);
         assert_eq!(strip.frame(end + 400).rgb888, [5, 4, 6]);
+    }
+
+    #[test]
+    fn the_power_pin_darkens_the_leds_of_the_board() {
+        const ON: u64 = 1 << 11;
+        const DATA: u64 = 1 << 12;
+        let mut strips = Strips::default();
+        let config = PixelConfig {
+            data: 12,
+            power: Some(11),
+            width: 1,
+            height: 1,
+            order: Order::Grb,
+        };
+        strips.set_board(Some(config), 8_000_000);
+        let send = |strips: &mut Strips, mut t: u64, power: u64| {
+            for i in 0..24 {
+                strips.sample(t, power | DATA);
+                t += if i < 8 { 6 } else { 3 };
+                strips.sample(t, power);
+                t += 4;
+            }
+            t + 400
+        };
+        let t = send(&mut strips, 0, 0);
+        assert_eq!(strips.board_frame(t).unwrap().rgb888, [0; 3]);
+        strips.sample(t, ON);
+        let t = send(&mut strips, t + 10, ON);
+        assert_eq!(strips.board_frame(t).unwrap().rgb888, [0, 255, 0]);
+        strips.sample(t, 0);
+        assert_eq!(strips.board_frame(t).unwrap().rgb888, [0; 3]);
+        strips.sample(t + 1000, ON);
+        assert_eq!(strips.board_frame(t + 1000).unwrap().rgb888, [0; 3]);
+        assert!(strips.frame(0).is_none());
+    }
+
+    #[test]
+    fn a_pin_by_pin_report_gives_the_same_colours() {
+        let config = PixelConfig {
+            data: 3,
+            power: Some(2),
+            width: 1,
+            height: 1,
+            order: Order::Rgb,
+        };
+        let mut strips = Strips::default();
+        strips.set_board(Some(config), 8_000_000);
+        let mut t = 0;
+        // No power, then power, then a power cut after the pixel.
+        for (power, colour) in [(false, [0; 3]), (true, [255; 3])] {
+            strips.edge(t, 2, power);
+            for _ in 0..24 {
+                strips.edge(t + 4, 3, true);
+                t += 10;
+                strips.edge(t, 3, false);
+            }
+            t += 400;
+            assert_eq!(strips.board_frame(t).unwrap().rgb888, colour);
+        }
+        strips.edge(t, 2, false);
+        assert_eq!(strips.board_frame(t).unwrap().rgb888, [0; 3]);
+    }
+
+    #[test]
+    fn a_state_of_another_board_is_different() {
+        let config = PixelConfig {
+            data: 3,
+            power: None,
+            width: 1,
+            height: 1,
+            order: Order::Grb,
+        };
+        let board = |c: Option<PixelConfig>| {
+            let mut strips = Strips::default();
+            strips.set_board(c, 8_000_000);
+            strips
+        };
+        let this = board(Some(config));
+        assert!(this.same_board(&board(Some(config))));
+        assert!(board(None).same_board(&board(None)));
+        for other in [
+            None,
+            Some(PixelConfig { data: 4, ..config }),
+            Some(PixelConfig {
+                power: Some(1),
+                ..config
+            }),
+            Some(PixelConfig { width: 2, ..config }),
+        ] {
+            assert!(!this.same_board(&board(other)), "{other:?}");
+        }
     }
 
     #[test]

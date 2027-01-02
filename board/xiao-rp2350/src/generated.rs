@@ -45,7 +45,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     leds: [Some((25, true)), None, None, None],
     buttons: [None, None, None, None],
     vbus: None,
-    pixel: Some((23, 22)),
+    pixel: Some(mimop::components::ws2812::PixelConfig { data: 22, power: Some(23), width: 1, height: 1, order: mimop::components::ws2812::Order::Grb }),
     supply: None,
     regulator_enable: false,
     flash: Some(mimop::components::spi_nor::FlashChip { bytes: 2097152, jedec: [133, 96, 21] }),
@@ -75,7 +75,7 @@ impl Wiring for XiaoRp2350Wiring {
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     const STATE_ID: &'static str = CONFIG.state_id;
     const LED: u8 = CONFIG.leds[0].unwrap().0;
-    const PIXEL: Option<(u8, u8)> = CONFIG.pixel;
+    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;
     const ACTIVE_LOW: bool = CONFIG.leds[0].unwrap().1;
     type Adc = [Option<u32>; 3];
     const VBUS: Option<u8> = CONFIG.vbus;

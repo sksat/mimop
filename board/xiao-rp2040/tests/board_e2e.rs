@@ -154,51 +154,6 @@ fn xiao_led_blue_off_when_oe_disabled() {
 }
 
 #[test]
-fn xiao_neopixel_power_off_initially() {
-    let sys = XiaoRp2040::new();
-    assert!(!sys.neopixel_power_on());
-}
-
-#[test]
-fn xiao_neopixel_power_on_when_gpio11_high() {
-    let mut sys = XiaoRp2040::new();
-    setup_gpio_output(&mut sys, 11, true);
-    sys.step_one();
-    assert!(
-        sys.neopixel_power_on(),
-        "NeoPixel power should be on when GP11 is driven HIGH"
-    );
-}
-
-#[test]
-fn xiao_neopixel_power_off_when_gpio11_low() {
-    let mut sys = XiaoRp2040::new();
-    setup_gpio_output(&mut sys, 11, false);
-    sys.step_one();
-    assert!(
-        !sys.neopixel_power_on(),
-        "NeoPixel power should be off when GP11 is driven LOW"
-    );
-}
-
-#[test]
-fn xiao_neopixel_data_low_initially() {
-    let sys = XiaoRp2040::new();
-    assert!(!sys.neopixel_data_high());
-}
-
-#[test]
-fn xiao_neopixel_data_high_when_gpio12_high() {
-    let mut sys = XiaoRp2040::new();
-    setup_gpio_output(&mut sys, 12, true);
-    sys.step_one();
-    assert!(
-        sys.neopixel_data_high(),
-        "NeoPixel data should be high when GP12 is driven HIGH"
-    );
-}
-
-#[test]
 fn xiao_bootsel_not_pressed_initially() {
     let sys = XiaoRp2040::new();
     assert!(!sys.bootsel_pressed());

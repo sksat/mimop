@@ -47,7 +47,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     leds: [Some((17, true)), Some((16, true)), Some((25, true)), None],
     buttons: [None, None, None, None],
     vbus: None,
-    pixel: Some((11, 12)),
+    pixel: Some(mimop::components::ws2812::PixelConfig { data: 12, power: Some(11), width: 1, height: 1, order: mimop::components::ws2812::Order::Grb }),
     supply: None,
     regulator_enable: false,
     flash: Some(mimop::components::spi_nor::FlashChip { bytes: 2097152, jedec: [200, 64, 21] }),
@@ -77,7 +77,7 @@ impl Wiring for XiaoRp2040Wiring {
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     const STATE_ID: &'static str = CONFIG.state_id;
     const LED: u8 = CONFIG.leds[2].unwrap().0;
-    const PIXEL: Option<(u8, u8)> = CONFIG.pixel;
+    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;
     const RGB: Option<[u8; 3]> = CONFIG.rgb();
     const VBUS: Option<u8> = CONFIG.vbus;
     const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;

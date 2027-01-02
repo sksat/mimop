@@ -77,6 +77,11 @@ impl<W: Wiring> SaveState for Board<W> {
                 "the state has another flash chip".into(),
             ));
         }
+        if !system.periph.strips.same_board(&self.system.periph.strips) {
+            return Err(StateError::InvalidState(
+                "the state has other LEDs on the board".into(),
+            ));
+        }
         if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }

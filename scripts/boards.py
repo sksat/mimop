@@ -254,7 +254,12 @@ def static_config(board):
     buttons = [f"mimop::definition::ButtonConfig {{ name: {json.dumps(b['name'])}, gpio: {gpio[b['signal']]}, pressed_low: {str(b['pressed_low']).lower()} }}"
                for b in e.get("buttons", [])]
     vbus = e.get("usb", {}).get("vbus")
-    pixel = e.get("pixel")
+    pixel = "None"
+    if (p := e.get("pixel")) is not None:
+        power = f"Some({gpio[p['power']]})" if "power" in p else "None"
+        pixel = (f"Some(mimop::components::ws2812::PixelConfig {{ data: {gpio[p['data']]}, power: {power}, "
+                 f"width: {p.get('width', 1)}, height: {p.get('height', 1)}, "
+                 f"order: mimop::components::ws2812::Order::{p.get('order', 'grb').title()} }})")
     senses = [(p["rail"], p["sense"]) for h in board["connectors"] for p in h["pins"] if "sense" in p]
     if len(senses) > 1:
         raise ValueError(f"{info['id']}: at most one measured supply")
@@ -280,7 +285,7 @@ def static_config(board):
     leds: {array(leds)},
     buttons: {array(buttons)},
     vbus: {f"Some({gpio[vbus]})" if vbus else "None"},
-    pixel: {f"Some(({gpio[pixel['power']]}, {gpio[pixel['data']]}))" if pixel else "None"},
+    pixel: {pixel},
     supply: {supply},
     regulator_enable: {str(enable).lower()},
     flash: {flash},
@@ -320,7 +325,7 @@ def rust(board, name):
     if info["mcu"].startswith("rp"):
         out += "    const STATE_ID: &'static str = CONFIG.state_id;\n"
         out += f"    const LED: u8 = CONFIG.leds[{len(leds)-1}].unwrap().0;\n"
-        out += "    const PIXEL: Option<(u8, u8)> = CONFIG.pixel;\n"
+        out += "    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;\n"
         if info["mcu"] == "rp2350":
             out += "    const ACTIVE_LOW: bool = CONFIG.leds[0].unwrap().1;\n"
             adc = tomllib.loads((ROOT / "soc/rp2350/pads.toml").read_text())["rp2350"]["adc"]

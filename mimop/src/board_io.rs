@@ -396,7 +396,12 @@ pub trait BoardSignals {
         0
     }
 
+    /// The WS2812 chain that the user wired.
     fn strip_frame(&self) -> Option<Framebuffer<'_>> {
+        None
+    }
+    /// The WS2812 LEDs on the board itself.
+    fn board_pixels(&self) -> Option<Framebuffer<'_>> {
         None
     }
     fn framebuffer(&self) -> Option<Framebuffer<'_>> {

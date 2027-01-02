@@ -10807,3 +10807,51 @@ fn pwm_sleep_window_boundary() {
         assert!(fast.asleep_skipped_ticks() > 800);
     }
 }
+
+// As `ws2812_strip_pio` of the RP2040, with the LED of the XIAO RP2350.
+#[test]
+fn ws2812_board_pixel() {
+    use mimop::components::ws2812::{Order, PixelConfig, Strip};
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "board_pixel")
+    else {
+        return;
+    };
+    let start = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        let led = PixelConfig {
+            data: 22,
+            power: Some(23),
+            width: 1,
+            height: 1,
+            order: Order::Grb,
+        };
+        sys.periph.strips.set_board(Some(led), 150_000_000);
+        let strip = Strip::new(8, 1, Order::Grb, 150_000_000).unwrap();
+        sys.periph.strips.attach(22, strip).unwrap();
+        sys
+    };
+    let (mut slow, mut fast) = (start(), start());
+    let mut seed = 0x912417u32;
+    while slow.current_tick().0 < 60_000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(slow.current_tick().0 + 1 + u64::from(seed % 1301));
+        while slow.current_tick() < end {
+            slow.step_one();
+        }
+        fast.run_until(end);
+        assert_eq!(
+            format!("{:?}", slow.periph.strips),
+            format!("{:?}", fast.periph.strips)
+        );
+    }
+    let strips = &fast.periph.strips;
+    assert_eq!(strips.board_frame(60_000).unwrap().rgb888, [0, 0, 255]);
+    assert_eq!(
+        strips.frame(60_000).unwrap().rgb888,
+        (0..8u8)
+            .map(|i| i * 36)
+            .flat_map(|x| [x, x.wrapping_mul(3), 255 - x])
+            .collect::<Vec<_>>()
+    );
+}

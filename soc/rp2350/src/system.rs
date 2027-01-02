@@ -1350,6 +1350,7 @@ pub struct Peripherals {
     pub(crate) i2c0: I2c,
     pub(crate) i2c1: I2c,
     pub i2c_bus: mimop_rp_common::dw_apb_i2c::network::Network,
+    pub strips: mimop::components::ws2812::Strips,
     pub(crate) adc: Adc,
     pub(crate) pwm: Pwm,
     pub timer0: Timer,
@@ -1406,6 +1407,7 @@ impl mimop::state::RestoreState for Peripherals {
             i2c0,
             i2c1,
             i2c_bus,
+            strips,
             adc,
             pwm,
             timer0,
@@ -1416,6 +1418,7 @@ impl mimop::state::RestoreState for Peripherals {
             hstx,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($item)?;)+ }; }
+        strips.validate(crate::timer::SYS_CLK_HZ, 48)?;
         check!(
             sysctrl, sio, io_bank0, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus, adc,
             pwm, timer0, timer1, pio0, pio1, pio2, hstx
@@ -1454,6 +1457,7 @@ impl mimop::state::RestoreState for Peripherals {
             i2c0,
             i2c1,
             i2c_bus,
+            strips: _,
             adc,
             pwm,
             timer0,
@@ -3008,6 +3012,7 @@ impl Rp2350System {
         }
         self.periph.sample_modem();
         self.sync_spi_pads();
+        self.sample_strips();
         if self.periph.i2c_bus.wired() {
             self.periph.sync_i2c(self.current_tick.0);
         }
@@ -3116,6 +3121,7 @@ impl Rp2350System {
                 i2c0: I2c::new(),
                 i2c1: I2c::new(),
                 i2c_bus: Default::default(),
+                strips: Default::default(),
                 adc: Adc::with_layout(match variant.package {
                     "QFN80" => AdcLayout::RP2350B,
                     _ => AdcLayout::RP2350A,
@@ -3576,6 +3582,9 @@ impl Rp2350System {
             dst.inherit_psram(src);
         }
         next.periph.spi_bus = std::mem::take(&mut self.periph.spi_bus);
+        let now = self.time().0;
+        next.periph.strips = std::mem::take(&mut self.periph.strips);
+        next.periph.strips.rebase(now);
         next.periph
             .i2c_bus
             .inherit_targets(&mut self.periph.i2c_bus);
@@ -4527,7 +4536,20 @@ impl Rp2350System {
             &mut self.profile,
         );
         self.sync_spi_pads();
+        self.sample_strips();
         self.gpio_dirty = false;
+    }
+    #[inline(always)]
+    fn sample_strips(&mut self) {
+        if !self.periph.strips.is_empty() {
+            self.periph.strips.sample(
+                self.periph.sysctrl.sys_clock.time(self.current_tick.0),
+                banks(
+                    gpio_pin_level_lo_of(&self.resolved_gpio),
+                    gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+                ),
+            );
+        }
     }
     fn sync_spi_pads(&mut self) {
         self.periph.spi_bus.pads(
@@ -7439,6 +7461,15 @@ impl Rp2350System {
         };
         if GATED {
             due = due.min(next_pio);
+        }
+        // Leave just the tick that can change DIN to the ordinary GPIO tail.
+        for pin in self.periph.strips.pins() {
+            due = match self.periph.io_bank0.funcsel(pin.into()) {
+                6 if off & gate::PIO0 == 0 => due.min(self.periph.pio0.next_due_or_max()),
+                7 if off & gate::PIO1 == 0 => due.min(self.periph.pio1.next_due_or_max()),
+                8 if off & gate::PIO2 == 0 => due.min(self.periph.pio2.next_due_or_max()),
+                _ => due,
+            };
         }
         let mut inline_pio = inline_dma || (!GATED && next_pio != u64::MAX);
         // Every window, including sleeping and dual-core runs, ends before
@@ -18086,6 +18117,7 @@ impl Rp2350System {
             i2c0,
             i2c1,
             i2c_bus,
+            strips,
             adc,
             pwm,
             timer0,
@@ -18111,6 +18143,7 @@ impl Rp2350System {
             i2c0,
             i2c1,
             i2c_bus,
+            strips,
             adc,
             pwm,
             timer0,

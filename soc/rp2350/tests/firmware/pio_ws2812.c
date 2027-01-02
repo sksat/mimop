@@ -15,7 +15,9 @@
 #include <stdint.h>
 
 #define IO_BANK0_BASE     0x40028000
+#ifndef WS2812_PIN
 #define WS2812_PIN        16
+#endif
 #define GPIO_CTRL(n)      (*(volatile uint32_t *)(IO_BANK0_BASE + (n)*8 + 4))
 
 #define PIO0_BASE          0x50200000
@@ -42,6 +44,12 @@ static inline void put_pixel(uint32_t grb) {
 }
 
 void reset_handler(void) {
+#ifdef POWER_PIN
+    *(volatile uint32_t *)0xD0000018u = 1u << POWER_PIN;
+    *(volatile uint32_t *)0xD0000038u = 1u << POWER_PIN;
+    GPIO_CTRL(POWER_PIN) = 5; // FUNCSEL = SIO
+    *(volatile uint32_t *)(0x40038004u + 4u * POWER_PIN) = 0x56;
+#endif
     GPIO_CTRL(WS2812_PIN) = 6; // FUNCSEL = PIO0
     *(volatile uint32_t *)(0x40038004u + 4u * WS2812_PIN) = 0x56; // §9.7 clear ISO
 
@@ -62,12 +70,19 @@ void reset_handler(void) {
     uint32_t t = 0;
     for (;;) {
         for (uint32_t i = 0; i < NUM_PIXELS; i++) {
+#ifdef SINGLE_FRAME
+            uint32_t x = i * 36;
+#else
             uint32_t x = (i + t) & 0xff;
+#endif
             uint32_t r = x;
             uint32_t g = (x * 3u) & 0xff;
             uint32_t b = 0xff - x;
             put_pixel((g << 16) | (r << 8) | b);
         }
+#ifdef SINGLE_FRAME
+        for (;;) __asm volatile("wfi");
+#endif
         t++;
     }
 }

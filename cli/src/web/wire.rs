@@ -333,6 +333,9 @@ pub fn state(
     if let Some(frame) = b.strip_frame() {
         v["gpio"]["ws2812"] = json!(frame.rgb888);
     }
+    if let Some(frame) = b.board_pixels() {
+        v["gpio"]["pixels"] = json!(frame.rgb888);
+    }
     let functions = crate::web_json::selected_pin_functions(b);
     if !functions.is_empty() {
         v["gpio"]["functions"] = json!(functions);

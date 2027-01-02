@@ -158,18 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn neopixel_power_and_data_observation() {
-        let mut sys = XiaoRp2350::new();
-        assert!(!sys.neopixel_power_on());
-        assert!(!sys.neopixel_data_high());
-        // GP23 = NeoPixel power (active-high), GP22 = WS2812 data line.
-        sys.system.resolved_gpio.set_oe((1 << 23) | (1 << 22));
-        sys.system.resolved_gpio.set_out((1 << 23) | (1 << 22));
-        assert!(sys.neopixel_power_on());
-        assert!(sys.neopixel_data_high());
-    }
-
-    #[test]
     fn pin_map_maps_all_digital_pins() {
         use mimop::board::{BoardMeta, PinFunction};
 

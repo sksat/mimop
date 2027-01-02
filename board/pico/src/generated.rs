@@ -94,7 +94,7 @@ impl Wiring for PicoWiring {
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     const STATE_ID: &'static str = CONFIG.state_id;
     const LED: u8 = CONFIG.leds[0].unwrap().0;
-    const PIXEL: Option<(u8, u8)> = CONFIG.pixel;
+    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;
     const RGB: Option<[u8; 3]> = CONFIG.rgb();
     const VBUS: Option<u8> = CONFIG.vbus;
     const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;

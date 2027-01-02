@@ -1,5 +1,6 @@
 use super::{Arc, Factory, OnceLock};
 use mimop::components::spi_nor::FlashChip;
+use mimop::components::ws2812::{PixelConfig, Strip};
 use mimop::definition::{BoardConfig, Definition};
 use std::path::Path;
 
@@ -212,10 +213,16 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         [(_, true), (_, true), (_, true)] if mcu == "rp2040" => (),
         _ => return Err("leds: use one LED or three active-low RP2040 channels".into()),
     };
-    let pixel = e
-        .pixel
-        .as_ref()
-        .map(|p| (b.pin(&p.power).unwrap(), b.pin(&p.data).unwrap()));
+    let pixel = e.pixel.as_ref().map(|p| PixelConfig {
+        data: b.pin(&p.data).unwrap(),
+        power: p.power.as_ref().map(|power| b.pin(power).unwrap()),
+        width: p.width.unwrap_or(1),
+        height: p.height.unwrap_or(1),
+        order: p.order,
+    });
+    if let Some(p) = &pixel {
+        Strip::new(p.width, p.height, p.order, 8_000_000).map_err(|e| format!("pixel: {e}"))?;
+    }
     if pixel.is_some() && mcu == "atmega328p" {
         return Err("pixel requires an RP board".into());
     }

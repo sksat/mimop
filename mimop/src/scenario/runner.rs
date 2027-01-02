@@ -120,7 +120,7 @@ impl DriverContext {
         .pixel(index)
     }
     fn sample_pixels(&self, board: &(impl Board + ?Sized)) {
-        if let Some(frame) = board.strip_frame() {
+        if let Some(frame) = board.strip_frame().or_else(|| board.board_pixels()) {
             let mut state = self.0.borrow_mut();
             state.pixels.clear();
             state.pixels.extend_from_slice(frame.rgb888);

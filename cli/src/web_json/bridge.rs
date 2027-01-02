@@ -1203,6 +1203,9 @@ impl Emulator {
         if let Some(frame) = self.board.strip_frame() {
             s.push_str(&format!("\"ws2812\":{},", serde_json::json!(frame.rgb888)));
         }
+        if let Some(frame) = self.board.board_pixels() {
+            s.push_str(&format!("\"pixels\":{},", serde_json::json!(frame.rgb888)));
+        }
         let functions = selected_pin_functions(self.board.as_ref());
         if !functions.is_empty() {
             s.push_str(&format!("\"functions\":{},", serde_json::json!(functions)));
@@ -3133,7 +3136,7 @@ mod tests {
         let json = sys.gpio_snapshot_json();
         assert_eq!(
             json,
-            r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":48}"#,
+            r#"{"pixels":[0,0,0],"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":48}"#,
         );
     }
 
