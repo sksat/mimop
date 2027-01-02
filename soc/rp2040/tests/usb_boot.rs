@@ -34,8 +34,9 @@ fn attach(s: &mut Rp2040System) {
 
 fn transfer(s: &mut Rp2040System, t: Transfer) -> Vec<u8> {
     s.submit(t).unwrap();
-    for _ in 0..400 {
-        advance(s, 160_000);
+    for _ in 0..8_000 {
+        // A reboot command resets the chip 5 ms after its status stage.
+        advance(s, 8_000);
         if let Some(r) = s.result() {
             return r.unwrap();
         }
