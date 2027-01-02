@@ -8,7 +8,36 @@
 //! - UBRR0H: 0xC5 (baud rate high)
 //! - UDR0:   0xC6 (data register — separate TX/RX at the same address)
 
+mod line;
+
+use crate::{
+    gpio::{AvrGpio, Pins},
+    spi::{self, Frame},
+};
+use line::{Format, Received, Receiver, Sampling};
+use mimop::components::spi_target::{SpiLinks, SpiPort};
 use std::collections::VecDeque;
+
+// Pins on port D.
+const RXD: u8 = 1 << 0;
+const TXD: u8 = 1 << 1;
+const XCK: u8 = 1 << 4;
+
+/// What clocks the shift registers (section 20.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Asynchronous,
+    /// Synchronous with XCK as an output. The clock runs while the transmitter or the
+    /// receiver is on.
+    Master,
+    /// Synchronous with XCK as an input.
+    Slave,
+    /// Master SPI mode, section 21.
+    Spi,
+}
+
+/// Clocks between an edge on XCK and its effect (section 20.3.3).
+const XCK_DELAY: u8 = 2;
 
 // UCSR0A bit positions
 const MPCM0: u8 = 0; // Multi-processor Communication Mode
@@ -145,12 +174,34 @@ pub struct AvrUsart {
     /// The transmit buffer behind UDR0.
     tx_waiting: Option<(u8, bool)>,
     tx_shift: Option<TxFrame>,
+    receiver: Receiver,
+    /// The byte on the wires in master SPI mode.
+    spi: Option<Frame>,
+    /// Components on XCK, TXD and RXD. Keys are linear pin numbers.
+    pub(crate) port: SpiPort,
+    /// Clocks since a synchronous master changed its data.
+    phase: u32,
+    /// DDR makes XCK an output.
+    xck_output: bool,
+    /// The levels at the last look. XCK is unknown after a change of the mode.
+    xck: Option<bool>,
+    rxd: bool,
+    edge: Option<Edge>,
+}
+
+/// An edge on XCK that passes the synchronizer.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Edge {
+    left: u8,
+    level: bool,
+    rxd: bool,
 }
 
 /// A frame in flight on the RX wire, delivered after `cycles_left` system clocks.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
     frame: RxFrame,
+    length: u64,
     cycles_left: u64,
     /// It started while no space was left for it.
     lost: bool,
@@ -159,7 +210,21 @@ struct PendingRx {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct TxFrame {
     data: (u8, bool),
+    /// The levels on TXD, the start bit first.
+    levels: u16,
+    bits: u8,
+    /// Clocks per bit, or 1 when the edges of XCK count.
+    bit: u32,
     cycles_left: u64,
+}
+
+impl TxFrame {
+    fn level(&self) -> bool {
+        let length = u64::from(self.bits) * u64::from(self.bit);
+        // A synchronous frame waits for the next edge first.
+        self.cycles_left > length
+            || self.levels >> ((length - self.cycles_left) / u64::from(self.bit)) & 1 != 0
+    }
 }
 
 impl Default for AvrUsart {
@@ -181,6 +246,14 @@ impl Default for AvrUsart {
             clock: SYS_CLK_HZ as u32,
             tx_waiting: None,
             tx_shift: None,
+            receiver: Receiver::default(),
+            spi: None,
+            port: SpiPort::default(),
+            phase: 0,
+            xck_output: false,
+            xck: None,
+            rxd: true,
+            edge: None,
         }
     }
 }
@@ -192,6 +265,13 @@ impl AvrUsart {
     pub(crate) fn transmitter_enabled(&self) -> bool {
         self.ucsr0b & (1 << TXEN0) != 0
     }
+    /// Whether XCK serves a synchronous mode.
+    pub(crate) fn uses_clock(&self) -> bool {
+        self.ucsr0c >> 6 & 1 != 0 && self.enabled()
+    }
+    pub(crate) fn is_spi_master(&self) -> bool {
+        self.mode() == Mode::Spi && self.xck_output
+    }
     pub fn parity_enabled(&self) -> bool {
         self.ucsr0c & (1 << 5) != 0
     }
@@ -199,17 +279,29 @@ impl AvrUsart {
         self.rx_buffer.len() <= RX_CAPACITY
             && self.rx_pending.len() <= RX_PENDING_CAP
             && self.tx_buffer.len() == self.tx_bit9_buffer.len()
-            && self.rx_pending.iter().all(|f| f.cycles_left > 0)
-            && self.tx_shift.is_none_or(|f| f.cycles_left > 0)
-            && (self.tx_waiting.is_none() || self.tx_shift.is_some())
+            && self
+                .rx_pending
+                .iter()
+                .all(|f| f.cycles_left > 0 && f.cycles_left <= f.length)
+            && self
+                .tx_shift
+                .is_none_or(|f| f.cycles_left > 0 && f.bit > 0 && (1..=13).contains(&f.bits))
+            && self.spi.as_ref().is_none_or(Frame::is_valid)
+            && self.receiver.is_valid()
+            && self.phase < self.period()
+            && self
+                .edge
+                .is_none_or(|edge| (1..=XCK_DELAY).contains(&edge.left))
+            && (self.tx_waiting.is_none() || self.tx_busy())
             && self.tx_waiting.is_none() == (self.ucsr0a & (1 << UDRE0) != 0)
             && self.rx_baud_override.is_none_or(|baud| baud > 0)
     }
     pub(crate) fn set_clock(&mut self, hz: u32) {
         if self.rx_baud_override.is_some() && hz != self.clock {
             for frame in &mut self.rx_pending {
-                frame.cycles_left =
-                    crate::system::clock::rescale(frame.cycles_left, self.clock, hz);
+                for clocks in [&mut frame.cycles_left, &mut frame.length] {
+                    *clocks = crate::system::clock::rescale(*clocks, self.clock, hz).max(1);
+                }
             }
         }
         self.clock = hz;
@@ -219,25 +311,140 @@ impl AvrUsart {
             tx_buffer: std::mem::take(&mut self.tx_buffer),
             tx_bit9_buffer: std::mem::take(&mut self.tx_bit9_buffer),
             rx_baud_override: self.rx_baud_override,
+            port: std::mem::take(&mut self.port),
+            clock: self.clock,
             ..Self::new()
         };
     }
-    /// A queued receive frame commits when its front countdown reaches zero.
-    /// TX is immediate in this model and has no timed state.
+
+    fn mode(&self) -> Mode {
+        match self.ucsr0c >> 6 {
+            1 if self.xck_output => Mode::Master,
+            1 => Mode::Slave,
+            3 => Mode::Spi,
+            // mimop ignores UMSEL0[1:0] = 10, which is reserved.
+            _ => Mode::Asynchronous,
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.ucsr0b & (1 << RXEN0 | 1 << TXEN0) != 0
+    }
+
+    /// A disabled transmitter finishes its frames (section 20.7.5).
+    fn tx_busy(&self) -> bool {
+        self.tx_shift.is_some() || self.spi.is_some()
+    }
+
+    fn baud_clocks(&self) -> u32 {
+        u32::from(self.ubrr0) + 1
+    }
+
+    /// Clocks of one period of XCK.
+    fn period(&self) -> u32 {
+        2 * self.baud_clocks()
+    }
+
+    fn sampling(&self) -> Sampling {
+        Sampling {
+            clocks: self.baud_clocks(),
+            per_bit: if self.ucsr0a & (1 << U2X0) != 0 {
+                8
+            } else {
+                16
+            },
+        }
+    }
+
+    /// Whether the XCK output runs.
+    fn clocking(&self) -> bool {
+        self.ucsr0c >> 6 == 1 && self.xck_output && (self.enabled() || self.tx_busy())
+    }
+
     pub fn next_event_in(&self) -> u64 {
         self.next_rx_in().min(self.next_tx_in())
     }
+
+    fn next_edge_in(&self) -> u64 {
+        self.edge.map_or(u64::MAX, |edge| edge.left.into())
+    }
+
     fn next_rx_in(&self) -> u64 {
-        self.rx_pending
-            .front()
-            .map_or(u64::MAX, |frame| frame.cycles_left.max(1))
+        let mode = self.mode();
+        if mode == Mode::Spi {
+            return self.next_spi_in();
+        }
+        if mode == Mode::Slave {
+            return self.next_edge_in();
+        }
+        if let Some(frame) = self.rx_pending.front() {
+            return frame.cycles_left.max(1);
+        }
+        if mode == Mode::Asynchronous {
+            self.receiver.next_sample_in().unwrap_or(u64::MAX)
+        } else if self.samples_rxd() {
+            self.next_sample_edge_in()
+        } else {
+            u64::MAX
+        }
     }
+
     fn next_tx_in(&self) -> u64 {
-        self.tx_shift.map_or(u64::MAX, |frame| frame.cycles_left)
+        match self.mode() {
+            Mode::Spi => self.next_spi_in(),
+            Mode::Slave => self.next_edge_in(),
+            _ => self.tx_shift.map_or(u64::MAX, |frame| frame.cycles_left),
+        }
     }
+
+    fn next_spi_in(&self) -> u64 {
+        let frame = self.spi.as_ref().filter(|_| self.xck_output);
+        frame.map_or(u64::MAX, Frame::left)
+    }
+
+    fn samples_rxd(&self) -> bool {
+        self.receiver_enabled() && self.receiver.listens(self.rxd)
+    }
+
+    /// A synchronous master samples in the middle of a bit.
+    fn next_sample_edge_in(&self) -> u64 {
+        let (half, period) = (self.baud_clocks(), self.period());
+        u64::from((half + period - 1 - self.phase) % period + 1)
+    }
+
+    /// When a pin changes.
+    pub(crate) fn next_pin_event(&self) -> u64 {
+        let mut next = self.next_edge_in();
+        if self.clocking() {
+            let half = self.baud_clocks();
+            next = next.min(u64::from(half - self.phase % half));
+        }
+        if self.mode() == Mode::Slave {
+            return next;
+        }
+        if let Some(frame) = &self.tx_shift {
+            next = next.min((frame.cycles_left - 1) % u64::from(frame.bit) + 1);
+        }
+        if let Some(frame) = self.rx_pending.front() {
+            let bits = u64::from(self.format().bits());
+            let elapsed = frame.length - frame.cycles_left;
+            let end = (elapsed * bits / frame.length + 1) * frame.length;
+            next = next.min(end.div_ceil(bits) - elapsed);
+        }
+        if let Some(frame) = self.spi.as_ref().filter(|_| self.xck_output) {
+            next = next.min(frame.next_edge_in());
+        }
+        next
+    }
+
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
-        self.rx_pending.is_empty() && self.tx_shift.is_none()
+        self.rx_pending.is_empty()
+            && self.tx_shift.is_none()
+            && self.receiver.next_sample_in().is_none()
+            && self.spi.is_none()
+            && self.edge.is_none()
+            && !self.clocking()
     }
 
     /// Only an enabled interrupt makes the end of a frame visible to its dispatch.
@@ -264,22 +471,228 @@ impl AvrUsart {
     fn advance_active(&mut self, mut n: u64) -> bool {
         let mut event = false;
         while n > 0 && !self.tick_idle() {
-            let quiet = n.min(self.next_event_in() - 1);
-            if let Some(frame) = self.rx_pending.front_mut() {
-                frame.cycles_left -= quiet;
-            }
-            if let Some(frame) = &mut self.tx_shift {
-                frame.cycles_left -= quiet;
-            }
-            n -= quiet;
-            if n > 0 {
-                // tick also clocks the next queued frame on the delivery cycle;
-                // keep that ordering (and filtering/overrun) exactly as modeled.
-                event |= self.tick();
-                n -= 1;
-            }
+            let step = n.min(self.next_event_in());
+            event |= self.step(step);
+            n -= step;
         }
         event
+    }
+
+    /// Advance at most to the next event. Returns whether a frame has ended.
+    fn step(&mut self, clocks: u64) -> bool {
+        match self.mode() {
+            Mode::Asynchronous => {
+                let received = if self.rx_pending.is_empty() {
+                    self.sample_rxd(clocks)
+                } else {
+                    self.advance_rx(clocks)
+                };
+                self.advance_tx(clocks) | received
+            }
+            Mode::Master => {
+                let received = if !self.rx_pending.is_empty() {
+                    self.advance_rx(clocks)
+                } else if self.samples_rxd() && self.next_sample_edge_in() == clocks {
+                    self.clock_rxd(self.rxd)
+                } else {
+                    false
+                };
+                if self.clocking() {
+                    let phase = u64::from(self.phase) + clocks;
+                    self.phase = (phase % u64::from(self.period())) as u32;
+                }
+                self.advance_tx(clocks) | received
+            }
+            Mode::Slave => {
+                let Some(edge) = &mut self.edge else {
+                    return false;
+                };
+                edge.left -= clocks as u8;
+                if edge.left != 0 {
+                    return false;
+                }
+                self.pass_edge()
+            }
+            Mode::Spi => self.advance_spi(clocks),
+        }
+    }
+
+    fn pass_edge(&mut self) -> bool {
+        let Some(edge) = self.edge.take() else {
+            return false;
+        };
+        if edge.level != self.polarity() {
+            let clocks = self.tx_shift.map_or(0, |f| f.cycles_left.min(f.bit.into()));
+            self.advance_tx(clocks)
+        } else if let Some(frame) = self.rx_pending.front() {
+            let bit = frame.length.div_ceil(self.frame_bits());
+            self.advance_rx(frame.cycles_left.min(bit))
+        } else {
+            self.clock_rxd(edge.rxd)
+        }
+    }
+
+    /// UCPOL0. Without it, data changes at the rising edge of XCK.
+    fn polarity(&self) -> bool {
+        self.ucsr0c & 1 != 0
+    }
+
+    fn sample_rxd(&mut self, clocks: u64) -> bool {
+        let (sampling, format) = (self.sampling(), self.format());
+        let full = self.rx_buffer.len() >= RX_CAPACITY;
+        let received = self
+            .receiver
+            .advance(clocks, self.rxd, sampling, format, full);
+        self.take(received)
+    }
+
+    fn clock_rxd(&mut self, level: bool) -> bool {
+        if !self.receiver_enabled() {
+            return false;
+        }
+        let full = self.rx_buffer.len() >= RX_CAPACITY;
+        let received = self.receiver.clock(level, self.format(), full);
+        self.take(received)
+    }
+
+    fn take(&mut self, received: Received) -> bool {
+        match received {
+            Received::Nothing => false,
+            Received::Started => {
+                self.ucsr0a |= 1 << DOR0;
+                false
+            }
+            Received::Frame(frame) => self.commit_rx(frame),
+        }
+    }
+
+    fn advance_spi(&mut self, clocks: u64) -> bool {
+        let Some(frame) = self.spi.as_mut().filter(|_| self.xck_output) else {
+            return false;
+        };
+        let Some(byte) = frame.advance(clocks, self.rxd) else {
+            return false;
+        };
+        self.spi = None;
+        let byte = self.ordered(byte);
+        self.commit_rx(RxFrame::ok(byte));
+        if let Some((byte, _)) = self.tx_waiting.take() {
+            self.ucsr0a |= 1 << UDRE0;
+            self.start_spi(byte);
+        } else {
+            self.ucsr0a |= 1 << TXC0;
+        }
+        true
+    }
+
+    fn start_spi(&mut self, byte: u8) {
+        let byte = self.ordered(byte);
+        let cpha = self.ucsr0c & 2 != 0;
+        let half = self.baud_clocks();
+        self.spi = Some(Frame::exchange(&mut self.port, byte, half, cpha));
+    }
+
+    /// UDORD0 selects the order of the bits in master SPI mode.
+    fn ordered(&self, byte: u8) -> u8 {
+        if self.ucsr0c & 4 != 0 {
+            byte.reverse_bits()
+        } else {
+            byte
+        }
+    }
+
+    /// Whether the USART has to see each change of the pins.
+    #[inline(always)]
+    pub(crate) fn uses_pins(&self) -> bool {
+        self.enabled() || self.port.has_routes()
+    }
+
+    /// Look at RXD and XCK, and show the components their pins. An RXD that nothing
+    /// drives is idle.
+    pub(crate) fn observe_pins(&mut self, gpio: &AvrGpio) {
+        let portd = &gpio.portd;
+        let output = portd.ddr & XCK != 0;
+        if output != self.xck_output {
+            self.xck_output = output;
+            self.restart_line();
+        }
+        self.rxd = portd.held_low(RXD) == 0;
+        let mode = self.mode();
+        if !self.rx_pending.is_empty() {
+            // The frames of a host do not pass the sampling of the pin.
+            self.receiver.pass(self.rxd);
+        } else if mode == Mode::Asynchronous && self.receiver_enabled() {
+            self.receiver.observe(self.rxd, self.sampling());
+        } else if self.rxd {
+            self.receiver.pass(true);
+        }
+        if mode == Mode::Slave {
+            let level = portd.level() & XCK != 0;
+            if self.xck.replace(level).is_some_and(|old| old != level) {
+                self.pass_edge();
+                self.edge = Some(Edge {
+                    left: XCK_DELAY,
+                    level,
+                    rxd: self.rxd,
+                });
+            }
+        }
+        if self.port.has_routes() {
+            let master = mode == Mode::Spi;
+            let links = SpiLinks {
+                sck: master && output,
+                mosi: master && self.transmitter_enabled(),
+                miso: master && self.receiver_enabled(),
+            };
+            spi::show_pins(&mut self.port, gpio, links);
+        }
+    }
+
+    /// Another clock source or mode starts without the history of the old one.
+    fn restart_line(&mut self) {
+        self.receiver = Receiver::default();
+        self.xck = None;
+        self.edge = None;
+        self.phase = self.baud_clocks();
+    }
+
+    pub(crate) fn pins(&self) -> Pins {
+        let mut pins = Pins::default();
+        let transmitting = self.transmitter_enabled() || self.tx_busy();
+        if transmitting {
+            pins.direction = (TXD, TXD);
+            let level = match (&self.tx_shift, &self.spi) {
+                (Some(frame), _) => frame.level(),
+                (_, Some(frame)) => frame.output(),
+                _ => true,
+            };
+            pins.output = (TXD, if level { TXD } else { 0 });
+        }
+        if self.receiver_enabled() {
+            pins.direction.0 |= RXD;
+        }
+        if self.ucsr0c >> 6 & 1 != 0 {
+            let level = match &self.spi {
+                _ if self.ucsr0c >> 7 == 0 => self.phase < self.baud_clocks(),
+                Some(frame) => frame.clock(),
+                None => false,
+            };
+            pins.output.0 |= XCK;
+            pins.output.1 |= if level != self.polarity() { XCK } else { 0 };
+        }
+        let wire = match self.rx_pending.front() {
+            Some(pending) => {
+                let format = self.format();
+                let elapsed = pending.length - pending.cycles_left;
+                let bit = elapsed * u64::from(format.bits()) / pending.length;
+                Some(format.encode(&pending.frame) >> bit & 1 != 0)
+            }
+            None => self.spi.as_ref().and_then(Frame::reply),
+        };
+        if let Some(level) = wire {
+            pins.wires = (RXD, if level { RXD } else { 0 });
+        }
+        pins
     }
 
     pub fn new() -> Self {
@@ -339,7 +752,7 @@ impl AvrUsart {
     ///
     /// [`inject_rx_after_frame`]: AvrUsart::inject_rx_after_frame
     pub fn inject_rx_frame_after(&mut self, frame: RxFrame) -> RxEnqueue {
-        if self.ucsr0b & (1 << RXEN0) == 0 {
+        if !self.receiver_enabled() || self.mode() == Mode::Spi {
             return RxEnqueue::ReceiverDisabled;
         }
         if self.rx_pending.len() >= RX_PENDING_CAP {
@@ -348,9 +761,11 @@ impl AvrUsart {
         if !self.is_rx_baud_configured() {
             return RxEnqueue::BaudUnconfigured;
         }
+        let length = self.rx_frame_cycles();
         self.rx_pending.push_back(PendingRx {
             frame,
-            cycles_left: self.rx_frame_cycles(),
+            length,
+            cycles_left: length,
             lost: false,
         });
         if self.rx_pending.len() == 1 {
@@ -370,7 +785,7 @@ impl AvrUsart {
     /// and [`set_rx_baud_override`](AvrUsart::set_rx_baud_override) both
     /// bypass this.
     fn is_rx_baud_configured(&self) -> bool {
-        self.rx_baud_override.is_some() || self.ubrr0_programmed
+        self.rx_baud_override.is_some() || self.ubrr0_programmed || self.mode() == Mode::Slave
     }
 
     /// Pin the paced RX path to a fixed baud, ignoring UBRR0/U2X0.
@@ -396,7 +811,7 @@ impl AvrUsart {
     /// override instead of UBRR0. Floored at one cycle so a degenerate
     /// override still advances virtual time.
     pub fn rx_frame_cycles(&self) -> u64 {
-        match self.rx_baud_override {
+        match self.rx_baud_override.filter(|_| self.mode() != Mode::Slave) {
             Some(baud) => (u64::from(self.clock) * self.frame_bits() / u64::from(baud)).max(1),
             None => self.frame_cycles(),
         }
@@ -409,9 +824,10 @@ impl AvrUsart {
 
     /// Receive a frame that has passed the receive shift register.
     fn commit_rx(&mut self, mut frame: RxFrame) -> bool {
-        if self.ucsr0b & (1 << RXEN0) == 0 {
+        if !self.receiver_enabled() {
             return false;
         }
+        let spi = self.mode() == Mode::Spi;
         // The ninth bit or, with up to eight data bits, the first stop bit
         // marks an address (section 20.9).
         let address = if self.is_9bit_mode() {
@@ -419,7 +835,7 @@ impl AvrUsart {
         } else {
             !frame.frame_error
         };
-        if self.mpcm0() && !address {
+        if self.mpcm0() && !address && !spi {
             return false;
         }
         if self.rx_buffer.len() >= RX_CAPACITY {
@@ -448,6 +864,7 @@ impl AvrUsart {
     /// Characters of five to seven bits leave the upper bits of UDR0 at 0.
     fn data_mask(&self) -> u8 {
         match (self.ucsr0c >> 1) & 3 {
+            _ if self.ucsr0c >> 6 == 3 => 0xff,
             _ if self.ucsr0b & (1 << UCSZ02) != 0 => 0xff,
             bits => 0xff >> (3 - bits),
         }
@@ -459,13 +876,16 @@ impl AvrUsart {
     /// Bit time = 16 * (UBRR0 + 1) cycles (8 * (UBRR0 + 1) in U2X0 double-speed
     /// mode). Frame length = 1 start + data bits + optional parity + stop bits.
     pub fn frame_cycles(&self) -> u64 {
-        let div: u64 = if self.ucsr0a & (1 << U2X0) != 0 {
-            8
-        } else {
-            16
-        };
-        let cycles_per_bit = div * (self.ubrr0 as u64 + 1);
-        cycles_per_bit * self.frame_bits()
+        u64::from(self.bit_clocks()) * self.frame_bits()
+    }
+
+    /// Clocks per bit. With XCK as an input the line counts its edges instead.
+    fn bit_clocks(&self) -> u32 {
+        match self.mode() {
+            Mode::Asynchronous => self.sampling().per_bit * self.baud_clocks(),
+            Mode::Master | Mode::Spi => self.period(),
+            Mode::Slave => 1,
+        }
     }
 
     /// TX framing and exact bit time in system clock cycles.
@@ -483,26 +903,12 @@ impl AvrUsart {
         if !(self.ubrr0_programmed || rx && self.rx_baud_override.is_some()) {
             return None;
         }
-        let (bit_ticks_num, bit_ticks_den) = if rx {
-            self.rx_baud_override
-                .map(|baud| (u64::from(self.clock), u64::from(baud)))
-                .unwrap_or((
-                    if self.ucsr0a & (1 << U2X0) != 0 {
-                        8
-                    } else {
-                        16
-                    } * (u64::from(self.ubrr0) + 1),
-                    1,
-                ))
-        } else {
-            (
-                (if self.ucsr0a & (1 << U2X0) != 0 {
-                    8
-                } else {
-                    16
-                }) * (u64::from(self.ubrr0) + 1),
-                1,
-            )
+        if matches!(self.mode(), Mode::Slave | Mode::Spi) {
+            return None;
+        }
+        let (bit_ticks_num, bit_ticks_den) = match self.rx_baud_override {
+            Some(baud) if rx => (self.clock.into(), baud.into()),
+            _ => (self.bit_clocks().into(), 1),
         };
         let width = ((self.ucsr0b >> UCSZ02) & 1) << 2 | ((self.ucsr0c >> 1) & 3);
         let data_bits = match width {
@@ -525,71 +931,95 @@ impl AvrUsart {
         })
     }
 
-    /// Number of bits in one frame: start + data + parity + stop.
-    fn frame_bits(&self) -> u64 {
-        // UCSZ0[1:0] in UCSR0C bits 2:1; UCSZ02 in UCSR0B bit 2.
-        let ucsz_low = (self.ucsr0c >> 1) & 0x03;
-        let ucsz_high = (self.ucsr0b >> 2) & 0x01;
-        let data_bits = match (ucsz_high << 2) | ucsz_low {
-            0 => 5,
-            1 => 6,
-            2 => 7,
-            3 => 8,
-            7 => 9,
-            // Reserved encodings: treat as 8 (the reset/default character size).
-            _ => 8,
-        };
-        // Parity: UPM0[1:0] in UCSR0C bits 5:4; 2/3 = enabled (even/odd).
-        let parity = if (self.ucsr0c >> 4) & 0x02 != 0 { 1 } else { 0 };
-        // Stop bits: USBS0 in UCSR0C bit 3; 1 = two stop bits.
-        let stop = if self.ucsr0c & (1 << 3) != 0 { 2 } else { 1 };
-        1 + data_bits + parity + stop
+    fn format(&self) -> Format {
+        let width = ((self.ucsr0b >> UCSZ02) & 1) << 2 | ((self.ucsr0c >> 1) & 3);
+        Format {
+            data_bits: match width {
+                0..=3 => 5 + width,
+                7 => 9,
+                // Reserved encodings: treat as 8 (the reset/default character size).
+                _ => 8,
+            },
+            parity: (self.ucsr0c >> 5 & 1 != 0).then_some(self.ucsr0c >> 4 & 1 != 0),
+            stop_bits: 1 + (self.ucsr0c >> 3 & 1),
+        }
     }
 
-    /// Advance the receiver by one system clock cycle, delivering any in-flight
-    /// frame whose wire time has elapsed. Returns `true` only when a frame
-    /// was actually enqueued into the RX FIFO; frames dropped by the MPCM0
-    /// address filter or by FIFO overrun report `false` (the drop side-effects
-    /// — silent discard or DOR0 — are still applied via `commit_rx`).
+    /// Number of bits in one frame: start + data + parity + stop.
+    fn frame_bits(&self) -> u64 {
+        if self.mode() == Mode::Spi {
+            8
+        } else {
+            self.format().bits().into()
+        }
+    }
+
+    /// Advance one system clock cycle. Returns whether a frame has ended, unless the
+    /// address filter or an overrun dropped it.
     pub fn tick(&mut self) -> bool {
-        let mut committed = false;
-        // At most one frame finishes per tick under normal baud rates, but loop
-        // defensively in case multiple zero-length frames are queued.
-        while let Some(front) = self.rx_pending.front_mut() {
-            if front.cycles_left > 1 {
-                front.cycles_left -= 1;
-                break;
-            }
-            let PendingRx { frame, lost, .. } = self.rx_pending.pop_front().unwrap();
-            if !lost && self.commit_rx(frame) {
-                committed = true;
-            }
-            self.begin_rx();
+        self.advance(1)
+    }
+
+    /// Move the frames of a host by clocks, or by bits when XCK is an input.
+    fn advance_rx(&mut self, clocks: u64) -> bool {
+        let Some(front) = self.rx_pending.front_mut() else {
+            return false;
+        };
+        front.cycles_left -= clocks;
+        if front.cycles_left != 0 {
+            return false;
         }
-        if let Some(frame) = &mut self.tx_shift {
-            frame.cycles_left -= 1;
-            if frame.cycles_left == 0 {
-                let (byte, bit9) = frame.data;
-                self.tx_buffer.push(byte);
-                self.tx_bit9_buffer.push(bit9);
-                self.tx_shift = None;
-                if let Some(data) = self.tx_waiting.take() {
-                    self.ucsr0a |= 1 << UDRE0;
-                    self.start_tx(data);
-                } else {
-                    self.ucsr0a |= 1 << TXC0;
-                }
-                committed = true;
-            }
-        }
+        let PendingRx { frame, lost, .. } = self.rx_pending.pop_front().unwrap();
+        let committed = !lost && self.commit_rx(frame);
+        self.begin_rx();
         committed
     }
 
-    fn start_tx(&mut self, data: (u8, bool)) {
+    fn advance_tx(&mut self, clocks: u64) -> bool {
+        let Some(frame) = &mut self.tx_shift else {
+            return false;
+        };
+        frame.cycles_left -= clocks;
+        if frame.cycles_left != 0 {
+            return false;
+        }
+        let (byte, bit9) = frame.data;
+        self.tx_buffer.push(byte);
+        self.tx_bit9_buffer.push(bit9);
+        self.tx_shift = None;
+        if let Some(data) = self.tx_waiting.take() {
+            self.ucsr0a |= 1 << UDRE0;
+            self.start_tx(data, 0);
+        } else {
+            self.ucsr0a |= 1 << TXC0;
+        }
+        true
+    }
+
+    /// Start a frame after `wait` clocks, or bits when XCK is an input.
+    fn start_tx(&mut self, data: (u8, bool), wait: u32) {
+        let format = self.format();
+        let (byte, bit9) = data;
         self.tx_shift = Some(TxFrame {
             data,
-            cycles_left: self.frame_cycles(),
+            levels: format.encode(&RxFrame::ok9(byte, bit9)),
+            bits: format.bits(),
+            bit: self.bit_clocks(),
+            cycles_left: self.frame_cycles() + u64::from(wait),
         });
+    }
+
+    /// Put a write to UDR0 into the free shift register.
+    fn transmit(&mut self, data: (u8, bool)) {
+        match self.mode() {
+            Mode::Spi => self.start_spi(data.0),
+            Mode::Asynchronous => self.start_tx(data, 0),
+            Mode::Slave => self.start_tx(data, 1),
+            Mode::Master => {
+                let period = self.period();
+                self.start_tx(data, (period - self.phase) % period);
+            }
+        }
     }
 
     #[inline(always)]
@@ -663,6 +1093,12 @@ impl AvrUsart {
     /// Handle I/O register read. Returns Some if address is handled.
     pub fn io_read(&self, addr: u32) -> Option<u8> {
         match addr {
+            // The other bits are reserved in master SPI mode (section 21.8).
+            0xC0..=0xC2 if self.ucsr0c >> 6 == 3 => Some(match addr {
+                0xC0 => self.ucsr0a & 0xe0,
+                0xC1 => self.ucsr0b & 0xf8,
+                _ => self.ucsr0c & 0xc7,
+            }),
             0xC0 => Some(self.ucsr0a),
             0xC1 => Some(self.ucsr0b),
             0xC2 => Some(self.ucsr0c),
@@ -704,6 +1140,12 @@ impl AvrUsart {
                 self.ucsr0b = (value & !(1 << RXB80)) | rxb8_preserved;
                 // If RXEN0 was just cleared, flush RX buffer/in-flight frames
                 // and clear the RX status flags (RXC0/DOR0/FE0/UPE0) and RXB8.
+                if (old ^ value) & (1 << RXEN0) != 0 {
+                    self.receiver = Receiver::default();
+                }
+                if old & (1 << RXEN0 | 1 << TXEN0) == 0 {
+                    self.restart_line();
+                }
                 if old & (1 << RXEN0) != 0 && value & (1 << RXEN0) == 0 {
                     self.rx_buffer.clear();
                     self.rx_pending.clear();
@@ -713,16 +1155,27 @@ impl AvrUsart {
                 true
             }
             0xC2 => {
-                self.ucsr0c = value;
+                let old = std::mem::replace(&mut self.ucsr0c, value);
+                if (old ^ value) >> 6 != 0 {
+                    // This corrupts frames on the wires (section 21.4). mimop drops them.
+                    self.restart_line();
+                    self.rx_pending.clear();
+                    self.tx_shift = None;
+                    self.tx_waiting = None;
+                    self.spi = None;
+                    self.ucsr0a |= 1 << UDRE0;
+                }
                 true
             }
             0xC4 => {
                 self.ubrr0 = (self.ubrr0 & 0x0F00) | value as u16;
+                self.phase %= self.period();
                 self.ubrr0_programmed = true;
                 true
             }
             0xC5 => {
                 self.ubrr0 = (self.ubrr0 & 0x00FF) | ((value as u16 & 0x0F) << 8);
+                self.phase %= self.period();
                 self.ubrr0_programmed = true;
                 true
             }
@@ -739,8 +1192,8 @@ impl AvrUsart {
                 if txen {
                     let bit9 = self.is_9bit_mode() && (self.ucsr0b & (1 << TXB80) != 0);
                     let value = value & self.data_mask();
-                    if self.tx_shift.is_none() {
-                        self.start_tx((value, bit9));
+                    if !self.tx_busy() {
+                        self.transmit((value, bit9));
                     } else if self.ucsr0a & (1 << UDRE0) != 0 {
                         self.tx_waiting = Some((value, bit9));
                         self.ucsr0a &= !(1 << UDRE0);

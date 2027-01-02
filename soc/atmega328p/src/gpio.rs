@@ -105,6 +105,12 @@ impl GpioPort {
         pins & !self.level() & (self.outputs() | self.host_drive | self.serial.wires.0)
     }
 
+    /// Of these pins, those that something outside pulls low, apart from components and hosts
+    /// of the serial interfaces.
+    pub(crate) fn held_low(&self, pins: u8) -> u8 {
+        pins & self.host_drive & !self.pin_input
+    }
+
     pub(crate) fn serial(&self) -> Pins {
         self.serial
     }

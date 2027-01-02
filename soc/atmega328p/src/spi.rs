@@ -81,6 +81,20 @@ pub struct AvrSpi {
     wcol_clear_armed: bool,
 }
 
+/// Show components their pins. A CS that nothing drives counts as high.
+pub(crate) fn show_pins(port: &mut SpiPort, gpio: &AvrGpio, links: SpiLinks) {
+    port.refresh_links(|_| links);
+    let low = gpio.driven_low();
+    for i in 0..port.components().len() {
+        if let Some(cs) = port.components()[i].cs {
+            port.set_cs_level(cs, low >> cs & 1 == 0);
+        }
+        if let Some(SpiComponent::St7789(display)) = port.component_mut(i) {
+            display.pads(gpio.pads());
+        }
+    }
+}
+
 /// What the slave knows about the byte that the master clocks.
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct Slave {
@@ -239,19 +253,8 @@ impl AvrSpi {
     }
 
     fn start_frame(&mut self) {
-        let mut driven = false;
-        let reply =
-            self.port
-                .exchange_routed(self.shift.into(), 8, |_, value| value, |_| driven = true);
-        // Components without a route have no pin to report.
-        driven |= !self.port.has_routes() && !self.port.is_empty();
-        let reply = driven.then_some(reply as u8);
-        self.frame = Some(Frame::new(
-            self.shift,
-            reply,
-            self.half_period(),
-            self.cpha(),
-        ));
+        let (half, cpha) = (self.half_period(), self.cpha());
+        self.frame = Some(Frame::exchange(&mut self.port, self.shift, half, cpha));
     }
 
     fn receive(&mut self, byte: u8) {
@@ -278,20 +281,12 @@ impl AvrSpi {
         self.observe(lines, portb.ddr & SS == 0);
         if self.port.has_routes() {
             let master = self.is_enabled() && self.is_master();
-            self.port.refresh_links(|_| SpiLinks {
+            let links = SpiLinks {
                 sck: master && portb.ddr & SCK != 0,
                 mosi: master && portb.ddr & MOSI != 0,
                 miso: master,
-            });
-            let low = gpio.driven_low();
-            for i in 0..self.port.components().len() {
-                if let Some(cs) = self.port.components()[i].cs {
-                    self.port.set_cs_level(cs, low >> cs & 1 == 0);
-                }
-                if let Some(SpiComponent::St7789(display)) = self.port.component_mut(i) {
-                    display.pads(gpio.pads());
-                }
-            }
+            };
+            show_pins(&mut self.port, gpio, links);
         }
     }
 

@@ -1209,10 +1209,11 @@ impl Atmega328pSystem {
             Udr if io.kind == AccessKind::Read => self.usart0.consume_rx(),
             Udr | Usart => {
                 self.usart0.io_write(addr, byte);
+                self.observe_usart();
             }
             ReadOnly | Slow => unreachable!(),
         }
-        if io.register == Gpio && self.spi.uses_pins() {
+        if io.register == Gpio {
             self.observe_serial();
         }
 
@@ -1253,7 +1254,9 @@ impl Atmega328pSystem {
             }
             self.twi.tick(self.twi_bus.as_mut());
             self.eeprom.tick();
-            self.usart0.tick();
+            if !self.usart0.tick_idle() {
+                self.advance_usart(1);
+            }
             self.wdt.tick();
         }
         self.flash_controller
@@ -1301,7 +1304,7 @@ impl Atmega328pSystem {
         }
         self.eeprom.advance(n);
         if !self.usart0.tick_idle() {
-            self.usart0.advance(n);
+            self.advance_usart(n);
         }
         if !self.wdt.tick_idle() {
             self.wdt.advance(n);
@@ -1393,9 +1396,7 @@ impl Atmega328pSystem {
     /// system cycle by `step_one` (timer/peripheral tick loop).
     #[inline(always)]
     fn observe_extint_pins(&mut self) {
-        if self.spi.uses_pins() {
-            self.observe_serial();
-        }
+        self.observe_serial();
         let pinb = self.gpio.portb.read_pin();
         let pinc = self.gpio.portc.read_pin();
         let pind = self.gpio.portd.read_pin();
@@ -1445,7 +1446,10 @@ impl Atmega328pSystem {
 
     fn push_uart_rx_frame_timed(&mut self, frame: RxFrame) -> UartRxAccept {
         match self.usart0.inject_rx_frame_after(frame) {
-            RxEnqueue::Accepted => UartRxAccept::Accepted { due_tick: None },
+            RxEnqueue::Accepted => {
+                self.observe_usart();
+                UartRxAccept::Accepted { due_tick: None }
+            }
             RxEnqueue::ReceiverDisabled => UartRxAccept::ReceiverDisabled,
             RxEnqueue::BaudUnconfigured => UartRxAccept::BaudUnconfigured,
             // The AVR wire model counts down per frame rather than tracking
@@ -1629,23 +1633,15 @@ impl Atmega328pSystem {
             }
         }
 
-        if self.bus.is_io_dirty(0xC0) {
-            self.usart0.io_write(0xC0, io[0xA0]);
+        let mut usart = false;
+        for addr in [0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6] {
+            if self.bus.is_io_dirty(addr) {
+                self.usart0.io_write(addr, io[addr as usize - 0x20]);
+                usart = true;
+            }
         }
-        if self.bus.is_io_dirty(0xC1) {
-            self.usart0.io_write(0xC1, io[0xA1]);
-        }
-        if self.bus.is_io_dirty(0xC2) {
-            self.usart0.io_write(0xC2, io[0xA2]);
-        }
-        if self.bus.is_io_dirty(0xC4) {
-            self.usart0.io_write(0xC4, io[0xA4]);
-        }
-        if self.bus.is_io_dirty(0xC5) {
-            self.usart0.io_write(0xC5, io[0xA5]);
-        }
-        if self.bus.is_io_dirty(0xC6) {
-            self.usart0.io_write(0xC6, io[0xA6]);
+        if usart {
+            self.observe_usart();
         }
 
         if self.bus.udr0_was_read() {

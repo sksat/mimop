@@ -174,9 +174,7 @@ impl<W: Wiring> Board<W> {
             (self.host_drive.drive >> 15) as u8,
             (self.host_drive.level >> 15) as u8,
         );
-        if self.system.spi.uses_pins() {
-            self.system.observe_serial();
-        }
+        self.system.observe_serial();
     }
 
     /// LED on D13 (PB5): true if output-enabled and high.
@@ -778,7 +776,8 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
 
     fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
         use mimop::components::spi_target::SpiComponent;
-        let mut components = self.system.spi.port.components().iter();
+        let usart = self.system.usart0.port.components();
+        let mut components = self.system.spi.port.components().iter().chain(usart);
         components.find_map(|peer| match &peer.model {
             SpiComponent::St7789(display) => Some(display.frame()),
             _ => None,

@@ -47,6 +47,7 @@ impl Atmega328pSystem {
         self.ac.reset();
         self.spi.reset();
         self.gpio.portb.connect(self.spi.pins());
+        self.gpio.portd.connect(self.usart0.pins());
         self.twi.reset();
         self.silicon.twdr_tick = None;
         self.eeprom.reset();

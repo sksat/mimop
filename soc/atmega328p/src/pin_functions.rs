@@ -94,6 +94,7 @@ fn active(system: &Atmega328pSystem, name: &str) -> bool {
         "SDA" | "SCL" => system.twi.enabled(),
         "RXD" => system.usart0.receiver_enabled(),
         "TXD" => system.usart0.transmitter_enabled(),
+        "XCK" => system.usart0.uses_clock(),
         "INT0" => system.extint.enabled(0),
         "INT1" => system.extint.enabled(1),
         "AIN0" => system.ac.uses_input(0),

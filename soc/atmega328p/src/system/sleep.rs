@@ -205,7 +205,10 @@ impl Atmega328pSystem {
     /// Whether something has to see each edge of a transfer.
     #[inline(always)]
     pub(super) fn serial_pins(&self) -> bool {
-        !self.spi.tick_idle() && (self.pin_edges.is_some() || self.extint.watches_port(0))
+        let seen = self.pin_edges.is_some();
+        !self.spi.tick_idle() && (seen || self.extint.watches_port(0))
+            || !self.usart0.tick_idle()
+                && (seen || self.extint.watches_port(2) || self.timer0.tccrb & 6 == 6)
     }
 
     /// Advance a transfer and put its lines on the pins.
@@ -215,8 +218,33 @@ impl Atmega328pSystem {
         self.gpio.portb.connect(self.spi.pins());
     }
 
+    #[inline]
+    pub(super) fn advance_usart(&mut self, n: u64) {
+        self.usart0.advance(n);
+        self.gpio.portd.connect(self.usart0.pins());
+    }
+
+    /// Show the USART a change of its registers or the pins.
+    #[inline]
+    pub(crate) fn observe_usart(&mut self) {
+        self.gpio.portd.connect(self.usart0.pins());
+        self.usart0.observe_pins(&self.gpio);
+        self.gpio.portd.connect(self.usart0.pins());
+    }
+
     /// Show the serial interfaces a change of the pins.
+    #[inline(always)]
     pub(crate) fn observe_serial(&mut self) {
+        if self.spi.uses_pins() {
+            self.observe_spi();
+        }
+        if self.usart0.uses_pins() {
+            self.observe_usart();
+        }
+    }
+
+    /// Show the SPI a change of the pins.
+    pub(crate) fn observe_spi(&mut self) {
         self.spi.observe_pins(&self.gpio);
         self.gpio.portb.connect(self.spi.pins());
     }
@@ -258,6 +286,9 @@ impl Atmega328pSystem {
         }
         if self.serial_pins() {
             d = d.min(self.spi.next_pin_event(c.live(SPI)));
+            if c.live(USART) {
+                d = d.min(self.usart0.next_pin_event());
+            }
         }
         d
     }
@@ -353,8 +384,8 @@ impl Atmega328pSystem {
         if c.live(TWI) && (c.io || self.twi.external_transfer()) {
             self.twi.advance(n, self.twi_bus.as_mut());
         }
-        if c.live(USART) {
-            self.usart0.advance(n);
+        if c.live(USART) && !self.usart0.tick_idle() {
+            self.advance_usart(n);
         }
         self.eeprom.advance(n);
         self.wdt.advance(n);

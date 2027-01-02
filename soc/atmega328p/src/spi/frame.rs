@@ -1,5 +1,7 @@
 //! One byte on the wires of an SPI master.
 
+use mimop::components::spi_target::SpiPort;
+
 const EDGES: u32 = 16;
 
 /// The bytes are in wire order, the first bit at the top.
@@ -24,6 +26,15 @@ impl Frame {
             input: 0,
             cpha,
         }
+    }
+
+    /// Exchange a byte with the selected components and put it on the wires.
+    pub(crate) fn exchange(port: &mut SpiPort, output: u8, half_period: u32, cpha: bool) -> Self {
+        let mut driven = false;
+        let reply = port.exchange_routed(output.into(), 8, |_, value| value, |_| driven = true);
+        // Components without a route have no pin to report.
+        driven |= !port.has_routes() && !port.is_empty();
+        Self::new(output, driven.then_some(reply as u8), half_period, cpha)
     }
 
     pub(crate) fn left(&self) -> u64 {
