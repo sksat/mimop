@@ -1,6 +1,6 @@
 format_version = 1
 name = "WS2812 matrix"
-description = "Send eight colours over PIO on GP16 to two rows of four LEDs."
+description = "Scroll a word in moving colours over 32×8 LEDs, driven by PIO on GP16."
 
 [[boards]]
 id = "main"
@@ -10,7 +10,7 @@ firmware = "rp2040-ws2812.elf"
 [[components]]
 id = "pixels"
 type = "ws2812"
-width = 4
-height = 2
+width = 32
+height = 8
 order = "grb"
 pins = { pin = "GP16" }

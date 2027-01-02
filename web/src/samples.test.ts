@@ -84,7 +84,7 @@ it("classifies parsed projects by wiring or scenario, including the shared press
 it("opens the Pico display and matrix projects with their wiring", async () => {
   const { readProject } = await import("./samples");
   const matrix = await readProject((await import("../samples/rp2040-ws2812/mimop.toml?raw")).default);
-  expect(matrix.components).toEqual(["ws2812,pin=GP16,width=4,height=2,order=grb"]);
+  expect(matrix.components).toEqual(["ws2812,pin=GP16,width=32,height=8,order=grb"]);
   const lcd = await readProject((await import("../samples/rp2040-st7789/mimop.toml?raw")).default);
   expect(lcd.components[0]).toContain("height=135,x_offset=0,y_offset=53");
 });

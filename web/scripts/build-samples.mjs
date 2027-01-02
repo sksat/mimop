@@ -165,7 +165,7 @@ const catalog = [
   },
   {
     id: "rp2040-ws2812",
-    source: [rp0 + "ws2812_strip.c", rp0 + "ws2812_strip_startup.s", rp0 + "minimal.ld", rp0 + "pio_ws2812.c"],
+    source: ["web/samples/rp2040-ws2812/scroll.c", scenario + "_startup.s", rp0 + "minimal.ld"],
     recipe: "rp2040-c",
   },
   {

@@ -206,11 +206,15 @@ for (const board of [
           await expect(uartText(page)).toHaveValue(text += "released\n");
         }
       } else if (sample.id === "rp2040-ws2812") {
-        const pixel = page.getByRole("img", { name: /^Pixel \d, #/ });
-        await expect(pixel).toHaveCount(8, { timeout: 15000 });
-        await expect(pixel.first()).toHaveAccessibleName("Pixel 1, #0000ff");
+        const pixel = page.getByRole("img", { name: /^Pixel \d+, #/ });
+        await expect(pixel).toHaveCount(256, { timeout: 15000 });
+        const colours = () => pixel.evaluateAll(all => all.map(one => one.getAttribute("aria-label")).join());
+        await expect.poll(async () => new Set((await colours()).match(/#\w{6}/g)).size, { timeout: 15000 }).toBeGreaterThan(20);
+        const before = await colours();
+        await expect.poll(colours).not.toBe(before);
       } else if (sample.id === "rp2040-st7789") {
         const lcd = page.getByLabel("ST7789", { exact: true });
+        await expect(lcd).toHaveAttribute("height", "135");
         await expect.poll(() => lcd.evaluate((canvas: HTMLCanvasElement) => {
           const context = canvas.getContext("2d")!;
           return [20, 65, 110].map(y => Array.from(context.getImageData(100, y, 1, 1).data.slice(0, 3)));
