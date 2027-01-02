@@ -20,6 +20,9 @@ All crates in the workspace share one version and are released together.
   library, `Rp2040System::time` and `run_until_time` use these units, `current_tick` counts `clk_sys` cycles.
 - The OTP of the RP2350 can be programmed, through the boot ROM API or the SBPI bridge. Page locks,
   access keys, critical flags and debug keys take effect as on the chip.
+- The cores of the RP2350 switch between Arm and RISC-V at a reset, as `ARCHSEL`, the OTP flags and
+  the image in flash select. `--boot rom-flash` starts RISC-V images, and without a ROM image both
+  architectures have `otp_access`, `reboot` and the flash functions.
 - On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
   exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read

@@ -251,11 +251,13 @@ ROM. The ROM functions available in this mode are:
   tables (§2.8.3.2). `reset_usb_boot` halts. Scientific functions use host math.
   Exact ROM rounding near range limits and the sign of infinities substituted
   for NaNs are unverified. Out-of-range trigonometric calls halt.
-- **RP2350 Arm**: lookup, flash operations, `bootrom_state_reset` and
-  `get_sys_info(CHIP_INFO)`, which reports a device ID of zero.
+- **RP2350**, Arm and RISC-V: lookup, flash erase and program, `otp_access`, `reboot`,
+  `bootrom_state_reset`, `set_bootrom_stack` and `get_sys_info(CHIP_INFO)`, which reports a
+  device ID of zero. After a `reboot` into BOOTSEL or a RAM image the run stops, because these
+  need the real boot ROM.
 
-The [real boot ROM](debugging.md#boot-roms) runs on Arm. With it, the RP2040 also boots over
-USB: hold BOOTSEL during a reset or call `reset_usb_boot`, and the ROM shows its UF2 drive and
+With the [real boot ROM](debugging.md#boot-roms), all ROM functions are available, on the RP2350
+on both architectures. The RP2040 then also boots over USB: hold BOOTSEL during a reset or call `reset_usb_boot`, and the ROM shows its UF2 drive and
 the PICOBOOT interface.
 
 RP2040 Rescue DP assertion records HAD_PSM_RESTART. DirectElf acknowledges
@@ -309,7 +311,9 @@ doorbells. GPIO access follows the pin masks and interpolators follow
 
 ### RP2350 RISC-V
 
-A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
+A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores. Each core samples
+`ARCHSEL` when it leaves its reset, so firmware can restart one or both of them in the other
+architecture. The boot ROM returns to the architecture of the image in flash.
 
 <!-- support:begin rp2350-riscv -->
 | | Support | Details |
@@ -317,9 +321,9 @@ A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 | Both cores, also one Arm and one RISC-V core | ✅ | |
 | Peripheral, timer and software interrupts, nesting | ✅ | |
 | FIFO, doorbells, spinlocks, `h3.block` and `h3.unblock` | ✅ | |
-| ROM functions | 🟡 | All except lookup, state reset, cache flush and chip information |
-| Real boot ROM | ❌ | |
-| Switching between Arm and RISC-V at a reboot | ❌ | |
+| ROM functions | ✅ | All of them with the real boot ROM. Without it, those listed for the Arm cores |
+| Real boot ROM | ✅ | |
+| Switching between Arm and RISC-V at a reboot | ✅ | `ARCHSEL`, `reboot()`, the architecture of the image, and the OTP flags |
 | GDB | ✅ | CPU watches include LR, SC and read-modify-write atomics. DMA is excluded |
 | probe-rs | 🟡 | GPR commands, two-word program buffer subset, SBA and four execute triggers. Flash loading unverified |
 <!-- support:end -->
@@ -621,8 +625,7 @@ Secure-only selection to the null function (0x1f).
   replace the LPOSC input to the timer. The power sequencer does not count
   individual LPCK edges.
 - **POWMAN**: from P1, a pin, a CoreSight power request or the timer restarts the firmware from the boot ROM, the flash
-  or SRAM that kept its power. SRAM without power loses its contents. Hazard3 firmware
-  cannot restart through the boot ROM. SEQ_CFG applies the selected VREG and BOD
+  or SRAM that kept its power. SRAM without power loses its contents. SEQ_CFG applies the selected VREG and BOD
   entry and exit settings on switched-core transitions. BOD.EN gates injected events.
   Rail voltages, detection thresholds, LPOSC trim, POW_FASTDIV and POW_DELAY
   timing are unmodelled. Enabling EXT_CTRL GPIO sequencing halts execution.

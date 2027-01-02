@@ -91,7 +91,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 <!-- support:begin matrix -->
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡][support-rp2350-risc-v] | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |

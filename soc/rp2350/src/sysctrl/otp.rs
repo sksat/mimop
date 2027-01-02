@@ -24,6 +24,7 @@ const KEY_VALID: u32 = 0x14c;
 const DEBUGEN: u32 = 0x150;
 const DEBUGEN_LOCK: u32 = 0x154;
 const ARCHSEL: u32 = 0x158;
+const ARCHSEL_STATUS: u32 = 0x15c;
 const BOOTDIS: u32 = 0x160;
 const INTR: u32 = 0x164;
 const INTE: u32 = 0x168;
@@ -142,6 +143,19 @@ pub struct Otp {
     programming: Option<Programming>,
     /// The PMC signals completion until it is stopped.
     flag: bool,
+    /// Stepping A2, where `ARM_DISABLE` still works.
+    arm_disable: bool,
+}
+
+/// The architectures that the critical flags leave to `ARCHSEL`, §3.9.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchRule {
+    Free {
+        default: u32,
+    },
+    Forced(u32),
+    /// Decoded as invalid since stepping A3. The chip does not boot.
+    Invalid,
 }
 
 impl Default for Otp {
@@ -160,6 +174,7 @@ impl Default for Otp {
             instruction: None,
             programming: None,
             flag: false,
+            arm_disable: false,
         };
         otp.reset_chip();
         otp
@@ -265,8 +280,65 @@ impl Otp {
 
     /// The reset of the switched core power domain.
     pub fn reset_chip(&mut self) {
-        *self.reg_mut(ARCHSEL) = 0;
         self.reset_control(true);
+        *self.reg_mut(ARCHSEL) = match self.arch_rule() {
+            ArchRule::Free { default } | ArchRule::Forced(default) => default,
+            ArchRule::Invalid => 0,
+        };
+    }
+
+    pub(crate) fn set_stepping(&mut self, revision: &str) {
+        self.arm_disable = revision == "A2";
+    }
+
+    fn arch_rule(&self) -> ArchRule {
+        const ARM: u32 = 0;
+        const RISCV: u32 = 3;
+        let set = |bit: u32| self.reg(CRITICAL) >> bit & 1 != 0;
+        let [secure_boot, boot_riscv, no_arm, no_riscv] = [0, 3, 16, 17].map(set);
+        if self.arm_disable && no_arm {
+            ArchRule::Forced(RISCV)
+        } else if !self.arm_disable && no_riscv && (no_arm || boot_riscv) {
+            ArchRule::Invalid
+        } else if no_riscv || secure_boot {
+            ArchRule::Forced(ARM)
+        } else {
+            let default = if boot_riscv { RISCV } else { ARM };
+            ArchRule::Free { default }
+        }
+    }
+
+    pub(crate) fn invalid_architecture(&self) -> bool {
+        self.arch_rule() == ArchRule::Invalid
+    }
+
+    /// Write `ARCHSEL`. Values that the flags forbid have no effect.
+    pub(crate) fn select_architecture(&mut self, value: u32) {
+        *self.reg_mut(ARCHSEL) = match self.arch_rule() {
+            ArchRule::Free { .. } => value & 3,
+            ArchRule::Forced(value) => value,
+            ArchRule::Invalid => 0,
+        };
+    }
+
+    /// The cores already run in this architecture, as after the restart that the boot ROM does for
+    /// an image of the other one.
+    pub(crate) fn start_as(&mut self, value: u32) {
+        self.select_architecture(value);
+        *self.reg_mut(ARCHSEL_STATUS) = value;
+    }
+
+    /// Whether `ARCHSEL` selects RISC-V for a core.
+    pub(crate) fn selects_riscv(&self, core: usize) -> bool {
+        self.reg(ARCHSEL) >> core & 1 != 0
+    }
+
+    /// The warm reset of a core ends.
+    pub(crate) fn sample_architecture(&mut self, core: usize) {
+        let bit = 1 << core;
+        let selected = self.reg(ARCHSEL) & bit;
+        let status = self.reg_mut(ARCHSEL_STATUS);
+        *status = *status & !bit | selected;
     }
 
     /// Reset the block and read its configuration again. `cold` is the processor cold reset,
@@ -274,7 +346,8 @@ impl Otp {
     /// cores sample it on the way out of this reset.
     pub fn reset_control(&mut self, cold: bool) {
         let debug = [DEBUGEN, DEBUGEN_LOCK].map(|r| (r, if cold { 0 } else { self.reg(r) }));
-        let keep = debug.into_iter().chain([(ARCHSEL, self.reg(ARCHSEL))]);
+        let arch = [ARCHSEL, ARCHSEL_STATUS].map(|r| (r, self.reg(r)));
+        let keep = debug.into_iter().chain(arch);
         let keep: Vec<_> = keep.collect();
         let bootdis = self.reg(BOOTDIS);
         self.regs.fill(0);
@@ -291,6 +364,7 @@ impl Otp {
         self.programming = None;
         self.flag = false;
         self.power_up();
+        self.select_architecture(self.reg(ARCHSEL));
     }
 
     /// Reset only what belongs to the processor cold reset.
@@ -299,7 +373,6 @@ impl Otp {
         *self.reg_mut(DEBUGEN_LOCK) = 0;
     }
 
-    /// Set a row as if it had been programmed before power-up.
     /// The device information that manufacturing test leaves in page 0. The IDs stay zero.
     pub(crate) fn preload_info(&mut self, gpios: u16) {
         const ROSC_CALIB: u16 = 0x10;
@@ -321,9 +394,10 @@ impl Otp {
         self.set_row(INFO_CRC0 + 1, encode((crc >> 16) as u16));
     }
 
+    /// Set a row as if it had been programmed before power-up.
     pub fn preload_row(&mut self, row: u16, value: u32) {
         self.set_row(row, value);
-        self.power_up();
+        self.reset_chip();
     }
 
     fn set_row(&mut self, row: u16, value: u32) {
@@ -481,7 +555,10 @@ impl Otp {
                 old & locked | new & 0x10f & !locked
             }
             DEBUGEN_LOCK => old | new & 0x10f,
-            ARCHSEL => new & 3,
+            ARCHSEL => {
+                self.select_architecture(new);
+                self.reg(ARCHSEL)
+            }
             BOOTDIS => (old | new & 2) & !(value & 1),
             INTR => old & !(value & 0x1e),
             INTE | INTF => new & 0x1f,

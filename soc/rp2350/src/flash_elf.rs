@@ -9,7 +9,10 @@ use object::read::elf::{FileHeader, ProgramHeader};
 pub fn load_flash_elf(bus: &mut SimpleBus, data: &[u8]) -> Result<ElfLoadResult, ElfError> {
     let header = FileHeader32::<LittleEndian>::parse(data)
         .map_err(|e| ElfError::ParseError(format!("ELF header: {e}")))?;
-    if header.e_machine(LittleEndian) != object::elf::EM_ARM {
+    if !matches!(
+        header.e_machine(LittleEndian),
+        object::elf::EM_ARM | object::elf::EM_RISCV
+    ) {
         return Err(ElfError::UnsupportedMachine {
             e_machine: header.e_machine(LittleEndian).0,
         });

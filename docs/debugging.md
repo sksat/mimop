@@ -209,6 +209,9 @@ scripts/fetch-rp2350-bootrom.sh --revision a4
 mimop run fw.elf --board pico2 --boot rom-flash --bootrom ~/.cache/mimop/rp2350-bootrom-a4.bin
 ```
 
+The boot ROM of the RP2350 starts Arm and RISC-V images. It begins on the Arm cores and restarts
+them as RISC-V cores when the flash holds a RISC-V image, as on the chip.
+
 `MIMOP_RP2040_BOOTROM` and `MIMOP_RP2350_BOOTROM` can replace `--bootrom`.
 
 `--boot rom-usb` loads a UF2 file the way a PC does. The RP2040 starts with BOOTSEL

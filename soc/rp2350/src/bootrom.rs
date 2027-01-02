@@ -151,6 +151,9 @@ pub enum BootMode {
     RomFlash(BootRom),
 }
 
+/// Where a core waits for the reset that `reboot()` scheduled.
+pub(crate) const ARM_PARK: u32 = 0x170;
+
 /// Identify a ROM BKPT stub by its fetch address.
 pub fn unimplemented_function_at(pc: u32) -> Option<([u8; 2], &'static str)> {
     ARM_FUNCTIONS
@@ -315,6 +318,7 @@ const fn build_rom() -> [u8; ROM_SIZE] {
     put_code(&mut rom, LOOKUP_ENTRY_OFFSET, LOOKUP_ENTRY_CODE);
     put_code(&mut rom, STATE_RESET_OFFSET, STATE_RESET_CODE);
     put_code(&mut rom, 0x140, CHIP_INFO_CODE);
+    put_code(&mut rom, ARM_PARK as usize, &[0xbf30, 0xe7fd]); // 1: wfi; b 1b
     rom
 }
 
@@ -520,6 +524,7 @@ mod tests {
         let obj = dir.join("rom.o");
         let bin = dir.join("rom.bin");
         let mut asm = ASM.to_string();
+        asm.push_str("\n.org 0x170\n1: wfi\n b 1b\n");
         asm.push_str("\n.org 0x200\n");
         for (index, &(code, _)) in ARM_FUNCTIONS.iter().enumerate() {
             let ptr = if code == *b"GS" {
@@ -737,11 +742,8 @@ mod identity_tests {
             core0: Arch::RiscV,
             core1: Arch::Arm,
         });
-        assert!(
-            rv.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
-                .unwrap_err()
-                .contains("Arm cores only")
-        );
+        rv.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+            .unwrap();
     }
 
     #[test]
@@ -838,16 +840,63 @@ pub(crate) mod hazard3 {
     const DATA: u32 = 0x7d00;
     const FUNCTION: u32 = 0x7d04;
     const RESET: u32 = 0x7d08;
-    const FLUSH: u32 = 0x7d0c;
     const INFO: u32 = 0x7d10;
     const REVISION: u32 = 0x7d20;
     const PARTITION: u32 = 0x7d24;
+    const STACK: u32 = 0x7d14;
+    /// Where a hart waits for the reset that `reboot()` scheduled.
+    pub const PARK: u32 = 0x7d30;
+    /// One entry for each function that the Arm cores share.
+    const SHARED: u32 = 0x7d40;
 
-    pub fn entry(pc: u32) -> bool {
-        matches!(pc, DATA | FUNCTION | RESET | FLUSH | INFO)
+    /// The functions that only the Arm cores have.
+    const ARM_ONLY: [[u8; 2]; 3] = [*b"SC", *b"VB", *b"SP"];
+
+    /// Where the ROM keeps the base and size of the stack of a core.
+    fn stack_words(h: &Hart) -> u32 {
+        const ALWAYS: u32 = 0xd8;
+        const PER_CORE: u32 = 0x114;
+        0x400e_0400 - ALWAYS - 12 - PER_CORE * (1 - h.config().mhartid)
     }
 
-    pub fn dispatch(h: &mut Hart, pc: u32, bus: &mut impl BusAccessor<()>) -> Result<(), String> {
+    fn shared(pc: u32) -> Option<([u8; 2], &'static str)> {
+        let index = pc.checked_sub(SHARED).filter(|n| n & 3 == 0)? / 4;
+        let &(code, name) = super::ARM_FUNCTIONS.get(index as usize)?;
+        (!ARM_ONLY.contains(&code)).then_some((code, name))
+    }
+
+    fn shared_entry(code: [u8; 2]) -> Option<u32> {
+        let index = super::ARM_FUNCTIONS.iter().position(|f| f.0 == code)?;
+        let pc = SHARED + 4 * index as u32;
+        shared(pc).map(|_| pc)
+    }
+
+    pub fn name(code: [u8; 2]) -> Option<&'static str> {
+        shared(shared_entry(code)?).map(|f| f.1)
+    }
+
+    /// The instruction at an entry or in the waiting loop.
+    pub fn fetch(pc: u32) -> Option<u16> {
+        match pc {
+            // 1: wfi; c.j 1b
+            PARK => Some(0x0073),
+            0x7d32 => Some(0x1050),
+            0x7d34 => Some(0xbff5),
+            DATA | FUNCTION | RESET | INFO | STACK => Some(0x8082),
+            _ => shared(pc).map(|_| 0x8082),
+        }
+    }
+
+    /// Returns the function that the system has to run.
+    pub fn dispatch(
+        h: &mut Hart,
+        pc: u32,
+        bus: &mut impl BusAccessor<()>,
+    ) -> Result<Option<[u8; 2]>, String> {
+        if let Some((code, _)) = shared(pc) {
+            return Ok(Some(code));
+        }
+
         let (a, b, c) = (h.reg(10), h.reg(11), h.reg(12));
         let mut store = |address, value| {
             bus.write32(&(), address, value)
@@ -860,25 +909,38 @@ pub(crate) mod hazard3 {
                     (DATA, 64, b"GR") => REVISION,
                     (DATA, 64, b"PT") => PARTITION,
                     (FUNCTION, 1, b"SR") => RESET,
-                    (FUNCTION, 1, b"FC") => FLUSH,
                     (FUNCTION, 1, b"GS") => INFO,
-                    _ => {
-                        return Err(format!(
-                            "unsupported ROM lookup at {pc:#x}, tag {a:#x}, mask {b:#x}"
-                        ));
-                    }
+                    (FUNCTION, 1, b"SS") => STACK,
+                    (FUNCTION, 1, _) => shared_entry(code).unwrap_or(0),
+                    // §5.4.1. Zero means that the ROM has no such entry.
+                    _ => 0,
                 };
                 h.set_reg(10, value);
             }
             RESET => {
+                if a & 1 != 0 {
+                    store(stack_words(h) + 4, 0)?;
+                }
                 if a & 4 != 0 {
                     for i in 0..8 {
                         store(0x400e080c + 4 * i, 0)?;
                     }
                 }
             }
-            // The XIP model has no stale cache lines.
-            FLUSH => {}
+            // §5.4.8.26. Nothing here uses this stack.
+            STACK => {
+                let current = stack_words(h);
+                for offset in [0, 4] {
+                    let (ours, theirs) = (current + offset, a.wrapping_add(offset));
+                    let swapped = bus.read32(&(), ours).and_then(|old| {
+                        let new = bus.read32(&(), theirs)?;
+                        bus.write32(&(), ours, new)?;
+                        bus.write32(&(), theirs, old)
+                    });
+                    swapped.map_err(|e| format!("set_bootrom_stack: {e:?}"))?;
+                }
+                h.set_reg(10, 0);
+            }
             INFO if c == 1 => {
                 if b < 4 {
                     h.set_reg(10, (-13i32) as u32);
@@ -894,9 +956,9 @@ pub(crate) mod hazard3 {
                 }
             }
             INFO => return Err(format!("unsupported ROM get_sys_info flags {c:#x}")),
-            _ => unreachable!(),
+            _ => {}
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(super) const fn install(rom: &mut [u8; super::ROM_SIZE]) {

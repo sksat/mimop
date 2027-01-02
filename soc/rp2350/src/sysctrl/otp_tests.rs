@@ -445,3 +445,41 @@ fn debug_follows_flags_keys_and_overrides() {
         assert_eq!(f.otp.debug_access(key), expected);
     }
 }
+
+/// §3.9. Critical flags, the stepping, the default architecture and whether it can change.
+#[test]
+fn critical_flags_restrict_the_architecture() {
+    const NO_ARM: u32 = 1;
+    const NO_RISCV: u32 = 2;
+    const SECURE: u32 = 1;
+    const BOOT_RISCV: u32 = 8;
+    for (crit0, crit1, revision, expected) in [
+        (0, 0, "A4", Some((0, true))),
+        (0, BOOT_RISCV, "A4", Some((3, true))),
+        (NO_RISCV, 0, "A4", Some((0, false))),
+        (0, SECURE, "A4", Some((0, false))),
+        (NO_ARM, 0, "A4", Some((0, true))),
+        (NO_ARM, 0, "A2", Some((3, false))),
+        (NO_ARM | NO_RISCV, 0, "A4", None),
+        (NO_RISCV, BOOT_RISCV, "A4", None),
+    ] {
+        let mut otp = Otp::default();
+        otp.set_stepping(revision);
+        for copy in 0..8 {
+            otp.preload_row(CRIT0 + copy, crit0);
+            otp.preload_row(CRIT1 + copy, crit1);
+        }
+        let case = format!("{crit0} {crit1} {revision}");
+        assert_eq!(otp.invalid_architecture(), expected.is_none(), "{case}");
+        let Some((default, free)) = expected else {
+            continue;
+        };
+        assert_eq!(otp.reg(ARCHSEL), default, "{case}");
+        otp.select_architecture(default ^ 3);
+        assert_eq!(otp.reg(ARCHSEL) != default, free, "{case}");
+        otp.reset_control(false);
+        assert_eq!(otp.reg(ARCHSEL) != default, free, "{case}");
+        otp.reset_chip();
+        assert_eq!(otp.reg(ARCHSEL), default, "{case}");
+    }
+}

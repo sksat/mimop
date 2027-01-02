@@ -103,11 +103,11 @@ impl HartBus<'_> {
             };
         }
         let reason = match address & !3 {
+            0..=0x7fff if self.inner.periph.sysctrl.rom.rom_boot => None,
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
             0xd002_0000..=0xd002_0fff if privilege == Priv::User => return Err(denied),
             0xd000_01c0..=0xd000_01e4 => Some("SIO TMDS"),
-            0x4012_0158 | 0x4012_4158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
             0x4006_0000..=0x4006_7fff if privilege == Priv::User && write => return Err(denied),
             0x4010_0000..=0x4010_7fff
@@ -164,8 +164,12 @@ impl BusAccessor<()> for HartBus<'_> {
     // Keep permission and mapping resolution on instruction slot refills.
     #[inline(never)]
     fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
-        if bootrom::hazard3::entry(address) && self.fetch == Priv::Machine {
-            return Ok(0x8082);
+        let rom = self.inner.periph.sysctrl.rom.rom_boot;
+        if !rom
+            && self.fetch == Priv::Machine
+            && let Some(insn) = bootrom::hazard3::fetch(address)
+        {
+            return Ok(insn);
         }
         if self.check(address, self.fetch, false)? {
             return self
@@ -174,7 +178,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .map(|v| v as u16);
         }
         if let Some(value) = self.inner.bus.read16_memory(address)
-            && address >= 0x1000_0000
+            && (rom || address >= 0x1000_0000)
         {
             return Ok(value);
         }

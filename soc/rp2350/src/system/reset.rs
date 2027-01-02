@@ -99,6 +99,46 @@ impl Rp2350System {
         self.apply_reset_domains(domains, peripherals);
     }
 
+    /// §3.9. `ARCHSEL` decides which processor leaves its warm reset.
+    pub(super) fn connect_core(&mut self, core: usize) {
+        let otp = &mut self.periph.sysctrl.rom.otp;
+        otp.sample_architecture(core);
+        let riscv = otp.selects_riscv(core);
+        let slot = if core == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        if riscv != matches!(slot, CpuCore::RiscV(_)) {
+            *slot = if riscv {
+                riscv::core(core as u32, &self.errata)
+            } else {
+                CpuCore::Arm(CpuState::default())
+            };
+        }
+    }
+
+    /// §3.9.1. The boot ROM restarts both cores in the architecture of the image that it found.
+    /// Returns whether it did.
+    fn switch_to_image_architecture(&mut self) -> bool {
+        let sysctrl = &mut self.periph.sysctrl;
+        let (w, otp) = (&sysctrl.watchdog, &mut sysctrl.rom.otp);
+        let vector = w.scratch(4) == 0xb007_c0d3
+            && w.scratch(5) == w.scratch(7) ^ 0x4ff8_3f2d
+            && w.scratch(7) != 0xb007_c0d3;
+        let Some(target) = self.boot_target.filter(|_| !vector) else {
+            return false;
+        };
+        // The boot ROM compares the image with the core it runs on, so a matching core 0
+        // keeps the selection of core 1.
+        let riscv = target.arch == Arch::RiscV;
+        if otp.selects_riscv(0) == riscv {
+            return false;
+        }
+        otp.select_architecture(if riscv { 3 } else { 0 });
+        otp.selects_riscv(0) == riscv
+    }
+
     #[cold]
     #[inline(never)]
     pub(super) fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
@@ -151,7 +191,7 @@ impl Rp2350System {
         s.rom.reset_peripherals(peripherals);
         // FRCE_ON cannot stop the PSM sequence on production silicon (§7.4.2).
         let proc0 = domains & ((1 << 0) | (1 << 23)) != 0;
-        let proc1 = domains & ((1 << 0) | (1 << 24)) != 0;
+        let mut proc1 = domains & ((1 << 0) | (1 << 24)) != 0;
         if domains & (1 << 3) != 0 {
             s.xosc = Default::default();
         }
@@ -276,6 +316,16 @@ impl Rp2350System {
         p.reset_qspi(peripherals);
         p.settle_qspi();
         p.schedule_usb(now.0);
+        let rom = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
+        if proc0 && !rom {
+            proc1 |= self.switch_to_image_architecture();
+        }
+        for (core, reset) in [proc0, proc1].into_iter().enumerate() {
+            if reset {
+                self.connect_core(core);
+            }
+        }
+        let p = &mut self.periph;
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
@@ -333,15 +383,18 @@ impl Rp2350System {
                             }
                         }
                     }
-                    if let Some(target) = self.boot_target {
+                    if let Some(target) = self.boot_target.filter(|t| t.arch == Arch::Arm) {
                         core.reg.set_pc(target.pc);
                         core.reg.set_sp_main(target.sp);
                         core.reg.msplim = target.msplim.unwrap_or(0);
                         self.scs0.write(0xD08, target.vtor);
                     } else if !self.halted {
                         self.halted = true;
-                        self.halt_reason =
-                            Some("watchdog flash boot without a loaded IMAGE_DEF target".into());
+                        let reason = match self.boot_target {
+                            Some(_) => "the image is for the RISC-V cores, and the chip starts Arm",
+                            None => "watchdog flash boot without a loaded IMAGE_DEF target",
+                        };
+                        self.halt_reason = Some(reason.into());
                     }
                 }
             }
@@ -391,7 +444,7 @@ impl Rp2350System {
         }
         if proc1 && matches!(self.core1, CpuCore::RiscV(_)) {
             self.core1 = riscv::core(1, &self.errata);
-            self.core1_running = false;
+            self.core1_running = rom;
             self.boot_protocol = Core1BootProtocol::new();
             self.wfi_sleeping[1] = false;
             self.wfe_sleeping[1] = false;
@@ -404,6 +457,8 @@ impl Rp2350System {
             self.nvic0 = Nvic::new();
             self.halted = false;
             self.halt_reason = None;
+        }
+        if proc0 && !rom && matches!(self.core0, CpuCore::RiscV(_)) {
             let w = &mut self.periph.sysctrl.watchdog;
             let magic = w.scratch(4) == 0xb007_c0d3;
             if magic {
@@ -415,7 +470,9 @@ impl Rp2350System {
             } else if vector && w.scratch(6) != 4 {
                 None
             } else {
-                self.boot_target.map(|t| (t.pc, t.sp))
+                self.boot_target
+                    .filter(|t| t.arch == Arch::RiscV)
+                    .map(|t| (t.pc, t.sp))
             };
             let CpuCore::RiscV(h) = &mut self.core0 else {
                 unreachable!()
@@ -427,6 +484,11 @@ impl Rp2350System {
                 let pc = h.pc();
                 self.halt_riscv(0, pc, "unsupported watchdog boot target");
             }
+        }
+        if proc0 && self.periph.sysctrl.rom.otp.invalid_architecture() {
+            self.halted = true;
+            self.halt_reason =
+                Some("the OTP flags select no architecture, so the chip does not boot".into());
         }
         // D.2.6 checks the retained PSM state on every core 0 boot path.
         if proc0 && self.e19_watchdog_hang && self.periph.sysctrl.psm.read(4) & !(1 << 24) != 0 {
@@ -506,6 +568,7 @@ mod tests {
             sp: 0x2008_0000,
             vtor: 0,
             msplim: None,
+            arch: Arch::Arm,
         });
         sys.periph.sysctrl.psm.write(4, 1 << 21, WriteKind::Normal);
         sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
@@ -562,6 +625,7 @@ mod tests {
                     sp: 0x2008_0000,
                     vtor: 0,
                     msplim: None,
+                    arch: Arch::Arm,
                 });
                 sys.periph.sysctrl.psm.write(4, frce_off, WriteKind::Normal);
                 sys.periph.sysctrl.psm.write(8, domains, WriteKind::Normal);
@@ -602,6 +666,7 @@ mod tests {
             sp: 0x2008_0000,
             vtor: 0x2000_0000,
             msplim: Some(0x2007_0000),
+            arch: Arch::Arm,
         });
         sys.launch_core1(0x2000_0201, 0x2008_1000, 0x2000_0000);
         sys.periph.sio.gpio.set_out(7);
@@ -686,6 +751,7 @@ mod tests {
             sp: 0x2008_0000,
             vtor: 0x1000_0000,
             msplim: Some(0x2007_0000),
+            arch: Arch::Arm,
         });
         let w = &mut sys.periph.sysctrl.watchdog;
         w.set_scratch(4, 0xb007_c0d3);
@@ -966,6 +1032,7 @@ fn glitch_sensitivity_and_psm_restart_interval() {
         sp: 0x2008_0000,
         vtor: 0,
         msplim: None,
+        arch: Arch::Arm,
     });
     s.periph
         .sysctrl

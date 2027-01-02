@@ -54,13 +54,14 @@ impl Rp2350System {
         self.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Running;
         let saved = self.boot_target;
         self.switch_ram();
+        self.periph.sysctrl.rom.otp.reset_chip();
         let p = &mut self.periph.sysctrl.rom.powman;
         if matches!(self.boot_mode, bootrom::BootMode::DirectElf) {
             let retained = |addr| {
                 self.bus.sram().contains(addr) && lost & if addr < 0x20040000 { 2 } else { 1 } == 0
             };
             if magic != 0 && p.read(0xa8) & 1 == 0 {
-                let thumb = matches!(self.core0, CpuCore::Arm(_));
+                let thumb = !self.periph.sysctrl.rom.otp.selects_riscv(0);
                 if magic != 0xb007c0d3
                     || check != pc ^ 0x4ff83f2d
                     || pc & 1 != thumb as u32
@@ -80,6 +81,7 @@ impl Rp2350System {
                     sp,
                     msplim: None,
                     vtor: 0,
+                    arch: if thumb { Arch::Arm } else { Arch::RiscV },
                 });
             } else if let Some(t) = saved
                 && (0x20000000..0x20082000).contains(&t.pc)

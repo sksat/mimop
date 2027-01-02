@@ -189,6 +189,7 @@ impl Target {
                 sp,
                 vtor: 0x10000000,
                 msplim: None,
+                arch: Arch::Arm,
             });
         }
         self.sys.chip_reset(19);
@@ -714,7 +715,7 @@ impl Rp2350System {
         }
     }
 
-    fn debug_store(&mut self, core: u8, address: u32, bytes: &[u8]) -> usize {
+    pub(super) fn debug_store(&mut self, core: u8, address: u32, bytes: &[u8]) -> usize {
         if address < 0x4000_0000 {
             return self.write_memory(address, bytes);
         }

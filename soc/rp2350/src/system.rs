@@ -1270,6 +1270,12 @@ pub struct ArchSel {
 }
 
 impl ArchSel {
+    /// The value of `ARCHSEL`, §13.9.
+    fn bits(self) -> u32 {
+        let bit = |arch| u32::from(arch == Arch::RiscV);
+        bit(self.core0) | bit(self.core1) << 1
+    }
+
     fn secondary_rcp(self) -> crate::cpu::rcp::RcpCoreState {
         crate::cpu::rcp::RcpCoreState {
             salt_valid: self.core0 == Arch::RiscV && self.core1 == Arch::Arm,
@@ -3088,7 +3094,9 @@ impl Rp2350System {
         let randomised = variant.revision != "A2";
         periph_sysctrl.rom.rosc.set_randomised(randomised, 0);
         let gpios = if variant.package == "QFN80" { 48 } else { 30 };
+        periph_sysctrl.rom.otp.set_stepping(variant.revision);
         periph_sysctrl.rom.otp.preload_info(gpios);
+        periph_sysctrl.rom.otp.start_as(arch.bits());
         periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(variant);
         Self {
             lenient_mmio: None,
@@ -3595,6 +3603,7 @@ impl Rp2350System {
             self.core1 = CpuCore::Arm(Default::default());
             self.core1_running = false;
         }
+        self.periph.sysctrl.rom.otp.start_as(0);
         self.image_loaded = true;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
@@ -3622,6 +3631,7 @@ impl Rp2350System {
             sp: result.initial_sp,
             vtor: result.vtor,
             msplim,
+            arch: Arch::Arm,
         });
         let CpuCore::Arm(state) = &mut self.core0 else {
             unreachable!()
@@ -3678,9 +3688,6 @@ impl Rp2350System {
             return Err("a system with a mapped boot ROM must be recreated for DirectElf".into());
         }
         if let bootrom::BootMode::RomFlash(rom) = &mode {
-            if self.arch_sel() != ArchSel::default() {
-                return Err("RomFlash supports Arm cores only".into());
-            }
             for index in [crate::errata::RP2350_E13, crate::errata::RP2350_E22] {
                 let entry = &crate::errata::ERRATA[index.0 as usize];
                 if self.errata.has(index) != entry.applies_to(self.variant) {
@@ -3720,6 +3727,9 @@ impl Rp2350System {
             let size = self.bus.xip().size();
             self.bus.xip_mut().load(0x1000_0000, &vec![0xff; size]);
             self.boot_target = None;
+            for core in 0..2 {
+                self.connect_core(core);
+            }
             self.reset_rom_cores(rom);
             self.periph.start_clocks_from_reset(self.current_tick.0);
             self.sync_systick();
@@ -3764,6 +3774,7 @@ impl Rp2350System {
         self.clear_block_cache();
         self.global_monitor = GlobalMonitor::new();
         self.rcp = Rcp::default();
+        self.rcp.cores[1] = self.arch_sel().secondary_rcp();
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
@@ -3777,10 +3788,15 @@ impl Rp2350System {
             // §5.3: DirectElf emulates the ROM FIFO listener after release.
             self.apply_reset_domains(1 << 24, 0);
         } else {
+            self.connect_core(1);
+            // §3.6.3.1. A RISC-V core 0 cannot write the salt that an Arm core 1 waits for.
+            self.rcp.cores[1].salt_valid |= self.arch_sel().secondary_rcp().salt_valid;
             let bootrom::BootMode::RomFlash(rom) = &self.boot_mode else {
                 unreachable!()
             };
-            if let CpuCore::Arm(state) = &mut self.core1 {
+            if let CpuCore::RiscV(_) = &self.core1 {
+                self.core1 = riscv::core(1, &self.errata);
+            } else if let CpuCore::Arm(state) = &mut self.core1 {
                 let observe = state.observe.take();
                 *state = CpuState::default();
                 state.observe = observe;
@@ -5967,7 +5983,8 @@ impl Rp2350System {
             return self.run_hazard3(last, time);
         }
         let mut limit = self.limit_at(last, time);
-        while self.current_tick < limit && !self.halted {
+        let arch = self.arch_sel();
+        while self.current_tick < limit && !self.halted && self.arch_sel() == arch {
             if !(self.is_dormant() && self.wait_dormant(limit)) {
                 self.step_one();
             }
@@ -6028,14 +6045,24 @@ impl Rp2350System {
 
     /// Run until `last` or `time`, whichever comes first.
     fn run_while(&mut self, last: Tick, time: Tick) {
-        if self.lenient_mmio.is_some()
-            || !matches!(
-                (&self.core0, &self.core1),
-                (CpuCore::Arm(_), CpuCore::Arm(_))
-            )
-        {
-            return self.run_until_reference(last, time);
+        // A reset can connect the cores of the other architecture.
+        while self.current_tick < self.limit_at(last, time) && !self.halted {
+            if self.lenient_mmio.is_some() || !self.both_arm() {
+                self.run_until_reference(last, time);
+            } else {
+                self.run_arm(last, time);
+            }
         }
+    }
+
+    fn both_arm(&self) -> bool {
+        matches!(
+            (&self.core0, &self.core1),
+            (CpuCore::Arm(_), CpuCore::Arm(_))
+        )
+    }
+
+    fn run_arm(&mut self, last: Tick, time: Tick) {
         let mut hz = self.periph.sysctrl.sys_clock.hz();
         let mut limit = self.limit_at(last, time);
         // A nonzero line already refuses a window; inside one, UART MIS can
@@ -6065,7 +6092,7 @@ impl Rp2350System {
         let mut backoff = 0u64;
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
-        while self.current_tick < limit && !self.halted {
+        while self.current_tick < limit && !self.halted && self.both_arm() {
             if self.periph.sysctrl.sys_clock.hz() != hz {
                 hz = self.periph.sysctrl.sys_clock.hz();
                 limit = self.limit_at(last, time);
@@ -17629,6 +17656,7 @@ mod host_input_contract_tests {
                 sp: 0x2008_1000,
                 vtor: 0,
                 msplim: None,
+                arch: Arch::Arm,
             });
             if batched {
                 sys.run_until(Tick(1500));

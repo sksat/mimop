@@ -7,6 +7,7 @@
 //! pico-sdk's `e_entry` deliberately re-enters through the boot ROM vector
 //! table rather than pointing at the application reset handler.
 
+use crate::system::Arch;
 use object::LittleEndian;
 use object::read::elf::{ElfFile32, FileHeader};
 
@@ -30,6 +31,7 @@ pub struct BootTarget {
     pub msplim: Option<u32>,
     /// Vector table address the boot ROM would write to VTOR.
     pub vtor: u32,
+    pub arch: Arch,
 }
 
 const ITEM_IMAGE_TYPE: u8 = 0x42;
@@ -280,6 +282,7 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
             sp: entry.sp,
             msplim: entry.msplim,
             vtor,
+            arch: Arch::Arm,
         });
     }
     let off = at(vtor)?;
@@ -288,6 +291,7 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
         sp: read_u32(xip, off)?,
         msplim: None,
         vtor,
+        arch: Arch::Arm,
     })
 }
 
@@ -466,6 +470,7 @@ mod tests {
                 sp: 0x2008_2000,
                 msplim: None,
                 vtor: XIP_BASE,
+                arch: Arch::Arm,
             })
         );
     }
@@ -489,6 +494,7 @@ mod tests {
                 sp: 0x2008_4000,
                 msplim: None,
                 vtor,
+                arch: Arch::Arm,
             })
         );
     }
@@ -512,6 +518,7 @@ mod tests {
                 sp: 0x2008_3000,
                 msplim: Some(0x2008_1000),
                 vtor,
+                arch: Arch::Arm,
             })
         );
     }

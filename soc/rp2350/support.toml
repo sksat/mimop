@@ -53,9 +53,9 @@ tmds = "full"
 cores = "full"
 interrupts = "full"
 sio = "full"
-rom-functions = { status = "partial", note = "All except lookup, state reset, cache flush and chip information" }
-boot-rom = "missing"
-arch-switch = "missing"
+rom-functions = { status = "full", note = "All of them with the real boot ROM. Without it, those listed for the Arm cores" }
+boot-rom = "full"
+arch-switch = { status = "full", note = "`ARCHSEL`, `reboot()`, the architecture of the image, and the OTP flags" }
 gdb = { status = "full", note = "CPU watches include LR, SC and read-modify-write atomics. DMA is excluded" }
 probe-rs = { status = "partial", note = "GPR commands, two-word program buffer subset, SBA and four execute triggers. Flash loading unverified" }
 

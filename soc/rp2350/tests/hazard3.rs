@@ -296,20 +296,6 @@ mret",
     }
 }
 #[test]
-fn rom_flash_rejects_riscv() {
-    use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
-    let Some(elf) = assemble(FLASH, "nop") else {
-        return;
-    };
-    let mut bytes = vec![0; ROM_SIZE];
-    bytes[4..8].copy_from_slice(&0xa1u32.to_le_bytes());
-    bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
-    let mut s = Rp2350System::new();
-    s.set_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap()))
-        .unwrap();
-    assert!(s.load_elf(&elf).unwrap_err().to_string().contains("RISC-V"));
-}
-#[test]
 fn watchdog_and_core1_release_restart_selected_processor() {
     for (code, reason) in [
         ("li t0,0x40018000\nli t1,0x800000\nsw t1,8(t0)", "ROM"),
@@ -897,20 +883,17 @@ jalr t0
 mv a3,a0
 li a0,0xffff
 li a1,1
-jalr s0",
+jalr s0
+li a4,42
+1: j 1b",
     ) else {
         return;
     };
     s.run_until(Tick(80));
     reg(&s, "a3", 4);
     assert_eq!(s.bus.sram().read32(RAM + 0x4000), Some(1));
-    assert!(
-        s.halt_reason().is_some_and(|r| r.contains("lookup at")
-            && r.contains("0xffff")
-            && r.contains("core0 pc=")),
-        "{:?}",
-        s.halt_reason()
-    );
+    reg(&s, "a0", 0);
+    reg(&s, "a4", 42);
 }
 
 #[test]
@@ -1062,4 +1045,25 @@ fn e29_trigger() {
             assert_eq!(s.reg(0, 11), Some(42));
         }
     }
+}
+
+#[test]
+fn rom_function_without_the_image_stops_with_its_name() {
+    let Some(mut s) = load(
+        RAM,
+        "li t0,0x7dfa
+lhu s0,0(t0)
+li a0,0x5047
+li a1,1
+jalr s0
+jalr a0",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(80));
+    let reason = s.halt_reason().unwrap_or_default();
+    assert!(
+        reason.contains("get_partition_table_info needs the ROM image"),
+        "{reason}"
+    );
 }

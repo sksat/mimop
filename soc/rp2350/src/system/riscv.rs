@@ -72,7 +72,9 @@ impl Rp2350System {
             sp: result.initial_sp,
             vtor: 0,
             msplim: None,
+            arch: Arch::RiscV,
         });
+        self.periph.sysctrl.rom.otp.start_as(3);
         self.image_loaded = true;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
@@ -187,11 +189,13 @@ impl Rp2350System {
         let pc = h.pc();
         let outcome = CACHE.with_borrow_mut(|cache| h.step(&mut bus, &(), cache));
         // Retire the synthetic c.jr ra before applying effects so a trap can preempt the call.
-        if pc < 0x8000
-            && outcome == StepOutcome::Retired
-            && let Err(reason) = bootrom::hazard3::dispatch(h, pc, &mut bus)
-        {
-            return self.halt_riscv(id, pc, reason);
+        let rom = bus.inner.periph.sysctrl.rom.rom_boot;
+        let mut function = None;
+        if !rom && pc < 0x8000 && outcome == StepOutcome::Retired {
+            match bootrom::hazard3::dispatch(h, pc, &mut bus) {
+                Ok(code) => function = code,
+                Err(reason) => return self.halt_riscv(id, pc, reason),
+            }
         }
         let dirty = bus.inner.effects.gpio_dirty;
         if let Some((addr, reason)) = bus.unsupported.get() {
@@ -211,7 +215,8 @@ impl Rp2350System {
         // pass the same PMP and ACCESSCTRL checks as the next M-mode fetch.
         bus.fetch = h.privilege();
         if let StepOutcome::Trap { mcause } = outcome
-            && (h.pc() == h.config().mtvec_reset || h.fetch_instruction(&mut bus, &()).is_none())
+            && (!rom && h.pc() == h.config().mtvec_reset
+                || h.fetch_instruction(&mut bus, &()).is_none())
         {
             let target = h.pc();
             let cause = match mcause {
@@ -259,6 +264,17 @@ impl Rp2350System {
         if effects.deferred.is_some() || effects.fifo_drained {
             self.handle_deferred_side_effects(id, effects.deferred, effects.fifo_drained);
         }
+        if let Some(code) = function {
+            self.batch_break = true;
+            if self.direct_rom_call(id, code).is_none() {
+                let name = bootrom::hazard3::name(code).unwrap_or_default();
+                return self.halt_riscv(
+                    id,
+                    pc,
+                    format_args!("the boot ROM function {name} needs the ROM image"),
+                );
+            }
+        }
         !self.halted
     }
 
@@ -292,7 +308,7 @@ impl Rp2350System {
     pub(super) fn run_hazard3(&mut self, last: Tick, time: Tick) {
         let mut hz = self.periph.sysctrl.sys_clock.hz();
         let mut limit = self.limit_at(last, time);
-        while self.current_tick < limit && !self.halted {
+        while self.current_tick < limit && !self.halted && matches!(self.core0, CpuCore::RiscV(_)) {
             if self.periph.sysctrl.sys_clock.hz() != hz {
                 hz = self.periph.sysctrl.sys_clock.hz();
                 limit = self.limit_at(last, time);
@@ -307,6 +323,7 @@ impl Rp2350System {
             if !self.step_one()
                 || self.current_tick >= limit
                 || self.is_dormant()
+                || matches!(self.core0, CpuCore::Arm(_))
                 || self.core1_running && matches!(self.core1, CpuCore::Arm(_))
             {
                 continue;
