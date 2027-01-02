@@ -27,6 +27,10 @@ All crates in the workspace share one version and are released together.
   of both states, and SecureFault. GDB and LLDB show the registers of both states.
 - The RP2350 boots over USB with the real boot ROM. `mimop run fw.uf2 --boot rom-usb` copies a UF2 file to
   its drive.
+- BOOTSEL mode of the RP2040 and RP2350 works without a boot ROM image, and in the browser: **BOOTSEL mode**
+  below the board, or `reset_usb_boot()` in firmware, shows the drive `RPI-RP2` or `RP2350`. A UF2 file dropped
+  on the page goes to flash and the board restarts. UF2 files are checked as the boot ROM does, for
+  `mimop run` too: the family, the addresses and the block numbers.
 - On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
   exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read

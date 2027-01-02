@@ -11,9 +11,9 @@ out everything after `?` and `#`, so the content of a shared link is not include
 ## Run firmware
 
 Choose a board under **Board**. Then open an ELF file under **Firmware**, or drop the
-file on the page. The Arduino UNO and Nano also take Intel HEX. The same menu lists the samples for
-the board. **Project** has [sample projects](projects.md#in-the-browser), which bring
-their own board, components and wiring.
+file on the page. The Arduino UNO and Nano also take Intel HEX, the boards with an RP2040 or RP2350
+also UF2. The same menu lists the samples for the board. **Project** has
+[sample projects](projects.md#in-the-browser), which bring their own board, components and wiring.
 
 | Control | |
 |---|---|
@@ -42,6 +42,16 @@ Pins and buttons also work before the firmware starts.
 
 Drag the background to move the view and use the wheel to zoom. With the board
 focused, the arrow keys, `+`, `-` and `0` (fit) do the same.
+
+### BOOTSEL mode
+
+**BOOTSEL mode** below a Raspberry Pi Pico, Pico 2, XIAO RP2040 or XIAO RP2350 resets the chip
+while BOOTSEL is held. The board then shows the USB drive `RPI-RP2` or `RP2350`, as it does on a PC.
+Drop a UF2 file on the page to write it to flash; the board restarts into the new firmware.
+Firmware can enter the mode too, with `reset_usb_boot()` of the Pico SDK.
+
+Without BOOTSEL mode, a UF2 file that you open or drop is loaded like an ELF file, into a new board.
+In BOOTSEL mode the flash keeps what the file does not overwrite, such as saved settings.
 
 ## Components
 

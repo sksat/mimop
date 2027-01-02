@@ -232,9 +232,15 @@ and `sequence`. Error injection requires an outstanding transaction.
 
 #### USB boot
 
-With the [real boot ROM](debugging.md#boot-roms), BOOTSEL works as on a board: the ROM shows
-its UF2 drive and the PICOBOOT interface. `mimop run fw.uf2 --boot rom-usb` copies a UF2 file to
-that drive and runs it.
+A chip without a program in flash, or one reset with BOOTSEL held, enters BOOTSEL mode and shows a
+USB drive, `RPI-RP2` or `RP2350`. A UF2 file copied there goes to flash, or to RAM, and the chip
+restarts into it. In the [browser](browser.md#bootsel-mode), drop the file on the page.
+
+mimop can do this without a boot ROM image. It then checks the family, addresses and block numbers
+of the file as the boot ROM does, but there is no USB traffic. Flash with a partition table, and
+BOOTSEL mode with the drive switched off, need the boot ROM image. With the
+[real boot ROM](debugging.md#boot-roms), the ROM itself provides the drive and the PICOBOOT
+interface, and `mimop run fw.uf2 --boot rom-usb` copies a UF2 file to that drive and runs it.
 
 ### Cores and boot
 
@@ -257,17 +263,15 @@ An Arm ELF starts at its vector table with flash already set up, without running
 ROM. The ROM functions available in this mode are:
 
 - **RP2040**: lookup, flash, memory, bit operations and the versioned SF and SD
-  tables (§2.8.3.2). `reset_usb_boot` halts. Scientific functions use host math.
+  tables (§2.8.3.2). `reset_usb_boot` enters [BOOTSEL mode](#usb-boot). Scientific functions use host math.
   Exact ROM rounding near range limits and the sign of infinities substituted
   for NaNs are unverified. Out-of-range trigonometric calls halt.
 - **RP2350**, Arm and RISC-V: lookup, flash erase and program, `otp_access`, `reboot`,
   `bootrom_state_reset`, `set_bootrom_stack` and `get_sys_info(CHIP_INFO)`, which reports a
-  device ID of zero. After a `reboot` into BOOTSEL or a RAM image the run stops, because these
-  need the real boot ROM.
+  device ID of zero. `reboot` can enter [BOOTSEL mode](#usb-boot).
 
 With the [real boot ROM](debugging.md#boot-roms), all ROM functions are available, on the RP2350
-on both architectures. Both chips then also [boot over USB](#usb-boot): hold BOOTSEL during a
-reset, or call `reset_usb_boot` on the RP2040 or `reboot` on the RP2350.
+on both architectures.
 
 RP2040 Rescue DP assertion records HAD_PSM_RESTART. DirectElf acknowledges
 the restart flag and halts on release. RomFlash leaves acknowledgement to the ROM.

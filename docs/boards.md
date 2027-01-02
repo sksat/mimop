@@ -71,7 +71,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 2 MB, identifies itself as a Winbond W25Q16JV |
-| BOOTSEL button | 🟡 | Firmware can read it, and holding it during a reset starts the USB boot loader of the [boot ROM](debugging.md#boot-roms). Missing in the browser |
+| BOOTSEL button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RUN pin | 🟡 | Resets the chip. It cannot be held low |
 | VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
 | 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
@@ -86,7 +86,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). GPIO24 does not show VBUS. [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 4 MB, identifies itself as a Winbond W25Q32 |
-| BOOTSEL button | ❌ | |
+| BOOTSEL button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RUN pin | ❌ | |
 | VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
 | 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
