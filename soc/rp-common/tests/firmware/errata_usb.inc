@@ -1,7 +1,7 @@
 @ USB controller at register level for the errata firmware of both RP chips, in Armv6-M code.
 @ The including file defines the addresses RESETS_CLR (the clear alias of RESETS_RESET), XOSC,
-@ PLL_USB and CLK_USB_CTRL, the bits RESET_USBCTRL and RESET_PLL_USB, and the macros `report`
-@ and `finish`.
+@ PLL_USB and CLK_USB_CTRL, the bits RESET_USBCTRL and RESET_PLL_USB, the number of
+@ loops USB_WAIT of 8 cycles that take about 1 ms, and the macros `report` and `finish`.
 
 .equ DPRAM, 0x50100000
 .equ SETUP_PACKET, DPRAM
@@ -37,6 +37,7 @@
 .equ TRANS_COMPLETE, 1 << 18
 .equ RX_TIMEOUT, 1 << 27
 .equ NAK_REC, 1 << 28
+.equ DATA_SEQ_ERROR, 1 << 31
 
 .equ BUFFER_FULL, 1 << 15
 .equ BUFFER_LAST, 1 << 14
@@ -73,7 +74,7 @@
 .thumb_func
 usb_wait_status:
     ldr r1, =SIE_STATUS
-    ldr r2, =20000
+    ldr r2, =USB_WAIT
 1:  ldr r3, [r1]
     tst r3, r0
     bne 2f
@@ -176,18 +177,26 @@ usb_host_get_descriptor:
     pop {pc}
 .ltorg
 
-@ Reads 16 bytes of the device descriptor in two packets through the same buffer.
+@ Reads 16 bytes of the device descriptor in one transaction of two packets, which use the same
+@ buffer.
 .thumb_func
 usb_host_read_16_bytes:
     push {lr}
     movs r0, #16
     bl usb_host_get_descriptor
-    ldr r0, =BUFFER_LAST | BUFFER_DATA1 | BUFFER_AVAILABLE | 8
+    ldr r0, =BUFFER_DATA1 | BUFFER_AVAILABLE | 8
     movs r1, #START_TRANS | RECEIVE_DATA
-    bl usb_host_transaction
-    ldr r0, =BUFFER_LAST | BUFFER_AVAILABLE | 8
-    movs r1, #START_TRANS | RECEIVE_DATA
-    bl usb_host_transaction
+    bl usb_host_begin
+1:  peek BUFF_STATUS
+    lsrs r1, r0, #1
+    bcc 1b
+    poke BUFF_STATUS, 1
+    poke BUFFER_CTRL, BUFFER_LAST | 8
+    nop
+    nop
+    nop
+    poke BUFFER_CTRL, BUFFER_LAST | BUFFER_AVAILABLE | 8
+    wait_status TRANS_COMPLETE
     pop {pc}
 
 @ SET_CONFIGURATION(1).

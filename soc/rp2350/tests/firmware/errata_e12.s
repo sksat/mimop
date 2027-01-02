@@ -9,5 +9,6 @@
 .equ XOSC, 0x40048000
 .equ PLL_USB, 0x40058000
 .equ CLK_USB_CTRL, 0x40010060
+.equ USB_WAIT, 20000
 .include "errata_usb.inc"
 .include "errata_usb_host_status.inc"
