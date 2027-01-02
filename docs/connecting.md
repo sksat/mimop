@@ -67,7 +67,7 @@ mimop run fw.elf --board nucleo-f411re \
 | `button` | Push button | `pin` |
 | `joystick` | Four directions and a press | `up`, `down`, `left`, `right`, `press` |
 | `led` | LED | `pin` |
-| `ws2812` | RGB strip or matrix on RP2040 | `pin` |
+| `ws2812` | RGB strip or matrix on the RP2040, RP2350 and CH32X035 | `pin` |
 | `st7789` | Colour display, 240×240 by default | `sck`, `mosi`, `dc`, `cs`, `rst`, `bl` |
 | `w25q16` | SPI flash, 2 MiB | `sck`, `mosi`, `miso`, `cs` |
 | `24c01`, `24c02`, `24c32`, `24c64`, `24c128`, `24c256` | I2C EEPROM, 128 bytes to 32 KiB | `scl`, `sda` |
@@ -90,8 +90,10 @@ The browser fills rows from left to right in wire order.
 Send the green, red and blue bytes in that order, most significant bit first.
 Use `order=rgb` for red first. Hold the pin low for at least 50 µs after the
 last bit. The decoder accepts the 800 kHz timings used by the Pico examples.
-In a scenario, `s.pixel(0)` reads the first pixel as red, green and blue.
-Rust applications can read all pixels with `BoardSignals::strip_frame()`.
+In a scenario, `s.pixel(0)` reads the first pixel as red, green and blue. Without a `ws2812`
+component it reads the RGB LED on a XIAO RP2040, XIAO RP2350 or XIAO CH32X035.
+Rust applications can read all pixels with `BoardSignals::strip_frame()`, and those on the
+board with `BoardSignals::board_pixels()`.
 
 ### Buttons, joysticks and LEDs
 

@@ -126,7 +126,7 @@ released. `run` also exists on the XIAO RP2040 and XIAO RP2350, as their RESET b
 | Part | | Details |
 |---|---|---|
 | LEDs | ✅ | red GPIO17, green GPIO16, blue GPIO25, all active low |
-| RGB LED (WS2812) | 🟡 | Data on GPIO12, power on GPIO11. Its colour is not decoded |
+| RGB LED (WS2812) | ✅ | Data on GPIO12. It has power while GPIO11 is high |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 2 MB GigaDevice GD25Q16C |
@@ -140,7 +140,7 @@ released. `run` also exists on the XIAO RP2040 and XIAO RP2350, as their RESET b
 | Part | | Details |
 |---|---|---|
 | LED | ✅ | yellow GPIO25, active low |
-| RGB LED (WS2812) | 🟡 | Data on GPIO22, power on GPIO23. Its colour is not decoded |
+| RGB LED (WS2812) | ✅ | Data on GPIO22. It has power while GPIO23 is high |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 2 MB Puya P25Q16H |
@@ -156,7 +156,7 @@ released. `run` also exists on the XIAO RP2040 and XIAO RP2350, as their RESET b
 | Part | | Details |
 |---|---|---|
 | LED | ✅ | PA4, active low |
-| RGB LED (WS2812) | 🟡 | Data on PB8. Its colour is not decoded |
+| RGB LED (WS2812) | ✅ | Data on PB8 |
 | R button | 🟡 | Pulls PB12 low. It does not start the TinyUF2 boot loader |
 | B button | 🟡 | Pulls the USB D+ line (PC17) high. It does not start the USB boot loader of the chip |
 | UART 0 | ✅ | USART1 on D6 (TX, PB10) and D7 (RX, PB11) |
@@ -415,9 +415,12 @@ be an output to light the LED. RP2040 also accepts three active-low channels in
 red, green and blue order. On RP boards, `usb.vbus` names the signal that senses VBUS, and a
 supply pin such as `{ pin = "VSYS", sense = { signal = "GP29", divider = 3, millivolts = 5000 } }`
 connects an ADC pin through a divider. A pin `3V3_EN` switches the chip off when it is low.
-`pixel` names power and data signals. The runner reports the line levels but
-does not decode the colour. On the ATmega328P the serial bridge uses USART0
-on PD1 and PD0.
+On the ATmega328P the serial bridge uses USART0 on PD1 and PD0.
+
+On RP boards, `pixel` describes WS2812 LEDs on the board:
+`pixel = { data = "GP16", width = 5, height = 5, order = "rgb" }`. `width` and `height` default to 1 and
+`order` to `"grb"`. If a pin switches their supply, name it with `power = "GP11"`: the LEDs are dark while
+it is low. Scenarios read the colours with [`s.pixel`](connecting.md#ws2812-pixels).
 
 Add up to four switches in `electrical.buttons`. Give each one a unique `name`,
 a separate `signal`, and a `pressed_low` flag. Set `pull = "none"` and configure
