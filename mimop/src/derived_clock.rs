@@ -75,6 +75,9 @@ impl DerivedClock {
         if self.counts == 0 || count == u64::MAX {
             return u64::MAX;
         }
+        if self.ticks == 1 && self.counts == 1 {
+            return self.since.saturating_add(periods);
+        }
         let ticks = match periods.checked_mul(self.ticks) {
             Some(v) => (v - self.phase).div_ceil(self.counts),
             None => {
@@ -88,7 +91,24 @@ impl DerivedClock {
     /// First tick after `tick` at which the count changes.
     #[inline]
     pub fn next_change(&self, tick: u64) -> u64 {
-        self.tick_of(self.at(tick).saturating_add(1))
+        self.period(tick).1
+    }
+
+    /// The count at `tick` and the first tick after it at which the count changes.
+    #[inline]
+    pub fn period(&self, tick: u64) -> (u64, u64) {
+        let (periods, phase) = self.position(tick.saturating_sub(self.since));
+        let count = self.base.wrapping_add(periods);
+        if self.counts == 0 {
+            return (count, u64::MAX);
+        }
+        let rest = self.ticks - phase;
+        let wait = if self.counts == 1 {
+            rest
+        } else {
+            rest.div_ceil(self.counts)
+        };
+        (count, tick.max(self.since).saturating_add(wait))
     }
 
     /// Changes the ratio at `tick`.
@@ -182,6 +202,7 @@ mod tests {
             let due = c.tick_of(target);
             prop_assert!(c.at(due) >= target);
             prop_assert!(counts == 0 || due > now && c.at(due - 1) < target);
+            prop_assert_eq!(c.period(now), (c.at(now), c.tick_of(c.at(now) + 1)));
         }
 
         #[test]

@@ -48,6 +48,7 @@ use crate::timer::Timer;
 use crate::uart::{UART_SIZE, UART0_BASE, UART1_BASE, Uart};
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
+use mimop_rp_common::timer::TimeSpan;
 /// Converts between clk_sys cycles and time.
 pub(crate) type SysClock =
     mimop_rp_common::sys_clock::SysClock<{ crate::timer::SYS_CLK_HZ }, { crate::clocks::ROSC_HZ }>;
@@ -1532,6 +1533,8 @@ struct TimerLapBus<'a> {
     /// Tick of the instruction currently executing.
     tick: Tick,
     latch: u32,
+    /// The last value of the counter. Laps follow each other, so it serves until it ends.
+    span: &'a mut TimeSpan,
     /// Phases at which TIMER time registers were read, in lap order.
     timer_phases: LapReads<u64>,
     /// Number of ordinary-memory reads so far.
@@ -1572,8 +1575,13 @@ impl BusAccessor<MasterId> for TimerLapBus<'_> {
         if address & !0x3fff == 0x4005_4000
             && matches!(offset, 0x08 | 0x0C | 0x24 | 0x28)
             && self.timer_phases.len() < POLL_LAP_MAX_MEMORY_READS
-            && let Some(value) = self.timer.time_read(self.tick, offset, &mut self.latch)
         {
+            if !self.span.contains(self.tick.0) {
+                *self.span = self.timer.span(self.tick);
+            }
+            let Some(value) = self.span.read(offset, &mut self.latch) else {
+                return self.fail(address);
+            };
             self.timer_phases.push(self.phase);
             return Ok(value);
         }
@@ -1666,11 +1674,13 @@ fn simulate_timer_lap(
     start: u64,
     cache: &DecodeCache,
     timer: &Timer,
+    span: &mut TimeSpan,
     bus: &ArbitratedBus,
 ) -> Option<TimerLap> {
     let mut sim = state.clone();
     let mut lapbus = TimerLapBus {
         timer,
+        span,
         bus,
         tick: Tick(start),
         latch,
@@ -2167,8 +2177,10 @@ fn timer_fast_forward(
     // nothing from lap-by-lap simulation, so stop and back off instead.
     let mut unfixed = 0u32;
     let mut diverged = false;
+    let mut span = TimeSpan::default();
     loop {
-        let Some(lap) = simulate_timer_lap(&state, latch, t, cache, &bus.periph.timer, &*bus.bus)
+        let timer = &bus.periph.timer;
+        let Some(lap) = simulate_timer_lap(&state, latch, t, cache, timer, &mut span, &*bus.bus)
         else {
             // Only a simulation failure (not the window bound) feeds backoff.
             if t == h {
@@ -2191,8 +2203,12 @@ fn timer_fast_forward(
             let mut n = (end.0 - t) / period;
             for &offset in &lap.timer_phases[..lap.timer_reads] {
                 let read_tick = t.saturating_add(offset);
-                let timer = &bus.periph.timer;
-                let boundary = timer.next_change(Tick(lap_start.saturating_add(offset)));
+                let first = lap_start.saturating_add(offset);
+                let boundary = if span.contains(first) {
+                    span.until()
+                } else {
+                    timer.span(Tick(first)).until()
+                };
                 if boundary <= read_tick {
                     n = 0;
                     break;

@@ -35,6 +35,7 @@ struct Counter {
 }
 
 impl Counter {
+    #[inline]
     fn source(&self, tick: u64) -> u64 {
         if self.clk_sys {
             tick
@@ -43,6 +44,7 @@ impl Counter {
         }
     }
 
+    #[inline]
     fn now(&self, tick: u64) -> u64 {
         if self.paused {
             self.offset
@@ -66,14 +68,18 @@ impl Counter {
         self.set(tick, count);
     }
 
-    /// First tick after `tick` at which the count differs.
-    fn next_change(&self, tick: u64) -> u64 {
-        if self.paused {
-            u64::MAX
+    fn span(&self, tick: u64) -> TimeSpan {
+        let (count, until) = if self.paused {
+            (0, u64::MAX)
         } else if self.clk_sys {
-            tick.saturating_add(1)
+            (tick, tick.saturating_add(1))
         } else {
-            self.reference.next_change(tick)
+            self.reference.period(tick)
+        };
+        TimeSpan {
+            from: tick,
+            until,
+            time: self.offset.wrapping_add(count),
         }
     }
 
@@ -87,6 +93,47 @@ impl Counter {
                 .tick_of(self.reference.at(tick).saturating_add(counts))
         }
     }
+}
+
+/// Ticks in which the counter keeps one value.
+#[derive(Clone, Copy, Default)]
+pub struct TimeSpan {
+    from: u64,
+    until: u64,
+    time: u64,
+}
+
+impl TimeSpan {
+    #[inline]
+    pub fn contains(&self, tick: u64) -> bool {
+        (self.from..self.until).contains(&tick)
+    }
+
+    /// First tick at which the counter has another value.
+    pub fn until(&self) -> u64 {
+        self.until
+    }
+
+    /// Reads one of the time registers. A read of TIMELR latches the high word in `latch`.
+    #[inline]
+    pub fn read(&self, offset: u32, latch: &mut u32) -> Option<u32> {
+        time_register(offset, latch, || self.time)
+    }
+}
+
+#[inline]
+fn time_register(offset: u32, latch: &mut u32, time: impl FnOnce() -> u64) -> Option<u32> {
+    Some(match offset {
+        TIMEHR => *latch,
+        TIMELR => {
+            let time = time();
+            *latch = (time >> 32) as u32;
+            time as u32
+        }
+        TIMERAWH => (time() >> 32) as u32,
+        TIMERAWL => time() as u32,
+        _ => return None,
+    })
 }
 
 /// `MHZ` ticks make a microsecond until the SoC supplies a tick generator. `RP2350` adds the LOCKED and SOURCE registers.
@@ -187,9 +234,9 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
         }
     }
 
-    /// First tick after `tick` at which the time registers change.
-    pub fn next_change(&self, tick: Tick) -> u64 {
-        self.counter.next_change(tick.0)
+    /// The span of ticks that starts at `tick`.
+    pub fn span(&self, tick: Tick) -> TimeSpan {
+        self.counter.span(tick.0)
     }
 
     pub fn latched_high(&self) -> u32 {
@@ -204,18 +251,14 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
     /// Reads one of the time registers. A read of TIMELR latches the high word in `latch`.
     #[inline]
     pub fn time_read(&self, tick: Tick, offset: u32, latch: &mut u32) -> Option<u32> {
-        let time = || self.counter.now(tick.0);
-        Some(match offset {
-            TIMEHR => *latch,
-            TIMELR => {
-                let time = time();
-                *latch = (time >> 32) as u32;
-                time as u32
-            }
-            TIMERAWH => (time() >> 32) as u32,
-            TIMERAWL => time() as u32,
-            _ => return None,
-        })
+        time_register(offset, latch, || self.counter.now(tick.0))
+    }
+
+    /// Reads one of the time registers and gives the first tick at which it may change.
+    pub fn read_until(&mut self, tick: Tick, offset: u32) -> Option<(u32, u64)> {
+        let span = self.span(tick);
+        let value = span.read(offset, &mut self.latched_high)?;
+        Some((value, span.until))
     }
 
     /// TIMEHR shows the present high word, because a debugger leaves the latch alone.
@@ -341,10 +384,15 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
     }
 
     /// Tick at which the next alarm fires.
+    #[inline]
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
         if self.armed == 0 {
             return None;
         }
+        self.next_alarm(tick)
+    }
+
+    fn next_alarm(&self, tick: Tick) -> Option<Tick> {
         let now = self.counter.now(tick.0);
         let left = (0..4)
             .filter(|i| self.armed & (1 << i) != 0)

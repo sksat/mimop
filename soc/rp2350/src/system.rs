@@ -1641,15 +1641,18 @@ impl Peripherals {
 
     #[inline]
     fn read_timer(&mut self, index: usize, offset: u32, tick: Tick) -> u32 {
+        self.timer_for_read(index).read(tick, offset)
+    }
+
+    fn timer_for_read(&mut self, index: usize) -> &mut Timer {
         if !self.sysctrl.ticks.running(2 + index) {
             self.sysctrl.leniency.record(Leniency::TimerWithoutTick);
         }
-        let timer = if index == 0 {
+        if index == 0 {
             &mut self.timer0
         } else {
             &mut self.timer1
-        };
-        timer.read(tick, offset)
+        }
     }
 
     // The bus has the instruction's tick. Wire events bound the window, and
