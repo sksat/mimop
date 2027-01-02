@@ -124,7 +124,7 @@ impl Peripherals {
         }
     }
 
-    pub(crate) fn revoke_secure_functions(&mut self) {
+    pub(crate) fn revoke_secure_functions(&mut self, now: u64) {
         let mut pins = self.gpio_ns_mask();
         while pins != 0 {
             let pin = pins.trailing_zeros();
@@ -149,6 +149,6 @@ impl Peripherals {
             }
         }
         self.settle_qspi();
-        self.sample_modem();
+        self.sample_modem(now);
     }
 }

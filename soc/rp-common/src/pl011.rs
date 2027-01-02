@@ -31,6 +31,7 @@
 //! state is expressed in virtual ticks — no wall clock is involved, so a
 //! replay of the same (tick, byte) push sequence produces a byte-identical
 //! commit trace regardless of how the host partitions execution slices.
+use mimop::uart_line::{FrameTiming, RxLine};
 use std::collections::VecDeque;
 
 use crate::{DreqSource, InterruptSource, MmioRegisterBlock};
@@ -99,6 +100,8 @@ pub struct Uart {
     host_drain_bypassed_wire: bool,
     /// Bytes on the virtual RX wire, ordered by absolute commit tick.
     rx_pending: VecDeque<PendingRx>,
+    /// RXD, once something outside the chip has driven it.
+    rx_line: Option<RxLine>,
     /// Sub-tick remainder carried between consecutive paced enqueues so a
     /// long back-to-back burst accumulates zero rounding drift.
     rx_frame_phase_acc: u64,
@@ -164,6 +167,7 @@ impl Default for Uart {
             ref_clk_hz: UART_REF_CLK_HZ,
             host_drain_bypassed_wire: false,
             rx_pending: VecDeque::new(),
+            rx_line: None,
             rx_frame_phase_acc: 0,
             rx_baud_override: None,
         }
@@ -216,6 +220,14 @@ impl Uart {
             self.rx_pending.pop_front();
             self.missed_rx();
         }
+        if let Some(line) = &mut self.rx_line
+            && line
+                .due()
+                .is_some_and(|due| due < now.saturating_add(ticks))
+        {
+            line.abort();
+            self.missed_rx();
+        }
         self.refresh_wire_state();
     }
     /// Rebuild wire scheduling caches from restored registers and queues.
@@ -234,6 +246,7 @@ impl Uart {
                 .rx_pending
                 .iter()
                 .all(|pending| pending.frame & !0x7ff == 0)
+            && self.rx_line.iter().all(RxLine::is_valid)
             && self.sys_clk_hz != 0
             && self.ref_clk_hz != 0
     }
@@ -362,6 +375,8 @@ impl Uart {
     }
     fn computed_wire_due(&self) -> u64 {
         let rx = self.rx_pending.front().map_or(u64::MAX, |p| p.due);
+        let line = self.rx_line.as_ref().and_then(RxLine::due);
+        let rx = rx.min(line.unwrap_or(u64::MAX));
         let tx = if !self.tx_wire_enabled {
             u64::MAX
         } else if let Some((_, due)) = self.tx_shift {
@@ -587,6 +602,10 @@ impl Uart {
                 if was_receiving && !(self.is_enabled() && self.is_rx_enabled()) {
                     self.flush_rx_pending();
                 }
+                // Loopback disconnects the receiver from the pin.
+                if value & CR_LBE != 0 && self.rx_line.as_mut().is_some_and(RxLine::abort) {
+                    self.refresh_wire_state();
+                }
                 None
             }
             0x034 => {
@@ -703,6 +722,8 @@ impl Uart {
     pub fn reset_keep_host_state(&mut self) {
         let output = std::mem::take(&mut self.tx_output);
         let baud = self.rx_baud_override;
+        let rx_line = self.rx_line.as_ref();
+        let rx_line = rx_line.map(|line| RxLine::new(line.is_high()));
         let tx_wire_enabled = self.tx_wire_enabled;
         let ref_clk_hz = self.ref_clk_hz;
         let sys_clk_hz = self.sys_clk_hz;
@@ -710,6 +731,7 @@ impl Uart {
         *self = Self::new();
         self.tx_output = output;
         self.rx_baud_override = baud;
+        self.rx_line = rx_line;
         self.tx_wire_enabled = tx_wire_enabled;
         self.ref_clk_hz = ref_clk_hz;
         self.sys_clk_hz = sys_clk_hz;
@@ -816,12 +838,7 @@ impl Uart {
         } else if bit <= u64::from(width) {
             byte & (1 << (bit - 1)) != 0
         } else if bit == u64::from(width) + 1 && self.lcr_h & LCR_H_PEN != 0 {
-            let odd = self.lcr_h & 4 == 0;
-            if self.lcr_h & 0x80 != 0 {
-                odd
-            } else {
-                odd ^ (!(byte << (8 - width)).count_ones().is_multiple_of(2))
-            }
+            self.parity_bit(u32::from(byte) & (0xff >> (8 - width)))
         } else {
             true
         }
@@ -1028,22 +1045,90 @@ impl Uart {
                 .pop_front()
                 .expect("front() just matched")
                 .frame;
-            if self.commit_rx_frame(frame) {
-                if let Some((numer, denom)) = self.rx_bits_ticks_ratio(32) {
-                    self.rt_due = Some(now.saturating_add((numer / denom).max(1)));
-                    self.ris &= !INT_RT;
-                }
-                committed += 1;
-            }
+            committed += usize::from(self.arrive(frame, now));
         }
+        committed += usize::from(self.finish_line_frame(now));
         self.refresh_wire_state();
         committed
+    }
+
+    /// Receive a frame at the end of its time on the wire.
+    fn arrive(&mut self, frame: u16, now: u64) -> bool {
+        let received = self.commit_rx_frame(frame);
+        if received && let Some((numer, denom)) = self.rx_bits_ticks_ratio(32) {
+            self.rt_due = Some(now.saturating_add((numer / denom).max(1)));
+            self.ris &= !INT_RT;
+        }
+        received
+    }
+
+    /// Whether an outside signal has reached RXD.
+    pub fn has_rx_line(&self) -> bool {
+        self.rx_line.is_some()
+    }
+
+    /// The level of RXD while something outside the chip drives it.
+    pub fn set_rx_line(&mut self, high: bool, now: u64) {
+        if self
+            .rx_line
+            .as_ref()
+            .is_some_and(|line| line.is_high() == high)
+        {
+            return;
+        }
+        self.finish_line_frame(now);
+        let receiving = self.is_enabled() && self.is_rx_enabled() && self.cr & CR_LBE == 0;
+        let timing = self
+            .programmed_bit_ticks()
+            .filter(|_| receiving)
+            .map(|bit_ticks| FrameTiming {
+                bit_ticks,
+                bits: (self.data_bits() + u32::from(self.lcr_h & LCR_H_PEN != 0)) as u8,
+            });
+        self.rx_line
+            .get_or_insert_with(|| RxLine::new(true))
+            .set(high, now, timing);
+        self.refresh_wire_state();
+    }
+
+    fn data_bits(&self) -> u32 {
+        5 + ((self.lcr_h >> LCR_H_WLEN_SHIFT) & 3)
+    }
+
+    /// Receive the frame on RXD once its stop bit has been sampled.
+    fn finish_line_frame(&mut self, now: u64) -> bool {
+        let Some(frame) = self.rx_line.as_mut().and_then(|line| line.take(now)) else {
+            return false;
+        };
+        let width = self.data_bits();
+        let data = frame.bits & (0xff >> (8 - width));
+        let mut word = data;
+        if frame.is_break() {
+            // One zero character, without a parity error.
+            word = (1 << 8) | (1 << 10);
+        } else {
+            word |= u16::from(!frame.stop) << 8;
+            if self.lcr_h & LCR_H_PEN != 0 {
+                let parity = frame.bits >> width & 1 != 0;
+                word |= u16::from(parity != self.parity_bit(data.into())) << 9;
+            }
+        }
+        self.arrive(word, now)
+    }
+
+    /// The parity bit that belongs to a character (RP2040 §4.2.8, UARTLCR_H).
+    fn parity_bit(&self, data: u32) -> bool {
+        let odd = self.lcr_h & 4 == 0;
+        odd ^ (self.lcr_h & 0x80 == 0 && !data.count_ones().is_multiple_of(2))
     }
 
     /// Drop every byte still in flight and reset the pacing phase.
     pub fn flush_rx_pending(&mut self) {
         self.rx_pending.clear();
         self.rx_frame_phase_acc = 0;
+        if let Some(line) = &mut self.rx_line {
+            line.abort();
+        }
         self.refresh_wire_state();
     }
 }
@@ -1193,6 +1278,95 @@ mod tests {
         uart.commit_due_tx(FRAME_TICKS_115200);
         assert_eq!(uart.next_wire_due(), timeout);
         uart.read_dr();
+        assert_eq!(uart.next_wire_due(), u64::MAX);
+    }
+
+    /// Runs a transmitter and a receiver that see each other only through the line.
+    fn over_the_line(lcr_h: [u32; 2], divisor: [u32; 2], bytes: &[u8]) -> Vec<u32> {
+        let [mut tx, mut rx] = [0, 1].map(|i| {
+            let mut uart = Uart::new();
+            uart.write(0x024, divisor[i] / 64);
+            uart.write(0x028, divisor[i] % 64);
+            uart.write(0x02c, lcr_h[i] | LCR_H_FEN);
+            uart.write(0x030, 0x301);
+            uart
+        });
+        for &byte in bytes {
+            tx.write(0, byte.into());
+        }
+        rx.set_rx_line(true, 0);
+        let mut words = vec![];
+        for now in 1..(bytes.len() as u64 + 2) * 2 * FRAME_TICKS_115200 {
+            if tx.next_wire_due() <= now {
+                tx.commit_due_tx(now);
+            }
+            rx.set_rx_line(tx.tx_pad(now), now);
+            if rx.next_wire_due() <= now {
+                rx.commit_due_rx(now);
+            }
+            while rx.rx_available() {
+                words.push(rx.read_dr());
+            }
+        }
+        words
+    }
+
+    #[test]
+    fn a_receiver_decodes_the_line() {
+        let bytes = [0x00, 0x55, 0xa7, 0xff, 0x80];
+        for lcr_h in 0..128 {
+            // Word length, stick parity, even parity, parity enable and two stop bits.
+            let lcr_h =
+                (lcr_h & 3) << 5 | (lcr_h & 4) << 5 | (lcr_h & 0x18) >> 2 | (lcr_h & 0x20) >> 2;
+            let mask = 0xff >> (3 - (lcr_h >> 5 & 3));
+            let expected: Vec<u32> = bytes.iter().map(|&b| u32::from(b) & mask).collect();
+            let words = over_the_line([lcr_h; 2], [26 * 64 + 3; 2], &bytes);
+            assert_eq!(words, expected, "{lcr_h:#x}");
+        }
+        // 3 % apart, the last sample is still inside its bit.
+        for divisor in [1617, 1717] {
+            let words = over_the_line([0x60; 2], [1667, divisor], &bytes);
+            assert_eq!(words, bytes.map(u32::from), "{divisor}");
+        }
+    }
+
+    #[test]
+    fn a_receiver_reports_line_errors() {
+        // Even against odd parity.
+        let words = over_the_line([0x66, 0x62], [1667; 2], &[0x31, 0]);
+        assert_eq!(words, [0x231, 0x200]);
+        // Twice the baud rate reads each bit twice.
+        let words = over_the_line([0x60; 2], [1667, 833], &[0x55]);
+        assert_eq!(words[0], 0x166);
+
+        let bit = FRAME_TICKS_115200 / 10;
+        let mut uart = uart_115200();
+        uart.set_rx_line(false, 10);
+        assert_ne!(uart.next_wire_due(), u64::MAX, "the line idles high");
+        let mut uart = uart_115200();
+        uart.set_rx_line(true, 0);
+        uart.set_rx_line(false, 10);
+        uart.set_rx_line(true, 10 + bit / 3);
+        assert_eq!(uart.next_wire_due(), u64::MAX, "too short for a start bit");
+        // A break is one character, however long it lasts.
+        uart.set_rx_line(false, 10 * bit);
+        uart.commit_due_rx(20 * bit);
+        assert_eq!(uart.read_dr(), 0x500);
+        uart.commit_due_rx(50 * bit);
+        uart.set_rx_line(true, 50 * bit);
+        assert!(!uart.rx_available());
+        // Loopback cuts off the frame that is arriving.
+        uart.set_rx_line(false, 52 * bit);
+        let cr = uart.read(0x030);
+        uart.write(0x030, cr | CR_LBE);
+        assert_eq!(uart.next_wire_due(), u64::MAX);
+        uart.write(0x030, cr);
+        uart.set_rx_line(true, 58 * bit);
+        // The receiver misses a frame that it is not enabled for.
+        uart.write(0x030, 0);
+        uart.set_rx_line(false, 60 * bit);
+        uart.write(0x030, 0x301);
+        uart.set_rx_line(true, 61 * bit);
         assert_eq!(uart.next_wire_due(), u64::MAX);
     }
 

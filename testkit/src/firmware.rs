@@ -614,7 +614,7 @@ fn has_tools(names: &[&str]) -> bool {
     names.iter().all(|n| has_tool(n))
 }
 
-fn require_tools(names: &[&str]) -> bool {
+pub fn require_tools(names: &[&str]) -> bool {
     for &name in names {
         if !has_tool(name) {
             require_toolchain_or_skip(&format!("missing {name}"));

@@ -120,7 +120,7 @@ pub struct Network {
 
 /// The level of a wire, and whether outputs disagree. Low wins such a conflict, as it usually
 /// does between two push-pull outputs.
-fn resolve(drives: impl Iterator<Item = PadDrive>) -> (Option<bool>, bool) {
+fn resolve(drives: impl Iterator<Item = PadDrive>) -> (PadDrive, bool) {
     let (mut low, mut high, mut up, mut down) = (false, false, false, false);
     for drive in drives {
         match drive {
@@ -132,11 +132,11 @@ fn resolve(drives: impl Iterator<Item = PadDrive>) -> (Option<bool>, bool) {
         }
     }
     let level = if low || high {
-        Some(!low)
+        PadDrive::output(!low)
     } else if up != down {
-        Some(up)
+        [PadDrive::PullDown, PadDrive::PullUp][usize::from(up)]
     } else {
-        None
+        PadDrive::Floating
     };
     (level, low && high)
 }
@@ -422,9 +422,20 @@ impl Network {
         let (_, conflict) = drives(&self.members, None);
         for i in 0..self.nets[net].pads.len() {
             let (index, pad) = self.nets[net].pads[i];
-            let (level, _) = drives(&self.members, Some((index, pad)));
+            let (others, _) = drives(&self.members, Some((index, pad)));
             let member = &mut self.members[index];
             let pad = &mut member.pads[pad];
+            let level = match (others, pad.visible) {
+                (PadDrive::High, _) => Some(true),
+                (PadDrive::Low, _) => Some(false),
+                // Opposite pull resistors leave the pad with what it reads on its own.
+                (PadDrive::PullUp, PadDrive::PullDown) | (PadDrive::PullDown, PadDrive::PullUp) => {
+                    None
+                }
+                (PadDrive::PullUp, _) => Some(true),
+                (PadDrive::PullDown, _) => Some(false),
+                (PadDrive::Floating, _) => None,
+            };
             if pad.input == level {
                 continue;
             }

@@ -1108,13 +1108,14 @@ impl Peripherals {
             kind.apply(self.io_bank0.read(addr), value)
         };
         self.io_bank0.write(addr, effective);
-        self.sample_modem();
+        self.sample_modem(now);
     }
     #[inline(never)]
-    fn sample_modem(&mut self) {
+    fn sample_modem(&mut self, now: u64) {
         let levels = self.sio.gpio.input().into();
+        let time = self.sys_clock.time(now);
         self.io_bank0
-            .sample_cts(levels, &mut self.uart0, &mut self.uart1);
+            .sample_uart_inputs(time, levels, &mut self.uart0, &mut self.uart1);
     }
     fn read_io(&self, addr: u32) -> u32 {
         self.io_bank0.read_with_status(addr, || {
@@ -6844,7 +6845,7 @@ impl Rp2040System {
         }
         if self.periph.io_bank0.modem_active() {
             self.effects.gpio_dirty = true;
-            self.periph.sample_modem();
+            self.periph.sample_modem(self.current_tick.0);
         }
     }
 
@@ -6887,9 +6888,10 @@ impl Rp2040System {
             hi | u64::from(pin_levels),
         );
         self.periph.sio.gpio.set_input(pin_levels);
+        let time = self.time().0;
         let p = &mut self.periph;
         p.io_bank0
-            .sample_cts(pin_levels.into(), &mut p.uart0, &mut p.uart1);
+            .sample_uart_inputs(time, pin_levels.into(), &mut p.uart0, &mut p.uart1);
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
@@ -7601,9 +7603,10 @@ impl DebugTarget for Rp2040System {
         self.resolve_gpio();
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+        let time = self.time().0;
         let p = &mut self.periph;
         p.io_bank0
-            .sample_cts(pin_levels.into(), &mut p.uart0, &mut p.uart1);
+            .sample_uart_inputs(time, pin_levels.into(), &mut p.uart0, &mut p.uart1);
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
@@ -8127,7 +8130,7 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                     let word = uart.read_dr();
                     if self.periph.io_bank0.modem_active() {
                         self.effects.gpio_dirty = true;
-                        self.periph.sample_modem();
+                        self.periph.sample_modem(self.current_tick.0);
                     }
                     Some(word)
                 } else {
@@ -8330,7 +8333,7 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
                 uart.write(offset, effective);
                 if offset != 0 && self.periph.io_bank0.modem_active() {
                     self.effects.gpio_dirty = true;
-                    self.periph.sample_modem();
+                    self.periph.sample_modem(self.current_tick.0);
                 }
                 true
             }

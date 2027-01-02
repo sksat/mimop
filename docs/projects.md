@@ -110,7 +110,7 @@ command line take precedence over `mimop.toml`: `--errata` replaces the whole li
 
 ## Several boards
 
-Each `[[boards]]` entry has its own firmware and components, and `[[wires]]` connects their
+Each `[[boards]]` entry has its own firmware and components. `[[wires]]` connects their
 pins. This Pico and Arduino UNO have a wire in each direction:
 
 ```toml
@@ -151,7 +151,29 @@ wire is low.
 | End of the run | After 10 ms, or after `--timeout` as a time such as `200ms`. A board that halts ends the run with status 1 |
 | Options | `--timeout`, `--verbose`, `--mmio`, `--op-limits` and `--fault-policy`. They hold for all boards |
 | Not supported yet with several boards or `[[wires]]` | Scenarios, `mimop check`, saved states, debuggers and the browser client |
-| Wires | Digital levels of outputs. A pull-up resistor of one board does not reach the others yet |
+| Wires | Digital levels of outputs. On the RP2040 and RP2350, also pull resistors and the UART in both directions. Other MCUs do not receive a UART over a wire yet, and no MCU SPI or I2C |
+
+### Examples
+
+[examples/uart-ping-pong](../examples/uart-ping-pong/) has two Picos that talk over UART1. Build
+it from the root of the repository, then run it:
+
+```sh
+for name in ping pong; do
+  arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
+    -T soc/rp2040/tests/firmware/minimal.ld -I cli/tests/fixtures/scenario \
+    cli/tests/fixtures/scenario/_startup.s examples/uart-ping-pong/$name.c \
+    -o examples/uart-ping-pong/$name.elf
+done
+mimop run examples/uart-ping-pong --timeout 21ms
+```
+
+```text
+pong: ping 001
+ping: pong 001
+pong: ping 002
+ping: pong 002
+```
 
 In Rust, `mimop::network::Network` runs the same boards and wires.
 

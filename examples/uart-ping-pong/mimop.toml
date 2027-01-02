@@ -1,0 +1,19 @@
+format_version = 1
+name = "UART ping-pong"
+description = "Two Picos talk over UART1. One sends a message every 10 ms, the other toggles its LED and answers."
+
+[[boards]]
+id = "ping"
+type = "pico"
+firmware = "ping.elf"
+
+[[boards]]
+id = "pong"
+type = "pico"
+firmware = "pong.elf"
+
+[[wires]]
+connect = ["ping.GP4", "pong.GP5"]
+
+[[wires]]
+connect = ["pong.GP4", "ping.GP5"]

@@ -132,3 +132,60 @@ fn errors() {
         assert!(stderr.contains(message), "{to}: {stderr}");
     }
 }
+
+/// The project in `examples/`, with its firmware built as docs/projects.md describes.
+fn example(name: &str, flags: &[&str], sources: [(&str, &[&str]); 2]) -> Option<ScratchDir> {
+    if !mimop_testkit::firmware::require_tools(&["arm-none-eabi-gcc"]) {
+        return None;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let dir = ScratchDir::new(name);
+    for (elf, sources) in sources {
+        let output = Command::new("arm-none-eabi-gcc")
+            .args(["-mthumb", "-nostdlib", "-ffreestanding", "-Os"])
+            .args(flags)
+            .args(sources)
+            .arg("-o")
+            .arg(dir.join(elf))
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::copy(
+        root.join("examples").join(name).join("mimop.toml"),
+        dir.join("mimop.toml"),
+    )
+    .unwrap();
+    Some(dir)
+}
+
+#[test]
+fn uart_example() {
+    const STARTUP: &str = "cli/tests/fixtures/scenario/_startup.s";
+    let flags = [
+        "-mcpu=cortex-m0plus",
+        "-Tsoc/rp2040/tests/firmware/minimal.ld",
+        "-Icli/tests/fixtures/scenario",
+    ];
+    let Some(dir) = example(
+        "uart-ping-pong",
+        &flags,
+        [
+            ("ping.elf", &[STARTUP, "examples/uart-ping-pong/ping.c"]),
+            ("pong.elf", &[STARTUP, "examples/uart-ping-pong/pong.c"]),
+        ],
+    ) else {
+        return;
+    };
+    let (output, stderr) = mimop(&dir, &["run", "--timeout", "28ms"]);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "pong: ping 001\nping: pong 001\npong: ping 002\nping: pong 002\n"
+    );
+}

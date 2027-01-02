@@ -508,6 +508,7 @@ pub(crate) fn write_accessctrl(
     addr: u32,
     value: u32,
     kind: WriteKind,
+    now: u64,
 ) -> bool {
     if !RomMmio::contains(addr) {
         return false;
@@ -515,7 +516,7 @@ pub(crate) fn write_accessctrl(
     let access = &mut periph.sysctrl.rom.accessctrl;
     access.write_from(by, addr & 0xfff, value, kind);
     periph.refresh_isolation();
-    periph.revoke_secure_functions();
+    periph.revoke_secure_functions(now);
     true
 }
 
@@ -530,7 +531,7 @@ fn write_register(
         return true;
     }
     if addr & !0xfff == ACCESSCTRL {
-        return write_accessctrl(periph, Writer::CORE0, addr, value, kind);
+        return write_accessctrl(periph, Writer::CORE0, addr, value, kind, now);
     }
     if RomMmio::contains(addr) {
         if addr & !0xfff == 0x40100000 {
@@ -606,7 +607,7 @@ fn write_register(
             pads::BANK0_BASE => {
                 s.pads.write_bank0(off, value, kind);
                 let cfg = s.pads.read_bank0(off);
-                periph.configure_pad(off, cfg);
+                periph.configure_pad(off, cfg, now);
                 return true;
             }
             pads::QSPI_BASE => {

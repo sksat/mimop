@@ -758,6 +758,17 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
             pin_count: 48,
         }
     }
+    fn pad_drive(&self, pin: u8) -> mimop::board_io::PadDrive {
+        let state = self.gpio_output_state();
+        let periph = &self.system.periph;
+        periph.io_bank0.pad_drive(
+            pin,
+            state.output,
+            state.output_enable,
+            self.system.time().0,
+            [&periph.uart0, &periph.uart1],
+        )
+    }
     fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
         if pin >= 48 {
             return Vec::new();

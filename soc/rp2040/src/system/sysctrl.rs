@@ -365,7 +365,7 @@ fn write_register(
         }
         stub.write(addr, cfg);
         if effects.gpio_dirty {
-            periph.sample_modem();
+            periph.sample_modem(now);
         }
         return true;
     }

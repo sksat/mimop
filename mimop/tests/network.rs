@@ -78,3 +78,34 @@ fn an_open_wire_keeps_the_boards_apart() {
         b"10 round trips\n"
     );
 }
+
+#[test]
+fn uarts_talk_over_wires() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let (Some(m0), Some(m33)) = (
+        mimop_testkit::firmware::build_asm(dir, "link_uart"),
+        mimop_testkit::firmware::build_m33_asm(dir, "link_uart"),
+    ) else {
+        return;
+    };
+    let mut registry = BoardRegistry::new();
+    registry.register("pico", mimop_pico::Pico::new);
+    registry.register("pico2", mimop_pico2::Pico2::new);
+    for types in [["pico", "pico"], ["pico2", "pico"], ["pico2", "pico2"]] {
+        let mut network = Network::new();
+        for (id, board) in ["a", "b"].into_iter().zip(types) {
+            let mut emulator = registry.create(board).unwrap();
+            let firmware = if board == "pico" { &m0 } else { &m33 };
+            emulator.load_firmware(firmware).unwrap();
+            network.add(id, emulator).unwrap();
+        }
+        network.connect(&[("a", "GP4"), ("b", "GP5")]).unwrap();
+        network.connect(&[("b", "GP4"), ("a", "GP5")]).unwrap();
+        network.run_for(Duration::from_millis(2)).unwrap();
+        for id in ["a", "b"] {
+            let text = network.take_uart_tx(id, 0).unwrap();
+            assert_eq!(text, b"hello\n", "{types:?}: {id}");
+        }
+        assert!(network.take_conflicts().is_empty());
+    }
+}

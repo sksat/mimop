@@ -60,6 +60,7 @@ pub mod time;
 pub mod trace;
 
 pub mod semihosting;
+pub mod uart_line;
 pub mod usb;
 
 pub mod components;

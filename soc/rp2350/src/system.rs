@@ -1903,7 +1903,7 @@ fn banks(lo: u32, hi: u32) -> u64 {
     u64::from(lo) | (u64::from(hi) << 32)
 }
 impl Peripherals {
-    pub(crate) fn configure_pad(&mut self, off: u32, cfg: u32) {
+    pub(crate) fn configure_pad(&mut self, off: u32, cfg: u32, now: u64) {
         if !(4..=192).contains(&off) {
             return;
         }
@@ -1917,7 +1917,7 @@ impl Peripherals {
             .pads
             .configure(off / 4 - 1, cfg, out, oe, previous);
         self.refresh_pad_input(previous);
-        self.sample_modem();
+        self.sample_modem(now);
     }
     fn refresh_pad_input(&mut self, previous: u64) {
         let input = self.io_bank0.pads.floating(previous);
@@ -1952,13 +1952,14 @@ impl Peripherals {
         };
         self.io_bank0.write(addr, effective);
         self.record_pio_inputs(now);
-        self.sample_modem();
+        self.sample_modem(now);
     }
     #[inline(never)]
-    fn sample_modem(&mut self) {
+    fn sample_modem(&mut self, now: u64) {
         let levels = raw_pad_levels(self);
+        let time = self.sysctrl.sys_clock.time(now);
         self.io_bank0
-            .sample_cts(levels, &mut self.uart0, &mut self.uart1);
+            .sample_uart_inputs(time, levels, &mut self.uart0, &mut self.uart1);
     }
     fn read_io(&self, addr: u32) -> u32 {
         let offset = addr - IO_BANK0_BASE;
@@ -3010,7 +3011,7 @@ impl Rp2350System {
         if self.periph.io_bank0.irq_enabled() {
             self.sample_gpio_irq();
         }
-        self.periph.sample_modem();
+        self.periph.sample_modem(self.current_tick.0);
         self.sync_spi_pads();
         self.sample_strips();
         if self.periph.i2c_bus.wired() {
@@ -4482,7 +4483,7 @@ impl Rp2350System {
         }
         if self.periph.io_bank0.modem_active() {
             self.resolve_dirty_gpio();
-            self.periph.sample_modem();
+            self.periph.sample_modem(self.current_tick.0);
         }
     }
 
@@ -8443,7 +8444,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     let word = uart.read_dr();
                     if self.periph.io_bank0.modem_active() {
                         self.effects.gpio_dirty = true;
-                        self.periph.sample_modem();
+                        self.periph.sample_modem(self.tick.0);
                     }
                     Some(word)
                 } else {
@@ -8699,7 +8700,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 uart.write(offset, effective);
                 if offset != 0 && self.periph.io_bank0.modem_active() {
                     self.effects.gpio_dirty = true;
-                    self.periph.sample_modem();
+                    self.periph.sample_modem(self.tick.0);
                 }
                 true
             }
@@ -8904,7 +8905,14 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     } else {
                         sysctrl::Writer::core(self.local.core(ctx).core_id, non_secure)
                     };
-                    sysctrl::write_accessctrl(self.periph, writer, addr, value, write_kind)
+                    sysctrl::write_accessctrl(
+                        self.periph,
+                        writer,
+                        addr,
+                        value,
+                        write_kind,
+                        self.tick.0,
+                    )
                 } else {
                     sysctrl::write(self.periph, addr, value, write_kind, self.tick.0)
                 };

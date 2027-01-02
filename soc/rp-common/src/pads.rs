@@ -1,4 +1,5 @@
 //! Digital Bank 0 pad controls.
+use mimop::board_io::PadDrive;
 
 /// Effective pad controls, separate from software readback because RP2350
 /// isolation freezes the controls. Bit vectors change only on writes.
@@ -8,6 +9,7 @@ pub struct PadBank {
     pub od: u64,
     pub iso: u64,
     up: u64,
+    down: u64,
     keep: u64,
     latched_out: u64,
     latched_oe: u64,
@@ -22,6 +24,8 @@ impl PadBank {
             od: 0,
             iso: 0,
             up: 0,
+            // Reset value of PDE.
+            down: u64::MAX,
             keep: 0,
             latched_out: 0,
             latched_oe: 0,
@@ -50,6 +54,17 @@ impl PadBank {
         self.mask = mask;
         self.level = level & mask;
     }
+    /// The pull resistor of a pad. A pad with both, the bus keeper, does not hold a wire.
+    pub fn pull(&self, pin: u8) -> PadDrive {
+        let bit = 1 << pin;
+        if self.up & bit != 0 {
+            PadDrive::PullUp
+        } else if self.down & bit != 0 {
+            PadDrive::PullDown
+        } else {
+            PadDrive::Floating
+        }
+    }
     pub fn configure(&mut self, pin: u32, cfg: u32, out: u64, oe: u64, previous: u64) {
         let bit = 1u64 << pin;
         let set = |word: &mut u64, yes: bool| *word = (*word & !bit) | if yes { bit } else { 0 };
@@ -60,6 +75,7 @@ impl PadBank {
                 set(&mut self.latched_oe, oe & !self.od & bit != 0);
                 if self.keep & bit != 0 {
                     set(&mut self.up, previous & bit != 0);
+                    set(&mut self.down, previous & bit == 0);
                     self.keep &= !bit;
                 }
                 self.iso |= bit;
@@ -70,6 +86,7 @@ impl PadBank {
         set(&mut self.ie, cfg & 64 != 0);
         set(&mut self.od, cfg & 128 != 0);
         set(&mut self.up, cfg & 12 == 8);
+        set(&mut self.down, cfg & 12 == 4);
         set(&mut self.keep, cfg & 12 == 12);
     }
     pub fn drive(&self, out: u64, oe: u64) -> (u64, u64) {

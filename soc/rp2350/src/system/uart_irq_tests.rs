@@ -197,9 +197,9 @@ fn cts_resamples_when_input_enable_changes() {
     sys.periph.io_bank0.write(super::IO_BANK0_BASE + 20, 2);
     sys.set_gpio_drive(4, 4);
     assert_eq!(sys.periph.uart0.read(24) & 1, 1);
-    sys.periph.configure_pad(12, 0x40);
+    sys.periph.configure_pad(12, 0x40, 0);
     assert_eq!(sys.periph.uart0.read(24) & 1, 0);
-    sys.periph.configure_pad(12, 0);
+    sys.periph.configure_pad(12, 0, 0);
     assert_eq!(sys.periph.uart0.read(24) & 1, 1);
 }
 
@@ -212,7 +212,7 @@ fn restore_tx_with_cts_high_in_random_windows() {
         .periph
         .io_bank0
         .write(super::IO_BANK0_BASE + 20, 2);
-    reference.periph.configure_pad(12, 0x40);
+    reference.periph.configure_pad(12, 0x40, 0);
     reference.set_gpio_drive(4, 0);
     let uart = &mut reference.periph.uart0;
     uart.write(0x24, 1);

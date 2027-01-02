@@ -117,6 +117,53 @@ impl IoBank0 {
             mask
         }
     }
+    /// The pads that carry a UART signal: TXD, RXD, CTS and RTS of UART0, then of UART1.
+    fn uart_pins(&self, signal: usize) -> u64 {
+        let pins = self.uart_mask(signal);
+        let mut selected = pins & self.func_mask(2);
+        if self.pin_count() == 48 && signal % 4 < 2 {
+            // RP2350 offers TXD and RXD on the CTS and RTS pads too, as function 11.
+            let own = 0x3333_3333_3333;
+            selected = (pins & own & self.func_mask(2)) | (pins & !own & self.func_mask(11));
+        }
+        selected
+    }
+    /// What the transmitters drive onto their pads, as levels and output enables.
+    pub fn txd_outputs(&self, now: u64, ports: [&crate::pl011::Uart; 2]) -> (u64, u64) {
+        let (mut out, mut oe) = (0, 0);
+        for (i, uart) in ports.into_iter().enumerate() {
+            let pins = self.uart_pins(4 * i);
+            oe |= pins;
+            if pins != 0 && uart.tx_pad(now) {
+                out |= pins;
+            }
+        }
+        if oe == 0 {
+            return (0, 0);
+        }
+        let pins = oe;
+        let (out, oe) = self.drive(out, oe);
+        let (out, oe) = self.pads.drive(out & pins, oe & pins);
+        (out & pins, oe & pins)
+    }
+    /// What the chip applies to a pad. `out` and `oe` are the resolved outputs without TXD,
+    /// whose bits are computed only for an observer.
+    pub fn pad_drive(
+        &self,
+        pin: u8,
+        out: u64,
+        oe: u64,
+        now: u64,
+        uarts: [&crate::pl011::Uart; 2],
+    ) -> mimop::board_io::PadDrive {
+        let (txd, txd_oe) = self.txd_outputs(now, uarts);
+        let bit = 1 << pin;
+        if (oe | txd_oe) & bit != 0 {
+            mimop::board_io::PadDrive::output((out & oe | txd) & bit != 0)
+        } else {
+            self.pads.pull(pin)
+        }
+    }
     fn refresh_serial_outputs(&mut self) {
         self.serial_outputs =
             self.func_mask(if self.pin_count() == 30 { 9 } else { 10 }) & 0x9249_2492_4924 != 0
@@ -158,10 +205,12 @@ impl IoBank0 {
             self.deliver(now, &w, 0, a, b);
             self.deliver(now, &w, 4, b, a);
         }
-        self.sample_cts(pads, a, b);
+        self.sample_uart_inputs(now, pads, a, b);
     }
-    pub fn sample_cts(
+    /// Bring the pad levels to the receivers: RXD where something outside drives it, and CTS.
+    pub fn sample_uart_inputs(
         &self,
+        now: u64,
         mut pads: u64,
         a: &mut crate::pl011::Uart,
         b: &mut crate::pl011::Uart,
@@ -174,6 +223,12 @@ impl IoBank0 {
                 if oe & (1 << from) != 0 {
                     pads = (pads & !(1 << to)) | (((out >> from) & 1) << to);
                 }
+            }
+        }
+        for (i, uart) in [&mut *a, &mut *b].into_iter().enumerate() {
+            let pins = self.uart_pins(4 * i + 1);
+            if pins != 0 && (pins & self.pads.mask != 0 || uart.has_rx_line()) {
+                uart.set_rx_line(self.inputs(pads) & pins != 0, now);
             }
         }
         let inputs = self.inputs(pads) & self.func_mask(2);
@@ -724,16 +779,16 @@ fn flow_control_uses_muxed_pads() {
             RxEnqueue::QueueFull { .. }
         ));
         assert_eq!(b.read_dr(), 0);
-        io.sample_cts(0, &mut a, &mut b);
+        io.sample_uart_inputs(0, 0, &mut a, &mut b);
         assert_eq!(a.next_wire_due(), 0);
         b.write(48, 0x301);
-        io.sample_cts(0, &mut a, &mut b);
+        io.sample_uart_inputs(0, 0, &mut a, &mut b);
         assert_eq!(a.read(24) & 1, 0);
         io.write(4 + 7 * 8, 2 | (1 << shift));
-        io.sample_cts(0, &mut a, &mut b);
+        io.sample_uart_inputs(0, 0, &mut a, &mut b);
         assert_eq!(a.read(24) & 1, 1);
         io.write(4 + 2 * 8, 2 | (1 << 16));
-        io.sample_cts(0, &mut a, &mut b);
+        io.sample_uart_inputs(0, 0, &mut a, &mut b);
         assert_eq!(a.read(24) & 1, 0);
     }
 }
