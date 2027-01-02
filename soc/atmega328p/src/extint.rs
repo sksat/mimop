@@ -123,7 +123,7 @@ impl AvrExtInt {
     }
     /// Whether a change on a pin of this port can set a flag.
     pub(crate) fn watches_port(&self, port: usize) -> bool {
-        self.pcicr >> port & 1 != 0
+        [self.pcmsk0, self.pcmsk1, self.pcmsk2][port] != 0
     }
     pub(crate) fn any_pending(&self) -> bool {
         ((self.eifr | self.low) & self.eimsk & 3) | (self.pcifr & self.pcicr & 7) != 0

@@ -1444,6 +1444,41 @@ fn compute_firmware_with_slice_inputs() {
     }
 }
 
+/// A frame changes PD1. PCIF2 is set at each change that PCMSK2 selects, with PCIE2 off too.
+#[test]
+fn transmitted_bits_set_the_pin_change_flag() {
+    // LDI r16,0; STS UDR0,r16; LDI r17,4; then OUT PCIFR,r17; IN r18,PCIFR; ADD r19,r18
+    let clear = [0xbb1b, 0xb32b, 0x0f32];
+    let code: Vec<_> = [0xe000, 0x9300, 0xc6, 0xe014]
+        .into_iter()
+        .chain(clear.into_iter().cycle().take(300))
+        .collect();
+    for pcicr in [0, 4] {
+        for slices in [&[700][..], &[90, 7, 31, 160, 412]] {
+            compare_program_with_inputs(
+                &code,
+                |s| {
+                    s.extint.io_write(0x68, pcicr);
+                    s.extint.io_write(0x6d, 1 << 1);
+                    s.usart0.io_write(0xc1, 0x18);
+                },
+                slices,
+                |_, _, _| {},
+            );
+        }
+    }
+    // The flag stays until an instruction looks at it.
+    compare_program_with_inputs(
+        &[0xe000, 0x9300, 0xc6],
+        |s| {
+            s.extint.io_write(0x6d, 1 << 1);
+            s.usart0.io_write(0xc1, 0x18);
+        },
+        &[60, 90, 90, 90],
+        |_, _, _| {},
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
