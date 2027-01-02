@@ -35,7 +35,7 @@ class DocumentTest(unittest.TestCase):
     def test_links_resolve(self):
         broken = []
         for document in self.documents:
-            for link in re.findall(r"\]\(([^) ]+)", prose(document)):
+            for link in re.findall(r"(?:\]\(|^\[[^\]]+\]: )([^) \n]+)", prose(document), re.M):
                 base = ROOT if link.startswith(REPOSITORY) else document.parent
                 link = link.removeprefix(REPOSITORY)
                 if re.match(r"\w+:", link):
@@ -47,6 +47,15 @@ class DocumentTest(unittest.TestCase):
                 ):
                     broken.append(f"{document.relative_to(ROOT)}: {link}")
         self.assertEqual(broken, [])
+
+    def test_reference_links_are_defined(self):
+        wrong = []
+        for document in self.documents:
+            text = re.sub(r"`[^`\n]*`", "", prose(document))
+            defined = re.findall(r"^\[([^\]]+)\]: \S", text, re.M)
+            used = set(re.findall(r"\]\[([^\]]+)\]", text))
+            wrong += [f"{document.relative_to(ROOT)}: [{name}]" for name in used - set(defined)]
+        self.assertEqual(wrong, [])
 
     def test_install_paths_are_packages(self):
         paths = [
