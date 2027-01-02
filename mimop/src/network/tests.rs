@@ -10,6 +10,8 @@ use std::{cell::RefCell, rc::Rc};
 
 /// (board, tick, pin 0, pin 1) as an instruction samples them.
 type Log = Rc<RefCell<Vec<(u64, [bool; 2])>>>;
+/// Every level that the wires bring to the pins.
+type Driven = Rc<RefCell<Vec<(u8, Option<bool>)>>>;
 
 /// A board whose instructions take the given numbers of ticks. At the end of an
 /// instruction it may change what it does to its pins.
@@ -24,6 +26,7 @@ struct Scripted {
     pads: [PadDrive; 2],
     input: [Option<bool>; 2],
     log: Log,
+    driven: Driven,
     halt_at: u64,
 }
 impl Scripted {
@@ -49,6 +52,7 @@ impl BoardInput for Scripted {
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
         self.input[usize::from(pin)] = level;
+        self.driven.borrow_mut().push((pin, level));
         Ok(())
     }
 }
@@ -122,6 +126,7 @@ struct Script {
     steps: Vec<u64>,
     writes: Vec<(u64, u8, PadDrive)>,
     follow: bool,
+    driven: Driven,
 }
 impl Script {
     fn new(hz: u64, steps: &[u64]) -> Self {
@@ -130,6 +135,7 @@ impl Script {
             steps: steps.to_vec(),
             writes: vec![],
             follow: false,
+            driven: Driven::default(),
         }
     }
     fn write(mut self, tick: u64, pin: u8, drive: PadDrive) -> Self {
@@ -153,6 +159,7 @@ impl Script {
             pads: [PadDrive::Floating; 2],
             input: [None; 2],
             log: shared.clone(),
+            driven: script.driven.clone(),
             halt_at,
         });
         network.add(id, boards.create("scripted").unwrap()).unwrap();
@@ -248,6 +255,43 @@ fn pull_resistors_reach_the_other_board() {
 }
 
 #[test]
+fn changes_at_one_moment_act_together() {
+    for order in [[0, 1], [1, 0]] {
+        let mut network = Network::new();
+        for i in order {
+            let drive = [PadDrive::High, PadDrive::Low][i];
+            Script::new(1_000_000_000, &[1])
+                .write(5, 0, drive)
+                .add(&mut network, ["a", "b"][i]);
+        }
+        let c = Script::new(1_000_000_000, &[1]);
+        c.add(&mut network, "c");
+        network
+            .connect(&[("a", "GP0"), ("b", "GP0"), ("c", "GP0")])
+            .unwrap();
+        network.run_for(10 * NS).unwrap();
+        assert_eq!(*c.driven.borrow(), [(0, Some(false))], "{order:?}");
+    }
+}
+
+#[test]
+fn a_run_counts_from_the_end_of_the_last() {
+    for pieces in [&[15][..], &[5, 5, 5], &[14, 1]] {
+        let mut network = Network::new();
+        let log = Script::new(1_000_000_000, &[10]).add(&mut network, "a");
+        for &piece in pieces {
+            network.run_for(piece * NS).unwrap();
+        }
+        assert_eq!(log.borrow().len(), 2, "{pieces:?}");
+    }
+    let mut network = Network::new();
+    let log = Script::new(1_000_000_000, &[10]).add(&mut network, "a");
+    network.step().unwrap();
+    network.run_for(10 * NS).unwrap();
+    assert_eq!(log.borrow().len(), 2);
+}
+
+#[test]
 fn topology_errors() {
     let mut network = Network::new();
     let script = Script::new(1, &[1]);
@@ -310,6 +354,7 @@ fn script() -> impl Strategy<Value = Script> {
                 steps,
                 writes,
                 follow,
+                driven: Driven::default(),
             }
         })
 }
@@ -337,9 +382,7 @@ proptest! {
         let expected = run([0, 1, 2], &[total]);
         let other = run([2, 0, 1], &pieces);
         for (a, b) in expected.iter().zip(&other) {
-            // Pieces overshoot, so the second run may be longer.
-            prop_assert!(b.len() >= a.len());
-            prop_assert_eq!(a, &b[..a.len()]);
+            prop_assert_eq!(a, b);
         }
     }
 }

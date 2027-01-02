@@ -87,7 +87,7 @@ One entry for each board.
 
 | Key | |
 |---|---|
-| `connect` | The pins that the wire connects, each as `board.pin`, for example `["a.GP2", "b.D2"]` |
+| `connect` | The pins that the wire connects, each as `board.pin`, for example `["a.GP2", "b.D2"]`. They may be on one board |
 
 ### `[scenario]`
 
@@ -150,7 +150,7 @@ wire is low.
 |---|---|
 | End of the run | After 10 ms, or after `--timeout` as a time such as `200ms`. A board that halts ends the run with status 1 |
 | Options | `--timeout`, `--verbose`, `--mmio`, `--op-limits` and `--fault-policy`. They hold for all boards |
-| Not supported yet | Scenarios, `mimop check`, saved states, debuggers and the browser client |
+| Not supported yet with several boards or `[[wires]]` | Scenarios, `mimop check`, saved states, debuggers and the browser client |
 | Wires | Digital levels of outputs. A pull-up resistor of one board does not reach the others yet |
 
 In Rust, `mimop::network::Network` runs the same boards and wires.

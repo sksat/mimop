@@ -1,4 +1,4 @@
-//! `mimop run` for a project with several boards.
+//! `mimop run` for a project with several boards or wires between pins.
 use crate::{limit::Limit, run::RunArgs};
 use clap::{ArgMatches, CommandFactory, parser::ValueSource};
 use mimop::{network::NetworkError, project::Wire};
@@ -57,6 +57,12 @@ fn execute(args: &Network, command: &str, given: &ArgMatches) -> Result<i32, Str
         network
             .add_board(id, prepared.sys, prepared.components)
             .map_err(|e| e.to_string())?;
+        if let Some(spec) = &args.usb_peer {
+            let peer = crate::resolve_project::peer_input(spec)?;
+            network
+                .input(id, mimop::record::input::Action::Usb(peer))
+                .map_err(|e| e.to_string())?;
+        }
         output.push(Output { id, line: vec![] });
     }
     for wire in &args.wires {
@@ -65,13 +71,16 @@ fn execute(args: &Network, command: &str, given: &ArgMatches) -> Result<i32, Str
     }
     let interrupt = crate::interrupt::install()?;
     let mut failure = None;
-    while network.time() < time && failure.is_none() {
+    let mut elapsed = Duration::ZERO;
+    while elapsed < time && failure.is_none() {
         if interrupt.load(Ordering::Relaxed) {
             output.iter_mut().for_each(Output::end);
             eprintln!("error: interrupted at {:?}", network.time());
             return Ok(crate::interrupt::EXIT_CODE);
         }
-        failure = network.run_for(SLICE.min(time - network.time())).err();
+        let slice = SLICE.min(time - elapsed);
+        failure = network.run_for(slice).err();
+        elapsed += slice;
         for conflict in network.take_conflicts() {
             eprintln!(
                 "warning: two outputs drive {} to different levels at {:?}",
@@ -117,7 +126,9 @@ fn execute(args: &Network, command: &str, given: &ArgMatches) -> Result<i32, Str
 
 fn check_options(command: &str, given: &ArgMatches) -> Result<(), String> {
     if command != "run" {
-        return Err(format!("mimop {command} needs a project with one board"));
+        return Err(format!(
+            "mimop {command} needs a project with one board and no [[wires]]"
+        ));
     }
     let arguments = crate::cli::Arguments::command();
     let arguments = arguments.find_subcommand(command).expect("parsed command");
@@ -125,7 +136,7 @@ fn check_options(command: &str, given: &ArgMatches) -> Result<(), String> {
         let id = arg.get_id().as_str();
         if !SHARED.contains(&id) && given.value_source(id) == Some(ValueSource::CommandLine) {
             return Err(format!(
-                "--{} is for one board, and the project has several",
+                "--{} is not for projects with several boards or [[wires]]",
                 arg.get_long().unwrap_or(id)
             ));
         }

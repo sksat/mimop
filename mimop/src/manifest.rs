@@ -28,9 +28,17 @@ pub struct ProjectBoard<F> {
 pub type Wire = Vec<(String, String)>;
 
 impl<F> Project<F> {
-    /// The board of a project that has only one.
+    /// Whether the project needs a [`Network`](crate::network::Network) to run.
+    pub fn is_network(&self) -> bool {
+        self.boards.len() > 1 || !self.wires.is_empty()
+    }
+    /// The board of a project that has only one, without wires between its own pins.
     pub fn single_board(&self) -> Result<&ProjectBoard<F>, ProjectError> {
         match &self.boards[..] {
+            [_] if !self.wires.is_empty() => Err(ProjectError::Invalid(format!(
+                "the project '{}' has [[wires]], and only `mimop run` connects them",
+                self.name
+            ))),
             [board] => Ok(board),
             _ => Err(ProjectError::Invalid(format!(
                 "the project '{}' has {} boards, and this needs a project with one",

@@ -114,6 +114,8 @@ pub struct Network {
     /// Changes that have not reached the other boards, by time, board and pad.
     pending: BTreeMap<(Time, usize, usize), PadDrive>,
     conflicts: Vec<Conflict>,
+    /// The end of the last run, which the boards may have overshot.
+    end: Time,
 }
 
 /// The level of a wire, and whether outputs disagree. Low wins such a conflict, as it usually
@@ -320,27 +322,45 @@ impl Network {
         Ok(())
     }
 
-    /// Run every board for a time. A board that halts stops the run.
+    /// Run every board for a time, counted from the end of the last run. Instructions are not
+    /// split, so [`time`](Self::time) may be a little later. A board that halts stops the run.
     pub fn run_for(&mut self, duration: Duration) -> Result<(), NetworkError> {
-        let end = self.now() + duration.as_nanos() * ATTO_PER_NS;
-        while self.now() < end {
-            self.step()?;
+        self.end += duration.as_nanos() * ATTO_PER_NS;
+        while self.now() < self.end {
+            self.step_boards()?;
         }
         Ok(())
     }
 
-    /// Run one instruction on each board that is furthest behind.
+    /// Run one instruction on each board that is furthest behind. The next
+    /// [`run_for`](Self::run_for) counts from there.
     pub fn step(&mut self) -> Result<(), NetworkError> {
+        self.step_boards()?;
+        self.end = self.end.max(self.now());
+        Ok(())
+    }
+    fn step_boards(&mut self) -> Result<(), NetworkError> {
         let now = self.now();
         // No board can change a pad at or before `now` any more.
         while let Some(entry) = self.pending.first_entry()
             && entry.key().0 <= now
         {
-            let ((at, member, pad), drive) = entry.remove_entry();
-            let pad = &mut self.members[member].pads[pad];
-            pad.visible = drive;
-            let net = pad.net;
-            self.settle(net, at).map_err(|e| self.input_error(e))?;
+            let at = entry.key().0;
+            let mut nets = vec![];
+            // Changes at one moment act together, whichever board comes first.
+            while let Some(entry) = self.pending.first_entry()
+                && entry.key().0 == at
+            {
+                let ((_, member, pad), drive) = entry.remove_entry();
+                let pad = &mut self.members[member].pads[pad];
+                pad.visible = drive;
+                if !nets.contains(&pad.net) {
+                    nets.push(pad.net);
+                }
+            }
+            for net in nets {
+                self.settle(net, at).map_err(|e| self.input_error(e))?;
+            }
         }
         for index in 0..self.members.len() {
             let member = &mut self.members[index];

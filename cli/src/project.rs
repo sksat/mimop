@@ -53,9 +53,9 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
         inside(&root, &root.join(name))
     })
     .map_err(|e| format!("{}: {e}", root.display()))?;
-    if project.boards.len() > 1 {
+    if project.is_network() {
         if args.board.is_some() {
-            return Err("--board is for one board, and the project has several".into());
+            return Err("--board is not for projects with several boards or [[wires]]".into());
         }
         let boards = project
             .boards
@@ -67,7 +67,9 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
             })
             .collect::<Result<_, String>>()?;
         if project.scenario.is_some() {
-            return Err("mimop.toml: a scenario needs a project with one board".into());
+            return Err(
+                "mimop.toml: a scenario needs a project with one board and no [[wires]]".into(),
+            );
         }
         args.network = Some(crate::network_cmd::Network {
             boards,

@@ -57,6 +57,27 @@ fn boards_run_together() {
     assert!(stderr.contains("Elapsed: 3ms"), "{stderr}");
 }
 
+/// Two pins of one board, and a USB device that this firmware does not use.
+#[test]
+fn a_wire_on_one_board() {
+    let text = MANIFEST.split("[[boards]]\nid = 'b'").next().unwrap();
+    let text = format!("{text}usb_peer = 'keyboard'\n[[wires]]\nconnect = ['a.GP2', 'a.GP3']\n");
+    let Some(dir) = project("network-loop", &text) else {
+        return;
+    };
+    let (output, stderr) = mimop(&dir, &["run"]);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(output.stdout, b"a: 10 round trips\n");
+    let text = text.replace("keyboard", "toaster");
+    std::fs::write(dir.join("mimop.toml"), text).unwrap();
+    let (output, stderr) = mimop(&dir, &["run"]);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("a: invalid argument: expected USB keyboard"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn outputs_on_one_wire_are_reported() {
     let text = MANIFEST
@@ -92,8 +113,8 @@ fn errors() {
     };
     for (args, message) in [
         (&["run", "--timeout", "100tick"][..], "--timeout as a time"),
-        (&["run", "--board", "pico"], "--board is for one board"),
-        (&["run", "--vcd", "x.vcd"], "--vcd is for one board"),
+        (&["run", "--board", "pico"], "--board is not for projects"),
+        (&["run", "--vcd", "x.vcd"], "--vcd is not for projects"),
         (&["check"], "needs a project with one board"),
     ] {
         let (output, stderr) = mimop(&dir, args);
