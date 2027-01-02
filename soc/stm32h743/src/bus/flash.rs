@@ -44,9 +44,7 @@ impl Stm32h743Bus {
                 .attention
                 .set_unsupported_if_absent(|| format!("unsupported: {reason} at {address:#010x}")),
         }
-        if self.break_locks & 8 != 0 {
-            self.refresh_ecc_break();
-        }
+        self.update_breaks();
         Ok(())
     }
     pub(super) fn master_allowed(&mut self, a: u32, n: usize, write: bool) -> bool {

@@ -34,7 +34,7 @@ impl Stm32l476Bus {
         self.route_rtc_wakeup();
         let new = self.rtc_lines();
         if old != new {
-            self.exti.rtc(old, new);
+            self.exti.internal(old, new);
             self.dirty.exti = true;
         }
         self.rtc.schedule(!self.power.stopped());

@@ -16,7 +16,7 @@ struct Bank {
     pending: u32,
 }
 
-pub const IRQS: [usize; 11] = [137, 2, 3, 41, 6, 7, 8, 9, 10, 23, 40];
+pub const IRQS: [usize; 12] = [1, 137, 2, 3, 41, 6, 7, 8, 9, 10, 23, 40];
 
 impl Default for Exti {
     fn default() -> Self {
@@ -106,7 +106,8 @@ impl Exti {
         }
         old ^ levels
     }
-    pub(crate) fn rtc(&mut self, old: u32, new: u32) {
+    /// Edges of the configurable lines that do not come from a pad.
+    pub(crate) fn internal(&mut self, old: u32, new: u32) {
         let b = &mut self.banks[0];
         let edges = (old ^ new) & ((new & b.rising) | (old & b.falling));
         b.pending |= edges & b.imr;
@@ -117,6 +118,7 @@ impl Exti {
     }
     const fn mask(irq: usize) -> u32 {
         match irq {
+            1 => 1 << 16,
             137 => 3 << 20,
             41 => 1 << 17,
             2 => 1 << 18,

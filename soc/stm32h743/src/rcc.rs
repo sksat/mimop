@@ -41,7 +41,11 @@ const HSION: u32 = 1;
 const CSION: u32 = 1 << 7;
 const RC48ON: u32 = 1 << 12;
 const HSEON: u32 = 1 << 16;
+const HSERDY: u32 = 1 << 17;
 const HSEBYP: u32 = 1 << 18;
+const HSECSSON: u32 = 1 << 19;
+/// HSECSSF in CIFR and HSECSSC in CICR.
+const HSECSSF: u32 = 1 << 10;
 const PLL1ON: u32 = 1 << 24;
 const PLL_ON: u32 = 0x1500_0000;
 const DIVR: [u32; 3] = [PLL1DIVR, PLL2DIVR, PLL3DIVR];
@@ -152,6 +156,10 @@ impl Rcc {
         if offset == C2_AHB3ENR {
             return Ok(());
         }
+        if offset == CICR {
+            self.regs[CIFR as usize / 4] &= !(v & lanes & HSECSSF);
+            return Ok(());
+        }
         let m = mask(offset).expect("decoded RCC register");
         let mut value = mimop_stm32_common::ip::merge(self.reg(offset), v, lanes, m);
         if offset == CIER && value != 0 {
@@ -165,6 +173,10 @@ impl Rcc {
         }
         if offset == GCR {
             value |= self.reg(GCR)
+        }
+        if offset == CR {
+            // Only a reset ends HSECSSON.
+            value |= self.reg(CR) & HSECSSON;
         }
         if offset == CSR {
             value = (value & 1) * 3;
@@ -262,6 +274,31 @@ impl Rcc {
         next.regs[BDCR as usize / 4] = self.reg(BDCR);
         next.regs[RSR as usize / 4] = self.reg(RSR) | cause.rsr();
         *self = next;
+    }
+
+    /// A failure of HSE that the clock security system sees (RM0433 §8.5.3).
+    pub(crate) fn fail_hse(&mut self) -> Result<bool, &'static str> {
+        const WATCHED: u32 = HSECSSON | HSERDY;
+        if self.reg(CR) & WATCHED != WATCHED {
+            return Ok(false);
+        }
+        let pll = self.reg(PLLCKSELR) & 3 == 2;
+        let sysclk = self.reg(CFGR) >> 3 & 7;
+        let cr = &mut self.regs[CR as usize / 4];
+        *cr &= !(HSEON | HSERDY);
+        if pll {
+            *cr &= !(PLL_ON * 3);
+        }
+        if sysclk == 2 || sysclk == 3 && pll {
+            *cr |= HSION;
+            self.regs[CFGR as usize / 4] &= !0x3f;
+        }
+        self.regs[CIFR as usize / 4] |= HSECSSF;
+        self.update().map(|()| true)
+    }
+    /// HSECSSF holds the NMI and the system break.
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.reg(CIFR) & HSECSSF != 0
     }
 
     fn hsi(&self) -> u32 {

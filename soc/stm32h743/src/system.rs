@@ -149,6 +149,22 @@ impl Stm32h743System {
     pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.bus.last_watchdog_reset
     }
+    /// Stop the HSE clock while the clock security system watches it. Without
+    /// HSECSSON and HSERDY the failure is not detected and nothing changes.
+    pub fn inject_hse_failure(&mut self) -> bool {
+        self.boundary_dirty = true;
+        self.bus.fail_hse()
+    }
+    /// Set the VDD that the programmable voltage detector compares. 3300 mV initially.
+    pub fn set_vdd_mv(&mut self, mv: u32) {
+        self.boundary_dirty = true;
+        self.bus.set_vdd_mv(mv);
+    }
+    /// Set the voltage of PVD_IN (PB7). 0 mV initially.
+    pub fn set_pvd_in_mv(&mut self, mv: u32) {
+        self.boundary_dirty = true;
+        self.bus.set_pvd_in_mv(mv);
+    }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
     }
@@ -676,7 +692,7 @@ impl Stm32h743System {
     #[cold]
     fn exception_halt(&mut self, reason: String) {
         if reason.starts_with("lockup:") {
-            self.bus.core_lockup(self.tick);
+            self.bus.core_lockup();
         }
         self.halt = Some(reason);
     }
@@ -768,6 +784,8 @@ impl Stm32h743System {
         {
             self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
         }
+        // The NMI repeats until firmware clears HSECSSF (RM0433 §8.5.3).
+        self.scs.hold_nmi(self.bus.clock_failed());
         let changed = self.bus.take_line_change();
         let serial = std::mem::take(&mut self.bus.usart_lines_dirty);
         if serial != 0 {

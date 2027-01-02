@@ -146,7 +146,7 @@ impl Stm32h743Bus {
         }
         let lines = self.rtc_lines();
         if lines != old {
-            self.exti.rtc(old, lines);
+            self.exti.internal(old, lines);
             self.lines_dirty = true;
             self.exti_lines_dirty = true;
         }

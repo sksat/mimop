@@ -7,11 +7,57 @@ impl Stm32g071Bus {
     pub(super) fn read_power(&self, o: u32) -> u32 {
         let idx = (o / 4) as usize;
         self.pwr.get(idx).copied().unwrap_or(0)
-            | if idx == 4 && self.exti.rtc_active() {
-                1 << 15
-            } else {
-                0
+            | match idx {
+                4 if self.exti.rtc_active() => 1 << 15,
+                5 if self.pvd.output() => 1 << 11,
+                _ => 0,
             }
+    }
+    /// RM0444 §4.2.2. PVDRT 7 compares PVD_IN (PB7) with VREFINT.
+    pub(super) fn update_pvd(&mut self) {
+        const FALLING: [u32; 8] = [2000, 2200, 2400, 2500, 2600, 2800, 2900, 2900];
+        const RISING: [u32; 7] = [2100, 2200, 2500, 2600, 2700, 2900, 3000];
+        let cr2 = self.pwr[1];
+        let fall = FALLING[(cr2 >> 1 & 7) as usize];
+        let (mv, window) = match RISING.get((cr2 >> 4 & 7) as usize) {
+            Some(&rise) => (self.pvd.vdd_mv(), [fall, rise.max(fall)]),
+            None => (
+                self.comp.pads[4].unwrap_or(0),
+                [self.adc.internal.reference.unwrap_or(1212); 2],
+            ),
+        };
+        if self.pvd.compare(mv, (cr2 & 1 != 0).then_some(window)) {
+            let low = u32::from(self.pvd.output()) << 16;
+            self.exti.internal(low ^ 1 << 16, low);
+            self.update_breaks();
+        }
+    }
+    /// VDD as the programmable voltage detector sees it.
+    pub(crate) fn set_vdd_mv(&mut self, mv: u32) {
+        self.pvd.set_vdd_mv(mv);
+        self.update_pvd();
+    }
+    /// RM0444 §2.3. The error sets SRAM_PEF.
+    pub(crate) fn sram_parity_error(&mut self) -> bool {
+        const PARITY_OFF: u32 = 1 << 22;
+        if self.programmer.options() & PARITY_OFF != 0 {
+            return false;
+        }
+        self.syscfg2 |= 1 << 8;
+        self.update_breaks();
+        true
+    }
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        self.invalidate_event_cache();
+        self.serial.sync(self.tick);
+        self.sync_rtc();
+        if !self.rcc.fail_hse() {
+            return false;
+        }
+        self.bind_rtc();
+        self.sync_watchdogs(self.tick);
+        self.clock_tree_changed();
+        true
     }
     pub(crate) fn resets(&self) -> bool {
         self.stopped && self.pwr[0] & 7 >= 3

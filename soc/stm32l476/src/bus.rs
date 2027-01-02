@@ -70,6 +70,8 @@ pub struct Stm32l476Bus {
     pub(crate) ascr: [u16; 8],
     pub(crate) syscfg: Syscfg,
     lockup_break: bool,
+    break_active: bool,
+    pvd: mimop_stm32_common::power::VoltageDetector,
     exti: Exti,
     pub(crate) power: PowerState,
     tim: [Tim; TimId::ALL.len()],
@@ -286,6 +288,8 @@ impl Stm32l476Bus {
             ascr: [0; 8],
             syscfg: Syscfg::default(),
             lockup_break: false,
+            break_active: false,
+            pvd: Default::default(),
             exti: Exti::default(),
             power: PowerState::Run,
             comp: Default::default(),
@@ -311,9 +315,13 @@ impl Stm32l476Bus {
         bus.sample_exti(true);
         bus
     }
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.rcc.clock_failed()
+    }
     pub(crate) fn inherit_analog(&mut self, old: &Self) {
         self.adc.internal = old.adc.internal;
         self.comp.pads = old.comp.pads;
+        self.pvd.set_vdd_mv(old.pvd.vdd_mv());
         self.adc.inputs = old.adc.inputs;
     }
     pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
@@ -378,7 +386,7 @@ impl Stm32l476Bus {
         let optr = bus.programmer.options();
         if (optr ^ self.programmer.options()) & 0x0100_0700 != 0 {
             bus.attention.push_op_limit((
-                "FLASH_OPTR BOR and SRAM2 parity effects unavailable".into(),
+                "FLASH_OPTR BOR and uninitialized SRAM2 parity effects unavailable".into(),
                 format!("OPTR={optr:#010x}"),
             ));
         }
@@ -407,6 +415,7 @@ impl Stm32l476Bus {
         self.adc.sync(self.now);
         if (200..205).contains(&channel) {
             self.comp.pads[(channel - 200) as usize] = millivolts.map(|v| v.min(3300));
+            self.update_pvd();
         } else if channel >= 250 {
             self.adc.internal.set(channel, millivolts);
         } else if let 1..=16 = channel {
@@ -1032,6 +1041,7 @@ impl Stm32l476Bus {
             }
             APB1RSTR1 if reset & (1 << crate::rcc::bit::PWREN) != 0 => {
                 self.pwr = Pwr::default();
+                self.update_pvd();
                 self.check_limits();
             }
             APB2RSTR if reset & (1 << crate::rcc::bit::SYSCFGEN) != 0 => {
@@ -1065,7 +1075,9 @@ impl Stm32l476Bus {
         }
         if matches!(off, APB1ENR1 | APB2ENR | APB1RSTR1 | APB2RSTR | CFGR) {
             self.refresh_timers();
-            self.flash_break(self.now);
+            self.update_breaks();
+        } else if off == CICR {
+            self.update_breaks();
         }
         if matches!(off, AHB2RSTR | APB1ENR1 | APB2ENR | APB1RSTR1 | APB2RSTR) {
             self.rebuild_timer_routes();
@@ -1271,7 +1283,7 @@ impl Stm32l476Bus {
             self.deadline.set(None);
             self.analog_breaks();
         }
-        self.exti.rtc(old << 21, raw << 21);
+        self.exti.internal(old << 21, raw << 21);
         self.dirty.exti |= old != raw;
     }
 }

@@ -466,7 +466,7 @@ impl Stm32h743Bus {
         }
         self.adc.comp_flags |= (!old & new) << 16;
         if old != new {
-            self.exti.rtc(old << 20, new << 20);
+            self.exti.internal(old << 20, new << 20);
             self.exti_lines_dirty = true;
             self.lines_dirty = true;
         }

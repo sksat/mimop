@@ -328,15 +328,23 @@ impl Stm32h743Bus {
         }
     }
 
-    pub(crate) fn core_lockup(&mut self, now: Tick) {
+    pub(crate) fn core_lockup(&mut self) {
         if self.break_locks & 64 != 0 {
             self.lockup_break = true;
-            self.system_break(true, now);
+            self.update_breaks();
         }
     }
-    pub(super) fn system_break(&mut self, memory_fault: bool, now: Tick) {
-        // Clearing an ECC flag must not release a break that lockup still holds.
-        let active = memory_fault || self.lockup_break;
+    /// RM0433 §12.3.6 (SYSCFG_CFGR) connects the lockable sources. A failed HSE always breaks.
+    pub(super) fn update_breaks(&mut self) {
+        let active = self.lockup_break
+            || self.rcc.clock_failed()
+            || self.break_locks & 4 != 0 && self.pvd.output()
+            || self.memory_fault();
+        if !active && !self.break_active {
+            return;
+        }
+        self.break_active = active;
+        let now = self.now;
         for id in [
             TimId::Tim1,
             TimId::Tim8,

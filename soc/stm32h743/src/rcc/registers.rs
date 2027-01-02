@@ -19,6 +19,9 @@ pub const D2CCIP1R: u32 = 0x50;
 pub const D2CCIP2R: u32 = 0x54;
 pub const D3CCIPR: u32 = 0x58;
 pub const CIER: u32 = 0x60;
+/// Only HSECSSF is modelled.
+pub const CIFR: u32 = 0x64;
+pub const CICR: u32 = 0x68;
 pub const BDCR: u32 = 0x70;
 pub const GCR: u32 = 0xa0;
 pub const WW1RSC: u32 = 1;
@@ -95,7 +98,7 @@ pub(super) fn mask(offset: u32) -> Option<u32> {
         BDCR => 0x1833d,
         GCR => WW1RSC,
         CSR => 1,
-        RSR | C2_AHB3ENR => 0,
+        RSR | C2_AHB3ENR | CIFR | CICR => 0,
         AHB3ENR => 0x15031,
         AHB1ENR | AHB1LPENR => 0x1e03_8023,
         AHB2ENR | AHB2LPENR => 0xe000_0271,

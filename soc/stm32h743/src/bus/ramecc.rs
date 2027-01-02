@@ -125,24 +125,25 @@ impl Stm32h743Bus {
     pub(super) fn refresh_ramecc(&mut self) {
         self.ramecc_irq = self.ramecc.iter().any(Ramecc::irq);
         self.lines_dirty = true;
-        self.refresh_ecc_break();
+        self.update_breaks();
     }
-    pub(super) fn refresh_ecc_break(&mut self) {
-        // RM0433 §§3.3.3, 12.3.6. DTCM and SRAM1/2 each span two monitors.
-        if self.break_locks & 0xfe88 != 0 {
-            let mut faults = u32::from(self.flash_if.double_ecc()) << 3;
-            for (bank, bits) in
-                self.ramecc
-                    .iter()
-                    .zip([&[15, 14, 13, 13][..], &[12, 12, 11, 11, 10], &[9, 7]])
-            {
-                for (i, &bit) in bits.iter().enumerate() {
-                    if bank.read(0x24 + 32 * i as u32) & 2 != 0 {
-                        faults |= 1 << bit;
-                    }
+    /// Locked double errors. RM0433 §§3.3.3, 12.3.6: DTCM and SRAM1/2 each span two monitors.
+    pub(super) fn memory_fault(&self) -> bool {
+        if self.break_locks & 0xfe88 == 0 {
+            return false;
+        }
+        let mut faults = u32::from(self.flash_if.double_ecc()) << 3;
+        for (bank, bits) in
+            self.ramecc
+                .iter()
+                .zip([&[15, 14, 13, 13][..], &[12, 12, 11, 11, 10], &[9, 7]])
+        {
+            for (i, &bit) in bits.iter().enumerate() {
+                if bank.read(0x24 + 32 * i as u32) & 2 != 0 {
+                    faults |= 1 << bit;
                 }
             }
-            self.system_break(faults & self.break_locks != 0, self.now);
         }
+        faults & self.break_locks != 0
     }
 }

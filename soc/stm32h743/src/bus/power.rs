@@ -4,6 +4,59 @@ use mimop_stm32_common::ip::dma_channel::ChannelDmaPort;
 use usart::bit::{CR1_UE, CR1_UESM};
 
 impl Stm32h743Bus {
+    pub(super) fn read_power(&self, offset: u32) -> Option<u32> {
+        let pvdo = u32::from(offset == 4 && self.pvd.output()) << 4;
+        self.pwr.read(offset).map(|v| v | pvdo)
+    }
+    /// RM0433 §6.5.3 and PWR_CR1.PLS, with the 100 mV hysteresis of DS12110.
+    /// PLS 7 compares PVD_IN with VREFINT.
+    pub(super) fn update_pvd(&mut self) {
+        const THRESHOLDS: [u32; 7] = [1950, 2100, 2250, 2400, 2550, 2700, 2850];
+        const VREFINT_MV: u32 = 1216;
+        let cr1 = self.pwr.read(0).unwrap_or(0);
+        let (mv, window) = match THRESHOLDS.get((cr1 >> 5 & 7) as usize) {
+            Some(&fall) => (self.pvd.vdd_mv(), [fall, fall + 100]),
+            None => (self.pvd_in_mv, [VREFINT_MV; 2]),
+        };
+        if self.pvd.compare(mv, (cr1 & 1 << 4 != 0).then_some(window)) {
+            let low = u32::from(self.pvd.output()) << 16;
+            self.exti.internal(low ^ 1 << 16, low);
+            self.exti_lines_dirty = true;
+            self.lines_dirty = true;
+            self.update_breaks();
+        }
+    }
+    /// VDD as the programmable voltage detector sees it.
+    pub(crate) fn set_vdd_mv(&mut self, mv: u32) {
+        self.pvd.set_vdd_mv(mv);
+        self.update_pvd();
+    }
+    /// Voltage at PVD_IN (PB7).
+    pub(crate) fn set_pvd_in_mv(&mut self, mv: u32) {
+        self.pvd_in_mv = mv;
+        self.update_pvd();
+    }
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        self.sync_rtc(self.now);
+        match self.rcc.fail_hse().and_then(|failed| {
+            if failed {
+                self.sync_watchdogs(self.now);
+                self.schedule_rtc();
+                self.refresh()?;
+                self.check_limits()?;
+            }
+            Ok(failed)
+        }) {
+            Ok(failed) => failed,
+            Err(reason) => {
+                self.attention.set_unsupported_if_absent(|| reason.into());
+                true
+            }
+        }
+    }
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.rcc.clock_failed()
+    }
     pub(crate) fn enter_cstop(&mut self) -> Result<(), &'static str> {
         if self.flash_if.partial() {
             return Err("FLASH WBNE prevents Stop");

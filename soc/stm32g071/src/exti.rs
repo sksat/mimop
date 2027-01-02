@@ -75,12 +75,16 @@ impl Exti {
             _ => {}
         }
     }
-    pub(crate) fn comparator(&mut self, old: u32, new: u32) {
+    /// Edges of the configurable lines that do not come from a pad.
+    pub(crate) fn internal(&mut self, old: u32, new: u32) {
         let rise = !old & new & self.rtsr;
         let fall = old & !new & self.ftsr;
         self.rpr |= rise;
         self.fpr |= fall;
         self.event |= (rise | fall) & self.emr != 0;
+    }
+    pub(crate) fn pvd_irq(&self) -> bool {
+        (self.rpr | self.fpr) & self.imr & (1 << 16) != 0
     }
     pub(crate) fn comp_irq(&self) -> bool {
         (self.rpr | self.fpr) & self.imr & 0x60000 != 0

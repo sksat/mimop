@@ -59,7 +59,7 @@ impl PollBus for Stm32h743Bus {
                 self.flash_if.next().unwrap_or(Tick(u64::MAX)),
             ),
             Target::Rcc => (self.rcc.read(offset)?, Tick(u64::MAX)),
-            Target::Pwr => (self.pwr.read(offset)?, Tick(u64::MAX)),
+            Target::Pwr => (self.read_power(offset)?, Tick(u64::MAX)),
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
                 let spi = &self.links.spi[id.index()];
                 (

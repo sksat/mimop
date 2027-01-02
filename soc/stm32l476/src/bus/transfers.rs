@@ -283,10 +283,7 @@ impl Stm32l476Bus {
             Target::Acr => self.acr,
             Target::Dbg(0) => DBGMCU_IDCODE,
             Target::Dbg(i) => self.dbg[i - 1],
-            Target::Pwr if off == crate::pwr::reg::SR1 && self.rtc_lines() != 0 => {
-                self.pwr.read(off) | (1 << 15)
-            }
-            Target::Pwr => self.pwr.read(off),
+            Target::Pwr => self.read_power(off),
             Target::Exti => self.exti.read(off),
             Target::Syscfg => self.syscfg.read(off),
             Target::Gpio(id) if off == ASCR => self.ascr[id.index()] as u32,
@@ -459,7 +456,7 @@ impl Stm32l476Bus {
                     self.attention.set_unsupported(reason.into())
                 }
                 if off == 24 {
-                    self.flash_break(self.now);
+                    self.update_breaks();
                 }
             }
             Target::Acr => {
@@ -477,6 +474,9 @@ impl Stm32l476Bus {
                     lanes
                 };
                 self.pwr.write(off, v, lanes, self.now);
+                if off == crate::pwr::reg::CR2 {
+                    self.update_pvd();
+                }
                 if (self.pwr.read(CR1) ^ old) & (LPR | VOS) != 0 {
                     self.check_limits();
                 }
@@ -495,7 +495,7 @@ impl Stm32l476Bus {
                 }
                 self.syscfg.write(off, v, lanes);
                 if off == 0x1c {
-                    self.flash_break(self.now);
+                    self.update_breaks();
                 }
                 if off == MEMRMP && self.programmer.deadline().is_some() {
                     self.attention

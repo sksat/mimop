@@ -70,21 +70,26 @@ impl Stm32l476Bus {
         }
         self.timer_cache.filters = timers;
     }
-    pub(crate) fn core_lockup(&mut self, now: Tick) {
+    pub(crate) fn core_lockup(&mut self) {
         if self.syscfg.read(0x1c) & 1 == 0 {
             return;
         }
         self.lockup_break = true;
-        self.system_break(true, now);
+        self.update_breaks();
     }
-    pub(crate) fn flash_break(&mut self, now: Tick) {
-        if self.syscfg.read(0x1c) & 8 != 0 {
-            self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
+    /// RM0351 §9.2.8 (SYSCFG_CFGR2) connects the lockable sources. A failed HSE always breaks.
+    pub(crate) fn update_breaks(&mut self) {
+        let locks = self.syscfg.read(0x1c);
+        let active = self.lockup_break
+            || self.rcc.clock_failed()
+            || locks & 2 != 0 && locks & 0x100 != 0
+            || locks & 4 != 0 && self.pvd.output()
+            || locks & 8 != 0 && self.programmer.read(24) & (1 << 31) != 0;
+        if !active && !self.break_active {
+            return;
         }
-    }
-    fn system_break(&mut self, memory_fault: bool, now: Tick) {
-        // Clearing an ECC flag must not release a break that lockup still holds.
-        let active = memory_fault || self.lockup_break;
+        self.break_active = active;
+        let now = self.now;
         for id in [
             TimId::One,
             TimId::Eight,

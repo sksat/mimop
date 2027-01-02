@@ -9,6 +9,66 @@ use crate::{
 };
 
 impl Stm32l476Bus {
+    pub(super) fn read_power(&self, off: u32) -> u32 {
+        use crate::pwr::reg::{SR1, SR2};
+        let live = match off {
+            SR1 if self.rtc_lines() != 0 => 1 << 15,
+            SR2 if self.pvd.output() => 1 << 11,
+            _ => 0,
+        };
+        self.pwr.read(off) | live
+    }
+    /// RM0351 §5.2.2. The detector has 100 mV of hysteresis. PLS 7 compares
+    /// PVD_IN (PB7) with VREFINT.
+    pub(super) fn update_pvd(&mut self) {
+        const THRESHOLDS: [u32; 7] = [2000, 2200, 2400, 2500, 2600, 2800, 2900];
+        let cr2 = self.pwr.read(crate::pwr::reg::CR2);
+        let (mv, window) = match THRESHOLDS.get((cr2 >> 1 & 7) as usize) {
+            Some(&fall) => (self.pvd.vdd_mv(), [fall, fall + 100]),
+            None => (
+                self.comp.pads[4].unwrap_or(0),
+                [self.adc.internal.reference.unwrap_or(1212); 2],
+            ),
+        };
+        if self.pvd.compare(mv, (cr2 & 1 != 0).then_some(window)) {
+            let low = u32::from(self.pvd.output()) << 16;
+            self.exti.internal(low ^ 1 << 16, low);
+            self.dirty.exti = true;
+            self.update_breaks();
+        }
+    }
+    /// VDD as the programmable voltage detector sees it.
+    pub(crate) fn set_vdd_mv(&mut self, mv: u32) {
+        self.pvd.set_vdd_mv(mv);
+        self.update_pvd();
+    }
+    /// RM0351 §2.4.1. The error sets SPF.
+    pub(crate) fn sram_parity_error(&mut self) -> bool {
+        const PARITY_OFF: u32 = 1 << 24;
+        if self.programmer.options() & PARITY_OFF != 0 {
+            return false;
+        }
+        self.syscfg.parity_error();
+        self.update_breaks();
+        true
+    }
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        self.rcc.sync(self.now);
+        self.sync_rtc();
+        if !self.rcc.fail_hse() {
+            return false;
+        }
+        self.dirty.rcc = true;
+        self.dirty.adc = true;
+        self.bind_rtc();
+        self.sync_watchdogs(self.now);
+        self.refresh_timers();
+        self.update_breaks();
+        self.refresh_serial();
+        self.bind_signal_clocks();
+        self.check_limits();
+        true
+    }
     pub(crate) fn reset_wake(&self) -> bool {
         self.pwr.read(crate::pwr::reg::SR1) & WUF != 0
             || (self.pwr.read(crate::pwr::reg::CR3) & EIWUL != 0 && self.rtc_lines() != 0)

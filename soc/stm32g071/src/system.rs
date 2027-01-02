@@ -911,10 +911,32 @@ impl Stm32g071System {
         }
         self.boundary_dirty = true;
         if double {
-            self.bus.flash_break(self.tick);
+            self.bus.update_breaks();
             self.scs.scb.set_pending(Exception::Nmi);
         }
         true
+    }
+    /// Stop the HSE clock while the clock security system watches it. Without
+    /// CSSON and HSERDY the failure is not detected and nothing changes.
+    pub fn inject_hse_failure(&mut self) -> bool {
+        self.boundary_dirty = true;
+        self.bus.fail_hse()
+    }
+    /// Report a parity error of an SRAM read. Needs RAM_PARITY_CHECK in the
+    /// option bytes. The read raises an NMI and a HardFault (RM0444 §2.3).
+    pub fn inject_sram_parity_error(&mut self) -> bool {
+        if !self.bus.sram_parity_error() {
+            return false;
+        }
+        self.boundary_dirty = true;
+        self.scs.scb.set_pending(Exception::Nmi);
+        self.scs.scb.set_pending(Exception::HardFault);
+        true
+    }
+    /// Set the VDD that the programmable voltage detector compares. 3300 mV initially.
+    pub fn set_vdd_mv(&mut self, mv: u32) {
+        self.boundary_dirty = true;
+        self.bus.set_vdd_mv(mv);
     }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
@@ -983,6 +1005,13 @@ impl Stm32g071System {
         if (self.bus.adc.irq() || self.bus.comp_irq()) && !self.scs.nvic.is_active(12) {
             self.scs.nvic.set_pending(12);
         }
+        if self.bus.pvd_irq() && !self.scs.nvic.is_active(1) {
+            self.scs.nvic.set_pending(1);
+        }
+        // The NMI repeats until firmware clears CSSF (RM0444 §5.2.9).
+        if self.bus.clock_failed() && !self.scs.is_active(Exception::Nmi) {
+            self.scs.scb.set_pending(Exception::Nmi);
+        }
         for (i, line) in self.bus.exti_irq_lines().into_iter().enumerate() {
             let irq = [5, 6, 7][i];
             if line && !self.scs.nvic.is_active(irq) {
@@ -992,7 +1021,7 @@ impl Stm32g071System {
         self.scs.nvic.clear_latch_dropped();
     }
     fn lockup(&mut self, cause: &str) {
-        self.bus.core_lockup(self.tick);
+        self.bus.core_lockup();
         self.halt = Some(format!("lockup: {cause}"));
     }
     #[cold]

@@ -205,6 +205,9 @@ pub struct Stm32h743Bus {
     pub(crate) power: PowerState,
     break_locks: u32,
     lockup_break: bool,
+    break_active: bool,
+    pvd: mimop_stm32_common::power::VoltageDetector,
+    pvd_in_mv: u32,
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
     pub(crate) exti: Exti,
@@ -459,6 +462,9 @@ impl Stm32h743Bus {
             power: PowerState::Run,
             break_locks: 0,
             lockup_break: false,
+            break_active: false,
+            pvd: Default::default(),
+            pvd_in_mv: 0,
             cccsr: 0,
             exticr: [0; 4],
             exti: Exti::default(),
@@ -1180,7 +1186,7 @@ impl Stm32h743Bus {
             return self.read_peripheral(address, width);
         };
         if CHECK && i == 0 && !self.flash_if.access(index) {
-            self.refresh_ecc_break();
+            self.update_breaks();
             self.lines_dirty = true;
             return Err(BusError::Unmapped { address });
         }
@@ -1300,7 +1306,7 @@ impl Stm32h743Bus {
                 if offset == 0x24 {
                     self.sample_ports();
                 }
-                self.pwr.read(offset).unwrap()
+                self.read_power(offset).unwrap()
             }
             Target::Adc(b) => self.read_adc(b, address),
             Target::Flash => {
@@ -1641,6 +1647,9 @@ impl Stm32h743Bus {
                 self.pwr.write(offset, shifted, lanes).and_then(|_| {
                     self.schedule_usb();
                     self.refresh_adc();
+                    if offset == 0 {
+                        self.update_pvd();
+                    }
                     if offset == 0x28 {
                         self.pwr.sample_wakeup(&self.gpio, true);
                     }
@@ -1682,7 +1691,7 @@ impl Stm32h743Bus {
             }
             Target::Syscfg if self.rcc.syscfg_enabled() && offset == 0x18 => {
                 self.break_locks |= shifted & lanes & 0xfecc;
-                self.refresh_ecc_break();
+                self.update_breaks();
                 Ok(())
             }
             Target::Syscfg if self.rcc.syscfg_enabled() => {
@@ -1871,7 +1880,7 @@ impl Stm32h743Bus {
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
         self.bind_signal_clocks();
-        self.refresh_ecc_break();
+        self.update_breaks();
         self.refresh_eth();
         self.schedule_usb();
         self.refresh_security();

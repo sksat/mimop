@@ -89,6 +89,8 @@ pub mod bit {
     pub const HSIRDY: u32 = 1 << 10;
     pub const STOPWUCK: u32 = 1 << 15;
     pub const HSEON: u32 = 1 << 16;
+    pub const CSSON: u32 = 1 << 19;
+    pub const CSSF: u32 = 1 << 8;
     pub const PLLSAI1RDY: u32 = 1 << 27;
     pub const PLLSAI2RDY: u32 = 1 << 29;
     pub const HSERDY: u32 = 1 << 17;
@@ -391,6 +393,31 @@ impl Rcc {
         }
         self.sync(now);
     }
+    /// A failure of HSE that the clock security system sees (RM0351 §6.2.10).
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        const WATCHED: u32 = CSSON | HSERDY;
+        if self.read(CR) & WATCHED != WATCHED {
+            return false;
+        }
+        let pll = field(self.read(CFGR), SWS) == 3 && self.read(PLLCFGR) & PLLSRC == 3;
+        *self.word(CR) &= !(HSEON | HSERDY);
+        if pll {
+            *self.word(CR) &= !(PLLON | PLLRDY);
+        }
+        if pll || field(self.read(CFGR), SWS) == 2 {
+            let hsi = self.read(CFGR) & STOPWUCK != 0;
+            *self.word(CR) |= if hsi { HSION | HSIRDY } else { MSION | MSIRDY };
+            let source = u32::from(hsi);
+            *self.word(CFGR) = self.read(CFGR) & !(SW | SWS) | source | source << 2;
+        }
+        *self.word(CIFR) |= CSSF;
+        self.update();
+        true
+    }
+    /// CSSF holds the NMI and the system break.
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.read(CIFR) & CSSF != 0
+    }
     pub(crate) fn wake(&mut self) {
         let hsi = self.read(CFGR) & STOPWUCK != 0;
         let cr = self.word(CR);
@@ -481,6 +508,8 @@ impl Rcc {
                 if active == 3 {
                     next |= PLLON;
                 }
+                // Only a reset or a failure of HSE ends CSSON.
+                next |= old & CSSON;
                 if next & MSIPLLEN != 0 && self.read(BDCR) & LSERDY == 0 {
                     self.unsupported = Some("STM32L476 MSIPLLEN requires LSERDY");
                     return;

@@ -61,7 +61,7 @@ impl Stm32l476Bus {
         if dirty.exti {
             for irq in crate::nvic::irq::EXTI_GPIO
                 .into_iter()
-                .chain([2, 3, 41, 64])
+                .chain([1, 2, 3, 41, 64])
             {
                 nvic.set_line(irq, self.exti_irq(irq));
             }

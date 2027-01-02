@@ -86,7 +86,8 @@ impl Exti {
             _ => *self.word(off) = merge(self.read(off), value, lanes, mask),
         }
     }
-    pub(crate) fn rtc(&mut self, old: u32, new: u32) {
+    /// Edges of the configurable lines that do not come from a pad.
+    pub(crate) fn internal(&mut self, old: u32, new: u32) {
         let edges = (!old & new & self.read(RTSR1)) | (old & !new & self.read(FTSR1));
         *self.word(PR1) |= edges;
         self.event |= edges & self.read(EMR1) != 0;
@@ -111,6 +112,7 @@ impl Exti {
     }
     pub fn irq_level(&self, irq: usize) -> bool {
         let group = match irq {
+            1 => 1 << 16,
             2 => 1 << 19,
             3 => 1 << 20,
             41 => 1 << 18,
@@ -139,6 +141,9 @@ impl Syscfg {
     }
     pub fn read(&self, off: u32) -> u32 {
         self.0[off as usize / 4]
+    }
+    pub(crate) fn parity_error(&mut self) {
+        self.0[7] |= 1 << 8;
     }
     pub fn write(&mut self, off: u32, v: u32, lanes: u32) {
         let i = off as usize / 4;

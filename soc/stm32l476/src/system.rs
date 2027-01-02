@@ -118,10 +118,31 @@ impl Stm32l476System {
         self.boundary_dirty = true;
         self.bus.mark_flash_irq();
         if double {
-            self.bus.flash_break(self.tick);
+            self.bus.update_breaks();
             let _ = self.scs.write(0xe000ed04, 1 << 31);
         }
         true
+    }
+    /// Stop the HSE clock while the clock security system watches it. Without
+    /// CSSON and HSERDY the failure is not detected and nothing changes.
+    pub fn inject_hse_failure(&mut self) -> bool {
+        self.boundary_dirty = true;
+        self.bus.fail_hse()
+    }
+    /// Report a parity error of an SRAM2 read, which raises an NMI (RM0351
+    /// §2.4.1). Needs SRAM2_PE in the option bytes.
+    pub fn inject_sram_parity_error(&mut self) -> bool {
+        if !self.bus.sram_parity_error() {
+            return false;
+        }
+        self.boundary_dirty = true;
+        self.scs.hold_nmi(true);
+        true
+    }
+    /// Set the VDD that the programmable voltage detector compares. 3300 mV initially.
+    pub fn set_vdd_mv(&mut self, mv: u32) {
+        self.boundary_dirty = true;
+        self.bus.set_vdd_mv(mv);
     }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
@@ -547,7 +568,7 @@ impl Stm32l476System {
     #[cold]
     fn exception_halt(&mut self, reason: String) {
         if reason.starts_with("lockup:") {
-            self.bus.core_lockup(self.tick);
+            self.bus.core_lockup();
         }
         self.halt = Some(reason);
     }
@@ -636,6 +657,8 @@ impl Stm32l476System {
         {
             self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
         }
+        // The NMI repeats until firmware clears CSSF (RM0351 §6.2.10).
+        self.scs.hold_nmi(self.bus.clock_failed());
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();

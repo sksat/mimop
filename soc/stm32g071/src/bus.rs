@@ -178,6 +178,8 @@ pub struct Stm32g071Bus {
     vref: mimop_stm32_common::ip::vrefbuf::Vrefbuf,
     syscfg2: u32,
     lockup_break: bool,
+    break_active: bool,
+    pvd: mimop_stm32_common::power::VoltageDetector,
     dbgmcu: [u32; 4],
     #[serde(rename = "halt")]
     attention: BusAttention,
@@ -451,6 +453,8 @@ impl Stm32g071Bus {
             vref: Default::default(),
             syscfg2: 0,
             lockup_break: false,
+            break_active: false,
+            pvd: Default::default(),
             dbgmcu: [0x460, 0, 0, 0],
             attention: BusAttention::default(),
             tick: Tick(0),
@@ -490,6 +494,7 @@ impl Stm32g071Bus {
     }
     pub(crate) fn inherit_analog(&mut self, old: &Self) {
         self.comp.pads = old.comp.pads;
+        self.pvd.set_vdd_mv(old.pvd.vdd_mv());
         self.adc.inherit_voltages(&old.adc);
     }
     pub(crate) fn auxiliary_voltage(&self, ch: u8) -> Option<u32> {
@@ -556,7 +561,7 @@ impl Stm32g071Bus {
         let optr = fresh.programmer.options();
         if (optr ^ self.programmer.options()) & 0x3840_1f00 != 0 {
             fresh.attention.push_op_limit((
-                "FLASH_OPTR BOR, RAM parity and reset pin effects unavailable".into(),
+                "FLASH_OPTR BOR, uninitialized RAM parity and reset pin effects unavailable".into(),
                 format!("OPTR={optr:#010x}"),
             ));
         }
@@ -610,6 +615,7 @@ impl Stm32g071Bus {
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
         if (200..205).contains(&channel) {
             self.comp.pads[(channel - 200) as usize] = millivolts.map(|v| v.min(3300));
+            self.update_pvd();
         } else {
             self.adc.set_voltage(channel, millivolts);
         }
@@ -1569,7 +1575,7 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "serial={:?};gpio={:?};usart={:?};tim={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};lockup_break={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
+            "serial={:?};gpio={:?};usart={:?};tim={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};lockup_break={};pvd={:?};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
             self.serial,
             self.gpio,
             self.usart,
@@ -1583,6 +1589,7 @@ impl Stm32g071Bus {
             self.syscfg,
             self.syscfg2,
             self.lockup_break,
+            self.pvd,
             self.dbgmcu,
             self.pin_tx,
             self.programmer,
@@ -1596,21 +1603,26 @@ impl Stm32g071Bus {
             self.usart[2..].iter().any(Usart::irq_line),
         ]
     }
-    pub(crate) fn core_lockup(&mut self, now: Tick) {
+    pub(crate) fn core_lockup(&mut self) {
         if self.syscfg2 & 1 == 0 {
             return;
         }
         self.lockup_break = true;
-        self.system_break(true, now);
+        self.update_breaks();
     }
-    pub(crate) fn flash_break(&mut self, now: Tick) {
-        if self.syscfg2 & 8 != 0 {
-            self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
+    /// RM0444 §8.1.2 (SYSCFG_CFGR2) connects the lockable sources. A failed HSE always breaks.
+    pub(crate) fn update_breaks(&mut self) {
+        let locks = self.syscfg2;
+        let active = self.lockup_break
+            || self.rcc.clock_failed()
+            || locks & 2 != 0 && locks & 0x100 != 0
+            || locks & 4 != 0 && self.pvd.output()
+            || locks & 8 != 0 && self.programmer.read(24) & (1 << 31) != 0;
+        if !active && !self.break_active {
+            return;
         }
-    }
-    fn system_break(&mut self, memory_fault: bool, now: Tick) {
-        // Clearing an ECC flag must not release a break that lockup still holds.
-        let active = memory_fault || self.lockup_break;
+        self.break_active = active;
+        let now = self.tick;
         for id in [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen] {
             self.tim[id.index()].system_break(active, now);
             self.invalidate_timer(id.index());
@@ -1685,6 +1697,39 @@ impl Stm32g071Bus {
             self.next_due.set(None);
         }
         value
+    }
+    fn clock_tree_changed(&mut self) {
+        if let Some(s) = self.rcc.unsupported() {
+            self.attention
+                .set_unsupported(format!("unsupported STM32G071 {s}"))
+        }
+        self.serial.clocks(&self.rcc, self.tick);
+        self.serial.select(&self.gpio);
+        self.refresh_tim_clocks();
+        self.update_breaks();
+        if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
+            || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
+        {
+            self.attention.push_op_limit((
+                "STM32G071 FLASH latency for HCLK".into(),
+                format!(
+                    "HCLK {} Hz, latency {}",
+                    self.rcc.hclk_hz(),
+                    self.flash_if[0] & 7
+                ),
+            ))
+        }
+        if (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
+            self.attention.push_op_limit((
+                "STM32G071 VOS range for HCLK".into(),
+                format!(
+                    "HCLK {} Hz, VOS {}",
+                    self.rcc.hclk_hz(),
+                    (self.pwr[0] >> 9) & 3
+                ),
+            ))
+        }
+        self.serial_clocks(false);
     }
     fn refresh_tim_clocks(&mut self) {
         let apb_div = self.rcc.hclk_hz() / self.rcc.pclk_hz();
@@ -2265,6 +2310,7 @@ impl Stm32g071Bus {
                         self.pwr = [0; 20];
                         self.pwr[0] = 0x200;
                         self.pwr[2] = 0x8000;
+                        self.update_pvd();
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & 1 != 0 {
                         self.syscfg = 0;
@@ -2275,37 +2321,7 @@ impl Stm32g071Bus {
                         self.syscfg2 &= 0xf;
                     }
                 }
-                if let Some(s) = self.rcc.unsupported() {
-                    self.attention
-                        .set_unsupported(format!("unsupported STM32G071 {s}"))
-                }
-                self.serial.clocks(&self.rcc, self.tick);
-                self.serial.select(&self.gpio);
-                self.refresh_tim_clocks();
-                self.flash_break(self.tick);
-                if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
-                    || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
-                {
-                    self.attention.push_op_limit((
-                        "STM32G071 FLASH latency for HCLK".into(),
-                        format!(
-                            "HCLK {} Hz, latency {}",
-                            self.rcc.hclk_hz(),
-                            self.flash_if[0] & 7
-                        ),
-                    ))
-                }
-                if (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
-                    self.attention.push_op_limit((
-                        "STM32G071 VOS range for HCLK".into(),
-                        format!(
-                            "HCLK {} Hz, VOS {}",
-                            self.rcc.hclk_hz(),
-                            (self.pwr[0] >> 9) & 3
-                        ),
-                    ))
-                }
-                self.serial_clocks(false);
+                self.clock_tree_changed();
             }
             Target::Gpio(i, o) => {
                 let p = PortId::ALL[i];
@@ -2481,7 +2497,7 @@ impl Stm32g071Bus {
                     self.attention.set_unsupported(reason.into());
                 }
                 if o & !3 == 24 {
-                    self.flash_break(self.tick);
+                    self.update_breaks();
                 }
             }
             Target::Pwr(o) => {
@@ -2500,6 +2516,9 @@ impl Stm32g071Bus {
                         lanes,
                         Self::pwr_writable_mask(o & !3),
                     );
+                    if idx == 1 {
+                        self.update_pvd();
+                    }
                     if idx == 0 {
                         self.pwr[5] = if self.pwr[0] & (1 << 14) != 0 {
                             0x300
@@ -2552,7 +2571,7 @@ impl Stm32g071Bus {
                     } else if o & !3 == 0x18 {
                         self.syscfg2 |= shifted & lanes & 15;
                         self.syscfg2 &= !(shifted & lanes & 0x100);
-                        self.flash_break(self.tick);
+                        self.update_breaks();
                     }
                 }
             }
@@ -2985,7 +3004,13 @@ impl Stm32g071Bus {
             self.irq_dirty |= 0x30;
             self.analog_breaks();
         }
-        self.exti.comparator(old << 17, self.comp.value << 17);
+        self.exti.internal(old << 17, self.comp.value << 17);
+    }
+    pub(crate) fn pvd_irq(&self) -> bool {
+        self.exti.pvd_irq()
+    }
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.rcc.clock_failed()
     }
     pub(crate) fn comp_irq(&self) -> bool {
         self.exti.comp_irq()

@@ -718,6 +718,10 @@ impl<C: V7mChip> Scs<C> {
             _ => {}
         }
     }
+    /// Pend the NMI while its line is high, except while the handler runs.
+    pub fn hold_nmi(&mut self, high: bool) {
+        self.nmi_pending |= high && !self.nmi_active;
+    }
     /// Report handler occupancy for return integrity checks.
     #[doc(hidden)]
     pub fn active(&self, n: u16) -> bool {

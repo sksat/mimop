@@ -72,7 +72,7 @@ impl PollBus for Stm32l476Bus {
             }
             Target::Adc => self.adc.peek(off),
             Target::Rcc => self.rcc.read(off),
-            Target::Pwr => self.pwr.read(off),
+            Target::Pwr => self.read_power(off),
             Target::Acr => self.acr,
             Target::I2c(id) => self.links.i2c[id.index()].clone().read(off, now),
             Target::Usart(id) => self.usart(id).peek(off)?,

@@ -6,6 +6,8 @@ pub mod reg {
     pub const ICSCR: u32 = 4;
     pub const CFGR: u32 = 8;
     pub const PLLCFGR: u32 = 12;
+    pub const CIFR: u32 = 0x1c;
+    pub const CICR: u32 = 0x20;
     pub const IOPRSTR: u32 = 0x24;
     pub const AHBRSTR: u32 = 0x28;
     pub const APBRSTR1: u32 = 0x2c;
@@ -19,6 +21,10 @@ pub mod reg {
     pub const CSR: u32 = 0x60;
 }
 
+const CR_CSSON: u32 = 1 << 19;
+/// CSSF in CIFR and CSSC in CICR.
+const CSSF: u32 = 1 << 8;
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rcc {
     regs: [u32; 25],
@@ -27,6 +33,29 @@ pub struct Rcc {
     unsupported: Option<&'static str>,
 }
 impl Rcc {
+    /// A failure of HSE that the clock security system sees (RM0444 §5.2.9).
+    pub(crate) fn fail_hse(&mut self) -> bool {
+        const WATCHED: u32 = CR_CSSON | 1 << 17;
+        if self.regs[0] & WATCHED != WATCHED {
+            return false;
+        }
+        let pll = self.regs[3] & 3 == 3;
+        let sysclk = self.regs[2] >> 3 & 7;
+        self.regs[0] &= !(3 << 16);
+        if pll {
+            self.regs[0] &= !(3 << 24);
+        }
+        if sysclk == 1 || sysclk == 2 && pll {
+            self.regs[0] |= 5 << 8;
+            self.regs[2] &= !63;
+        }
+        self.regs[reg::CIFR as usize / 4] |= CSSF;
+        true
+    }
+    /// CSSF holds the NMI and the system break.
+    pub(crate) fn clock_failed(&self) -> bool {
+        self.regs[reg::CIFR as usize / 4] & CSSF != 0
+    }
     // HSISYS resumes with no oscillator startup delay.
     pub(crate) fn wake(&mut self) {
         self.regs[0] = (self.regs[0] & !0x030b0000) | 0x500;
@@ -100,7 +129,13 @@ impl Rcc {
         };
         let mask = Self::writable_mask(off);
         let mut next = merge(old, value, lanes, mask);
+        if off == reg::CICR {
+            self.regs[reg::CIFR as usize / 4] &= !(value & lanes & CSSF);
+            return;
+        }
         if off == reg::CR {
+            // Only a reset or a failure of HSE ends CSSON.
+            next |= old & CR_CSSON;
             // RM0444 RCC_CR: an oscillator feeding the PLL that clocks
             // SYSCLK cannot be stopped. (The direct HSISYS/HSE cases are
             // not modelled yet; existing fixtures switch HSI16 off under
