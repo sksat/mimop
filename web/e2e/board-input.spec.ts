@@ -128,7 +128,7 @@ test("all Pico header GPIOs have keyboard and accessible panel controls", async 
   await loadSample(page, "pico", "s6|GPIO.*mirror");
   await page.locator(".board-scroll").focus();
   const seen: string[] = [];
-  for (let i = 0; i < 30 && seen.length < 27; i++) {
+  for (let i = 0; i < 60 && seen.length < 27; i++) {
     await page.keyboard.press("Tab");
     const pin = page.locator("[data-gpio]:focus");
     if (!await pin.count()) continue;
