@@ -58,12 +58,17 @@ In BOOTSEL mode the flash keeps what the file does not overwrite, such as saved 
 **Add component** connects a button, an LED, a joystick, a display or a memory chip.
 Choose the component and its pins; the wires then appear on the board. The
 choice depends on the MCU, see
-[SPI and I2C components](connecting.md#spi-and-i2c-components). Adding or removing
-a component restarts the firmware.
+[SPI and I2C components](connecting.md#spi-and-i2c-components). Adding, changing or
+removing a component restarts the firmware.
 
 Drag a component to arrange it, or focus it and press Shift with an arrow key.
 **Reset layout** restores the original positions. A joystick shows the keys that
 operate it.
+
+Click a component, or press Enter on its name, to see its properties: its state, settings and
+pins, and the `--component` option that connects the same component with `mimop run`. While the
+firmware is paused, **Edit** changes the settings and the pins, and **Remove** takes the
+component off the board.
 
 ## Tools
 

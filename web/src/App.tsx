@@ -115,6 +115,8 @@ function Workbench({
     busy: loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy,
     disabledReason: emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a snapshot restore" : undefined,
   };
+  const componentsLocked = denied.wiring ?? settingsControls.disabledReason ?? (settingsControls.running ? "Pause before changing components" :
+    settingsControls.busy ? "Wait for loading to finish" : undefined);
   const recordingAnalog = emu.recording?.analog;
   const analog = useMemo(() => analogLevels({ analog: recordingAnalog ?? {} }), [recordingAnalog]);
   const appliedAnalogByPin = useMemo(() => analogByPin(board, emu.inputCaps, analog), [board, emu.inputCaps, analog]);
@@ -213,6 +215,14 @@ function Workbench({
     setBootRom, clearBootRom, busComponents, setComponents, capture, clearCapture,
     pendingEthernet, recording, sysClkHz, tick, scenario,
     loaded, resetAvailable, runScenario, compileScenario, requestScenarioTypes } = emu;
+  const changeComponents = (specs: string[], replaced?: { from: string; to: string }) => {
+    if (replaced) arrangement.rename(replaced.from, replaced.to, bootConfig.components);
+    setComponents(specs);
+  };
+  const refused = busComponents.error;
+  useEffect(() => {
+    if (refused) arrangement.keep(bootConfig.components);
+  }, [refused, arrangement, bootConfig.components]);
   const currentSample = source?.kind === "sample" && source.sample.file === emu.fileName
     ? source.sample.id : undefined;
   const inputEnabled = boardInput.enabled;
@@ -432,6 +442,7 @@ function Workbench({
               gpio={emu.gpio}
             />
             <ConnectedComponents gpio={emu.gpio} board={board} componentStatus={emu.busComponents.componentStatus} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
+              editing={busComponents.supported ? { project: arrangement, caps: emu.inputCaps, disabledReason: componentsLocked, error: busComponents.error, onChange: changeComponents } : undefined}
               layout={{at:arrangement.at, id:opened?.sample?.id ?? incomingShare?.sample}}/>
           </BoardViewport>
         </section>

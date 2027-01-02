@@ -15,12 +15,15 @@ export interface ComponentKind {
   detail: string;
   signals: string[];
   /** Fields besides the pins: the name of a control, or the model and the address of a chip. */
-  options: { id: string; label: string; choices?: Option[] }[];
+  options: { id: string; label: string; choices?: Option[]; fallback?: string }[];
 }
 
 const NAME = { id: "name", label: "Name" };
 const ACTIVE = { id: "active", label: "When pressed", choices: [
   { value: "low", label: "Connects to GND (low)" }, { value: "high", label: "Connects to 3V3 (high)" },
+] };
+const LIT = { id: "active", label: "Lights when the pin is", choices: [
+  { value: "high", label: "High" }, { value: "low", label: "Low" },
 ] };
 const EEPROMS = [["24c01", "128 bytes"], ["24c02", "256 bytes"], ["24c32", "4 KiB"], ["24c64", "8 KiB"], ["24c128", "16 KiB"], ["24c256", "32 KiB"]];
 const ADDRESSES = Array.from({ length: 8 }, (_, i) => `0x5${i}`);
@@ -37,16 +40,16 @@ const KINDS: ComponentKind[] = [
     ],
   })),
   { id: "button", title: "Push button", detail: "Drives one pin while you press it", signals: ["pin"], options: [NAME, ACTIVE] },
-  { id: "led", title: "LED", detail: "Lights when the pin is high", signals: ["pin"], options: [NAME] },
+  { id: "led", title: "LED", detail: "Lights when the pin is high, or low", signals: ["pin"], options: [NAME, LIT] },
   { id: "joystick", title: "5-way joystick", detail: "Four directions and a center press, one pin each",
     signals: ["up", "down", "left", "right", "press"], options: [NAME, ACTIVE] },
   { id: "ws2812", title: "RGB LEDs", detail: "WS2812 strip or matrix, up to 1024 pixels", signals: ["pin"], options: [
-    { id: "width", label: "Width (default 1)" }, { id: "height", label: "Height (default 1)" },
+    { id: "width", label: "Width", fallback: "1" }, { id: "height", label: "Height", fallback: "1" },
     { id: "order", label: "Colour order", choices: [{ value: "grb", label: "GRB" }, { value: "rgb", label: "RGB" }] },
   ] },
   { id: "st7789", title: "Color display", detail: "ST7789, SPI", signals: ["sck", "mosi", "dc", "cs", "rst", "bl"], options: [
-    { id: "width", label: "Width (default 240)" }, { id: "height", label: "Height (default 240)" },
-    { id: "x_offset", label: "X offset (default 0)" }, { id: "y_offset", label: "Y offset (default 0)" },
+    { id: "width", label: "Width", fallback: "240" }, { id: "height", label: "Height", fallback: "240" },
+    { id: "x_offset", label: "X offset", fallback: "0" }, { id: "y_offset", label: "Y offset", fallback: "0" },
   ] },
   { id: "w25q16", title: "Flash memory", detail: "W25Q16, 2 MiB, SPI", signals: ["sck", "mosi", "miso", "cs"], options: [] },
   { id: "eeprom", title: "EEPROM", detail: "24C01 to 24C256, 128 bytes to 32 KiB, I²C", signals: ["scl", "sda"], options: [
@@ -114,7 +117,13 @@ function rpBlock(signal: string, gpio: number): number | undefined {
 }
 
 export interface PinChoice { name: string; label: string; usedBy?: string }
-export interface Draft { kind: ComponentKind; values: Record<string, string>; pins: Record<string, PinChoice[]> }
+export interface Draft {
+  kind: ComponentKind;
+  values: Record<string, string>;
+  pins: Record<string, PinChoice[]>;
+  /** Signals that may stay unconnected. */
+  optional?: string[];
+}
 
 /** Proposes pins, a name and an address that nothing on the board uses yet. */
 export function draftComponent(kind: ComponentKind, board: Board, specs: string[], canDrive: (gpio: number) => boolean): Draft {
@@ -187,7 +196,8 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
     for (const { id } of kind.options) if (values[id]) fields.push(`${id}=${values[id]}`);
   }
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);
-  if (values.active === "high") fields.push("active=high");
+  const active = kind.options.find(({ id }) => id === "active")?.choices;
+  if (active && values.active !== active[0].value) fields.push(`active=${values.active}`);
   // The pins of the example reach two controllers. For others the emulator finds the controller.
   const example = fieldsOf(componentExamples(board).find(spec => kindOf(spec) === kind) ?? "").fields;
   const unchanged = kind.signals.every(signal => !BUS.has(signal) || values[signal] === example.get(signal));
@@ -195,13 +205,64 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
   return [head, ...fields].join(",");
 }
 
-export function draftError({ kind }: Draft, values: Record<string, string>, board: Board) {
+/** The settings of a component on the board, and what they can change to beside the `others`. */
+export function editComponent(spec: string, board: Board, others: string[], canDrive: (gpio: number) => boolean): Draft | undefined {
+  const kind = kindOf(spec);
+  if (!kind) return;
+  const { head, fields } = fieldsOf(spec);
+  const draft = draftComponent(kind, board, others, canDrive);
+  const [model, address = ADDRESSES[0]] = head.toLowerCase().split("@");
+  const given = new Map([...fields, ...kind.id === "eeprom" ? [["model", model], ["address", address]] as const : []]);
+  // An image has the size of its file, and its name tells the bank.
+  const options = fields.has("image") ? [] : draft.kind.options.map(option => {
+    const value = given.get(option.id) ?? option.choices?.[0].value ?? "";
+    draft.values[option.id] = value;
+    const choices = option.choices?.some(choice => choice.value === value) ? option.choices : option.choices && [{ value, label: value }, ...option.choices];
+    return { ...option, choices };
+  });
+  for (const signal of kind.signals) {
+    const name = fields.get(signal)?.toUpperCase().replace(/^GPIO/, "GP") ?? "";
+    const header = (isKnownBoard(board) ? headerPins(board) : nativeBoard(board)?.inventory.pins ?? [])
+      .find(pin => pin.name === name || pin.aliases.includes(name))?.name ?? name;
+    draft.values[signal] = header;
+    if (header && !draft.pins[signal].some(pin => pin.name === header)) draft.pins[signal].unshift({ name: header, label: header });
+  }
+  // Without it, the emulator finds the controller from the pins.
+  for (const [id, label, count] of [["spi", "SPI controller", 6], ["i2c", "I²C controller", 4]] as const) {
+    const value = fields.get(id);
+    if (!value) continue;
+    draft.values[id] = value;
+    options.push({ id, label, choices: [{ value: "", label: "Automatic" },
+      ...Array.from({ length: count }, (_, i) => ({ value: `${i + 1}`, label: `${i + 1}` }))] });
+  }
+  const optional = kind.signals.filter(signal => !fields.has(signal) || kind.id === "w25q16" && signal === "cs");
+  return { ...draft, kind: { ...draft.kind, options }, optional };
+}
+
+/** The spec with the changed values. Everything else stays as it was written. */
+export function editedSpec(spec: string, { kind, values: before }: Draft, values: Record<string, string>) {
+  const changed = (id: string) => values[id] !== before[id];
+  let [head, ...fields] = spec.split(",");
+  if (changed("model") || changed("address")) head = `${values.model}@${values.address}`;
+  const drop = (key: string) => { fields = fields.filter(field => field.split("=")[0].trim().toLowerCase() !== key); };
+  for (const id of [...kind.signals, ...kind.options.map(({ id }) => id)]) {
+    if (!changed(id) || id === "model" || id === "address") continue;
+    const at = fields.findIndex(field => field.split("=")[0].trim().toLowerCase() === id);
+    if (at >= 0 && values[id]) fields[at] = `${id}=${values[id]}`;
+    else if (values[id]) fields.push(`${id}=${values[id]}`);
+    else drop(id);
+  }
+  return [head, ...fields].join(",");
+}
+
+export function draftError({ kind, optional = [] }: Draft, values: Record<string, string>, board: Board) {
   if (values.bank === "") return "Every bank for this memory is in use.";
-  const missing = kind.signals.filter(signal => !values[signal]);
+  const missing = kind.signals.filter(signal => !values[signal] && !optional.includes(signal));
   if (missing.length) return `Choose a pin for ${missing.map(signal => signal.toUpperCase()).join(", ")}.`;
-  if (new Set(kind.signals.map(signal => values[signal])).size < kind.signals.length) return "Each signal needs a pin of its own.";
+  const pins = kind.signals.map(signal => values[signal]).filter(Boolean);
+  if (new Set(pins).size < pins.length) return "Each signal needs a pin of its own.";
   if (isRp(board)) {
-    const lines = kind.signals.filter(signal => ["sck", "mosi", "miso"].includes(signal));
+    const lines = kind.signals.filter(signal => ["sck", "mosi", "miso"].includes(signal) && values[signal]);
     if (new Set(lines.map(signal => rpBlock(signal, Number(values[signal].slice(2))))).size > 1) {
       return `${lines.map(signal => `${signal.toUpperCase()} ${values[signal]}`).join(", ")}: these pins belong to different SPI blocks.`;
     }

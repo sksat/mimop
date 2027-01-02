@@ -4,6 +4,7 @@ import { addComponent, componentLimitError, fullGroup, isControl, removeComponen
 import { componentKinds, componentTitle, draftComponent, draftError, draftSpec, kindOf, type Draft } from "../connected/components";
 import { canDriveGpio, type InputCapabilities } from "../recording/types";
 import type { Board } from "../wasm";
+import { ComponentFields } from "./ComponentFields";
 import { ComponentIcon } from "./ComponentIcon";
 
 interface Props {
@@ -37,18 +38,7 @@ function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { dra
     if (image) onChange(next, image);
     else onChange(next);
   }}>
-    {draft.kind.options.map(({ id, label, choices }) => <label key={id}>{label}
-      {choices ? <select value={values[id]} disabled={disabled || (id === "size" && !!image)} onChange={event => set(id, event.target.value)}>
-        {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-      </select> : <input value={values[id]} maxLength={16} disabled={disabled} onChange={event => set(id, event.target.value)} />}
-    </label>)}
-    {draft.kind.signals.map(signal => <label key={signal}>{signal === "pin" ? "Pin" : signal.toUpperCase()}
-      <select value={values[signal]} disabled={disabled} onChange={event => set(signal, event.target.value)}>
-        <option value="" disabled>Choose a pin</option>
-        {draft.pins[signal].map(({ name, label, usedBy }) =>
-          <option key={name} value={name} disabled={!!usedBy}>{usedBy ? `${label}: ${usedBy}` : label}</option>)}
-      </select>
-    </label>)}
+    <ComponentFields draft={draft} values={values} disabled={disabled} fixed={image && ["size"]} set={set} />
     {values.bank && <label>Initial image
       <input type="file" disabled={disabled || reading} onChange={async event => {
         const file = event.target.files?.[0];

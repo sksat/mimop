@@ -1,14 +1,19 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-export function BoardPanel({ target, label, close, children }: {
-  target: SVGGElement; label: string; close: () => void; children: ReactNode;
+type Target = SVGGElement | HTMLElement;
+
+export function BoardPanel({ target, opener = target, label, close, children }: {
+  target: Target; label: string; close: () => void; children: ReactNode;
+  /** Where the focus returns. With null, the panel does not take the focus. */
+  opener?: Target | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = panel.current!;
     function position() {
-      const box = (target.querySelector("rect") ?? target).getBoundingClientRect();
+      const pad = target instanceof SVGElement && target.querySelector("rect");
+      const box = (pad || target).getBoundingClientRect();
       const left = box.right + 10 + el.offsetWidth <= innerWidth ? box.right + 10 : box.left - el.offsetWidth - 10;
       const above = box.top - el.offsetHeight - 10;
       const top = left < 8 && above >= 8 ? above : box.top;
@@ -24,20 +29,21 @@ export function BoardPanel({ target, label, close, children }: {
     }
     function dismiss() {
       close();
-      target.focus({ preventScroll: true });
+      opener?.focus({ preventScroll: true });
     }
-    const activeTriggers = target.hasAttribute("data-gpio")
+    const activeTriggers = target.matches(".component") ? ".component, .board-zoom" : target.hasAttribute("data-gpio")
       ? '[data-gpio][role="button"], .board-zoom, [data-jack]'
       : '[data-gpio][role="button"]';
     function outside(event: MouseEvent) {
       const node = event.target as Element;
-      if (!el.contains(node) && !target.contains(node) && !node.closest?.(activeTriggers)) dismiss();
+      // A click can take its own button out of the panel.
+      if (!event.composedPath().includes(el) && !target.contains(node) && !node.closest?.(activeTriggers)) dismiss();
     }
     function escape(event: KeyboardEvent) {
       if (event.key === "Escape") dismiss();
     }
     position();
-    el.focus({ preventScroll: true });
+    if (opener) el.focus({ preventScroll: true });
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
     observer?.observe(el);
     document.addEventListener("boardmove", follow);
@@ -54,7 +60,7 @@ export function BoardPanel({ target, label, close, children }: {
       document.removeEventListener("click", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [target, close]);
+  }, [target, opener, close]);
 
   return createPortal(<div className="pin-panel" role="dialog" aria-label={label} tabIndex={-1} ref={panel}>
     {children}

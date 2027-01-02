@@ -136,6 +136,47 @@ test("the board and a component move on their own, and their wires follow", asyn
   await expect(page.getByRole("button", { name: "Reset layout" })).toBeHidden();
 });
 
+test("the properties of a component open with a click and change its pin", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?board=pico");
+  await connections(page);
+  await page.getByRole("button", { name: /^Push button Drives/ }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Remove Push button A" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const component = page.locator(".component");
+  const title = component.locator("strong");
+  const y = async () => (await component.boundingBox())!.y;
+  const dialog = page.getByRole("dialog", { name: "Push button A properties" });
+
+  const { x, y: top } = (await title.boundingBox())!;
+  const before = await y();
+  await page.mouse.move(x + 2, top + 2);
+  await page.mouse.down();
+  await page.mouse.move(x + 2, top + 122, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round(await y() - before)).toBe(120);
+  await expect(dialog).toBeHidden();
+
+  await component.locator("button").click();
+  await expect(dialog).toBeHidden();
+  await title.click();
+  await expect(dialog).toContainText("GP7");
+  await dialog.getByRole("button", { name: "Edit" }).click();
+  await dialog.getByLabel("Pin").selectOption("GP9");
+  await dialog.getByLabel("Name").fill("Fire");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(component).toHaveAttribute("data-component", "button,pin=GP9,name=Fire");
+  await expect(page.getByRole("dialog", { name: "Push button Fire properties" })).toBeVisible();
+  await expect.poll(async () => Math.round(await y() - before)).toBe(120);
+  await expect(page.locator(".component-wires .wire")).toHaveCount(2);
+
+  await page.keyboard.press("Escape");
+  await title.press("Enter");
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(component).toHaveCount(0);
+});
+
 test("console moves survive a reset and shared reload", async ({page,context}) => {
   await page.setViewportSize({width:1500,height:900});
   await page.goto("/?board=pico");

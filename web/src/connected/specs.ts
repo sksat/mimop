@@ -27,6 +27,12 @@ export function removeComponent(specs: string[], index: number): string[] {
   return specs.filter((_, i) => i !== index);
 }
 
+/** Returns the same array if the component is already on the board. */
+export function replaceComponent(specs: string[], index: number, spec: string): string[] {
+  const key = comparisonKey(spec);
+  return specs.some((old, i) => i !== index && comparisonKey(old) === key) ? specs : specs.map((old, i) => i === index ? spec : old);
+}
+
 export function componentFlags(specs: string[]): string {
   return specs.map(spec => ` --component '${spec.replaceAll("'", "'\\''")}'`).join("");
 }

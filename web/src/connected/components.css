@@ -112,6 +112,13 @@
 .component-body {
   cursor: move;
 }
+.component:hover {
+  border-color: var(--muted);
+}
+.component[data-selected] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .connected-components-commands {
   display: flex;
   gap: 3px;

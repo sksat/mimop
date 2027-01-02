@@ -1,9 +1,10 @@
 import { PixelStrip, Display, Joystick, PushButton, Led, readPinState } from "@sksat/mimop-component-view";
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { BoardInputProps } from "../components/board/adapter";
 import type { GpioSnapshot } from "../session/protocol";
 import type { Board } from "../wasm";
 import { modulePins, returnRail, type BusComponentInfo } from "./busComponents";
+import { ComponentPanel, type ComponentEditing } from "./ComponentPanel";
 import { chipLabel } from "./components";
 import { isControl } from "./specs";
 import "./components.css";
@@ -15,6 +16,8 @@ const keys = [
 ];
 const fieldsOf = (spec: string): Record<string, string> =>
   Object.fromEntries(spec.split(",").slice(1).map((field) => field.split("=")));
+const litPixels = (rgb: ArrayLike<number> = []) =>
+  Array.from({ length: rgb.length / 3 }, (_, i) => rgb[i * 3] || rgb[i * 3 + 1] || rgb[i * 3 + 2]).filter(Boolean).length;
 export interface ComponentsLayout {
   /** The sample that arranges the components. What the user moved belongs to it. */
   id?: string;
@@ -30,9 +33,16 @@ interface Props {
   canvas: RefObject<HTMLCanvasElement | null>;
   input: BoardInputProps;
   running: boolean;
+  /** Without it, a click on a component does nothing. */
+  editing?: ComponentEditing;
 }
 
-export function ConnectedComponents({ gpio, board, componentStatus, config, canvas, input, running, layout }: Props) {
+export function ConnectedComponents({ gpio, board, componentStatus, config, canvas, input, running, layout, editing }: Props) {
+  // The specs are those of the component before and after an edit.
+  const [opened, setOpened] = useState<{ index: number; specs: string[]; keyboard: boolean; project?: object }>();
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
+  const closePanel = useCallback(() => setOpened(undefined), []);
+  const shown = opened?.project === editing?.project && opened?.specs.includes(config.components[opened.index]) ? opened : undefined;
   const group = useRef<HTMLDivElement>(null);
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
@@ -96,10 +106,19 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
       onFocusGroup={() => group.current?.focus({ preventScroll: true })}
       onChange={(dir, down, id) => down ? press(id, config.controlPins![values[dir]], values.active === "high") : release(id)} />;
   }
+  function pressedNames(kind: string, values: Record<string, string>) {
+    const down = (kind === "joystick" ? directions : ["pin"]).filter((dir) => {
+      const pin = config.controlPins?.[values[dir]];
+      return pin !== undefined && input.driven.has(pin);
+    });
+    if (!down.length) return "Released";
+    return kind === "joystick" ? `Pressed: ${down.join(", ")}` : "Pressed";
+  }
   // The emulator sends the frames of the first display only.
   const screen = config.components.findIndex((spec) => spec.startsWith("st7789,"));
   const components = config.components.map((spec, index) => {
     const [kind] = spec.split(",");
+    let state: string | undefined;
     const live = isControl(spec) ? undefined : componentStatus[countBefore(index, (other) => !isControl(other))];
     let name = kind.toUpperCase();
     const { title, detail } = chipLabel(spec);
@@ -109,6 +128,7 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
       name = values.name;
       if (kind === "ws2812") {
         name = "WS2812";
+        state = `${litPixels(gpio?.ws2812)} of ${Number(values.width || 1) * Number(values.height || 1)} lit`;
         body = <PixelStrip width={Number(values.width || 1)} rgb={gpio?.ws2812 ?? []} />;
       } else if (kind === "led") {
         const pin = config.controlPins?.[values.pin];
@@ -119,14 +139,23 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
         const high = pads === undefined || pin === undefined ? out : !!(pads & (1 << (pin % 32)));
         const on = known && high !== (values.active === "low");
         body = <Led name={name} on={on} />;
+        state = known ? on ? "On" : "Off" : "Unknown until the firmware starts";
       } else {
         body = control(index, kind, values);
+        state = pressedNames(kind, values);
       }
     } else if (index === screen) {
       body = <Display ref={canvas} />;
     }
-    return (
-      <div key={`${spec}#${countBefore(index, (other) => other === spec)}`} className="component" data-component={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
+    const element = (
+      <div key={`${spec}#${countBefore(index, (other) => other === spec)}`} className="component" data-component={spec} data-selected={index === shown?.index || undefined}
+        ref={index === shown?.index ? setAnchor : undefined}
+        onClick={editing && (e => {
+          if ((e.target as Element).closest("button, input")) return;
+          setOpened({ index, specs: [spec], keyboard: false, project: editing.project });
+          // The keys keep operating the joystick.
+          group.current?.focus({ preventScroll: true });
+        })} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
         <ul className="component-pins" aria-label={`${name} pins`}>
           {modulePins(spec, live, board).map(({ signal, pin, linked, reason }) => (
             <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
@@ -136,14 +165,22 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
           {isControl(spec) && <li data-pin={returnRail(spec, board)} data-rail data-linked>{returnRail(spec, board)}</li>}
         </ul>
         <div className="component-body">
-          <strong tabIndex={0} title="Drag to move, or press Shift and an arrow key">{title ?? name}</strong>
+          <strong tabIndex={0} title={`${editing ? "Click for properties. " : ""}Drag to move, or press Shift and an arrow key`}
+            {...editing && { role: "button", "aria-haspopup": "dialog", "aria-label": `${title ?? name} properties` }}
+            onKeyDown={editing && (e => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              e.stopPropagation();
+              setOpened({ index, specs: [spec], keyboard: true, project: editing.project });
+            })}>{title ?? name}</strong>
           {detail && <small>{detail}</small>}
           {body}
         </div>
       </div>
     );
+    return { element, state };
   });
-  return (
+  return <>
     <div
       ref={group}
       className="connected-components"
@@ -173,7 +210,11 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
       }}
     >
       <svg className="component-wires" aria-hidden="true" />
-      {components}
+      {components.map(({ element }) => element)}
     </div>
-  );
+    {shown && anchor && editing && <ComponentPanel {...editing} key={shown.index} board={board} specs={config.components} index={shown.index}
+      live={isControl(config.components[shown.index]) ? undefined : componentStatus[countBefore(shown.index, (other) => !isControl(other))]}
+      state={components[shown.index].state} target={anchor} opener={shown.keyboard ? anchor.querySelector("strong") : null}
+      close={closePanel} onApply={(to) => setOpened({ ...shown, specs: [config.components[shown.index], to] })} />}
+  </>;
 }

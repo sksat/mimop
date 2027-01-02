@@ -50,6 +50,8 @@ All crates in the workspace share one version and are released together.
 - The RGB LED of the XIAO RP2040, XIAO RP2350 and XIAO CH32X035 shows its colour in the browser client,
   and scenarios read it with `s.pixel(0)`.
 - ST7789 displays accept `x_offset` and `y_offset` for panels smaller than display memory.
+- A click on a component in the browser client shows its properties: its state, settings and pins. They
+  can be edited there, and the component keeps its place.
 - The status of SPI and I2C components names the controllers of the nRF52840 as its manual does, and that of the
   RP2040 and RP2350 no longer mixes up SPI0 and SPI1 when it explains a missing connection.
 - The pin panel of the browser client lists the functions of each pin and marks the one that

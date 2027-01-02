@@ -1,5 +1,7 @@
 import type { Point } from "./boardView";
 
+export const BOARD = "board";
+
 type Positions = Record<string, Point>;
 /** Centres that the project gives, and what the user moved after that. */
 export interface Layout {
@@ -14,7 +16,7 @@ export function decodeLayout(text: string): Layout {
       points &&
       typeof points === "object" &&
       !Array.isArray(points) &&
-      Object.keys(points).length <= 17 &&
+      Object.keys(points).length <= 32 &&
       Object.entries(points).every(
         ([id, p]) => id.length <= 128 && Number.isFinite(p?.x) && Number.isFinite(p?.y),
       )
@@ -29,8 +31,10 @@ export class Arrangement {
   readonly moves: Map<string, Point>;
   // Measured centres are needed only when exporting an automatic arrangement.
   centres: Positions = {};
+  /** Where a renamed component stays, from the centre of the board. */
+  readonly held = new Map<string, Point>();
   constructor(layout?: Partial<Layout>) {
-    this.at = layout?.at ?? {};
+    this.at = { ...layout?.at };
     this.moves = new Map(Object.entries(layout?.moves ?? {}));
     this.notify();
   }
@@ -53,6 +57,24 @@ export class Arrangement {
     const point = { x: from.x + delta.x, y: from.y + delta.y };
     if (point.x || point.y) this.moves.set(id, point);
     else this.moves.delete(id);
+    this.notify();
+  }
+
+  /** Keep the place of a component whose spec changes. Places of `specs` stay in case the change fails. */
+  rename(from: string, to: string, specs: string[]) {
+    if (this.at[from]) this.at[to] = this.at[from];
+    const move = this.moves.get(from), centre = this.centres[from], board = this.centres[BOARD];
+    if (move) this.moves.set(to, move);
+    // Other pins change the automatic place, from which a move counts.
+    if (move && centre && board) this.held.set(to, { x: centre.x - board.x, y: centre.y - board.y });
+    this.keep([...specs, to]);
+  }
+
+  /** Forget the places of all other components. */
+  keep(specs: string[]) {
+    const keep = new Set([...specs, BOARD]);
+    for (const id of Object.keys(this.at)) if (!keep.has(id)) delete this.at[id];
+    for (const places of [this.moves, this.held]) for (const id of places.keys()) if (!keep.has(id)) places.delete(id);
     this.notify();
   }
 

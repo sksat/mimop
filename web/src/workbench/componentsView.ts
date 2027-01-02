@@ -1,4 +1,4 @@
-import type { Arrangement } from "./arrangement";
+import { BOARD, type Arrangement } from "./arrangement";
 import { type Point, type Scene, type Size } from "./boardView";
 import { around, arrangedAbove, arrangedLayout, facingSide, nearestRail, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
 
@@ -51,7 +51,6 @@ function measureComponents(elements: readonly HTMLElement[], pins: readonly HTML
   }));
 }
 
-export const BOARD = "board";
 export const movedId = (element: HTMLElement) => element.dataset.component ?? BOARD;
 
 export interface PlacedScene extends Scene {
@@ -100,7 +99,13 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
   const boardMove = offset(BOARD);
   scene.board = { x: scene.board.x + boardMove.x, y: scene.board.y + boardMove.y };
   elements.forEach((element, index) => {
-    const component = placed[index], { x, y } = offset(movedId(element));
+    const component = placed[index], id = movedId(element), held = arrangement.held.get(id);
+    if (held) {
+      arrangement.held.delete(id);
+      const now = offset(id);
+      arrangement.move(id, { x: scene.board.x + held.x - component.x - now.x, y: scene.board.y + held.y - component.y - now.y });
+    }
+    const { x, y } = offset(id);
     component.x += x;
     component.y += y;
     if (custom || moves.has(movedId(element)) || moves.has(BOARD)) component.side = facingSide(component, { ...scene.board, ...board });

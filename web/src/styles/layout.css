@@ -279,7 +279,7 @@ summary { cursor: pointer; }
 
 .pin-panel {
   position: fixed; z-index: 10; left: var(--pin-x); top: var(--pin-y);
-  width: min(346px, 100vw - 16px); max-height: min(300px, 100dvh - 16px); overflow: auto;
+  width: min(346px, 100vw - 16px); max-height: min(var(--panel-height, 300px), 100dvh - 16px); overflow: auto;
   padding: 12px; border-radius: var(--r); background: var(--panel); color: var(--text);
   box-shadow: var(--thing-shadow); font-size: 14px;
 }
@@ -340,3 +340,18 @@ summary { cursor: pointer; }
   .toolbar-field span, .firmware-picker span { font-size: 12px; }
   .theme-picker button { width: 30px; }
 }
+
+.component-heading svg { flex: none; width: 40px; }
+.component-heading > div { flex: 1; min-width: 0; }
+.component-heading :is(strong, small) { display: block; margin: 0; white-space: normal; }
+.component-heading button { align-self: start; }
+.component-properties { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 12px 0 0; }
+.component-properties div { display: contents; }
+.component-properties dt { color: var(--muted); }
+.component-properties dd { margin: 0; overflow-wrap: anywhere; }
+.pin-panel .component-form { padding: 12px 0 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.pin-panel .component-form select { max-width: none; field-sizing: fixed; font-weight: 400; }
+.component-properties dd small { display: block; }
+.component-actions { grid-column: 1 / -1; display: flex; justify-content: space-between; margin-block: 12px 8px; }
+.component-flag { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.pin-panel:has(.component-heading) { --panel-height: 480px; }
