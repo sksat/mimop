@@ -7849,3 +7849,61 @@ fn ws2812_strip_pio() {
             .collect::<Vec<_>>()
     );
 }
+
+const UART0: u32 = 0x4003_4000;
+/// `ldr r2,[r1,#0x18]; tst r2,r0; bne <ldr>; ldr r3,[r1]; adds r4,#1; b <ldr>`: wait for a byte
+/// and take it.
+const UARTFR_POLL: [u16; 6] = [0x698A, 0x4202, 0xD1FC, 0x680B, 0x3401, 0xE7F9];
+const UARTFR_POLL_BYTE: [u16; 6] = [0x7E0A, 0x4202, 0xD1FC, 0x680B, 0x3401, 0xE7F9];
+/// The same with a look at the clock in each lap:
+/// `ldr r2,[r1,#0x18]; tst r2,r0; beq <take>; ldr r5,[r6]; subs r5,r5,r7; lsrs r5,r5,#5;
+/// beq <ldr>; ldr r7,[r6]; adds r2,#0; b <ldr>; take: ldr r3,[r1]; adds r4,#1; b <ldr>`.
+const UARTFR_OR_TIMEOUT: [u16; 13] = [
+    0x698A, 0x4202, 0xD006, 0x6835, 0x1BED, 0x096D, 0xD0F8, 0x6837, 0x3200, 0xE7F5, 0x680B, 0x3401,
+    0xE7F2,
+];
+
+fn uart_poll(code: &[u16]) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    for (offset, value) in [(0x24, 2), (0x28, 5), (0x2C, 0x70), (0x30, 0x301)] {
+        sys.periph.uart0.write(offset, value);
+    }
+    for (reg, value) in [(0, 1 << 4), (1, UART0), (4, 0), (6, 0x4005_4028), (7, 0)] {
+        sys.core0.cpu.r[reg] = value;
+    }
+    sys
+}
+
+/// Bytes arrive while the CPU waits for them, at different distances from the ends of the runs.
+#[test]
+fn poll_ff_uartfr_matches_step_one_and_skips() {
+    for (name, code) in [
+        ("word", &UARTFR_POLL[..]),
+        ("byte", &UARTFR_POLL_BYTE),
+        ("timeout", &UARTFR_OR_TIMEOUT),
+    ] {
+        let (mut reference, mut candidate) = (uart_poll(code), uart_poll(code));
+        for i in 0..60u64 {
+            if i % 3 == 0 {
+                for sys in [&mut reference, &mut candidate] {
+                    assert!(sys.push_uart_rx_paced(0, i as u8).is_accepted());
+                }
+            }
+            let until = candidate.current_tick.0 + 1 + (i * 7) % 23 + i % 5 * 700;
+            while reference.current_tick.0 < until {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(until));
+            assert_same(&reference, &candidate, &format!("{name} {i}"));
+        }
+        assert!(candidate.core0.cpu.r[4] > 10, "{name}: no bytes arrived");
+        let skipped = candidate.poll_ff_ticks();
+        assert!(
+            skipped > candidate.current_tick.0 / 2,
+            "{name}: {skipped} of {}",
+            candidate.current_tick.0
+        );
+    }
+}

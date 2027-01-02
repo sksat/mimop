@@ -615,6 +615,12 @@ impl Peripherals {
         self.sync_spi(tick);
     }
 
+    /// Whether a read of UARTFR has no effect but its value.
+    #[inline]
+    fn polls_uart(&self, clock: u64) -> bool {
+        self.uart_clock_refresh_at.is_none() && self.clocks.off & clock == 0
+    }
+
     fn refresh_uart_clock_if_due(&mut self, now: u64) {
         if self
             .uart_clock_refresh_at
@@ -698,7 +704,7 @@ pub(crate) struct StepEffects {
     #[serde(skip)]
     psm_stages: u32,
     /// Set by a core 0 read of a pollable PIO status register
-    /// (`PioBlock::is_poll_register`), SIO GPIO_IN or FIFO_ST, or a TIMER time register
+    /// (`PioBlock::is_poll_register`), SIO GPIO_IN or FIFO_ST, UARTFR, or a TIMER time register
     /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL); consumed by the fused loop,
     /// which may then try a polling fast-forward. A stale value is harmless:
     /// the fast-forward proves everything itself.
@@ -1251,35 +1257,55 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
         .min(periph.pio1.next_due_or_max())
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum PollBlock {
+    Pio0,
+    Pio1,
+    /// GPIO_IN or core 0's FIFO_ST.
+    Sio,
+    /// UARTFR.
+    Uart0,
+    Uart1,
+}
+
 /// A decoded pollable read: which register word and which lane of it.
 #[derive(Clone, Copy, PartialEq)]
 struct PollRead {
-    /// `Some(block)` for a PIO status register at `offset`, `None` for
-    /// GPIO_IN or core 0's FIFO_ST in SIO.
-    pio: Option<u8>,
+    block: PollBlock,
     offset: u32,
     shift: u32,
     mask: u32,
 }
 
+const UARTFR: u32 = 0x018;
+
 impl PollRead {
     /// Decode a naturally aligned CPU read of `width` bytes (1, 2 or 4) at
     /// `address` of a pollable PIO status register (any alias window), of SIO
-    /// GPIO_IN or of core 0's SIO FIFO_ST, else `None`. The lane is extracted from the
+    /// GPIO_IN, of core 0's SIO FIFO_ST or of UARTFR, else `None`. The lane is extracted from the
     /// aligned word as `SystemBus::read8/16` do.
     fn decode(address: u32, width: u32) -> Option<Self> {
         if !matches!(width, 1 | 2 | 4) || !address.is_multiple_of(width) {
             return None;
         }
         let word_address = address & !3;
-        let (pio, offset) = if let Some(index) = SystemBus::direct_pio_index(word_address) {
+        let (block, offset) = if let Some(index) = SystemBus::direct_pio_index(word_address) {
             let offset = word_address & 0xFFF;
             if !PioBlock::is_poll_register(offset) {
                 return None;
             }
-            (Some(index as u8), offset)
+            let block = if index == 0 {
+                PollBlock::Pio0
+            } else {
+                PollBlock::Pio1
+            };
+            (block, offset)
         } else if matches!(word_address, 0xD000_0004 | 0xD000_0050) {
-            (None, word_address & 0xFF)
+            (PollBlock::Sio, word_address & 0xFF)
+        } else if word_address == 0x4003_4018 {
+            (PollBlock::Uart0, UARTFR)
+        } else if word_address == 0x4003_8018 {
+            (PollBlock::Uart1, UARTFR)
         } else {
             return None;
         };
@@ -1289,7 +1315,7 @@ impl PollRead {
             _ => ((address & 3) * 8, 0xFF),
         };
         Some(Self {
-            pio,
+            block,
             offset,
             shift,
             mask,
@@ -1301,15 +1327,22 @@ impl PollRead {
     /// (which leave the window), the boot handshake and host APIs change it.
     /// GPIO_IN changes only with a PIO step there. It is the live level, so
     /// the callers wait until the input synchroniser has settled.
+    /// UARTFR changes with an access to the UART, which leaves the window, with a pin,
+    /// and on the line, where the window ends.
     // Plain `#[inline]`: `#[inline(always)]` measured within ±1% Ir/tick
     // either way (DESIGN.md §12.1), so no codegen-forcing attribute here.
     #[inline]
     fn value(&self, periph: &Peripherals) -> Option<u32> {
-        let word = match self.pio {
-            Some(0) => periph.pio0.poll_peek(self.offset)?,
-            Some(_) => periph.pio1.poll_peek(self.offset)?,
-            None if self.offset == 0x004 => periph.peripheral_input(periph.sio.gpio.input()),
-            None => periph.sio.debug_read(0, 0x050),
+        let word = match self.block {
+            PollBlock::Pio0 => periph.pio0.poll_peek(self.offset)?,
+            PollBlock::Pio1 => periph.pio1.poll_peek(self.offset)?,
+            PollBlock::Sio if self.offset == 0x004 => {
+                periph.peripheral_input(periph.sio.gpio.input())
+            }
+            PollBlock::Sio => periph.sio.debug_read(0, 0x050),
+            PollBlock::Uart0 if periph.polls_uart(gate::UART0) => periph.uart0.read(UARTFR),
+            PollBlock::Uart1 if periph.polls_uart(gate::UART1) => periph.uart1.read(UARTFR),
+            PollBlock::Uart0 | PollBlock::Uart1 => return None,
         };
         Some((word >> self.shift) & self.mask)
     }
@@ -1551,11 +1584,14 @@ impl_poll_probe_bus!(PollReplayBus);
 /// Bus for one simulated TIMER busy-wait lap. Allows naturally aligned
 /// 32-bit ordinary-memory reads (up to [`POLL_LAP_MAX_MEMORY_READS`]) and
 /// reads of the four TIMER time registers (up to the same cap), with the
-/// TIMELR latch carried in `latch`. Every other access is a violation. No
+/// TIMELR latch carried in `latch`. Without PIO steps in the window it also allows
+/// pollable reads, which keep their value then. Every other access is a violation. No
 /// writes, fetches, probes or sysreg accesses are allowed: the lap being
 /// proven must contain none of them.
 struct TimerLapBus<'a> {
     timer: &'a Timer,
+    /// Where pollable reads go.
+    constant: Option<&'a Peripherals>,
     bus: &'a ArbitratedBus,
     /// Tick of the instruction currently executing.
     tick: Tick,
@@ -1564,7 +1600,7 @@ struct TimerLapBus<'a> {
     span: &'a mut TimeSpan,
     /// Phases at which TIMER time registers were read, in lap order.
     timer_phases: LapReads<u64>,
-    /// Number of ordinary-memory reads so far.
+    /// Number of ordinary-memory and pollable reads so far.
     memory_reads: usize,
     /// Phase of the instruction currently executing.
     phase: u64,
@@ -1610,6 +1646,13 @@ impl BusAccessor<MasterId> for TimerLapBus<'_> {
                 return self.fail(address);
             };
             self.timer_phases.push(self.phase);
+            return Ok(value);
+        }
+        if self.memory_reads < POLL_LAP_MAX_MEMORY_READS
+            && let Some(periph) = self.constant
+            && let Some(value) = poll_value(periph, address, 4)
+        {
+            self.memory_reads += 1;
             return Ok(value);
         }
         self.fail(address)
@@ -1692,7 +1735,7 @@ struct TimerLap {
 
 /// Simulate one lap from `state` for real against a [`TimerLapBus`]. The lap
 /// must return to `state.pc` with at least one TIMER time read, and contain no
-/// write, fetch, probe, sub-word or other MMIO access, no SEV/WFE and no
+/// write, fetch, probe, sub-word or MMIO access other than those of the bus, no SEV/WFE and no
 /// exception return. A decode-cache miss or running past [`POLL_LAP_MAX`]
 /// fails: the real loop must be executing the same cached instructions.
 fn simulate_timer_lap(
@@ -1701,12 +1744,14 @@ fn simulate_timer_lap(
     start: u64,
     cache: &DecodeCache,
     timer: &Timer,
+    constant: Option<&Peripherals>,
     span: &mut TimeSpan,
     bus: &ArbitratedBus,
 ) -> Option<TimerLap> {
     let mut sim = state.clone();
     let mut lapbus = TimerLapBus {
         timer,
+        constant,
         span,
         bus,
         tick: Tick(start),
@@ -2209,10 +2254,14 @@ fn timer_fast_forward(
     let mut unfixed = 0u32;
     let mut diverged = false;
     let mut span = TimeSpan::default();
+    let still = next_pio == u64::MAX && bus.periph.syscfg.inputs.settled(h);
     loop {
         let timer = &bus.periph.timer;
-        let Some(lap) = simulate_timer_lap(&state, latch, t, cache, timer, &mut span, &*bus.bus)
-        else {
+        let constant = still.then_some(&*bus.periph);
+        let lap = simulate_timer_lap(
+            &state, latch, t, cache, timer, constant, &mut span, &*bus.bus,
+        );
+        let Some(lap) = lap else {
             // Only a simulation failure (not the window bound) feeds backoff.
             if t == h {
                 first_failed = true;
@@ -8078,6 +8127,8 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
         }
         let region = decode_mmio(address);
         let sio_poll = matches!(region, MmioRegion::Sio { offset: 4 | 0x050 });
+        let uart_poll = matches!(region, MmioRegion::Uart { offset: UARTFR, .. })
+            && self.periph.uart_clock_refresh_at.is_none();
         let timer_time = matches!(
             region,
             MmioRegion::Timer {
@@ -8086,8 +8137,8 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
             }
         );
         self.effects.batch_break |=
-            !sio_poll && !timer_time && !self.pio_access_stays_local(&region, false);
-        if sio_poll && self.core_id == 0 {
+            !(sio_poll | uart_poll | timer_time) && !self.pio_access_stays_local(&region, false);
+        if (sio_poll | uart_poll) && self.core_id == 0 {
             self.effects.poll_hint = true;
         }
         if timer_time && self.core_id == 0 {
