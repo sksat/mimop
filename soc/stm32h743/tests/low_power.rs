@@ -774,6 +774,6 @@ fn lptim1_peripheral_kernel_clock() {
     ] {
         s.cpu_write32(a, v).unwrap();
     }
-    s.run_until(Tick(40));
+    s.run_until(Tick(45));
     assert_eq!(s.cpu_read32(t + 28), Ok(40));
 }

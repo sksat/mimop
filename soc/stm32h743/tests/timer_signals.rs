@@ -427,7 +427,7 @@ fn sai_frames_trigger_and_clock_the_lptims() {
         sai(&mut b, i, block);
         b.sync(Tick(163));
         assert_eq!(r(&mut b, base) & 4, 0);
-        b.sync(Tick(264));
+        b.sync(Tick(266));
         assert_eq!(r(&mut b, base) & 4, 4, "LPTIM{} {trigger}", lptim + 1);
         assert_eq!(r(&mut b, base + 28), 100);
     }
@@ -449,5 +449,19 @@ fn sai_frames_trigger_and_clock_the_lptims() {
         sai(&mut b, 3, block);
         b.sync(Tick(1024 * 10 + 20));
         assert_eq!(r(&mut b, base + 28), 10);
+    }
+}
+
+// RM0433 §43.3. Only LPTIM1 and LPTIM2 have the encoder mode.
+#[test]
+fn lptim_encoder_bits_depend_on_the_instance() {
+    for (i, (base, en, bit)) in LPTIM.into_iter().enumerate() {
+        let mut b = timers();
+        let enabled = r(&mut b, R + en);
+        all(
+            &mut b,
+            &[(R + en, enabled | 1 << bit), (base + 12, 1 << 24)],
+        );
+        assert_eq!(r(&mut b, base + 12) != 0, i < 2);
     }
 }

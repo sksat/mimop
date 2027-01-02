@@ -1,4 +1,5 @@
 //! On-chip signals at the timer inputs (RM0351 TIMx_OR1 and TIMx_OR2).
+mod common;
 use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32l476::{bus::Stm32l476Bus as Bus, gpio::PortId, memory_map::*};
 
@@ -272,4 +273,16 @@ fn rtc_wakeup_reaches_tim16() {
         write(&mut b, a, v);
     }
     assert_eq!(captures(&mut b, TIM16_BASE, 9000).len(), 1);
+}
+
+// RM0351 §34.3. LPTIM2 has no encoder mode.
+#[test]
+fn lptim_encoder_bits_depend_on_the_instance() {
+    let mut s = common::program(&[0xbf00]);
+    s.cpu_write32(0x4002_1058, 1 << 31).unwrap();
+    s.cpu_write32(0x4002_105c, 1 << 5).unwrap();
+    for (base, encoder) in [(0x4000_7c00, true), (0x4000_9400, false)] {
+        s.cpu_write32(base + 12, 1 << 24).unwrap();
+        assert_eq!(s.cpu_read32(base + 12).unwrap() != 0, encoder);
+    }
 }

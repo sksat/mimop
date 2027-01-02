@@ -14,12 +14,15 @@ struct Timer {
     active: [u32; 2],
     pending: u32,
     reset: u8,
+    /// Kernel clocks until the written ENABLE takes effect.
+    enabling: u8,
+    /// Kernel clocks until a started counter runs.
+    starting: u8,
     armed: bool,
     running: bool,
     once: bool,
     routed: bool,
     down: bool,
-    skip: u8,
     set: bool,
     pins: [bool; 3],
     raw: [bool; 3],
@@ -138,14 +141,11 @@ impl Lptim {
             8 => t.ier = merge(t.ier, v, lanes, 127),
             12 if t.cr & 1 == 0 => {
                 t.cfgr = merge(t.cfgr, v, lanes, 0x01fe_eedf);
-                if t.cfgr & 1 != 0 && t.cfgr & 0xd8 != 0 {
-                    return Err("unsupported: LPTIM input filter");
-                }
             }
             16 => {
                 let n = merge(t.cr, v, lanes, 31);
-                if n & 1 != 0 && t.cr & 1 == 0 && t.cfgr & 1 != 0 {
-                    t.skip = 5;
+                if n & 1 != 0 && t.cr & 1 == 0 {
+                    t.enabling = 2;
                 }
                 t.cr = if n & 1 == 0 { 0 } else { n & 25 };
                 if n & 1 == 0 {
@@ -157,6 +157,8 @@ impl Lptim {
                     t.set = false;
                     t.pending = 0;
                     t.reset = 0;
+                    t.enabling = 0;
+                    t.starting = 0;
                 } else {
                     if n & 8 != 0 {
                         t.reset = 3;
@@ -166,6 +168,9 @@ impl Lptim {
                         t.armed = true;
                         if !t.running {
                             t.running = t.cfgr & (3 << 17) == 0;
+                            if t.running {
+                                t.starting = 3;
+                            }
                             t.counter = 0;
                             t.prescale = 0;
                             t.set = false;
@@ -205,10 +210,10 @@ impl Lptim {
             a[i].routed = routed;
         }
     }
-    /// Level of the alternate function output.
+    /// Level of the alternate function output. WAVPOL acts even before ENABLE
+    /// (RM0444 §26.4.10).
     pub fn output(&self, i: usize) -> Option<bool> {
-        let t = &self.0.as_ref()?[i];
-        (t.cr & 1 != 0).then_some(t.set ^ (t.cfgr & (1 << 21) != 0))
+        Some(self.0.as_ref()?[i].level())
     }
     /// RM0433 tables 360–362 connect LPTIM3..5 to the other timer outputs.
     pub fn cascade(&mut self, now: Tick) {
@@ -222,7 +227,7 @@ impl Lptim {
                 continue;
             }
             a[source].routed = true;
-            let high = a[source].cr & 1 != 0 && a[source].set ^ (a[source].cfgr & (1 << 21) != 0);
+            let high = a[source].level();
             a[i].sample(2, high);
         }
     }
@@ -314,7 +319,25 @@ impl Lptim {
     }
 }
 
+/// Register bits that an instance without the encoder mode implements
+/// (RM0444 §26.3, RM0433 §43.3).
+pub const fn without_encoder(offset: u32) -> u32 {
+    match offset {
+        4 | 8 => !0x60,
+        12 => !(1 << 24),
+        36 => !0x30,
+        _ => !0,
+    }
+}
+
 impl Timer {
+    fn level(&self) -> bool {
+        self.set ^ (self.cfgr & (1 << 21) != 0)
+    }
+    /// The counter advances, past the synchronization delays.
+    fn counting(&self) -> bool {
+        self.running && self.enabling == 0 && self.starting == 0
+    }
     fn reset() -> Self {
         Self {
             programmed: [0, 1],
@@ -340,8 +363,11 @@ impl Timer {
         }
         let edge = if high { 1 } else { 2 };
         let polarity = self.cfgr >> 1 & 3;
-        if pin == 0 && self.cfgr & 1 != 0 && (polarity == 0) == high && self.skip > 0 {
-            self.skip -= 1;
+        let active = polarity == 2 || (polarity == 0) == high;
+        if pin == 0 && self.cfgr & 1 != 0 {
+            if active {
+                self.kernel(1);
+            }
             return;
         }
         if pin == 2 {
@@ -350,13 +376,14 @@ impl Timer {
                 && (!self.running || self.cfgr & (1 << 19) != 0)
             {
                 self.running = true;
+                self.starting = 2;
                 self.isr |= 4;
                 self.counter = 0;
                 self.prescale = 0;
             }
-        } else if self.running {
+        } else if self.counting() {
             if self.cfgr & (1 << 24) != 0 {
-                if polarity == 2 || (polarity == 0 && high) || (polarity == 1 && !high) {
+                if active {
                     let down = (self.pins[0] == self.pins[1]) ^ (pin == 1);
                     if down != self.down {
                         self.isr |= if down { 64 } else { 32 };
@@ -373,7 +400,7 @@ impl Timer {
                         self.advance(1);
                     }
                 }
-            } else if pin == 0 && self.external() && (polarity == 2 || (polarity == 0) == high) {
+            } else if pin == 0 && self.external() && active {
                 self.count(1);
             }
         }
@@ -396,34 +423,22 @@ impl Timer {
         let total = u128::from(dt) * u128::from(self.rate) + u128::from(self.phase);
         self.phase = (total % u128::from(self.cpu)) as u64;
         let mut clocks = (total / u128::from(self.cpu)) as u64;
-        if clocks == 0 {
-            return;
-        }
-        if self.pending != 0 {
-            self.isr |= self.pending;
-            self.pending = 0;
-            if self.cfgr & (1 << 22) == 0 || !self.running || self.active[1] == 0 {
-                self.active = self.programmed;
-            }
-        }
-        while let Some(n) = self
-            .filter
-            .iter()
-            .copied()
-            .chain([self.reset])
-            .filter(|n| *n != 0)
-            .min()
-        {
+        // CKSEL clocks the kernel logic from Input 1. The filters keep the internal clock.
+        let internal = self.cfgr & 1 == 0;
+        while clocks != 0 {
+            let synchronizers = [self.reset, self.enabling, self.starting];
+            let Some(n) = self
+                .filter
+                .into_iter()
+                .chain(synchronizers.into_iter().filter(|_| internal))
+                .filter(|n| *n != 0)
+                .min()
+            else {
+                break;
+            };
             let take = clocks.min(u64::from(n));
-            if self.running && !self.external() {
-                self.count(take);
-            }
-            if self.reset != 0 {
-                self.reset -= take as u8;
-                if self.reset == 0 {
-                    self.counter = 0;
-                    self.cr &= !8;
-                }
+            if internal {
+                self.kernel(take);
             }
             for pin in 0..3 {
                 if self.filter[pin] != 0 {
@@ -434,12 +449,33 @@ impl Timer {
                 }
             }
             clocks -= take;
-            if clocks == 0 {
-                return;
+        }
+        if clocks != 0 && internal {
+            self.kernel(clocks);
+        }
+    }
+    /// Advance the kernel logic, at most to the end of the next synchronization delay.
+    fn kernel(&mut self, n: u64) {
+        if self.pending != 0 {
+            self.isr |= self.pending;
+            self.pending = 0;
+            if self.cfgr & (1 << 22) == 0 || !self.running || self.active[1] == 0 {
+                self.active = self.programmed;
             }
         }
-        if self.running && !self.external() {
-            self.count(clocks);
+        if self.enabling != 0 {
+            self.enabling -= n as u8;
+        } else if self.starting != 0 {
+            self.starting -= n as u8;
+        } else if self.running && (self.cfgr & 1 != 0 || !self.external()) {
+            self.count(n);
+        }
+        if self.reset != 0 {
+            self.reset -= n as u8;
+            if self.reset == 0 {
+                self.counter = 0;
+                self.cr &= !8;
+            }
         }
     }
     fn count(&mut self, n: u64) {
@@ -476,6 +512,8 @@ impl Timer {
                 self.active = self.programmed;
                 if self.once {
                     self.running = false;
+                    // Set-once mode discards later triggers (RM0444 §26.4.8).
+                    self.armed &= self.cfgr & (1 << 20) == 0;
                 }
             }
         }
@@ -484,7 +522,9 @@ impl Timer {
         if self.cr & 1 == 0 || self.rate == 0 || self.cpu == 0 {
             return None;
         }
-        let mut clocks = if self.pending != 0 {
+        let mut clocks = if self.cfgr & 1 != 0 {
+            u64::MAX
+        } else if self.pending != 0 {
             1
         } else if self.reset != 0 {
             u64::from(self.reset)
@@ -523,7 +563,10 @@ impl Timer {
                 }
             }
             if steps != u64::MAX {
-                clocks = clocks.min(steps * self.divisor() - self.prescale);
+                clocks = clocks.min(
+                    steps * self.divisor() - self.prescale
+                        + u64::from(self.enabling + self.starting),
+                );
             }
         }
         for n in self.filter {
@@ -567,6 +610,107 @@ mod tests {
         assert_eq!(p.read(0, 28, Tick(12)), 1);
     }
 
+    fn running(writes: &[(u32, u32)]) -> Lptim {
+        let mut p = Lptim::default();
+        p.clock(0, Tick(0), 1, 1, true, false);
+        for &(off, v) in writes {
+            p.write(0, off, v, !0, Tick(0)).unwrap();
+        }
+        p
+    }
+
+    // RM0444 §26.4.13: two clocks enable the timer. §26.4.7: a software start
+    // takes three more, an external trigger two.
+    #[test]
+    fn start_is_synchronized_to_the_kernel_clock() {
+        let p = running(&[(8, 2), (16, 1), (24, 9), (16, 5)]);
+        assert_eq!(p.read(0, 28, Tick(5)), 0);
+        assert_eq!(p.read(0, 28, Tick(6)), 1);
+        let mut q = p.clone();
+        q.read_apb(0, 28, Tick(0));
+        q.write(0, 4, !0, !0, Tick(3)).unwrap();
+        assert_eq!(q.deadline(), Some(Tick(14)));
+
+        let mut p = running(&[(12, 1 << 17), (16, 1), (24, 99), (16, 5)]);
+        p.input(0, 2, true, Tick(20));
+        assert_eq!(p.read(0, 0, Tick(20)) & 4, 4);
+        assert_eq!(p.read(0, 28, Tick(22)), 0);
+        assert_eq!(p.read(0, 28, Tick(23)), 1);
+    }
+
+    // RM0444 §26.4.12. Input 1 clocks the kernel logic and the register
+    // updates, and loses five edges between ENABLE and the first count.
+    #[test]
+    fn input_one_clocks_the_kernel_logic() {
+        for polarity in [0, 1] {
+            let mut p = running(&[(12, 1 | polarity << 1 | 1 << 9), (16, 1), (24, 9), (16, 5)]);
+            let edge = |p: &mut Lptim, n: u64| {
+                p.input(0, 0, polarity == 0, Tick(10 * n));
+                p.input(0, 0, polarity != 0, Tick(10 * n + 5));
+            };
+            if polarity != 0 {
+                p.input(0, 0, true, Tick(1));
+            }
+            assert_eq!(p.read(0, 0, Tick(9)), 0);
+            edge(&mut p, 1);
+            assert_eq!(p.read(0, 0, Tick(19)), 16);
+            for n in 2..=6 {
+                edge(&mut p, n);
+            }
+            assert_eq!(p.read(0, 28, Tick(69)), 0);
+            edge(&mut p, 7);
+            assert_eq!(p.read(0, 28, Tick(79)), 1);
+            p.write(0, 16, 9, !0, Tick(79)).unwrap();
+            edge(&mut p, 8);
+            edge(&mut p, 9);
+            assert_eq!(p.read(0, 16, Tick(99)), 9);
+            edge(&mut p, 10);
+            assert_eq!(p.read(0, 16, Tick(109)), 1);
+            assert_eq!(p.read(0, 28, Tick(109)), 0);
+        }
+    }
+
+    // RM0444 §26.4.5. The internal clock filters Input 1 also when it is the counter clock.
+    #[test]
+    fn filters_guard_an_external_clock() {
+        let mut p = running(&[(12, 1 | 1 << 3), (16, 1), (24, 99), (16, 5)]);
+        let mut t = 0;
+        for _ in 0..7 {
+            p.input(0, 0, true, Tick(t + 10));
+            p.input(0, 0, false, Tick(t + 11));
+            p.input(0, 0, true, Tick(t + 20));
+            p.input(0, 0, false, Tick(t + 30));
+            t += 40;
+        }
+        assert_eq!(p.read(0, 28, Tick(t)), 2);
+        // No internal clock, no filtered edge.
+        p.clock(0, Tick(t), 1, 0, true, false);
+        p.input(0, 0, true, Tick(t + 10));
+        assert_eq!(p.read(0, 28, Tick(t + 100)), 2);
+    }
+
+    // RM0444 §26.4.8, figures 273 and 274.
+    #[test]
+    fn set_once_discards_later_triggers() {
+        for (wave, cycles) in [(0, 2), (1, 1)] {
+            let mut p = running(&[
+                (12, wave << 20 | 1 << 17),
+                (16, 1),
+                (20, 2),
+                (24, 9),
+                (16, 3),
+            ]);
+            let mut started = 0;
+            for t in [50, 100] {
+                p.input(0, 2, true, Tick(t));
+                p.input(0, 2, false, Tick(t + 1));
+                started += u32::from(p.read(0, 28, Tick(t + 5)) == 3);
+                assert_eq!(p.read(0, 28, Tick(t + 30)), 0);
+            }
+            assert_eq!(started, cycles);
+        }
+    }
+
     // RM0433 LPTIM external trigger connections, tables 360–362.
     #[test]
     fn lptim2_output_triggers_lptim3() {
@@ -584,9 +728,9 @@ mod tests {
             }
         }
         p.cascade(Tick(1));
-        assert_eq!(p.deadline(), Some(Tick(3)));
-        p.cascade(Tick(3));
-        assert_eq!(p.read(2, 28, Tick(5)), 2);
+        assert_eq!(p.deadline(), Some(Tick(8)));
+        p.cascade(Tick(8));
+        assert_eq!(p.read(2, 28, Tick(12)), 2);
     }
 
     // RM0351 §§34.7.9–10, RM0444 §26.7.9 and RM0433 §§43.7.9–10.
@@ -653,7 +797,7 @@ mod tests {
             }
         }
         p.rtc([0, 16], Tick(2));
-        assert_eq!(p.read(0, 28, Tick(5)), 0);
-        assert_eq!(p.read(1, 28, Tick(5)), 3);
+        assert_eq!(p.read(0, 28, Tick(7)), 0);
+        assert_eq!(p.read(1, 28, Tick(7)), 3);
     }
 }

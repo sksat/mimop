@@ -1057,6 +1057,11 @@ impl Stm32h743Bus {
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.now);
+        let lanes = if i < 2 {
+            lanes
+        } else {
+            lanes & mimop_stm32_common::ip::lptim::without_encoder(off)
+        };
         if let Err(reason) = self.lptim.write(i, off, v, lanes, self.now) {
             self.attention.set_unsupported_if_absent(|| reason.into());
         }

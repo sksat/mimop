@@ -77,7 +77,8 @@ fn lptim_sync_and_wrap() {
         assert!(copy.step_one());
     }
     for m in [&mut s, &mut copy] {
-        assert_eq!(m.cpu_read32(base + 28), Ok(5));
+        // The counter starts three clocks after CNTSTRT.
+        assert_eq!(m.cpu_read32(base + 28), Ok(2));
         assert_eq!(m.cpu_read32(base).unwrap() & 3, 3);
         assert_ne!(m.cpu_read32(0xe000_e200).unwrap() & (1 << 17), 0);
     }
@@ -125,7 +126,8 @@ fn lptim_start_and_counter_reset() {
     s.run_until(Tick(12));
     s.cpu_write32(base + 16, 21).unwrap();
     s.run_until(Tick(20));
-    assert_eq!(s.cpu_read32(base + 28), Ok(20));
+    // ENABLE takes two clocks and SNGSTRT three.
+    assert_eq!(s.cpu_read32(base + 28), Ok(15));
     assert_eq!(s.cpu_read32(base + 28), Ok(0));
     s.cpu_write32(base + 16, 9).unwrap();
     let mut copy = s.fork().unwrap();
@@ -136,5 +138,23 @@ fn lptim_start_and_counter_reset() {
     for m in [&mut s, &mut copy] {
         assert_eq!(m.cpu_read32(base + 28), Ok(7));
         assert_eq!(m.cpu_read32(base + 16), Ok(1));
+    }
+}
+
+// RM0444 §26.3. LPTIM2 has no encoder mode.
+#[test]
+fn lptim_encoder_bits_depend_on_the_instance() {
+    let mut s = system();
+    s.cpu_write32(APB_ENR, 1 << 31 | 1 << 30).unwrap();
+    for (base, encoder) in [(0x4000_7c00, true), (0x4000_9400, false)] {
+        for (offset, bits) in [(8, 0x60), (12, 1 << 24), (36, 0x10)] {
+            s.cpu_write32(base + offset, bits).unwrap();
+            let expected = if encoder { bits } else { 0 };
+            assert_eq!(
+                s.cpu_read32(base + offset),
+                Ok(expected),
+                "{base:#x}+{offset}"
+            );
+        }
     }
 }

@@ -932,10 +932,10 @@ impl Stm32g071Bus {
             i,
             off,
             v,
-            if i == 1 && off == 36 {
-                lanes & 3
-            } else {
+            if i == 0 {
                 lanes
+            } else {
+                lanes & mimop_stm32_common::ip::lptim::without_encoder(off)
             },
             self.tick,
         ) {
