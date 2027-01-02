@@ -422,6 +422,10 @@ fn rcc_all_register_offsets_resets_and_masks_match_svd() {
             };
             mask |= (((1u64 << bit("bitWidth")) - 1) << bit("bitOffset")) as u32;
         }
+        if name == "CFGR" {
+            // RM0444 §5.4.3. MCOPRE is writable.
+            mask |= 7 << 28;
+        }
         assert_eq!(Rcc::writable_mask(offset), mask, "{name} mask");
         // RM0444 §5.4 overrides these stale zero/reserved-bit SVD reset values.
         let expected = match name {

@@ -1,5 +1,16 @@
 //! RM0433 §25.4.27, §25.4.30–31.
 use super::*;
+impl Adc {
+    /// ADCy_AWDx_OUT (RM0433 §25.4.30), three bits for each ADC.
+    pub(crate) fn watchdog_outputs(&self) -> u32 {
+        self.units.iter().rev().fold(0, |word, u| {
+            let enabled = u32::from(u.r[CFGR] & (AWD1EN | JAWD1EN) != 0)
+                | u32::from(u.r[AWD2CR] != 0) << 1
+                | u32::from(u.r[AWD3CR] != 0) << 2;
+            word << 3 | u32::from(u.awd_out) & enabled
+        })
+    }
+}
 impl Unit {
     pub(super) fn check_format(&self) -> Result<(), &'static str> {
         let os = self.r[CFGR2];
@@ -40,9 +51,14 @@ impl Unit {
         .into_iter()
         .enumerate()
         {
-            if enabled && (compare < self.r[k] || compare > self.r[k + 1]) {
+            if !enabled {
+                continue;
+            }
+            let outside = compare < self.r[k] || compare > self.r[k + 1];
+            if outside {
                 self.r[ISR] |= [AWD1, AWD2, AWD3][i]
             }
+            self.awd_out = self.awd_out & !(1 << i) | u8::from(outside) << i;
         }
         let mut value = sum as i64;
         for i in 0..4 {

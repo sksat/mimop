@@ -26,6 +26,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if old != new {
             self.exti.rtc(old, new);
             self.invalidate_exti_irq();
+            self.route_rtc_wakeup();
         }
         self.rtc.schedule(!self.stopped);
         self.refresh_auxiliary(0);

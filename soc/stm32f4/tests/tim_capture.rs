@@ -139,18 +139,6 @@ fn unsupported_input_features_have_specific_reasons() {
     assert_eq!(t.write(tim::OR, 1 << 10, !0, Tick(0)), None);
     t.write(tim::CCMR1, 1, !0, Tick(0));
     assert_eq!(t.write(tim::CCER, 1, !0, Tick(0)), None);
-    let mut t = Tim::new(TimId::Five);
-    assert_eq!(t.write(tim::OR, 1 << 6, !0, Tick(0)), None);
-    t.write(tim::CCMR2, 1 << 8, !0, Tick(0));
-    assert!(
-        t.write(tim::CCER, 1 << 12, !0, Tick(0))
-            .unwrap()
-            .contains("remap")
-    );
-    let mut t = Tim::new(TimId::Eleven);
-    t.write(tim::CCMR1, 1, !0, Tick(0));
-    t.write(tim::CCER, 1, !0, Tick(0));
-    assert!(t.write(tim::OR, 2, !0, Tick(0)).unwrap().contains("remap"));
     let mut t = Tim::new(TimId::Two);
     assert!(
         t.write(tim::SMCR, 0x14, !0, Tick(0))

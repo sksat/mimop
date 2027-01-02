@@ -23,10 +23,15 @@ impl Stm32l476Bus {
     pub(super) fn rtc_lines(&self) -> u32 {
         self.rtc.lines(18, 19, 20)
     }
+    pub(super) fn route_rtc_wakeup(&mut self) {
+        let wakeup = self.rtc.rtc.interrupts()[2];
+        self.drive_signals(signal::RTC_WAKEUP, u32::from(wakeup) * signal::RTC_WAKEUP);
+    }
     pub(super) fn update_rtc(&mut self, old: u32) {
         if self.lptim.configured() {
             self.lptim.rtc([self.rtc.rtc.timer_triggers(); 2], self.now);
         }
+        self.route_rtc_wakeup();
         let new = self.rtc_lines();
         if old != new {
             self.exti.rtc(old, new);

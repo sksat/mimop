@@ -53,7 +53,6 @@ impl TimId {
             dcr: 0x1f1f,
             dmar: 0xffff,
             or: 0,
-            ti_remap: None,
         };
         match self {
             Self::One => TimCapabilities {

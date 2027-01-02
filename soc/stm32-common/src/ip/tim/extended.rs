@@ -44,28 +44,15 @@ impl<I: TimInstance> Tim<I> {
             .extra
             .routes[((off - 0x60) / 4) as usize] = n;
         if off == 0x68 {
-            if (0..4).any(|ch| {
-                let select = n >> (8 * ch) & 15;
-                select != 0
-                    && self.id.comparator_mask(ch, 0, select) == 0
-                    && !self.id.internal_input(ch, select)
-                    && !(ch == 0 && select == 1 && self.six_channels())
-            }) {
-                return Some("unsupported: TIM TISEL");
-            }
-        } else {
-            let pin = if off == 0x60 { 1 } else { 2 };
-            if n & 1 == 0 {
-                self.cancel_filter(pin + 4);
-                self.bridge.as_mut().unwrap().aux[pin] = false;
-            }
-            if n >> 14 > 2 && !self.id.internal_etr(n >> 14) {
-                return Some("unsupported: TIM ETRSEL");
-            }
-            if n >> 14 != 0 {
-                self.cancel_filter(4);
-                self.bridge.as_mut().unwrap().aux[0] = false;
-            }
+            return self.capture_unsupported();
+        }
+        let pin = if off == 0x60 { 1 } else { 2 };
+        if n & 1 == 0 {
+            self.cancel_filter(pin + 4);
+            self.bridge.as_mut().unwrap().aux[pin] = false;
+        }
+        if off == 0x60 && self.id.signals(4, self.get(OR), n >> 14) == 0 {
+            return Some("unsupported: TIM ETRSEL");
         }
         None
     }

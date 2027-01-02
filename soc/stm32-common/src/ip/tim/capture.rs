@@ -1,5 +1,5 @@
 //! Input capture state and edge selection (RM0383 §§12–14).
-use super::{Tim, TimInstance, reg};
+use super::{Tim, TimInstance, reg, signal::PAD};
 use mimop::time::Tick;
 
 impl<I: TimInstance> Tim<I> {
@@ -50,24 +50,38 @@ impl<I: TimInstance> Tim<I> {
             _ => true,
         }
     }
-    /// Sample internal TI routes only on changes to their source.
-    pub fn comparator_input(&self, source: usize, levels: u32) -> Option<bool> {
-        let mask = self.id.comparator_mask(
-            source,
-            self.get(reg::OR),
-            self.route_register(0x68) >> (8 * source) & 15,
-        );
-        (self.enabled && mask != 0 && self.uses_ti(source)).then_some(mask & levels != 0)
+    /// Signals that reach TI1 to TI4 (0..4), ETR (4) or OCREF_CLR (5) in its current use.
+    pub(super) fn listens(&self, input: usize) -> u32 {
+        let (used, select) = match input {
+            0..=3 => (
+                self.uses_ti(input)
+                    || input < 3 && self.get(reg::CR2) & 128 != 0 && self.uses_ti(0),
+                self.input_route(input),
+            ),
+            4 => (self.uses_etr(), self.route_register(0x60) >> 14),
+            _ => (!self.clears_from_etr() && self.clear_channels() != 0, 0),
+        };
+        if used {
+            self.id.signals(input, self.get(reg::OR), select)
+        } else {
+            0
+        }
     }
     /// Whether a pad feeds a capture, encoder or slave trigger.
     pub fn uses_input(&self, source: usize) -> bool {
-        if source >= 4
-            || self.id.comparator_mask(source, self.get(reg::OR), 0) != 0
-            || self.route_register(0x68) & (15 << (8 * source)) != 0
-        {
-            return false;
-        }
-        self.uses_ti(source) || source < 3 && self.get(reg::CR2) & 128 != 0 && self.uses_ti(0)
+        source < 4 && self.listens(source) & PAD != 0
+    }
+    /// The timer and channel whose pad this timer captures in place of its own.
+    pub fn linked_input(&self, source: usize) -> Option<(usize, usize)> {
+        let link = self
+            .id
+            .linked_input(source, self.get(reg::OR), self.input_route(source))?;
+        self.uses_ti(source).then_some(link)
+    }
+    fn uses_etr(&self) -> bool {
+        self.clears_from_etr() && self.clear_channels() != 0
+            || self.get(reg::SMCR) & 0x4000 != 0
+            || self.sms() >= 4 && self.ts() == 7
     }
     fn uses_ti(&self, source: usize) -> bool {
         match self.sms() {
@@ -271,24 +285,21 @@ impl<I: TimInstance> Tim<I> {
             self.get(reg::CR1) >> 8 & 3
         };
         let period = (period << ckd) * self.divider;
+        let multiplier = self.multiplier;
         let due = &mut self.filter_due.get_or_insert_with(Default::default)[source];
         if *due == 0 {
-            *due = (now.0 / period + n).saturating_mul(period);
+            *due = (now.0.saturating_mul(multiplier) / period + n)
+                .saturating_mul(period)
+                .div_ceil(multiplier);
         }
     }
     /// ETR, BKIN and BKIN2 are independent of CCxS.
     pub fn uses_aux(&self, pin: usize) -> bool {
-        if pin == 0 && self.route_register(0x60) >> 14 != 0
-            || matches!(pin, 1 | 2) && self.route_register(0x5c + pin as u32 * 4) & 1 == 0
-        {
+        if matches!(pin, 1 | 2) && self.route_register(0x5c + pin as u32 * 4) & 1 == 0 {
             return false;
         }
         match pin {
-            0 => {
-                self.etr_clear_mask() != 0
-                    || self.get(reg::SMCR) & 0x4000 != 0
-                    || self.sms() >= 4 && self.ts() == 7
-            }
+            0 => self.listens(4) & PAD != 0,
             1 => self.get(reg::BDTR) & 0x1000 != 0,
             2 => self.get(reg::BDTR) & 0x1000000 != 0,
             _ => false,
@@ -296,30 +307,73 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Sample a routed ETR (0), BKIN (1) or BKIN2 (2).
     pub fn sample_aux(&mut self, pin: usize, high: bool, now: Tick) -> bool {
-        if !self.enabled
-            || !(self.uses_aux(pin)
-                || pin == 0 && self.id.internal_etr(self.route_register(0x60) >> 14))
-        {
+        if !self.enabled || !self.uses_aux(pin) {
             return false;
         }
-        let sm = self.get(reg::SMCR);
+        if pin == 0 {
+            return self.sample_etr(0, high, now);
+        }
         let bd = self.get(reg::BDTR);
-        let high = high ^ (pin != 0 && self.route_register(0x5c + pin as u32 * 4) & 512 != 0);
+        let high = high ^ (self.route_register(0x5c + pin as u32 * 4) & 512 != 0);
         let (active, code) = match pin {
-            0 => (high ^ (sm & 0x8000 != 0), sm >> 8 & 15),
             1 => (high == (bd & 0x2000 != 0), bd >> 16 & 15),
             _ => (high == (bd & 0x2000000 != 0), bd >> 20 & 15),
         };
         let mut combined = active;
-        if pin != 0 {
-            let bit = 1 << pin;
-            if active || self.bridge.is_some() {
-                let b = self.bridge.get_or_insert_with(Default::default);
-                b.pad_break = (b.pad_break & !bit) | (u8::from(active) << pin);
-                combined |= b.internal_break & bit != 0;
-            }
+        let bit = 1 << pin;
+        if active || self.bridge.is_some() {
+            let b = self.bridge.get_or_insert_with(Default::default);
+            b.pad_break = (b.pad_break & !bit) | (u8::from(active) << pin);
+            combined |= b.internal_break & bit != 0;
         }
         self.sample_combined(pin, combined, code, now)
+    }
+    fn etr_level(&mut self, source: usize, high: bool) -> bool {
+        let polarity = self.get(reg::SMCR) & 0x8000 != 0;
+        let levels = &mut self.bridge.get_or_insert_with(Default::default).etr;
+        levels[source] = high;
+        (levels[0] || levels[1]) ^ polarity
+    }
+    /// Sample the pad (0) or the on-chip signals (1) of ETR.
+    pub(super) fn sample_etr(&mut self, source: usize, high: bool, now: Tick) -> bool {
+        let active = self.etr_level(source, high);
+        if !self.enabled {
+            self.bridge.as_mut().unwrap().aux[0] = active;
+            return false;
+        }
+        let code = self.get(reg::SMCR) >> 8 & 15;
+        self.sample_combined(0, active, code, now)
+    }
+    /// A new selection presents its level without an edge.
+    pub(super) fn prime_signal(&mut self, input: usize, level: bool) {
+        match input {
+            0..=3 => self.prime_input(input, level),
+            4 => {
+                self.cancel_filter(4);
+                self.bridge.get_or_insert_with(Default::default).etr[0] = false;
+                let active = self.etr_level(1, level);
+                self.bridge.as_mut().unwrap().aux[0] = active;
+                self.hold_references();
+            }
+            _ => {
+                self.bridge.get_or_insert_with(Default::default).ocref_clr = level;
+                self.hold_references();
+            }
+        }
+    }
+    fn hold_references(&mut self) {
+        if self.reference_clear() {
+            let clear = self.clear_channels();
+            self.bridge.as_mut().unwrap().cleared |= clear;
+        }
+    }
+    pub(super) fn sample_ocref_clear(&mut self, level: bool, now: Tick) {
+        self.sync(now);
+        let before = std::array::from_fn(|i| self.reference(i));
+        self.prime_signal(5, level);
+        if self.get(reg::BDTR) & 255 != 0 {
+            self.bridge_edges(before, false);
+        }
     }
     /// Comparator polarity is applied before the wired break sources reach the filter.
     pub fn analog_break(&mut self, cmp: u32, df: u32, now: Tick) -> bool {
@@ -366,8 +420,8 @@ impl<I: TimInstance> Tim<I> {
     }
     fn accept_aux(&mut self, pin: usize, active: bool) {
         let sm = self.get(reg::SMCR);
-        let clear = if pin == 0 && active {
-            self.etr_clear_mask()
+        let clear = if pin == 0 && active && self.clears_from_etr() {
+            self.clear_channels()
         } else {
             0
         };
@@ -549,26 +603,20 @@ impl<I: TimInstance> Tim<I> {
     }
 
     pub(super) fn capture_unsupported(&self) -> Option<&'static str> {
-        let remapped_source =
-            self.id
-                .capabilities()
-                .ti_remap
-                .and_then(|(shift, choices, source)| {
-                    let selection = self.get(reg::OR) >> shift & 3;
-                    (choices & (1 << selection) != 0).then_some(source as usize)
-                });
-        if let Some(source) = remapped_source
-            && (0..self.id.capabilities().channels as usize)
-                .any(|ch| self.input_source(ch) == Some(source))
-        {
-            return Some("unsupported: TIM input remap");
+        if (0..self.id.capabilities().channels as usize).any(|ch| {
+            let (option, select) = (self.get(reg::OR), self.input_route(ch));
+            self.id.signals(ch, option, select) == 0
+                && self.id.linked_input(ch, option, select).is_none()
+                && !self.id.internal_input(ch, select)
+        }) {
+            return Some("unsupported: TIM reserved input selection");
         }
         for ch in 0..self.id.capabilities().channels as usize {
             if self.get(reg::CCER) & (1 << (ch * 4)) == 0 {
                 continue;
             }
             let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
-            if ccmr & 3 == 3 && (self.itr().is_none() && !self.external_itr() || ccmr & 0xf0 != 0) {
+            if ccmr & 3 == 3 && self.itr().is_none() && !self.external_itr() {
                 return Some("unsupported: TIM TRC input capture");
             }
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {

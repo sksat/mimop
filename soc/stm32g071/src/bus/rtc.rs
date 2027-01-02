@@ -148,6 +148,8 @@ impl Stm32g071Bus {
             let levels = self.rtc.domain.rtc.timer_triggers();
             self.lptim.rtc([levels & 15, levels], self.tick);
         }
+        let wakeup = self.rtc.domain.rtc.interrupts()[2];
+        self.drive_signals(signal::RTC_WAKEUP, u32::from(wakeup) * signal::RTC_WAKEUP);
         self.rtc.domain.schedule(!self.stopped);
         self.usart_rtc_events
             .update(self.usart.len(), self.rtc.domain.clock.next);

@@ -897,6 +897,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             | (u16::from(self.spdif_enabled() && self.spdif_rx().is_some_and(Receiver::irq)) << 11);
         self.ports.changed |= old ^ self.ports.levels;
         self.invalidate_ports();
+        let frame = self.spdif_enabled() && self.spdif_rx().is_some_and(Receiver::frame_sync);
+        self.drive_signals(signal::SPDIF_FRAME, u32::from(frame) * signal::SPDIF_FRAME);
     }
     pub(super) fn spdif_pad(&mut self, port: usize, pin: usize) {
         if let Some(a) = &mut self.ports.audio

@@ -1,6 +1,6 @@
 //! RM0433 timer groups. TIM1/8 expose four external channels to the shared IP.
 use crate::gpio::PortId;
-pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg};
+pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg, signal};
 pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 pub const IRQS: [usize; 17] = [
     24, 25, 26, 27, 28, 29, 30, 43, 44, 45, 46, 50, 54, 55, 116, 117, 118,
@@ -80,13 +80,43 @@ impl TimId {
 
 impl TimInstance for TimId {
     const EXTENDED_OUTPUTS: bool = true;
-    fn comparator_mask(self, source: usize, _option: u32, sel: u32) -> u32 {
-        match (self, source, sel) {
-            (Self::Tim1, 0, 1) => 1,
-            (Self::Tim8, 0, 1) => 2,
-            (Self::Tim2, 3, 1..=3) | (Self::Tim3, 0, 1..=3) => sel,
+    fn signals(self, input: usize, _option: u32, select: u32) -> u32 {
+        use signal::*;
+        // RM0433 §§38.4.26–31, 39.4.22–29, 40.4.15, 41.5.20 and 41.6.18–20.
+        match (self, input, select) {
+            (_, 0..=4, 0) => PAD,
+            (Self::Tim1 | Self::Tim8 | Self::Tim2, 4, 1 | 2) => select,
+            (Self::Tim1, 4, 3..=5) => watchdog(1, select - 2),
+            (Self::Tim8, 4, 3..=5) => watchdog(2, select - 2),
+            (Self::Tim1 | Self::Tim8, 4, 6..=8) => watchdog(3, select - 5),
+            (Self::Tim2, 4, 3) => LSE,
+            (Self::Tim2, 4, 4) => SAI1_FS_A,
+            (Self::Tim2, 4, 5) => SAI1_FS_B,
+            (Self::Tim3, 4, 1) => COMP1,
+            (Self::Tim5, 4, 1) => SAI2_FS_A,
+            (Self::Tim5, 4, 2) => SAI2_FS_B,
+            (Self::Tim1, 0, 1) => COMP1,
+            (Self::Tim8, 0, 1) => COMP2,
+            (Self::Tim2, 3, 1..=3) | (Self::Tim3, 0, 1..=3) => select,
+            (Self::Tim12, 0, 1) => SPDIF_FRAME,
+            (Self::Tim15, 0, 4) | (Self::Tim16, 0, 2) => LSE,
+            (Self::Tim15, 0, 5) => CSI,
+            (Self::Tim15, 0, 6) => MCO2,
+            (Self::Tim16, 0, 1) => LSI,
+            (Self::Tim16, 0, 3) => RTC_WAKEUP,
+            (Self::Tim17, 0, 2) => HSE_DIV,
+            (Self::Tim17, 0, 3) => MCO1,
             _ => 0,
         }
+    }
+    fn linked_input(self, channel: usize, _option: u32, select: u32) -> Option<(usize, usize)> {
+        let timer = match (self, channel, select) {
+            (Self::Tim15, 0 | 1, 1) => Self::Tim2,
+            (Self::Tim15, 0 | 1, 2) => Self::Tim3,
+            (Self::Tim15, 0 | 1, 3) => Self::Tim4,
+            _ => return None,
+        };
+        Some((timer as usize, channel))
     }
     fn route_mask(self, off: u32) -> u32 {
         match (self, off) {
@@ -165,7 +195,7 @@ impl TimInstance for TimId {
         row[ts]
     }
     fn dormant_trigger(self, ts: u32) -> bool {
-        // RM0433 table 341. PPS and USB1 SOF have no producer yet.
+        // RM0433 table 341. Without PTP the MAC gives no PPS, and OTG1 has no cable.
         matches!(
             (self, ts),
             (Self::Tim2, 8..=9) | (Self::Tim3, 8) | (Self::Tim5, 11)
@@ -194,7 +224,6 @@ impl TimInstance for TimId {
             dcr: 0x1f1f,
             dmar: 0xffff,
             or: 0,
-            ti_remap: None,
         };
         const BASIC: TimCapabilities = TimCapabilities {
             channels: 0,

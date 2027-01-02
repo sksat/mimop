@@ -1,4 +1,5 @@
 use super::*;
+use crate::tim::signal;
 
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
@@ -317,8 +318,12 @@ impl Stm32h743Bus {
     // Switching the AF mux or CCxS must not turn a held level into a capture.
     fn prime_inputs(&mut self) {
         for &(port, pin, i, ch) in &self.routes.pins {
+            let high = self.gpio[port].pad_levels() & (1 << pin) != 0;
             if self.tim[i].uses_input(ch) {
-                self.tim[i].prime_input(ch, self.gpio[port].pad_levels() & (1 << pin) != 0);
+                self.tim[i].prime_input(ch, high);
+            }
+            if let Some(linked) = self.linked_timer(i, ch) {
+                self.tim[linked].prime_input(ch, high);
             }
         }
     }
@@ -383,6 +388,77 @@ impl Stm32h743Bus {
         for id in TimId::ALL {
             self.timer_lines_dirty |= id.irq_mask();
         }
+    }
+    /// Deliver changes of the on-chip signals to the inputs that selected them.
+    pub(super) fn route_signals(&mut self) {
+        if self.timer_requests.observed() != 0 || self.lptim.uses_audio() {
+            self.refresh_signals();
+        }
+    }
+    fn refresh_signals(&mut self) {
+        // A stopped timer sees the level when its clock returns.
+        if self.power.deep() {
+            return;
+        }
+        let audio = self.links.audio.as_ref();
+        let frames = audio.map_or(0, |a| a.sai.frame_syncs());
+        let wakeup = self.rtc.registers.interrupts()[2];
+        let spdif = self.spdif().is_some_and(|rx| rx.frame_sync());
+        let levels = self.adc.comp.value & (signal::COMP1 | signal::COMP2)
+            | self.adc.model.watchdog_outputs() * signal::watchdog(1, 1)
+            | u32::from(frames) * signal::SAI1_FS_A & signal::SAI_FS
+            | u32::from(wakeup) * signal::RTC_WAKEUP
+            | u32::from(spdif) * signal::SPDIF_FRAME;
+        let driven = self
+            .timer_requests
+            .drive(&mut self.tim, !signal::CLOCKS, levels, self.now);
+        self.signals_driven(driven);
+        if self.lptim.uses_audio() {
+            self.lptim.audio(frames, self.now);
+            self.deadline.set(None);
+            self.lines_dirty = true;
+        }
+    }
+    fn signals_driven(&mut self, driven: signal::Driven) {
+        if driven.timers == 0 {
+            return;
+        }
+        for i in mimop_stm32_common::boundary::indices(driven.timers.into()) {
+            self.timer_events.invalidate(1 << i);
+            self.timer_lines_dirty |= TimId::ALL[i].irq_mask();
+            if driven.captured[i] != 0 && self.adc.watched & (1 << i) != 0 {
+                let edges = self.tim[i].capture_edges(driven.captured[i]);
+                self.adc.model.timer_edges(i, edges, self.now);
+                self.update_adc_deadlines(self.now);
+            }
+        }
+        self.lines_dirty = true;
+        self.deadline.set(None);
+        self.drive_timers();
+    }
+    pub(super) fn bind_signal_clocks(&mut self) {
+        let rcc = &self.rcc;
+        self.timer_requests
+            .bind_clocks(rcc.clocks().cpu_hz, self.now, |signal| {
+                rcc.measured_hz(signal)
+            });
+        self.deadline.set(None);
+    }
+    pub(super) fn sync_signals(&mut self) {
+        if self.timer_requests.clock_deadline().is_some() {
+            let driven = self.timer_requests.sync_clocks(&mut self.tim, self.now);
+            self.signals_driven(driven);
+        }
+        self.route_signals();
+    }
+    /// Whether an SAI frame edge has a listener.
+    pub(super) fn audio_observed(&self) -> bool {
+        self.timer_requests.observed() & signal::SAI_FS != 0 || self.lptim.uses_audio()
+    }
+    /// The timer that captures the pad of another timer's channel (TIM15_TISEL).
+    fn linked_timer(&self, i: usize, ch: usize) -> Option<usize> {
+        let linked = TimId::Tim15 as usize;
+        (ch < 2 && self.tim[linked].linked_input(ch) == Some((i, ch))).then_some(linked)
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
         let mut dac = 0u16;
@@ -615,24 +691,27 @@ impl Stm32h743Bus {
                 if p != port || ch >= 4 {
                     continue;
                 }
-                self.timer_lines_dirty |= TimId::ALL[i].irq_mask();
-                self.timer_events.invalidate(1 << i);
-                let captured = self.timer_requests.capture(
-                    i,
-                    &mut self.tim[i],
-                    ch,
-                    levels & (1 << pin) != 0,
-                    self.now,
-                );
-                if captured != 0 {
-                    if self.adc.watched & (1 << i) != 0 {
-                        self.adc.model.timer_edges(
-                            i,
-                            self.tim[i].capture_edges(captured),
-                            self.now,
-                        );
+                let own = self.tim[i].uses_input(ch).then_some(i);
+                for i in own.into_iter().chain(self.linked_timer(i, ch)) {
+                    self.timer_lines_dirty |= TimId::ALL[i].irq_mask();
+                    self.timer_events.invalidate(1 << i);
+                    let captured = self.timer_requests.capture(
+                        i,
+                        &mut self.tim[i],
+                        ch,
+                        levels & (1 << pin) != 0,
+                        self.now,
+                    );
+                    if captured != 0 {
+                        if self.adc.watched & (1 << i) != 0 {
+                            self.adc.model.timer_edges(
+                                i,
+                                self.tim[i].capture_edges(captured),
+                                self.now,
+                            );
+                        }
+                        self.deadline.set(None);
                     }
-                    self.deadline.set(None);
                 }
             }
         }
@@ -667,6 +746,19 @@ impl Stm32h743Bus {
         let i = id as usize;
         self.timer_events.invalidate(1 << i);
         self.timer_lines_dirty |= id.irq_mask();
+        if matches!(
+            offset,
+            tim::reg::CR2
+                | tim::reg::SMCR
+                | tim::reg::CCMR1
+                | tim::reg::CCMR2
+                | tim::reg::CCER
+                | 0x60
+                | 0x68
+        ) {
+            // A newly selected input starts from the present level.
+            self.refresh_signals();
+        }
         let before = (self.adc.watched & (1 << i) != 0).then(|| {
             let t = &mut self.tim[i];
             t.sync(self.now);
@@ -714,9 +806,16 @@ impl Stm32h743Bus {
         self.drive_timers();
         if matches!(
             offset,
-            tim::reg::CR2 | tim::reg::SMCR | tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2
+            tim::reg::CR2
+                | tim::reg::SMCR
+                | tim::reg::CCER
+                | tim::reg::CCMR1
+                | tim::reg::CCMR2
+                | 0x60
+                | 0x68
         ) {
             self.prime_inputs();
+            self.bind_signal_clocks();
         }
         self.sample_ports();
         Ok(())

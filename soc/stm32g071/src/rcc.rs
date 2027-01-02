@@ -78,7 +78,7 @@ impl Rcc {
         match off {
             reg::CR => 0x030f_3f00,
             reg::ICSCR => 0x0000_7f00,
-            reg::CFGR => 0x0700_7f07,
+            reg::CFGR => 0x7700_7f07,
             reg::PLLCFGR => 0xff3f_7f73,
             0x18 => 0x3b,
             0x20 => 0x33b,
@@ -225,6 +225,59 @@ impl Rcc {
         }
         let out = vco / (r + 1) as u64;
         (out <= 64_000_000).then_some(out as u32)
+    }
+    /// PLLQCLK as a ratio to HCLK, with a stopped output at zero.
+    pub(crate) fn pllq_ratio(&self) -> (u64, u64) {
+        let cfg = self.read(reg::PLLCFGR);
+        let q = u64::from(cfg >> 25 & 7) + 1;
+        let input = match cfg & 3 {
+            2 => 16_000_000,
+            _ => self.hse_hz.unwrap_or(0),
+        };
+        if self.read(reg::CR) & (1 << 25) == 0 || cfg & (1 << 24) == 0 || q == 1 {
+            return (0, 1);
+        }
+        let m = u64::from(cfg >> 4 & 7) + 1;
+        let n = u64::from(cfg >> 8 & 127);
+        (u64::from(input) * n, u64::from(self.hclk_hz()) * m * q)
+    }
+    /// Clocks that TIM14, TIM16 and TIM17 can measure (RM0444 §5.2.16).
+    pub(crate) fn measured_hz(&self, signal: u32) -> u32 {
+        use crate::tim::signal;
+        let ready = |off, bit: u32, hz| {
+            if self.read(off) & (1 << bit) != 0 {
+                hz
+            } else {
+                0
+            }
+        };
+        let lse = ready(reg::BDCR, 1, 32_768);
+        let lsi = ready(reg::CSR, 1, 32_000);
+        let hse = ready(reg::CR, 17, self.hse_hz.unwrap_or(0));
+        match signal {
+            signal::LSE => lse,
+            signal::LSI => lsi,
+            signal::HSE_DIV => hse / 32,
+            signal::RTC_CLK => match self.read(reg::BDCR) >> 8 & 0x83 {
+                0x81 => lse,
+                0x82 => lsi,
+                0x83 => hse / 32,
+                _ => 0,
+            },
+            signal::MCO1 => {
+                let cfg = self.read(reg::CFGR);
+                (match cfg >> 24 & 7 {
+                    1 => self.sysclk_hz(),
+                    3 => ready(reg::CR, 10, 16_000_000),
+                    4 => hse,
+                    5 => self.pll_hz().unwrap_or(0),
+                    6 => lsi,
+                    7 => lse,
+                    _ => 0,
+                }) >> (cfg >> 28 & 7)
+            }
+            _ => 0,
+        }
     }
     /// RM0444 CCIPR.I2C1SEL. Zero denotes a stopped kernel clock.
     pub(crate) fn i2c1_kernel_hz(&self) -> u32 {

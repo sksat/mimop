@@ -191,6 +191,7 @@ impl Stm32h743Bus {
             .chain(self.timer_events.next())
             .chain(self.hrtim.as_ref().and_then(|h| h.deadline()))
             .chain(self.timer_requests.deadline(self.now))
+            .chain(self.timer_requests.clock_deadline())
             .chain(self.links.deadline())
             .chain(self.can.due())
             .chain(self.iwdg.deadline().map(Tick))

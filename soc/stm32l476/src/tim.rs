@@ -3,7 +3,7 @@ use crate::{
     memory_map as m,
     rcc::reg::{APB1ENR1, APB2ENR},
 };
-pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg};
+pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg, signal};
 pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TimId {
@@ -70,20 +70,68 @@ impl TimId {
 }
 impl TimInstance for TimId {
     const EXTENDED_OUTPUTS: bool = true;
-    fn comparator_mask(self, source: usize, option: u32, _sel: u32) -> u32 {
-        match (self, source) {
-            (Self::One, 0) => option >> 4 & 1,
-            (Self::Eight, 0) => (option >> 4 & 1) << 1,
-            (Self::Two, 3) => option >> 2 & 3,
-            (Self::Three, 0) => option & 3,
+    fn signals(self, input: usize, option: u32, select: u32) -> u32 {
+        use signal::*;
+        let or = |bits: u32, other| if option & bits != 0 { other } else { PAD };
+        let watchdogs = |adc: u32, field: u32| match field & 3 {
+            0 => 0,
+            n => watchdog(adc, n),
+        };
+        // RM0351 §§30.4.23–28, 31.4.22–25, 32.6.19, 32.7.17 and 32.7.19.
+        match (self, input) {
+            (Self::One | Self::Eight, 4) => match select {
+                // The watchdogs are ORed with the pad.
+                0 => {
+                    PAD | watchdogs(if self == Self::One { 1 } else { 2 }, option)
+                        | watchdogs(3, option >> 2)
+                }
+                1 => COMP1,
+                2 => COMP2,
+                _ => 0,
+            },
+            (Self::One, 0) => or(16, COMP1),
+            (Self::Eight, 0) => or(16, COMP2),
+            (Self::Two, 4) => match select {
+                0 => or(2, LSE),
+                1 => COMP1,
+                2 => COMP2,
+                _ => 0,
+            },
+            (Self::Two, 3) => or(12, option >> 2 & 3),
+            (Self::Three, 4) => match select {
+                0 => PAD,
+                1 => COMP1,
+                _ => 0,
+            },
+            (Self::Three, 0) => or(3, option & 3),
+            (Self::Fifteen, 0) => or(1, LSE),
+            (Self::Sixteen, 0) => {
+                [PAD, LSI, LSE, RTC_WAKEUP, MSI, HSE_DIV, MCO1, 0][option as usize & 7]
+            }
+            (Self::Seventeen, 0) => [PAD, MSI, HSE_DIV, MCO1][option as usize & 3],
+            (_, 0..=4) => PAD,
             _ => 0,
         }
+    }
+    fn linked_input(self, channel: usize, option: u32, _select: u32) -> Option<(usize, usize)> {
+        // RM0351 TIM15_OR1.ENCODER_MODE. TI1_RMP keeps its LSE selection.
+        if self != Self::Fifteen || channel > 1 || channel == 0 && option & 1 != 0 {
+            return None;
+        }
+        let timer = match option >> 1 & 3 {
+            0 => return None,
+            1 => Self::Two,
+            2 => Self::Three,
+            _ => Self::Four,
+        };
+        Some((timer.index(), channel))
     }
     fn route_mask(self, off: u32) -> u32 {
         match (self, off) {
             (Self::One | Self::Eight, 0x60) => 0x1cf07,
             (Self::One | Self::Eight, 0x64)
             | (Self::Fifteen | Self::Sixteen | Self::Seventeen, 0x60) => 0xf07,
+            (Self::Two | Self::Three, 0x60) => 0x1c000,
             _ => 0,
         }
     }
@@ -161,7 +209,6 @@ impl TimInstance for TimId {
             dcr: 0x1f1f,
             dmar: 0xffff,
             or: 0,
-            ti_remap: None,
         };
         const SINGLE: TimCapabilities = TimCapabilities {
             advanced: true,
@@ -204,13 +251,14 @@ impl TimInstance for TimId {
                 egr: 0xe7,
                 ccmr1: 0x101ffff,
                 ccer: 0xbf,
-                or: 0,
+                or: 7,
                 ..SINGLE
             },
-            Self::Sixteen | Self::Seventeen => SINGLE,
+            Self::Sixteen => TimCapabilities { or: 7, ..SINGLE },
+            Self::Seventeen => SINGLE,
             Self::Two | Self::Five => TimCapabilities {
                 counter_bits: 32,
-                or: if self == Self::Two { 0x1f } else { 0x3 },
+                or: if self == Self::Two { 0x0f } else { 0 },
                 ..GENERAL
             },
             Self::Three => TimCapabilities { or: 3, ..GENERAL },

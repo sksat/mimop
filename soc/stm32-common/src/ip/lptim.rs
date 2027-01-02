@@ -263,6 +263,43 @@ impl Lptim {
             }
         }
     }
+    /// Instances whose trigger or input comes from an SAI (RM0433 tables 360–362, §43.7.10).
+    fn audio_routes(&self) -> impl Iterator<Item = (usize, usize, u8)> + '_ {
+        self.0.iter().flat_map(|timers| {
+            timers.iter().enumerate().skip(2).flat_map(|(i, t)| {
+                let sel = t.cfgr >> 13 & 7;
+                let trigger = match (i, sel) {
+                    (2, 4 | 5) => Some(1 << (sel - 4)),
+                    (3, 4 | 5) => Some(4 << (sel - 4)),
+                    (4, 3 | 4) => Some(64 << (sel - 3)),
+                    _ => None,
+                }
+                .filter(|_| t.cfgr & 3 << 17 != 0);
+                let input = match (i, t.mux & 3) {
+                    (2, 1) => Some(64),
+                    (2, 2) => Some(128),
+                    _ => None,
+                };
+                trigger
+                    .map(|bit| (i, 2, bit))
+                    .into_iter()
+                    .chain(input.map(|bit| (i, 0, bit)))
+            })
+        })
+    }
+    /// Whether an SAI frame has to be observed.
+    pub fn uses_audio(&self) -> bool {
+        self.audio_routes().next().is_some()
+    }
+    /// Sample the SAI frame synchronization lines in the order of `sai::Fabric::frame_syncs`.
+    pub fn audio(&mut self, levels: u8, now: Tick) {
+        let routes: Vec<_> = self.audio_routes().collect();
+        let Some(a) = self.0.as_mut() else { return };
+        for (i, pin, bit) in routes {
+            a[i].sync(now);
+            a[i].sample(pin, levels & bit != 0);
+        }
+    }
     /// Sample IN1, IN2 or ETR, indexed from zero.
     pub fn input(&mut self, i: usize, pin: usize, high: bool, now: Tick) {
         let Some(t) = self.0.as_mut().map(|a| &mut a[i]) else {

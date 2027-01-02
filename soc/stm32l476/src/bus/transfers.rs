@@ -408,6 +408,7 @@ impl Stm32l476Bus {
                     self.attention
                         .set_unsupported(format!("STM32L476 {reason}"));
                 }
+                self.route_watchdogs();
             }
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),

@@ -200,6 +200,36 @@ impl Rcc {
     pub(crate) fn take_error(&mut self) -> Option<&'static str> {
         self.unsupported.take()
     }
+    /// Clocks that TIM2 and TIM15 to TIM17 can measure (RM0351 §6.2.15).
+    pub(crate) fn measured_hz(&self, signal: u32) -> u32 {
+        use crate::tim::signal;
+        let ready = |off, bit, hz| if self.read(off) & bit != 0 { hz } else { 0 };
+        let lse = ready(BDCR, LSERDY, 32_768);
+        let lsi = ready(CSR, LSIRDY, 32_000);
+        let msi = ready(CR, MSIRDY, self.msi_hz());
+        let hse = ready(CR, HSERDY, self.hse_hz.unwrap_or(0));
+        match signal {
+            signal::LSE => lse,
+            signal::LSI => lsi,
+            signal::MSI => msi,
+            // RM0351 TIM16_OR1. HSE/32 comes out of the RTC clock selection.
+            signal::HSE_DIV if self.read(BDCR) & 0x8300 == 0x8300 => hse / 32,
+            signal::MCO1 => {
+                let cfg = self.read(CFGR);
+                (match cfg >> 24 & 7 {
+                    1 => self.sysclk_hz(),
+                    2 => msi,
+                    3 => ready(CR, HSIRDY, 16_000_000),
+                    4 => hse,
+                    5 => ready(CR, PLLRDY, self.pll_hz().unwrap_or(0)),
+                    6 => lsi,
+                    7 => lse,
+                    _ => 0,
+                }) >> (cfg >> 28 & 7)
+            }
+            _ => 0,
+        }
+    }
     fn range(&self) -> usize {
         let cr = self.read(CR);
         (if cr & MSIRGSEL != 0 {

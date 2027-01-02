@@ -41,6 +41,7 @@ impl Stm32h743Bus {
         }
         self.adc.model.set_pad(pad, mv, self.now);
         self.update_comp();
+        self.route_signals();
         Ok(())
     }
     pub fn set_analog_internal(&mut self, ch: u8, mv: Option<u32>) {
@@ -52,6 +53,7 @@ impl Stm32h743Bus {
             self.adc.model.set_internal(ch, mv, self.now);
         }
         self.update_comp();
+        self.route_signals();
     }
     pub fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
         match pin {
@@ -144,6 +146,7 @@ impl Stm32h743Bus {
     }
     pub(super) fn adc_changed(&mut self) {
         self.update_adc_deadlines(self.now);
+        self.route_signals();
     }
     pub(super) fn update_adc_deadlines(&mut self, through: Tick) {
         self.update_comp();
@@ -457,21 +460,6 @@ impl Stm32h743Bus {
         new &= !self.blanking().0;
         self.adc.comp.value = new;
         if old != self.adc.comp.value {
-            use crate::tim::TimId::*;
-            for (id, ch) in [(Tim1, 0), (Tim8, 0), (Tim2, 3), (Tim3, 0)] {
-                let i = id as usize;
-                if let Some(level) = self.tim[i].comparator_input(ch, self.adc.comp.value) {
-                    let captured =
-                        self.timer_requests
-                            .capture(i, &mut self.tim[i], ch, level, self.now);
-                    self.timer_events.invalidate(1 << i);
-                    self.timer_lines_dirty |= id.irq_mask();
-                    self.adc
-                        .model
-                        .timer_edges(i, self.tim[i].capture_edges(captured), self.now);
-                    self.adc_changed();
-                }
-            }
             self.lptim.comparators(self.adc.comp.value, self.now);
             self.deadline.set(None);
             self.analog_breaks();

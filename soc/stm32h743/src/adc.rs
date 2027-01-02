@@ -101,6 +101,7 @@ struct Unit {
     remaining: u32,
     /// Fraction of a half-cycle already consumed, independent of clock source.
     credit: Ratio,
+    awd_out: u8,
 }
 impl Default for Unit {
     fn default() -> Self {
@@ -119,6 +120,7 @@ impl Default for Unit {
             phase: Phase::Idle,
             remaining: 0,
             credit: (0, 1),
+            awd_out: 0,
         }
     }
 }

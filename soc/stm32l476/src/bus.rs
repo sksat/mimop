@@ -22,7 +22,7 @@ use crate::{
     rcc::{Rcc, reg::*},
     sleep::PowerState,
     spi::SpiId,
-    tim::{Tim, TimId},
+    tim::{Tim, TimId, signal},
     usart::{TxFrame, Usart, UsartId},
 };
 use mimop::{
@@ -258,7 +258,8 @@ impl Stm32l476Bus {
     pub fn new(lse_present: bool) -> Self {
         Self::with_oscillators(lse_present, None)
     }
-    pub(crate) fn with_oscillators(lse_present: bool, hse_hz: Option<u32>) -> Self {
+    /// A bus with the given crystals.
+    pub fn with_oscillators(lse_present: bool, hse_hz: Option<u32>) -> Self {
         let mut rcc = Rcc::new(lse_present);
         rcc.hse_hz = hse_hz;
         let mut bus = Self {
@@ -522,6 +523,7 @@ impl Stm32l476Bus {
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
+            .chain(self.timer_requests.clock_deadline())
             .chain(self.usart_rtc_events.next())
             .chain(self.links.deadline())
             .min();
@@ -567,6 +569,7 @@ impl Stm32l476Bus {
                 self.dirty.flash = true;
             }
             self.sync_timers();
+            self.sync_signal_clocks();
             if (self.comp.csr[0] | self.comp.csr[1]) & 0x1c0000 != 0 {
                 self.update_comp();
             }
@@ -589,6 +592,7 @@ impl Stm32l476Bus {
             }
             if self.adc.next_event() == Some(t) {
                 self.adc.sync(t);
+                self.route_watchdogs();
                 self.dirty.adc = true;
             }
             let clocks = self.clocks();
@@ -619,6 +623,7 @@ impl Stm32l476Bus {
                 self.service_dma();
             }
             if clock_event {
+                self.bind_signal_clocks();
                 self.schedule_usb();
                 self.schedule_can();
                 self.dirty.rcc = true;
@@ -1009,6 +1014,7 @@ impl Stm32l476Bus {
             AHB2RSTR => {
                 if reset & 8192 != 0 {
                     self.adc.reset(self.now);
+                    self.route_watchdogs();
                 }
                 for id in PortId::ALL {
                     if reset & (1 << id.index()) != 0 {
@@ -1069,6 +1075,7 @@ impl Stm32l476Bus {
             }
         }
         self.refresh_serial();
+        self.bind_signal_clocks();
         if self.clocks() != clocks {
             self.check_limits();
         }
@@ -1133,15 +1140,15 @@ impl RestoreState for Stm32l476Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        for t in &mut self.tim {
+            t.rebuild_caches();
+        }
         self.timer_requests.rebuild_inputs(&self.tim);
         self.rtc.schedule(!self.power.stopped());
         self.usart_rtc_events
             .update(self.usart.len(), self.rtc.clock.next);
         self.invalidate_lines();
         self.deadline.set(None);
-        for t in &mut self.tim {
-            t.rebuild_caches();
-        }
         self.usb.host.rebuild_caches();
         self.schedule_usb();
         self.can_changed();
@@ -1211,6 +1218,9 @@ impl Stm32l476Bus {
                 self.dirty.tim.insert(id);
                 self.timer_cache.events.invalidate(1 << i);
                 self.deadline.set(None);
+                if self.timer_cache.has_outputs {
+                    self.route_timers();
+                }
             }
         }
     }
@@ -1251,19 +1261,7 @@ impl Stm32l476Bus {
         raw &= !self.blanking().0;
         self.comp.value = raw;
         if old != self.comp.value {
-            use crate::tim::TimId::*;
-            for (id, ch) in [(One, 0), (Eight, 0), (Two, 3), (Three, 0)] {
-                let i = id.index();
-                if let Some(level) = self.tim[i].comparator_input(ch, self.comp.value) {
-                    let captured =
-                        self.timer_requests
-                            .capture(i, &mut self.tim[i], ch, level, self.now);
-                    self.dirty.tim.insert(id);
-                    self.timer_cache.events.invalidate(1 << i);
-                    self.adc
-                        .timer_edges(i, self.tim[i].capture_edges(captured), self.now);
-                }
-            }
+            self.drive_signals(signal::COMP1 | signal::COMP2, self.comp.value);
             self.lptim.comparators(self.comp.value, self.now);
             self.deadline.set(None);
             self.analog_breaks();

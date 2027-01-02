@@ -34,6 +34,7 @@ impl F4Chip for Stm32f446 {
         ids[1] = TimId::Two446;
         ids[3] = TimId::Four446;
         ids[4] = TimId::Five446;
+        ids[7] = TimId::Eleven446;
         ids
     };
     const ZERO_RESET_RELOAD: bool = true;

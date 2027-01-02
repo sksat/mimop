@@ -4,7 +4,7 @@ use mimop_stm32_common::ip::rtc_v2::{self, H7, Rtc};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Domain {
-    registers: Rtc,
+    pub(super) registers: Rtc,
     at: u64,
     phase: u64,
     denominator: u64,
@@ -151,6 +151,7 @@ impl Stm32h743Bus {
             self.exti_lines_dirty = true;
         }
         self.schedule_rtc();
+        self.route_signals();
     }
     pub(crate) fn schedule_rtc(&mut self) {
         let (hz, den) = self.rtc_rate();

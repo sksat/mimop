@@ -19,7 +19,10 @@ fn filter_source(i: usize, sel: u32) -> Source {
     }
 }
 
-use crate::{af::TIMERS, tim::reg::*};
+use crate::{
+    af::TIMERS,
+    tim::{reg::*, signal},
+};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct TimerSet(u16);
@@ -141,6 +144,47 @@ impl Stm32l476Bus {
             ),
         )
     }
+    pub(super) fn drive_signals(&mut self, mask: u32, levels: u32) {
+        // A stopped timer sees the level when its clock returns.
+        if self.power.stopped() {
+            return;
+        }
+        let driven = self
+            .timer_requests
+            .drive(&mut self.tim, mask, levels, self.now);
+        self.signals_driven(driven);
+    }
+    fn signals_driven(&mut self, driven: signal::Driven) {
+        for id in TimId::ALL {
+            let i = id.index();
+            if driven.timers & (1 << i) != 0 {
+                self.dirty.tim.insert(id);
+                self.timer_cache.events.invalidate(1 << i);
+                self.deadline.set(None);
+                self.adc
+                    .timer_edges(i, self.tim[i].capture_edges(driven.captured[i]), self.now);
+            }
+        }
+        if driven.timers != 0 && self.timer_cache.has_outputs {
+            self.route_timers();
+        }
+    }
+    pub(super) fn bind_signal_clocks(&mut self) {
+        let rcc = &self.rcc;
+        self.timer_requests
+            .bind_clocks(rcc.hclk_hz(), self.now, |signal| rcc.measured_hz(signal));
+        self.deadline.set(None);
+    }
+    pub(super) fn sync_signal_clocks(&mut self) {
+        if self.timer_requests.clock_deadline().is_some() {
+            let driven = self.timer_requests.sync_clocks(&mut self.tim, self.now);
+            self.signals_driven(driven);
+        }
+    }
+    pub(super) fn route_watchdogs(&mut self) {
+        let all = signal::watchdog(1, 1) * 0x1ff;
+        self.drive_signals(all, self.adc.watchdog_outputs() * signal::watchdog(1, 1));
+    }
     pub(super) fn invalidate_linked_timers(&mut self) {
         self.timer_cache.events.invalidate_all();
         for id in TimId::ALL {
@@ -209,7 +253,7 @@ impl Stm32l476Bus {
         // Gated captures still track TI levels to avoid a false edge on resume.
         for id in TimId::ALL {
             for ch in 0..4 {
-                if self.tim(id).uses_input(ch) {
+                if self.tim(id).uses_input(ch) || self.tim(id).linked_input(ch).is_some() {
                     self.timer_cache.inputs.push((id, ch));
                 }
             }
@@ -305,8 +349,9 @@ impl Stm32l476Bus {
                 self.dirty.tim.insert(id);
             }
         }
-        if matches!(off, CR2 | CCMR1 | CCMR2 | CCER | SMCR) {
+        if matches!(off, CR2 | CCMR1 | CCMR2 | CCER | SMCR | OR | 0x60) {
             self.rebuild_timer_inputs();
+            self.bind_signal_clocks();
         }
         if matches!(off, 68 | 96 | 100) {
             self.analog_breaks();
@@ -378,18 +423,17 @@ impl Stm32l476Bus {
         }
         for &(id, ch) in &self.timer_cache.inputs {
             let i = id.index();
-            let high = levels[i][ch];
             let t = &mut self.tim[i];
+            let (from, pad) = t.linked_input(ch).unwrap_or((i, ch));
+            let high = levels[from][pad];
             if self.power.stopped() || !self.timer_cache.enabled.contains(id) {
                 t.prime_input(ch, high);
                 continue;
             }
             let captured = self.timer_requests.capture(i, t, ch, high, self.now);
-            if captured != 0 || t.uses_input(ch) {
-                self.adc.timer_edges(i, t.capture_edges(captured), self.now);
-                self.timer_cache.events.invalidate(1 << id.index());
-                self.dirty.tim.insert(id);
-            }
+            self.adc.timer_edges(i, t.capture_edges(captured), self.now);
+            self.timer_cache.events.invalidate(1 << id.index());
+            self.dirty.tim.insert(id);
         }
         if self.timer_requests.propagate(&mut self.tim, self.now) {
             self.timer_cache.events.invalidate_all();

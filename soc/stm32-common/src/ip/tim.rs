@@ -9,6 +9,7 @@ pub mod dma_request;
 mod extended;
 pub use dma_request::TimDmaRequests;
 mod output;
+pub mod signal;
 pub mod trgo;
 
 /// Poll deadline arithmetic exceeded the virtual tick range.
@@ -106,8 +107,6 @@ pub struct TimCapabilities {
     pub dmar: u32,
     /// Implemented OR bits; 0 when the register is absent.
     pub or: u32,
-    /// Two-bit OR field shift, bitmap of unsupported selections and affected TI index.
-    pub ti_remap: Option<(u8, u8, u8)>,
 }
 impl TimCapabilities {
     const fn width(self) -> u32 {
@@ -137,7 +136,7 @@ pub trait TimInstance:
     fn can_cycle(self, _ts: u32) -> bool {
         false
     }
-    /// Whether the SoC drives this selection of TISEL other than the pad.
+    /// Whether the SoC delivers pulses on this TISEL selection itself.
     fn internal_input(self, _channel: usize, _select: u32) -> bool {
         false
     }
@@ -149,13 +148,18 @@ pub trait TimInstance:
     fn dormant_trigger(self, _ts: u32) -> bool {
         false
     }
-    /// Internal ETR routes driven by the SoC instead of a pad.
-    fn internal_etr(self, _selection: u32) -> bool {
-        false
+    /// The [`signal`] bits that TI1 to TI4 (0..4), ETR (4) or OCREF_CLR (5) combines.
+    /// `option` is OR or OR1 and `select` the TISEL or ETRSEL field. Zero is reserved.
+    fn signals(self, input: usize, _option: u32, select: u32) -> u32 {
+        if input < 5 && select == 0 {
+            signal::PAD
+        } else {
+            0
+        }
     }
-    /// Comparator mask for a TI input selected by OR1 or TISEL.
-    fn comparator_mask(self, _source: usize, _option: u32, _sel: u32) -> u32 {
-        0
+    /// Timer and channel whose input pad also feeds `channel` of this timer.
+    fn linked_input(self, _channel: usize, _option: u32, _select: u32) -> Option<(usize, usize)> {
+        None
     }
     /// Alternate input register masks (AF1/AF2/TISEL or OR2/OR3).
     fn route_mask(self, _offset: u32) -> u32 {
@@ -184,6 +188,8 @@ pub struct Tim<I> {
     hclk_phase: u64,
     anchor: Tick,
     divider: u64,
+    // Kernel clocks per `divider` ticks. hclk_phase counts their fractions.
+    multiplier: u64,
     enabled: bool,
     repetition: u32,
     ocref: [bool; 4],
@@ -208,6 +214,7 @@ impl<I: TimInstance> Tim<I> {
     pub fn valid_saved_state(&self, expected: I) -> bool {
         self.id == expected
             && self.divider != 0
+            && self.multiplier != 0
             && self.hclk_phase < self.divider
             && self.psc_phase <= self.active_psc as u64
             && self.active_arr <= self.id.capabilities().width()
@@ -232,6 +239,7 @@ impl<I: TimInstance> Tim<I> {
             hclk_phase: 0,
             anchor: Tick(0),
             divider: 1,
+            multiplier: 1,
             enabled: false,
             repetition: 0,
             ocref: [false; 4],
@@ -254,10 +262,10 @@ impl<I: TimInstance> Tim<I> {
     /// Reset timer registers at the given tick.
     pub fn reset(&mut self, now: Tick) {
         let id = self.id;
-        let divider = self.divider;
+        let (multiplier, divider) = (self.multiplier, self.divider);
         *self = Self::new(id);
         self.anchor = now;
-        self.divider = divider;
+        (self.multiplier, self.divider) = (multiplier, divider);
     }
     fn mask(&self, offset: u32) -> u32 {
         let caps = self.id.capabilities();
@@ -374,12 +382,27 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Set the timer kernel clock gate and HCLK divider.
     pub fn set_clock(&mut self, enabled: bool, divider: u64, now: Tick) {
+        self.set_kernel_clock(enabled, (1, divider), now);
+    }
+    /// Set a kernel clock of `ratio.0` cycles in `ratio.1` CPU ticks. It may outrun the CPU.
+    pub fn set_kernel_clock(&mut self, enabled: bool, ratio: (u64, u64), now: Tick) {
         self.sync(now);
-        if self.enabled != enabled || self.divider != divider.max(1) {
+        let ratio = (ratio.0.max(1), ratio.1.max(1));
+        if self.enabled != enabled || (self.multiplier, self.divider) != ratio {
             self.hclk_phase = 0;
         }
         self.enabled = enabled;
-        self.divider = divider.max(1);
+        (self.multiplier, self.divider) = ratio;
+    }
+    /// Ticks until `clocks` more kernel cycles have passed.
+    #[inline]
+    fn ticks(&self, clocks: u64) -> u64 {
+        let scaled = clocks * self.divider - self.hclk_phase;
+        if self.multiplier == 1 {
+            scaled
+        } else {
+            scaled.div_ceil(self.multiplier)
+        }
     }
     fn update(&mut self, software: bool) {
         if self.get(reg::CR1) & 2 != 0 {
@@ -398,10 +421,11 @@ impl<I: TimInstance> Tim<I> {
             }
         }
         self.repetition = self.get(reg::RCR);
+        let hold = self.reference_clear();
         if let Some(b) = self.bridge.as_mut() {
             b.extra.active = b.extra.programmed;
             b.triggered = false;
-            if !b.aux[0] {
+            if !hold {
                 b.cleared = 0;
             }
         }
@@ -513,10 +537,11 @@ impl<I: TimInstance> Tim<I> {
                     let reload = self.get(reg::RCR);
                     self.repetition = reload - (rest % (u64::from(reload) + 1)) as u32;
                     self.set(reg::SR, self.get(reg::SR) | 1);
+                    let hold = self.reference_clear();
                     if let Some(b) = self.bridge.as_mut() {
                         b.extra.active = b.extra.programmed;
                         b.triggered = false;
-                        if !b.aux[0] {
+                        if !hold {
                             b.cleared = 0;
                         }
                     }
@@ -643,7 +668,7 @@ impl<I: TimInstance> Tim<I> {
         if self.active_arr == 0 {
             return false;
         }
-        let clocks = self.hclk_phase + dt;
+        let clocks = self.hclk_phase + dt * self.multiplier;
         let kernel = clocks / self.divider;
         self.hclk_phase = clocks % self.divider;
         // A span before the next overflow cannot transfer any preloads.
@@ -806,8 +831,9 @@ impl<I: TimInstance> Tim<I> {
                     self.transfer_controls();
                 }
             }
-            reg::DCR if (n & 31) + (n >> 8 & 31) > 17 => {
-                return Some("unsupported: TIM DMA burst outside CR1..BDTR");
+            // A burst through DMAR would address itself.
+            reg::DCR if (n & 31..=(n & 31) + (n >> 8 & 31)).contains(&(reg::DMAR / 4)) => {
+                return Some("unsupported: TIM DMA burst through DMAR");
             }
             reg::SR => {
                 let held = if self.bridge.as_ref().is_some_and(|b| b.breaks & 1 != 0) {
@@ -953,9 +979,10 @@ impl<I: TimInstance> Tim<I> {
             }
         }
         if matches!(offset, reg::CCMR1 | reg::CCMR2 | reg::SMCR) {
-            let clear = self.etr_clear_mask();
+            let clear = self.clear_channels();
+            let high = self.reference_clear();
             if let Some(b) = &mut self.bridge {
-                b.cleared = if b.aux[0] { clear } else { b.cleared & clear };
+                b.cleared = if high { clear } else { b.cleared & clear };
             }
         }
         self.capture_unsupported()
@@ -1052,8 +1079,7 @@ impl<I: TimInstance> Tim<I> {
         if self.preload_pending() {
             let to_update = self.steps_to_update();
             let due = self.anchor.0
-                + (to_update * (self.active_psc as u64 + 1) - self.psc_phase) * self.divider
-                - self.hclk_phase;
+                + self.ticks(to_update * (self.active_psc as u64 + 1) - self.psc_phase);
             let mut early = None;
             for i in 0..self.id.capabilities().channels as usize {
                 if dier & (1 << (i + 1)) == 0 {
@@ -1061,8 +1087,7 @@ impl<I: TimInstance> Tim<I> {
                 }
                 if let Some(d) = self.steps_to_compare(i).filter(|&d| d < to_update) {
                     let tick = self.anchor.0
-                        + (d * (self.active_psc as u64 + 1) - self.psc_phase) * self.divider
-                        - self.hclk_phase;
+                        + self.ticks(d * (self.active_psc as u64 + 1) - self.psc_phase);
                     early = Some(early.map_or(tick, |v: u64| v.min(tick)));
                 }
             }
@@ -1104,9 +1129,7 @@ impl<I: TimInstance> Tim<I> {
         }
         let steps = steps?;
         let clocks = steps * (self.active_psc as u64 + 1) - self.psc_phase;
-        Some(Tick(
-            self.anchor.0 + clocks * self.divider - self.hclk_phase,
-        ))
+        Some(Tick(self.anchor.0 + self.ticks(clocks)))
     }
 
     /// A peripheral trigger observes CC matches independently of DIER and SR.
@@ -1212,7 +1235,8 @@ impl<I: TimInstance> Tim<I> {
         let ticks = clocks
             .checked_mul(self.divider)
             .and_then(|n| n.checked_sub(self.hclk_phase))
-            .ok_or(DeadlineOverflow)?;
+            .ok_or(DeadlineOverflow)?
+            .div_ceil(self.multiplier);
         self.anchor
             .0
             .checked_add(ticks)
@@ -1265,7 +1289,6 @@ impl TimInstance for TestTimId {
             dcr: 0x1f1f,
             dmar: 0xffff,
             or: 0,
-            ti_remap: None,
         };
         match self {
             Self::Two => TimCapabilities {

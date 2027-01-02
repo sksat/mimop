@@ -16,7 +16,7 @@ use crate::{
     pwr::F4Pwr,
     rcc::{F4Rcc, PeripheralBlock, PeripheralId},
     syscfg::Syscfg,
-    tim::{Tim, TimId},
+    tim::{Tim, TimId, signal},
     usart::{Usart, UsartId},
 };
 use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -1310,7 +1310,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let next = earliest(
             earliest(
                 earliest(self.usart_events.next(), self.ports.deadlines.next()),
-                earliest(self.tim_events.next(), self.request_event.get()),
+                earliest(
+                    earliest(self.tim_events.next(), self.request_event.get()),
+                    self.timer_requests.clock_deadline(),
+                ),
             ),
             earliest(
                 self.next_adc_event.get(),
@@ -1401,6 +1404,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.invalidate_all_tim_deadlines();
                     due_mask = u16::MAX;
                 }
+                timer_serviced = true;
+            }
+            if self.timer_requests.clock_deadline() == Some(due) {
+                let driven = self.timer_requests.sync_clocks(&mut self.tim, due);
+                self.signals_driven(driven);
+                self.events_dirty.set(true);
+                due_mask |= driven.timers;
                 timer_serviced = true;
             }
             if sof && self.timer_requests.usb_sof(&mut self.tim, due) {
@@ -1512,6 +1522,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         for t in &mut self.tim {
             t.resume_clock(now);
         }
+        self.timer_requests.skip_clocks(now);
         self.dac.freeze(dt);
         self.adc.freeze(dt);
         for adc in &mut self.extra_adc {
@@ -1538,6 +1549,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.usart_events.invalidate_all();
         self.invalidate_adc_deadline();
         self.refresh_rcc();
+        self.route_rtc_wakeup();
     }
     pub(crate) fn now(&self) -> Tick {
         self.now
@@ -1683,9 +1695,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             for pin in 0..16 {
                 if let Some((timer, source)) = self.timer_routes[index][pin]
                     && self.tim[timer].uses_input(source)
-                    // SPDIFRX_FRAME_SYNC has no producer on the emulated F446.
-                    && !(timer == TimId::Eleven.index() && C::NAME == "Stm32f446"
-                        && self.tim[timer].peek(crate::tim::reg::OR) == 1)
                 {
                     self.capture_pin_masks[index] |= 1 << pin;
                 }
@@ -1707,6 +1716,37 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
     }
 
+    fn drive_signals(&mut self, mask: u32, levels: u32) {
+        // A stopped timer sees the level when its clock returns.
+        if self.stopped {
+            return;
+        }
+        let driven = self
+            .timer_requests
+            .drive(&mut self.tim, mask, levels, self.now);
+        if driven.timers != 0 {
+            self.signals_driven(driven);
+            self.refresh_timer_outputs(self.now, driven.timers);
+        }
+    }
+    fn signals_driven(&mut self, driven: signal::Driven) {
+        for i in mimop_stm32_common::boundary::indices(driven.timers.into()) {
+            self.adc_timer_edges(i, self.tim[i].capture_edges(driven.captured[i]));
+            self.invalidate_tim_deadline(i);
+        }
+    }
+    fn bind_signal_clocks(&mut self) {
+        let rcc = &self.rcc;
+        self.timer_requests
+            .bind_clocks(rcc.clocks().hclk_hz, self.now, |signal| {
+                rcc.measured_hz(signal)
+            });
+        self.events_dirty.set(true);
+    }
+    fn route_rtc_wakeup(&mut self) {
+        let wakeup = self.rtc.rtc.interrupts()[2];
+        self.drive_signals(signal::RTC_WAKEUP, u32::from(wakeup) * signal::RTC_WAKEUP);
+    }
     fn timer_aux(&mut self) {
         if !self.timer_requests.auxiliary_inputs() {
             return;
@@ -2570,6 +2610,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
         }
         self.refresh_timer_clocks();
+        self.bind_signal_clocks();
         self.rebuild_capture_routes(self.timer_routes);
         self.advance_adcs(self.now);
         for (i, a) in self.extra_adc.iter_mut().enumerate() {
@@ -3141,7 +3182,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         | crate::tim::reg::CCER
                         | crate::tim::reg::CCMR1
                         | crate::tim::reg::CCMR2
+                        | crate::tim::reg::OR
                 ) {
+                    self.bind_signal_clocks();
                     self.rebuild_capture_routes(self.timer_routes);
                 }
                 if self.timer_requests.propagate(&mut self.tim, self.now)
@@ -3528,7 +3571,6 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
-        self.timer_requests.rebuild_inputs(&self.tim);
         let Self {
             enabled_mask: _,
             auxiliary: _,
@@ -3608,6 +3650,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
         for component in dma {
             mimop::state::RestoreState::rebuild_caches(component);
         }
+        self.timer_requests.rebuild_inputs(&self.tim);
         self.restore_caches();
         self.usb.host.rebuild_caches();
         self.schedule_usb();

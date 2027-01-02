@@ -1,6 +1,6 @@
 //! STM32G071 timer instances (RM0444 TIM chapters; SVD register masks).
 use crate::{memory_map as m, rcc};
-pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg};
+pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg, signal};
 pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -99,7 +99,6 @@ impl TimId {
             dcr: 0x1f1f,
             dmar: 0xffff,
             or: 0,
-            ti_remap: None,
         };
         const BASIC: TimCapabilities = TimCapabilities {
             channels: 0,
@@ -141,13 +140,15 @@ impl TimId {
                 ccer: 0x33_bfff,
                 rcr: 0xffff,
                 bdtr: 0x3fffffff,
+                or: 1,
                 ..GENERAL
             },
             Self::Two => TimCapabilities {
                 counter_bits: 32,
+                or: 1,
                 ..GENERAL
             },
-            Self::Three => GENERAL,
+            Self::Three => TimCapabilities { or: 1, ..GENERAL },
             Self::Six | Self::Seven => BASIC,
             Self::Fourteen => SINGLE,
             Self::Fifteen => TimCapabilities {
@@ -185,7 +186,7 @@ impl TimId {
     }
     pub const fn extra_mask(self, off: u32) -> u32 {
         match (self, off) {
-            (Self::One, 0x50) | (Self::Two | Self::Three, 0x50) => 1,
+            (Self::One | Self::Two | Self::Three, 0x50) => 1,
             (Self::One, 0x54) => 0x0101_fcfc,
             (Self::One, 0x58) => 0xe000_ffff,
             (Self::One, 0x5c) => 0xffff,
@@ -203,13 +204,33 @@ impl TimId {
 }
 impl TimInstance for TimId {
     const EXTENDED_OUTPUTS: bool = true;
-    fn internal_etr(self, selection: u32) -> bool {
-        self == Self::One && (3..=5).contains(&selection)
-    }
-    fn comparator_mask(self, source: usize, _option: u32, sel: u32) -> u32 {
-        match (self, source, sel) {
-            (Self::One | Self::Two | Self::Three, 0..=1, 1) => 1 << source,
+    fn signals(self, input: usize, option: u32, select: u32) -> u32 {
+        use signal::*;
+        // RM0444 §§21.4, 22.4, 24.4.12, 25.5.20, 25.6.18 and 25.6.20.
+        match (self, input, select) {
+            (Self::One | Self::Two | Self::Three, 5, _) => 1 << option,
+            (_, 0..=4, 0) => PAD,
+            (Self::One | Self::Two | Self::Three, 0, 1) => COMP1,
+            (Self::One | Self::Two | Self::Three, 1, 1) => COMP2,
+            (Self::Fourteen, 0, 1) => RTC_CLK,
+            (Self::Fourteen, 0, 2) | (Self::Seventeen, 0, 2) => HSE_DIV,
+            (Self::Fourteen, 0, 3) | (Self::Seventeen, 0, 3) => MCO1,
+            (Self::Sixteen, 0, 1) => LSI,
+            (Self::Sixteen, 0, 2) => LSE,
+            (Self::Sixteen, 0, 3) => RTC_WAKEUP,
+            (Self::One | Self::Two | Self::Three, 4, 1) => COMP1,
+            (Self::One | Self::Two | Self::Three, 4, 2) => COMP2,
+            (Self::One, 4, 3..=5) => watchdog(1, select - 2),
+            (Self::Two, 4, 3) => LSE,
             _ => 0,
+        }
+    }
+    fn linked_input(self, channel: usize, _option: u32, select: u32) -> Option<(usize, usize)> {
+        // RM0444 §25.5.20. TIM15 measures the encoder inputs of TIM2 or TIM3.
+        match (self, channel, select) {
+            (Self::Fifteen, 0..=1, 1) => Some((Self::Two as usize, channel)),
+            (Self::Fifteen, 0..=1, 2) => Some((Self::Three as usize, channel)),
+            _ => None,
         }
     }
     fn route_mask(self, off: u32) -> u32 {

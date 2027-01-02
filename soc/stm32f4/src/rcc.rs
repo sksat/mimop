@@ -404,6 +404,23 @@ impl<C: F4Chip> F4Rcc<C> {
         let csr = &mut self.regs[reg::CSR as usize / 4];
         *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
     }
+    /// Clocks that TIM5 and TIM11 can measure (RM0383 §6.2.11).
+    pub(crate) fn measured_hz(&self, signal: u32) -> u32 {
+        use crate::tim::signal;
+        let ready = |offset, bit, hz| {
+            if self.read(offset) & bit != 0 { hz } else { 0 }
+        };
+        match signal {
+            signal::LSE => ready(reg::BDCR, bit::BDCR_LSERDY, 32_768),
+            signal::LSI => ready(reg::CSR, bit::CSR_LSIRDY, 32_000),
+            signal::HSE_DIV => match self.read(reg::CFGR) >> 16 & 31 {
+                // RTCPRE below 2 gives no clock.
+                0 | 1 => 0,
+                div => ready(reg::CR, bit::CR_HSERDY, self.hse.unwrap_or(0)) / div,
+            },
+            _ => 0,
+        }
+    }
     pub(crate) fn force_lsi(&mut self) {
         const LSION_LSIRDY: u32 = 3;
         self.regs[reg::CSR as usize / 4] |= LSION_LSIRDY;

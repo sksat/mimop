@@ -144,6 +144,7 @@ struct Unit {
     sum: u32,
     samples: u32,
     dma_armed: bool,
+    awd_out: u8,
 }
 impl Default for Unit {
     fn default() -> Self {
@@ -162,6 +163,7 @@ impl Default for Unit {
             sum: 0,
             samples: 0,
             dma_armed: false,
+            awd_out: 0,
         }
     }
 }
@@ -217,6 +219,15 @@ impl Adc {
                 t.0 = t.0.saturating_add(delta);
             }
         }
+    }
+    /// ADCy_AWDx_OUT (RM0351 §18.4.29), three bits for each ADC.
+    pub(crate) fn watchdog_outputs(&self) -> u32 {
+        self.units.iter().rev().fold(0, |word, u| {
+            let enabled = u32::from(u.regs[CFGR] & 3 << 23 != 0)
+                | u32::from(u.regs[AWD2CR] != 0) << 1
+                | u32::from(u.regs[AWD3CR] != 0) << 2;
+            word << 3 | u32::from(u.awd_out) & enabled
+        })
     }
     pub fn irq(&self, i: usize) -> bool {
         let r = &self.units[i].regs;
@@ -616,6 +627,7 @@ impl Unit {
             self.restart_sequence();
             self.idle();
             self.regs[CR] &= !ADEN;
+            self.awd_out = 0;
             return Ok(());
         }
         if self.phase == Phase::Calibration || v & (ADSTP | JADSTP) != 0 {
@@ -709,9 +721,14 @@ impl Unit {
             let mask = if w == 0 { 4095 } else { 255 };
             let data = if w == 0 { code } else { code >> 4 };
             let window = self.regs[8 + w];
-            if enabled && (data < (window & mask) || data > ((window >> 16) & mask)) {
+            if !enabled {
+                continue;
+            }
+            let outside = data < (window & mask) || data > ((window >> 16) & mask);
+            if outside {
                 self.regs[ISR] |= 1 << (7 + w);
             }
+            self.awd_out = self.awd_out & !(1 << w) | u8::from(outside) << w;
         }
     }
     fn result(&mut self, code: u16, truncate: u32, now: Tick) -> Option<u32> {

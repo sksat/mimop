@@ -17,6 +17,7 @@ pub struct Receiver {
     locked: bool,
     receiving: bool,
     block: Option<u16>,
+    frame_sync: bool,
     history: u8,
     count: u8,
     preamble: u8,
@@ -44,6 +45,10 @@ impl Receiver {
     }
     pub fn irq(&self) -> bool {
         self.flags & self.imr & 63 != 0 || self.imr & 64 != 0 && self.flags & 0x1c0 != 0
+    }
+    /// Toggles at each preamble (RM0433 §52.3, RM0390 §27.3).
+    pub fn frame_sync(&self) -> bool {
+        self.frame_sync
     }
     pub fn data_dma(&self) -> bool {
         self.cr & 4 != 0 && self.dr.is_some()
@@ -181,6 +186,7 @@ impl Receiver {
     }
     // Latch reception at B so a mid-payload enable waits for the next block.
     fn begin(&mut self, preamble: u8) {
+        self.frame_sync = !self.frame_sync;
         if let Some(n) = self.block {
             let expected = match n {
                 0 => 1,

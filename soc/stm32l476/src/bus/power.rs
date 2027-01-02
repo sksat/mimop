@@ -75,6 +75,9 @@ impl Stm32l476Bus {
         self.power = PowerState::Run;
         if stopped {
             self.rcc.wake();
+            self.bind_signal_clocks();
+            self.drive_signals(signal::COMP1 | signal::COMP2, self.comp.value);
+            self.route_rtc_wakeup();
             if rtc_enabled {
                 self.bind_rtc();
             }
@@ -200,6 +203,7 @@ impl Stm32l476Bus {
         if crystal_ready {
             self.bind_rtc();
         }
+        self.timer_requests.skip_clocks(now);
         self.sync_watchdogs(now);
         if crystal_ready {
             self.refresh_serial();

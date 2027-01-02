@@ -466,6 +466,7 @@ impl Unit {
             self.r[CR] &= !ADEN;
             self.flush_injected();
             self.scan = Scan::default();
+            self.awd_out = 0;
             self.r[DR] = 0;
             self.r[ISR] &= !(ADRDY | EOC);
             self.begin(Phase::Idle, 0);

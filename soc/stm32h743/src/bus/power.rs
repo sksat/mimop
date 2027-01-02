@@ -81,6 +81,7 @@ impl Stm32h743Bus {
             for t in &mut self.tim {
                 t.resume_clock(now);
             }
+            self.timer_requests.skip_clocks(now);
             // RUN_D3 keeps only the D3 domain clocked; D1/D2 stay frozen either way.
             let d3 = self.power == PowerState::StopRunD3;
             for (i, u) in self.usart.iter_mut().enumerate() {

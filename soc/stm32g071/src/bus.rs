@@ -8,7 +8,7 @@ use crate::{
     gpio::{GpioPort, GpioPortInstance, PortId},
     memory_map as m,
     rcc::{self, Rcc},
-    tim::{Tim, TimId},
+    tim::{Tim, TimId, signal},
     usart::{Usart, UsartId},
 };
 use mimop::{
@@ -159,7 +159,6 @@ pub struct Stm32g071Bus {
     pub usart: [Usart; 5],
     pub tim: [Tim; 9],
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<9>,
-    tim_extra: [[u32; 7]; 9],
     #[serde(skip)]
     timer_pads_configured: bool,
     pub dma: ChannelDma<7>,
@@ -297,14 +296,14 @@ impl Stm32g071Bus {
             && self.adc.valid_saved_state()
     }
     pub(crate) fn restore_caches(&mut self) {
+        for tim in &mut self.tim {
+            mimop::state::RestoreState::rebuild_caches(tim);
+        }
         self.timer_requests.rebuild_inputs(&self.tim);
         self.update_rtc();
         self.invalidate_event_cache();
         self.serial.rebuild_caches();
         self.refresh_links();
-        for tim in &mut self.tim {
-            mimop::state::RestoreState::rebuild_caches(tim);
-        }
         self.serial_clocks(true);
         self.serial_flow(true);
         self.update_timer_pads_configured();
@@ -435,14 +434,6 @@ impl Stm32g071Bus {
             usart: UsartId::ALL.map(Usart::new),
             tim: TimId::ALL.map(Tim::new),
             timer_requests: Default::default(),
-            tim_extra: {
-                let mut extras = [[0; 7]; 9];
-                for i in [0, 6] {
-                    extras[i][4] = 1;
-                }
-                extras[0][5] = 1;
-                extras
-            },
             timer_pads_configured: false,
             dma: ChannelDma::new(),
             dmamux: Dmamux::new(),
@@ -1039,6 +1030,7 @@ impl Stm32g071Bus {
             return;
         }
         if self.timer_requests.linked()
+            || self.timer_requests.clock_deadline().is_some()
             || self.adc.trigger().is_some()
             || self.rcc.gate(rcc::reg::APBENR1, 29)
                 && (self.dac.deadline().is_some() || self.dac.timers().next().is_some())
@@ -1132,6 +1124,14 @@ impl Stm32g071Bus {
             if self.timer_requests.propagate(&mut self.tim, now) {
                 self.invalidate_event_cache();
             }
+        }
+        if self
+            .timer_requests
+            .clock_deadline()
+            .is_some_and(|t| t <= now)
+        {
+            let driven = self.timer_requests.sync_clocks(&mut self.tim, now);
+            self.signals_driven(driven);
         }
         if (self.comp.csr[0] | self.comp.csr[1]) & 0x1f00000 != 0 {
             self.update_comp();
@@ -1319,18 +1319,38 @@ impl Stm32g071Bus {
         }
     }
     fn route_watchdog(&mut self) {
-        let i = TimId::One.index();
-        let selection = self.tim[i].peek(0x60) >> 14;
-        if (3..=5).contains(&selection) {
-            let high = self.adc.watchdog_levels() & (1 << (selection - 3)) != 0;
-            if self
-                .timer_requests
-                .auxiliary(i, &mut self.tim[i], 0, high, self.tick)
-            {
-                self.invalidate_timer(i);
-                self.next_due.set(None);
+        let levels = u32::from(self.adc.watchdog_levels());
+        self.drive_signals(7 * signal::watchdog(1, 1), levels * signal::watchdog(1, 1));
+    }
+    fn drive_signals(&mut self, mask: u32, levels: u32) {
+        // A stopped timer sees the level when its clock returns.
+        if self.stopped {
+            return;
+        }
+        let driven = self
+            .timer_requests
+            .drive(&mut self.tim, mask, levels, self.tick);
+        self.signals_driven(driven);
+    }
+    fn signals_driven(&mut self, driven: signal::Driven) {
+        if driven.timers == 0 {
+            return;
+        }
+        for i in (0..self.tim.len()).filter(|i| driven.timers & (1 << i) != 0) {
+            self.invalidate_timer(i);
+            if let Some(src) = self.adc.trigger() {
+                self.adc_edge(src.edges(i, self.tim[i].capture_edges(driven.captured[i])));
             }
         }
+        self.route_timer_outputs();
+        self.pad_dirty = true;
+        self.next_due.set(None);
+    }
+    fn bind_signal_clocks(&mut self) {
+        let rcc = &self.rcc;
+        self.timer_requests
+            .bind_clocks(rcc.hclk_hz(), self.tick, |signal| rcc.measured_hz(signal));
+        self.next_due.set(None);
     }
     fn timer_aux(&mut self) {
         for (port, pin, af, id, signal) in [
@@ -1395,6 +1415,18 @@ impl Stm32g071Bus {
             self.sample_timer_inputs();
         }
     }
+    fn timer_input(&mut self, timer: usize, source: usize, high: bool) {
+        self.invalidate_timer(timer);
+        if let Some(src) = self.adc.trigger()
+            && src.timer().is_some_and(|(t, _)| t == timer)
+        {
+            let e = self.tim[timer].input_edges(source, high, self.tick);
+            self.adc_edge(src.edges(timer, e));
+        } else {
+            self.timer_requests
+                .capture(timer, &mut self.tim[timer], source, high, self.tick);
+        }
+    }
     fn sample_timer_inputs(&mut self) {
         if !self.timer_pads_configured && !self.timer_requests.linked() {
             return;
@@ -1407,23 +1439,15 @@ impl Stm32g071Bus {
                     self.gpio[i].config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
                 if let Some((timer, source)) = Self::timer_route(port, pin, af)
                     && self.gpio[i].config(0) >> (pin * 2) & 3 == 2
-                    && self.tim[timer].uses_input(source)
                 {
-                    self.invalidate_timer(timer);
                     let high = levels & (1 << pin) != 0;
-                    if let Some(src) = self.adc.trigger()
-                        && src.timer().is_some_and(|(t, _)| t == timer)
+                    if self.tim[timer].uses_input(source) {
+                        self.timer_input(timer, source, high);
+                    }
+                    let linked = TimId::Fifteen.index();
+                    if source < 2 && self.tim[linked].linked_input(source) == Some((timer, source))
                     {
-                        let e = self.tim[timer].input_edges(source, high, self.tick);
-                        self.adc_edge(src.edges(timer, e));
-                    } else {
-                        self.timer_requests.capture(
-                            timer,
-                            &mut self.tim[timer],
-                            source,
-                            high,
-                            self.tick,
-                        );
+                        self.timer_input(linked, source, high);
                     }
                 }
             }
@@ -1504,6 +1528,7 @@ impl Stm32g071Bus {
             } else {
                 None
             })
+            .chain(self.timer_requests.clock_deadline())
             .chain(self.vref.deadline())
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
@@ -1544,12 +1569,11 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};lockup_break={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
+            "serial={:?};gpio={:?};usart={:?};tim={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};lockup_break={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
             self.serial,
             self.gpio,
             self.usart,
             self.tim,
-            self.tim_extra,
             self.dma,
             self.dmamux,
             self.adc,
@@ -1654,24 +1678,13 @@ impl Stm32g071Bus {
         self.irq_levels | self.serial_irq_levels()
     }
     fn tim_read(&mut self, i: usize, off: u32) -> u32 {
-        if off == 0x50 {
-            self.tim_extra[i][((off - 0x50) / 4) as usize]
-        } else {
-            // Counter polling preserves absolute deadlines until a phase or flag changes.
-            let (value, changed) = self.tim[i].read_with_change(off, self.tick);
-            if changed {
-                self.invalidate_timer(i);
-                self.next_due.set(None);
-            }
-            value
+        // Counter polling preserves absolute deadlines until a phase or flag changes.
+        let (value, changed) = self.tim[i].read_with_change(off, self.tick);
+        if changed {
+            self.invalidate_timer(i);
+            self.next_due.set(None);
         }
-    }
-    fn tim_peek(&self, i: usize, off: u32) -> u32 {
-        if off == 0x50 {
-            self.tim_extra[i][((off - 0x50) / 4) as usize]
-        } else {
-            self.tim[i].peek(off)
-        }
+        value
     }
     fn refresh_tim_clocks(&mut self) {
         let apb_div = self.rcc.hclk_hz() / self.rcc.pclk_hz();
@@ -1682,8 +1695,22 @@ impl Stm32g071Bus {
         };
         for (i, id) in TimId::ALL.iter().copied().enumerate() {
             let (g, b) = id.gate();
-            self.tim[i].set_clock(self.rcc.gate(g, b), divider, self.tick);
+            let select = self.rcc.read(rcc::reg::CCIPR);
+            // RM0444 §5.2.13 and RCC_CCIPR.TIM1SEL, TIM15SEL.
+            let pllq = match id {
+                TimId::One => select & (1 << 22) != 0,
+                TimId::Fifteen => select & (1 << 24) != 0,
+                _ => false,
+            };
+            let ratio = if pllq {
+                self.rcc.pllq_ratio()
+            } else {
+                (1, divider)
+            };
+            self.tim[i].set_kernel_clock(self.rcc.gate(g, b) && ratio.0 != 0, ratio, self.tick);
+            self.invalidate_timer(i);
         }
+        self.bind_signal_clocks();
     }
     fn decode(address: u32, size: usize) -> Option<Target> {
         let range = |base: u32, len: u32| {
@@ -2194,7 +2221,6 @@ impl Stm32g071Bus {
                             if g == rcc::reg::APBENR1 && asserted & (1 << b) != 0 {
                                 self.tim[i].reset(self.tick);
                                 self.timer_requests.reset(i);
-                                self.tim_extra[i] = [0; 7];
                             }
                         }
                         for (id, usart) in UsartId::ALL.iter().zip(&mut self.usart).skip(1) {
@@ -2224,7 +2250,6 @@ impl Stm32g071Bus {
                             if g == rcc::reg::APBENR2 && asserted & (1 << b) != 0 {
                                 self.tim[i].reset(self.tick);
                                 self.timer_requests.reset(i);
-                                self.tim_extra[i] = [0; 7];
                                 if id == TimId::Fifteen {
                                     self.tim[i].write(
                                         crate::tim::reg::ARR,
@@ -2232,12 +2257,6 @@ impl Stm32g071Bus {
                                         u32::MAX,
                                         self.tick,
                                     );
-                                }
-                                if matches!(id, TimId::One | TimId::Fifteen) {
-                                    self.tim_extra[i][4] = 1;
-                                }
-                                if id == TimId::One {
-                                    self.tim_extra[i][5] = 1;
                                 }
                             }
                         }
@@ -2259,13 +2278,6 @@ impl Stm32g071Bus {
                 if let Some(s) = self.rcc.unsupported() {
                     self.attention
                         .set_unsupported(format!("unsupported STM32G071 {s}"))
-                }
-                if o & !3 == rcc::reg::CCIPR
-                    && self.rcc.read(rcc::reg::CCIPR) & ((1 << 22) | (1 << 24)) != 0
-                {
-                    self.attention.set_unsupported(
-                        "unsupported STM32G071 TIM1/TIM15 kernel clock selection".into(),
-                    );
                 }
                 self.serial.clocks(&self.rcc, self.tick);
                 self.serial.select(&self.gpio);
@@ -2353,61 +2365,50 @@ impl Stm32g071Bus {
                 let (g, b) = id.gate();
                 if self.rcc.gate(g, b) {
                     let off = o & !3;
-                    if off == 0x50 {
-                        let old = self.tim_extra[i][0];
-                        let n =
-                            mimop_stm32_common::ip::merge(old, shifted, lanes, id.extra_mask(off));
-                        self.tim_extra[i][0] = n;
-                        if n != old && n != 0 {
-                            self.attention
-                                .set_unsupported(format!("unsupported STM32G071 TIM {id:?} OR1"));
+                    let watch = self
+                        .adc
+                        .trigger()
+                        .filter(|s| s.timer().is_some_and(|(t, _)| t == i));
+                    let dac = self
+                        .dac
+                        .watches(mimop_stm32_common::ip::dac::Trigger::Timer(i));
+                    let before = (watch.is_some() || dac).then(|| {
+                        self.timer_requests.sync(i, &mut self.tim[i], self.tick);
+                        self.tim[i].trigger_levels()
+                    });
+                    if let Some(reason) = self.timer_requests.write(
+                        i,
+                        &mut self.tim[i],
+                        off,
+                        shifted,
+                        lanes,
+                        self.tick,
+                    ) {
+                        self.attention.set_unsupported(reason.into());
+                    }
+                    if self.timer_requests.propagate(&mut self.tim, self.tick)
+                        || matches!(off, 8 | 24 | 28 | 32)
+                    {
+                        self.invalidate_event_cache();
+                    }
+                    if matches!(off, 8 | 24 | 28 | 32 | 0x50 | 0x60 | 0x68) {
+                        self.bind_signal_clocks();
+                    }
+                    if matches!(off, 8 | 24 | 28 | 68 | 0x60 | 0x64)
+                        || off == 20 && shifted & 0x180 != 0
+                    {
+                        self.timer_aux();
+                    }
+                    if matches!(off, 68 | 96 | 100) {
+                        self.analog_breaks();
+                    }
+                    if let Some(levels) = before {
+                        let e = self.tim[i].write_edges(levels, off, shifted & lanes);
+                        if let Some(s) = watch {
+                            self.adc_edge(s.edges(i, e));
                         }
-                    } else {
-                        let watch = self
-                            .adc
-                            .trigger()
-                            .filter(|s| s.timer().is_some_and(|(t, _)| t == i));
-                        let dac = self
-                            .dac
-                            .watches(mimop_stm32_common::ip::dac::Trigger::Timer(i));
-                        let before = (watch.is_some() || dac).then(|| {
-                            self.timer_requests.sync(i, &mut self.tim[i], self.tick);
-                            self.tim[i].trigger_levels()
-                        });
-                        if let Some(reason) = self.timer_requests.write(
-                            i,
-                            &mut self.tim[i],
-                            off,
-                            shifted,
-                            lanes,
-                            self.tick,
-                        ) {
-                            self.attention.set_unsupported(reason.into());
-                        }
-                        if self.timer_requests.propagate(&mut self.tim, self.tick)
-                            || matches!(off, 8 | 24 | 28 | 32)
-                        {
-                            self.invalidate_event_cache();
-                        }
-                        if matches!(off, 8 | 24 | 28 | 68 | 0x60 | 0x64)
-                            || off == 20 && shifted & 0x180 != 0
-                        {
-                            self.timer_aux();
-                            if i == TimId::One.index() {
-                                self.route_watchdog();
-                            }
-                        }
-                        if matches!(off, 68 | 96 | 100) {
-                            self.analog_breaks();
-                        }
-                        if let Some(levels) = before {
-                            let e = self.tim[i].write_edges(levels, off, shifted & lanes);
-                            if let Some(s) = watch {
-                                self.adc_edge(s.edges(i, e));
-                            }
-                            if dac && e.trgo() & 1 != 0 {
-                                self.dac_edge(i, self.tick);
-                            }
+                        if dac && e.trgo() & 1 != 0 {
+                            self.dac_edge(i, self.tick);
                         }
                     }
                 }
@@ -2662,7 +2663,7 @@ impl Stm32g071Bus {
             Target::Tim(i, o) => {
                 let (g, b) = TimId::ALL[i].gate();
                 if self.rcc.gate(g, b) {
-                    self.tim_peek(i, o & !3)
+                    self.tim[i].peek(o & !3)
                 } else {
                     0
                 }
@@ -2925,6 +2926,8 @@ impl Stm32g071Bus {
                 self.tick,
             ) {
                 self.invalidate_timer(i);
+                self.route_timer_outputs();
+                self.pad_dirty = true;
                 self.next_due.set(None);
             }
         }
@@ -2976,26 +2979,7 @@ impl Stm32g071Bus {
             }
         }
         if old != self.comp.value {
-            use crate::tim::TimId::*;
-            for (id, ch) in [
-                (One, 0),
-                (One, 1),
-                (Two, 0),
-                (Two, 1),
-                (Three, 0),
-                (Three, 1),
-            ] {
-                let i = id.index();
-                if let Some(level) = self.tim[i].comparator_input(ch, self.comp.value) {
-                    let captured =
-                        self.timer_requests
-                            .capture(i, &mut self.tim[i], ch, level, self.tick);
-                    self.invalidate_timer(i);
-                    if let Some(src) = self.adc.trigger() {
-                        self.adc_edge(src.edges(i, self.tim[i].capture_edges(captured)));
-                    }
-                }
-            }
+            self.drive_signals(signal::COMP1 | signal::COMP2, self.comp.value);
             self.lptim.comparators(self.comp.value, self.tick);
             self.next_due.set(None);
             self.irq_dirty |= 0x30;

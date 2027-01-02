@@ -14,6 +14,9 @@ pub(super) struct Bridge {
     pub(super) triggered: bool,
     pub(super) cleared: u8,
     pub(super) aux: [bool; 3],
+    // ETR combines the pad and the on-chip signals before the filter.
+    pub(super) etr: [bool; 2],
+    pub(super) ocref_clr: bool,
     // Bit 0 holds system break. Bits 1 and 2 drive the bidirectional pads.
     pub(super) breaks: u8,
     pub(super) pad_break: u8,
@@ -108,10 +111,22 @@ impl<I: TimInstance> Tim<I> {
     fn output_mode(&self, channel: usize) -> bool {
         self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8) & 3 == 0
     }
-    pub(super) fn etr_clear_mask(&self) -> u8 {
-        if self.mask(reg::SMCR) & 0x8000 == 0
-            || self.mask(reg::SMCR) & 8 != 0 && self.get(reg::SMCR) & 8 == 0
-        {
+    /// SMCR.OCCS, where present, chooses between OCREF_CLR and ETRF.
+    pub(super) fn clears_from_etr(&self) -> bool {
+        self.mask(reg::SMCR) & 8 == 0 || self.get(reg::SMCR) & 8 != 0
+    }
+    pub(super) fn reference_clear(&self) -> bool {
+        self.bridge.as_ref().is_some_and(|b| {
+            if self.clears_from_etr() {
+                b.aux[0]
+            } else {
+                b.ocref_clr
+            }
+        })
+    }
+    /// Channels with OCxCE.
+    pub(super) fn clear_channels(&self) -> u8 {
+        if self.mask(reg::SMCR) & 0x8000 == 0 {
             return 0;
         }
         let bits = self.get(reg::CCMR1) | (self.get(reg::CCMR2) << 16);
@@ -207,7 +222,8 @@ impl<I: TimInstance> Tim<I> {
             192..=223 => (32 + (code & 31)) * 8,
             _ => (32 + (code & 31)) * 16,
         };
-        let delay = (cycles << (self.get(reg::CR1) >> 8 & 3)) * self.divider;
+        let delay =
+            ((cycles << (self.get(reg::CR1) >> 8 & 3)) * self.divider).div_ceil(self.multiplier);
         for (i, old) in before.into_iter().enumerate().take(3) {
             if self.output_enables() >> (4 * i) & 5 == 5 && (start || old != self.reference(i)) {
                 self.bridge.get_or_insert_with(Default::default).until[i] =

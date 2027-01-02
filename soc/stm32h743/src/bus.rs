@@ -632,7 +632,7 @@ impl Stm32h743Bus {
         }
         // Bulk advances must retain intermediate PWM edges and drain RXNE/TXE
         // before the following frame. Without DMA the USART can batch its frames.
-        let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
+        let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled() || self.audio_observed();
         loop {
             let mut due = self.output_due().unwrap_or(now).min(now);
             if let Some(t) = self.adc_deadline() {
@@ -670,6 +670,9 @@ impl Stm32h743Bus {
                 due = due.min(t);
             }
             if let Some(t) = self.timer_requests.deadline(self.now) {
+                due = due.min(t);
+            }
+            if let Some(t) = self.timer_requests.clock_deadline() {
                 due = due.min(t);
             }
             if due > self.now {
@@ -744,6 +747,7 @@ impl Stm32h743Bus {
         }
         self.sync_due_links();
         self.sync_timers(at);
+        self.sync_signals();
         if self.can.due().is_some_and(|due| due <= at) {
             self.sync_fdcan();
         }
@@ -1057,6 +1061,7 @@ impl Stm32h743Bus {
             self.attention.set_unsupported_if_absent(|| reason.into());
         }
         self.route_lptim(self.now);
+        self.route_signals();
     }
     fn sync_watchdogs(&mut self, at: Tick) {
         if self.lptim.configured() {
@@ -1860,6 +1865,7 @@ impl Stm32h743Bus {
             }
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
+        self.bind_signal_clocks();
         self.refresh_ecc_break();
         self.refresh_eth();
         self.schedule_usb();

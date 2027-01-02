@@ -42,6 +42,8 @@ pub enum TimId {
     Four446,
     /// TIM5 with TIM8 on ITR3.
     Five446,
+    /// TIM11 with SPDIFRX on TI1.
+    Eleven446,
 }
 impl TimId {
     /// All supported timer instances.
@@ -81,7 +83,7 @@ impl TimId {
             Self::Five | Self::Five446 => 4,
             Self::Nine => 5,
             Self::Ten => 6,
-            Self::Eleven => 7,
+            Self::Eleven | Self::Eleven446 => 7,
             Self::Six => 8,
             Self::Seven => 9,
             Self::Eight => 10,
@@ -100,7 +102,7 @@ impl TimId {
             Self::Five | Self::Five446 => map::TIM5_BASE,
             Self::Nine => map::TIM9_BASE,
             Self::Ten => map::TIM10_BASE,
-            Self::Eleven => map::TIM11_BASE,
+            Self::Eleven | Self::Eleven446 => map::TIM11_BASE,
             Self::Six => map::TIM6_BASE,
             Self::Seven => map::TIM7_BASE,
             Self::Eight => map::TIM8_BASE,
@@ -113,7 +115,7 @@ impl TimId {
     pub const fn apb2(self) -> bool {
         matches!(
             self,
-            Self::One | Self::Eight | Self::Nine | Self::Ten | Self::Eleven
+            Self::One | Self::Eight | Self::Nine | Self::Ten | Self::Eleven | Self::Eleven446
         )
     }
     /// Hardware capabilities of this timer instance.
@@ -137,7 +139,6 @@ impl TimId {
             dcr: 0x1f1f,
             dmar: 0xffff,
             or: 0,
-            ti_remap: None,
         };
         const ONE_CHANNEL: TimCapabilities = TimCapabilities {
             channels: 1,
@@ -190,7 +191,6 @@ impl TimId {
             Self::Five | Self::Five446 => TimCapabilities {
                 counter_bits: 32,
                 or: 0xc0,
-                ti_remap: Some((6, 0b1110, 3)),
                 ..GENERAL
             },
             Self::Nine | Self::Twelve => TimCapabilities {
@@ -209,9 +209,8 @@ impl TimId {
                 ..GENERAL
             },
             Self::Ten | Self::Thirteen | Self::Fourteen => ONE_CHANNEL,
-            Self::Eleven => TimCapabilities {
+            Self::Eleven | Self::Eleven446 => TimCapabilities {
                 or: 3,
-                ti_remap: Some((0, 0b0100, 0)),
                 ..ONE_CHANNEL
             },
         }
@@ -219,6 +218,19 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn signals(self, input: usize, option: u32, _select: u32) -> u32 {
+        use signal::*;
+        // RM0383 §§13.4.21 and 14.5.11, RM0390 §§17.4.20 and 18.5.11.
+        match (self, input) {
+            (Self::Five | Self::Five446, 3) => {
+                [PAD, LSI, LSE, RTC_WAKEUP][option as usize >> 6 & 3]
+            }
+            (Self::Eleven | Self::Eleven446, 0) if option & 3 == 2 => HSE_DIV,
+            (Self::Eleven446, 0) if option & 3 == 1 => SPDIF_FRAME,
+            (_, 0..=4) => PAD,
+            _ => 0,
+        }
+    }
     fn usb_sof(self, ts: u32, options: u32) -> bool {
         matches!(self, Self::Two | Self::Two446) && ts == 1 && options & 0xc00 == 0x800
     }

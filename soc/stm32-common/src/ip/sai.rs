@@ -643,6 +643,18 @@ impl Fabric {
                 .as_ref()
                 .is_some_and(|s| s.blocks[j].rx() != tx && s.dma(j))
     }
+    /// Levels of the FS lines, two bits for each SAI with block A first.
+    pub fn frame_syncs(&self) -> u8 {
+        self.devices.iter().enumerate().fold(0, |levels, (i, dev)| {
+            let Some(s) = dev.as_ref().filter(|_| self.enabled[i]) else {
+                return levels;
+            };
+            s.blocks.iter().enumerate().fold(levels, |levels, (j, b)| {
+                let high = b.cfg[0] & EN != 0 && b.protocol() != 1 && b.pins.fs;
+                levels | u8::from(high) << (2 * i + j)
+            })
+        })
+    }
     pub fn attached(&self, id: u8) -> Option<&AudioPort> {
         let n = usize::from(id.checked_sub(1)?);
         self.devices.get(n / 2)?.as_ref()?.blocks[n % 2]

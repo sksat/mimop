@@ -2,11 +2,11 @@
 use super::*;
 use mimop_stm32_common::ip::spdifrx::Receiver;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Audio {
+pub(super) struct Audio {
     spi_cycles: [u64; 3],
     waiting_ckin: u8,
     rx: Option<Receiver>,
-    sai: mimop_stm32_common::ip::sai::Fabric,
+    pub(super) sai: mimop_stm32_common::ip::sai::Fabric,
 }
 const SAI_IRQ: [usize; 4] = [87, 91, 114, 146];
 const SPDIF_GATE: (u32, u32) = (crate::rcc::registers::APB1LENR, 16);
@@ -21,7 +21,7 @@ use mimop::state::{RestoreState, StateError};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {
-    audio: Option<Box<Audio>>,
+    pub(super) audio: Option<Box<Audio>>,
     pub(super) spi: [Spi; 6],
     pub(super) i2c: [I2c; 4],
     #[serde(skip)]
@@ -1151,6 +1151,7 @@ impl Stm32h743Bus {
         }
         if let Some(rx) = self.links.audio.as_mut().and_then(|a| a.rx.as_mut()) {
             rx.transition(input, gpio.pad_levels() & (1 << pin) != 0, self.now);
+            self.route_signals();
             self.links_dirty = true;
             self.refresh_link_deadline();
             self.deadline.set(None);
@@ -1164,6 +1165,7 @@ impl Stm32h743Bus {
             && let Some(rx) = self.links.audio.as_mut().and_then(|a| a.rx.as_mut())
         {
             rx.symbol(input, level, clocks);
+            self.route_signals();
             self.links_dirty = true;
             self.service_dma();
         }

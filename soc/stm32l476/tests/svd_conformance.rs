@@ -452,6 +452,10 @@ fn apb2_timer_masks() {
                 masks[off as usize / 4] |= bits;
             }
         }
+        // RM0351 §§32.6.19 and 32.7.17.
+        if matches!(base, TIM15_BASE | TIM16_BASE) {
+            masks[OR as usize / 4] = 7;
+        }
         for (i, mask) in masks.into_iter().enumerate() {
             assert_eq!(
                 bus.tim(id).writable_mask(i as u32 * 4),

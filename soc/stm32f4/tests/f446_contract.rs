@@ -548,7 +548,7 @@ fn tim2_external_clock_on_every_etr_pad() {
 
 // RM0383 §14.5.11 and RM0390 §18.5.11. Only F446 selects SPDIFRX on 01.
 #[test]
-fn tim11_gpio_aliases_and_inactive_spdif() {
+fn tim11_gpio_aliases() {
     fn check<C: F4Chip>(spdif: bool) {
         for option in [0, 1, 3] {
             let mut s = mimop_stm32f4::system::Stm32f4System::<C>::new(None);

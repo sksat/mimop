@@ -500,6 +500,62 @@ impl Rcc {
         }
     }
 
+    /// Clocks that TIM2 and TIM15 to TIM17 can measure (RM0433 §8.7.6).
+    pub(crate) fn measured_hz(&self, signal: u32) -> u32 {
+        use crate::tim::signal;
+        const HSIRDY: u32 = 1 << 2;
+        const CSIRDY: u32 = 1 << 8;
+        const RC48RDY: u32 = 1 << 13;
+        const HSERDY: u32 = 1 << 17;
+        let ready = |bit, hz| if self.reg(CR) & bit != 0 { hz } else { 0 };
+        let lse = if self.reg(BDCR) & 2 != 0 {
+            self.lse_hz.unwrap_or(0)
+        } else {
+            0
+        };
+        let lsi = if self.read(CSR).unwrap_or(0) & 2 != 0 {
+            32_000
+        } else {
+            0
+        };
+        let hse = ready(HSERDY, self.hse.unwrap_or(0));
+        let pll = |i, output| {
+            self.pll_output(i, output)
+                .map_or(0, |(n, d)| (n / d.max(1)) as u32)
+        };
+        let cfg = self.reg(CFGR);
+        let output = |hz: u32, divider: u32| hz.checked_div(divider).unwrap_or(0);
+        match signal {
+            signal::LSE => lse,
+            signal::LSI => lsi,
+            signal::CSI => ready(CSIRDY, CSI),
+            signal::HSE_DIV if cfg >> 8 & 63 > 1 => hse / (cfg >> 8 & 63),
+            signal::MCO1 => output(
+                match cfg >> 22 & 7 {
+                    0 => ready(HSIRDY, self.hsi()),
+                    1 => lse,
+                    2 => hse,
+                    3 => pll(1, Output::Q),
+                    4 => ready(RC48RDY, 48_000_000),
+                    _ => 0,
+                },
+                cfg >> 18 & 15,
+            ),
+            signal::MCO2 => output(
+                match cfg >> 29 {
+                    0 => self.clocks.sys_hz,
+                    1 => pll(2, Output::P),
+                    2 => hse,
+                    3 => pll(1, Output::P),
+                    4 => ready(CSIRDY, CSI),
+                    5 => lsi,
+                    _ => 0,
+                },
+                cfg >> 25 & 15,
+            ),
+            _ => 0,
+        }
+    }
     pub(crate) fn csi_ready(&self) -> bool {
         self.reg(CR) & (1 << 8) != 0
     }

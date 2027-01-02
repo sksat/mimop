@@ -190,7 +190,10 @@ impl Stm32g071Bus {
         self.bind_rtc();
         self.sync_watchdogs(self.tick);
         self.serial_clocks(false);
+        self.timer_requests.skip_clocks(self.tick);
         self.refresh_tim_clocks();
+        self.drive_signals(signal::COMP1 | signal::COMP2, self.comp.value);
+        self.update_rtc();
         self.refresh_links();
         self.invalidate_event_cache();
     }
