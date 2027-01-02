@@ -53,6 +53,10 @@ pub trait PinWiring {
     fn wired(&self) -> &[(BusComponentSpec, u8)];
     fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)>;
     fn instances(&self, spi: bool) -> Vec<u8>;
+    /// The name of a controller in the manual of the chip.
+    fn instance_name(&self, spi: bool, id: u8) -> String {
+        format!("{}{id}", if spi { "SPI" } else { "I2C" })
+    }
     fn pad(&self, name: &str) -> Option<(Self::Pad, String)>;
     fn route_error(&self, pad: Self::Pad, signal: BusSignal, id: u8) -> Option<String>;
     fn route_label(&self, pad: Self::Pad, signal: BusSignal, instance: u8) -> Option<String>;
@@ -204,17 +208,10 @@ pub trait PinWiring {
                 let n = ordinal(wired, index);
                 let instance = if spec.model == Sai {
                     format!("SAI{}", crate::bus_component::sai_block(*id))
+                } else if spec.is_audio() {
+                    format!("I2S{id}")
                 } else {
-                    format!(
-                        "{}{id}",
-                        if spec.is_audio() {
-                            "I2S"
-                        } else if spec.is_spi() {
-                            "SPI"
-                        } else {
-                            "I2C"
-                        }
-                    )
+                    self.instance_name(spec.is_spi(), *id)
                 };
                 let signals: Vec<_> = spec
                     .pins

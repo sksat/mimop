@@ -84,6 +84,9 @@ impl PinWiring for SpiBus {
     fn instances(&self, spi: bool) -> Vec<u8> {
         if spi { vec![1, 2] } else { vec![] }
     }
+    fn instance_name(&self, _: bool, id: u8) -> String {
+        format!("SPI{}", id - 1)
+    }
     fn pad(&self, name: &str) -> Option<(u16, String)> {
         let p = mimop::board_io::default_pin_by_name(name).filter(|&n| n < 30)?;
         Some((p.into(), format!("GP{p}")))
@@ -397,11 +400,7 @@ impl SpiBus {
         self.attach_wired(spec)
     }
     pub fn info(&self) -> Vec<BusComponentInfo> {
-        let mut info = self.wired_info();
-        for (d, (_, id)) in info.iter_mut().zip(&self.components) {
-            d.instance = format!("SPI{}", id - 1);
-        }
-        info
+        self.wired_info()
     }
     fn displays(&self) -> impl Iterator<Item = &mimop::components::st7789::Display> {
         self.ports

@@ -755,11 +755,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
 
 impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
     fn bus_components(&self) -> Vec<BusComponentInfo> {
-        let mut info = self.system.twi.line.wired_info();
-        for part in &mut info {
-            part.instance = "I2C0".into();
-        }
-        info
+        self.system.twi.line.wired_info()
     }
 
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {

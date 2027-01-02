@@ -14,6 +14,9 @@ impl<W: Wiring> PinWiring for Board<W> {
     fn instances(&self, spi: bool) -> Vec<u8> {
         (1..=if spi { 4 } else { 2 }).collect()
     }
+    fn instance_name(&self, spi: bool, id: u8) -> String {
+        format!("{}{}", if spi { "SPIM" } else { "TWIM" }, id - 1)
+    }
     fn pad(&self, name: &str) -> Option<(u8, String)> {
         let p = self.pin_by_name(name)?;
         Some((p, self.pin_label(p)))

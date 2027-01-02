@@ -215,6 +215,9 @@ impl PinWiring for Line {
     fn instances(&self, spi: bool) -> Vec<u8> {
         if spi { vec![] } else { vec![1] }
     }
+    fn instance_name(&self, _: bool, _: u8) -> String {
+        "I2C0".into()
+    }
     fn pad(&self, name: &str) -> Option<(u16, String)> {
         match name {
             "A4" | "PC4" | "SDA" => Some((4, "PC4".into())),
