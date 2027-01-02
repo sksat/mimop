@@ -173,9 +173,9 @@ for name in ping pong; do
   arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
     -T soc/rp2040/tests/firmware/minimal.ld -I cli/tests/fixtures/scenario \
     cli/tests/fixtures/scenario/_startup.s examples/uart-ping-pong/$name.c \
-    -o examples/uart-ping-pong/$name.elf
+    -o examples/uart-ping-pong/uart-$name.elf
 done
-mimop run examples/uart-ping-pong --timeout 21ms
+mimop run examples/uart-ping-pong --timeout 510ms
 ```
 
 ```text
@@ -191,9 +191,9 @@ exchange UDP packets:
 ```sh
 gcc="arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -nostdlib -ffreestanding -Os"
 firmware=board/nucleo-h743zi2/tests/firmware
-$gcc -T $firmware/h743.ld $firmware/eth_ping.c -o examples/ethernet-ping-pong/ping.elf
-$gcc -T $firmware/h743.ld -DANSWER $firmware/eth_ping.c -o examples/ethernet-ping-pong/pong.elf
-mimop run examples/ethernet-ping-pong --timeout 210ms
+$gcc -T $firmware/h743.ld -DREPEAT $firmware/eth_ping.c -o examples/ethernet-ping-pong/eth-ping.elf
+$gcc -T $firmware/h743.ld -DANSWER $firmware/eth_ping.c -o examples/ethernet-ping-pong/eth-pong.elf
+mimop run examples/ethernet-ping-pong --timeout 1200ms
 ```
 
 In Rust, `mimop::network::Network` runs the same boards, wires and cables.

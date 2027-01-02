@@ -79,6 +79,13 @@ static struct {
 #define OWN (1u << 31)
 static unsigned tx, rx, stage; /* 0 ARP, 1..3 ping, 4 echo only */
 static byte peer[6];
+#ifdef REPEAT
+/* Sends a ping every 500 ms, numbered from 1 to 9 over and over. */
+static unsigned waited;
+#define LAST 9
+#else
+#define LAST 3
+#endif
 
 static void arm(unsigned i) {
     Desc *d = &dma->rx[i];
@@ -118,6 +125,9 @@ static void init(void) {
     MTLTXQOMR |= 2;
     MTLRXQOMR |= 32;
     tx = rx = stage = 0;
+#ifdef REPEAT
+    waited = 0;
+#endif
     for (unsigned i = 0; i < 4; i++) {
         dma->tx[i].status = 0;
         arm(i);
@@ -223,13 +233,29 @@ static void receive(const byte *p, unsigned len) {
         udp(p + 6, p + 26, 4001, get(p + 34), pong, 6);
     }
 #endif
-    if (get(p + 36) == 4000 && stage && stage <= 3) {
+    if (get(p + 36) == 4000 && stage && stage <= LAST) {
         print("reply: ");
         for (unsigned i = 8; i < n; i++) emit(p[34 + i]);
         print("\r\n");
         while (!(USART3_ISR & 64)) {}
+#ifdef REPEAT
+        stage = stage % LAST + 1;
+#else
         if (++stage == 4) print("done\r\n");
+#endif
     }
+}
+
+/* Whether to send the packet of this stage, for the first time or again. */
+static int due(unsigned previous) {
+#ifdef REPEAT
+    waited += SYST_CSR >> 16 & 1;
+    if (previous && stage ? waited < 5 : stage == previous && !waited) return 0;
+    waited = 0;
+    return 1;
+#else
+    return stage != previous || (SYST_CSR & (1 << 16));
+#endif
 }
 
 void reset(void) {
@@ -276,7 +302,7 @@ void reset(void) {
             DMACRXDTPR = (u32)&dma->rx[rx];
             rx = (rx + 1) % 4;
         }
-        if (stage < 4 && (stage != previous || (SYST_CSR & (1 << 16)))) {
+        if (stage <= LAST && due(previous)) {
             if (!stage) arp(0, host);
             else {
                 byte ping[] = "ping 0";

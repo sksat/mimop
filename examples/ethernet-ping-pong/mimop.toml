@@ -1,16 +1,16 @@
 format_version = 1
 name = "Ethernet ping-pong"
-description = "Two Nucleo-H743ZI2 boards find each other with ARP and exchange UDP packets."
+description = "Two Nucleo-H743ZI2 boards find each other with ARP and exchange a UDP packet every 500 ms."
 
 [[boards]]
 id = "ping"
 type = "nucleo-h743zi2"
-firmware = "ping.elf"
+firmware = "eth-ping.elf"
 
 [[boards]]
 id = "pong"
 type = "nucleo-h743zi2"
-firmware = "pong.elf"
+firmware = "eth-pong.elf"
 
 [[cables]]
 ethernet = ["ping", "pong"]

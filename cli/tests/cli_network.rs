@@ -176,13 +176,19 @@ fn uart_example() {
         "uart-ping-pong",
         &flags,
         [
-            ("ping.elf", &[STARTUP, "examples/uart-ping-pong/ping.c"]),
-            ("pong.elf", &[STARTUP, "examples/uart-ping-pong/pong.c"]),
+            (
+                "uart-ping.elf",
+                &[STARTUP, "examples/uart-ping-pong/ping.c"],
+            ),
+            (
+                "uart-pong.elf",
+                &[STARTUP, "examples/uart-ping-pong/pong.c"],
+            ),
         ],
     ) else {
         return;
     };
-    let (output, stderr) = mimop(&dir, &["run", "--timeout", "28ms"]);
+    let (output, stderr) = mimop(&dir, &["run", "--timeout", "510ms"]);
     assert!(output.status.success(), "{stderr}");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -200,11 +206,14 @@ fn ethernet_example() {
     let Some(dir) = example(
         "ethernet-ping-pong",
         &flags,
-        [("ping.elf", &[SOURCE]), ("pong.elf", &["-DANSWER", SOURCE])],
+        [
+            ("eth-ping.elf", &["-DREPEAT", SOURCE]),
+            ("eth-pong.elf", &["-DANSWER", SOURCE]),
+        ],
     ) else {
         return;
     };
-    let (output, stderr) = mimop(&dir, &["run", "--timeout", "210ms"]);
+    let (output, stderr) = mimop(&dir, &["run", "--timeout", "1200ms"]);
     assert!(output.status.success(), "{stderr}");
     let output = String::from_utf8(output.stdout).unwrap();
     for line in [
