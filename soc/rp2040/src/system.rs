@@ -4083,7 +4083,7 @@ impl Rp2040System {
     fn sample_strip(&mut self) {
         if let Some(chain) = &mut self.periph.strip {
             chain.1.edge(
-                self.current_tick.0,
+                self.periph.sys_clock.time(self.current_tick.0),
                 self.periph.sio.gpio.input() & (1u32 << chain.0) != 0,
             );
         }
@@ -7512,7 +7512,11 @@ impl DebugTarget for Rp2040System {
         let image_loaded = self.image_loaded;
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
-        let strip = self.periph.strip.take();
+        let now = self.time().0;
+        let mut strip = self.periph.strip.take();
+        if let Some(chain) = &mut strip {
+            chain.1.rebase(now);
+        }
         let spi_bus = std::mem::take(&mut self.periph.spi_bus);
         let mut i2c_bus = std::mem::take(&mut self.periph.i2c_bus);
         let usb = std::mem::take(&mut self.periph.usb);

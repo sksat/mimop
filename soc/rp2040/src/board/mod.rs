@@ -945,7 +945,7 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
             .periph
             .strip
             .as_ref()
-            .map(|chain| chain.1.frame(self.system.current_tick.0))
+            .map(|chain| chain.1.frame(self.system.time().0))
     }
     fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()

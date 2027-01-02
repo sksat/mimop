@@ -305,7 +305,9 @@ fn led_on_unused_gpio_stays_off() {
 #[test]
 fn strip_scenario_resumes_mid_frame() {
     use mimop::{
+        board_io::BoardSignals,
         components::component::attach_components,
+        debug::DebugTarget,
         scenario::{run, rust_api::ticks},
         state::SaveState,
     };
@@ -333,6 +335,27 @@ fn strip_scenario_resumes_mid_frame() {
         Ok(())
     });
     assert!(result.failure.is_none(), "{:?}", result.failure);
+    // The LEDs keep their colours over a reset that restarts the clock, and receive the next frame.
+    let pixel = |pico: &Pico| pico.strip_frame().unwrap().rgb888[3..6].to_vec();
+    let generation = |pico: &Pico| pico.strip_frame().unwrap().frame_counter;
+    let before = generation(&pico);
+    pico.soc_mut().reset();
+    assert_eq!(pixel(&pico), [36, 108, 219]);
+    pico.run_until(Tick(45_000));
+    assert_eq!(pixel(&pico), [36, 108, 219]);
+    assert!(generation(&pico) > before);
+}
+
+// docs/connecting.md: one chain in addition to eight controls.
+#[test]
+fn strip_is_not_a_control() {
+    use mimop::components::component::attach_components;
+    let mut specs: Vec<_> = (0..8).map(|i| format!("led,pin=GP{i},name=L{i}")).collect();
+    specs.push("ws2812,pin=GP16".into());
+    let parse = |specs: &[String]| specs.iter().map(|s| s.parse().unwrap()).collect::<Vec<_>>();
+    attach_components(&mut Pico::new(), &parse(&specs)).unwrap();
+    specs.push("led,pin=GP8,name=L8".into());
+    assert!(attach_components(&mut Pico::new(), &parse(&specs)).is_err());
 }
 
 // ST7789V §§9.1.20–22: row 52 is hidden, row 53 starts the panel.

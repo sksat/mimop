@@ -59,7 +59,9 @@ pub enum BusComponentModel {
     CustomSpi,
     CustomI2c,
     Audio,
-    AudioPeer { source: u8 },
+    AudioPeer {
+        source: u8,
+    },
     Sai,
 }
 impl BusComponentModel {

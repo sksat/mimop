@@ -58,6 +58,25 @@ impl Strip {
         })
     }
 
+    /// Move the chain to a time base that starts again at zero, as after a board reset.
+    /// The pixels keep their colours.
+    pub fn rebase(&mut self, now: u64) {
+        if self.reset(now) {
+            self.latch();
+        }
+        self.since = 0;
+    }
+
+    fn latch(&mut self) {
+        if self.received > 0 {
+            self.visible[..self.received].copy_from_slice(&self.pending[..self.received]);
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.received = 0;
+        self.bits = 0;
+        self.word = 0;
+    }
+
     fn reset(&self, now: u64) -> bool {
         !self.high && now.saturating_sub(self.since) >= self.hz.div_ceil(20_000)
     }
@@ -68,11 +87,10 @@ impl Strip {
         }
         let ticks = now.saturating_sub(self.since);
         if self.reset(now) {
-            if self.received > 0 {
-                self.visible[..self.received].copy_from_slice(&self.pending[..self.received]);
-                self.generation = self.generation.wrapping_add(1);
-            }
-            self.received = 0;
+            self.latch();
+        } else if high && u128::from(ticks) * 10_000_000 < 3 * u128::from(self.hz) {
+            // WS2812B data sheet: T1L is 450 ns with a tolerance of 150 ns. Between
+            // this and the reset time the gap may be long, as pixels wait for the edge.
             self.bits = 0;
             self.word = 0;
         }
@@ -174,6 +192,43 @@ mod tests {
             [0x34, 0x12, 0x56, 0x9a, 0x78, 0xbc]
         );
     }
+    /// Sends one GRB pixel with the given low times, in units of 125 ns.
+    fn pixel(strip: &mut Strip, mut t: u64, grb: [u8; 3], low: impl Fn(usize) -> u64) -> u64 {
+        for i in 0..24 {
+            strip.edge(t, true);
+            let one = grb[i / 8] & (0x80 >> (i % 8)) != 0;
+            t += if one { 6 } else { 3 };
+            strip.edge(t, false);
+            t += low(i);
+        }
+        t
+    }
+
+    #[test]
+    fn low_time_limits() {
+        // 375 ns and a long gap between two bits, each below the reset time.
+        for low in [3, 300] {
+            let mut strip = Strip::new(1, 1, Order::Grb, 8_000_000).unwrap();
+            let end = pixel(&mut strip, 0, [1, 2, 3], |i| if i == 5 { low } else { 4 });
+            assert_eq!(strip.frame(end + 400).rgb888, [2, 1, 3], "{low}");
+        }
+        // 250 ns is too short: the bits before it do not count.
+        let mut strip = Strip::new(1, 1, Order::Grb, 8_000_000).unwrap();
+        let end = pixel(&mut strip, 0, [1, 2, 3], |i| if i == 5 { 2 } else { 4 });
+        assert_eq!(strip.frame(end + 400).rgb888, [0; 3]);
+    }
+
+    #[test]
+    fn rebase_keeps_pixels_and_receives_the_next_frame() {
+        let mut strip = Strip::new(1, 1, Order::Grb, 8_000_000).unwrap();
+        let end = pixel(&mut strip, 1_000_000, [1, 2, 3], |_| 4);
+        strip.rebase(end + 400);
+        assert_eq!(strip.frame(0).rgb888, [2, 1, 3]);
+        let end = pixel(&mut strip, 500, [4, 5, 6], |_| 4);
+        assert_eq!(strip.frame(end).rgb888, [2, 1, 3]);
+        assert_eq!(strip.frame(end + 400).rgb888, [5, 4, 6]);
+    }
+
     #[test]
     fn dimensions_and_invalid_pulses() {
         assert!(Strip::new(32, 32, Order::Rgb, 125_000_000).is_ok());
