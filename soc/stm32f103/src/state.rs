@@ -6,7 +6,7 @@ use mimop::{
     time::Tick,
 };
 
-pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 23;
+pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 24;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {

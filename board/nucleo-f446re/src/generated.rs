@@ -96,7 +96,7 @@ impl Wiring for NucleoF446reWiring {
     const ID: &'static str = CONFIG.id;
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
     type Chip = mimop_stm32f4::f446::Stm32f446;
-    const SCHEMA_VERSION: u32 = 25;
+    const SCHEMA_VERSION: u32 = 26;
     const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;
     const BUTTON_PIN: u8 = 45;
 }
