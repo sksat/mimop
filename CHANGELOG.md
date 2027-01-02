@@ -16,6 +16,8 @@ All crates in the workspace share one version and are released together.
   connects Ethernet connectors through a switch with a latency and jitter of your choice. In the library, `mimop::network::Network` does so, and
   `mimop::project::Project` lists its `boards`.
   RP2040 boards that talk over a UART run faster than real time.
+  The browser shows such a project with all its boards, wires and a terminal for each board, and has two samples:
+  two Picos on a UART and two Nucleo-H743ZI2 on Ethernet.
 - Arduino Nano (`arduino-nano`): the ATmega328P in its 32-pin package, with the analog inputs A6 and A7.
 - The SPI, USART and TWI of the ATmega328P use their pins, so a display or a flash chip works with the Arduino
   boards. The supply voltage, AREF, brown-out reset, `OSCCAL`, `PUD`, `DIDR` and the delays of the input

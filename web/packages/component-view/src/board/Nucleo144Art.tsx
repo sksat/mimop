@@ -146,7 +146,7 @@ function Rj45({ jack }: { jack?: JackProps }) {
       <rect x="49" y="136" width="3" height="2" rx=".3" data-lit={mbps === 100}
         fill={mbps === 100 ? light.yellow : "#514932"} />
       {jack?.plugged && <g className="ethernet-plug">
-        <path d="M44.5 142 Q44.5 148 51 148" fill="none" stroke="#2564ad" strokeWidth="4" strokeLinecap="round" />
+        <path className="ethernet-cable" d="M44.5 142 Q44.5 148 51 148" fill="none" stroke="#2564ad" strokeWidth="4" strokeLinecap="round" />
         <rect x="40.5" y="135" width="8" height="7" rx=".6" fill="#b5dbed" stroke="#53738b" strokeWidth=".3" />
         <path d="M41 139h7l-.8 5h-5.4Z" fill="#2564ad" />
         <path d="M42 140h5m-5 1h5m-5 1h5" stroke="#84bbec" strokeWidth=".4" />

@@ -10,7 +10,7 @@ export type Replace = (board: Board, project?: OpenedProject, snapshot?: Uint8Ar
 interface Options {
   board: Board;
   opened?: OpenedProject;
-  loader: ReturnType<typeof useSampleLoader>;
+  loader: Pick<ReturnType<typeof useSampleLoader>, "source" | "arrangement">;
   components: string[];
   fixedSysClock?: boolean;
   draft: string;
@@ -72,10 +72,11 @@ export function useProject({
     const sample = "sample" in request ? request.sample :
       (await getSamplesForBoard()).find(item => item.id === request.id && isSampleProject(item));
     if (!sample) throw Error(`Unknown project "${linked}".`);
-    const [bytes, draft] = await Promise.all([
+    const [bytes, draft, parts] = await Promise.all([
       loadSample(sample), sample.scenario ? loadSampleScenario(sample.scenario) : undefined,
+      sample.parts && Promise.all(sample.parts.map(loadSample)),
     ]);
-    return replace(sample.boards[0], { sample, project: sample, bytes, draft, run: "run" in request && request.run });
+    return replace(sample.network?.boards[0].board ?? sample.boards[0], { sample, project: sample, bytes, parts, draft, run: "run" in request && request.run });
   }
 
   function proceed(request: Request) {

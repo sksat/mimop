@@ -12,7 +12,8 @@ import type { TerminalPort } from "../terminal/session";
 import type { Board } from "../wasm";
 import "./terminal.css";
 
-type Props = Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvailable" | "pushUartRx"> & {
+/** `title` names the board if there are several. */
+type Props = { title?: string } & Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvailable" | "pushUartRx"> & {
   board: Board;
   usb?: UsbState;
   sendUsb?: (command: UsbCommand) => void;
@@ -83,11 +84,12 @@ function Transcript({ channel: { port, name } }: { channel: Channel }) {
   return <textarea className="visually-hidden" tabIndex={-1} readOnly ref={ref} aria-label={name + " output"} />;
 }
 
-export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
+export function TerminalPanel({ title, board, usb, sendUsb, scenarioBusy, inputReason, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
   const [mode, setMode] = useState(() => {
     try { return localStorage.getItem("mimop:terminal-mode") === "Hex" ? "Hex" : "Text"; }
     catch { return "Text"; }
   });
+  const ports = title ? `ports-${title}` : "ports";
   const hexHost = useRef<HTMLDivElement>(null);
   const hexView = useRef<ReturnType<typeof mountHex> | null>(null);
   const [open, setOpen] = useState(true);
@@ -194,12 +196,12 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
 
   function save() {
     setSaveError("");
-    void saveFile(`${board}-${name}${name === "defmt" ? ".txt" : ".log"}`, "Terminal output", new Blob([port.bytes()], { type: "text/plain" }))
+    void saveFile(`${title ?? board}-${name}${name === "defmt" ? ".txt" : ".log"}`, "Terminal output", new Blob([port.bytes()], { type: "text/plain" }))
       .catch(error => setSaveError(`Could not save the file: ${error}`));
   }
-  return <section className="terminal" data-open={open} data-mobile={mobileOpen}>
+  return <section className="terminal" aria-label={title && `Terminal of ${title}`} data-open={open} data-mobile={mobileOpen}>
     <header className="terminal-header" title={keyboardHelp}>
-      <strong>Terminal</strong>
+      <strong>{title ?? "Terminal"}</strong>
       <div className="terminal-ports">
         {channels.slice(0, shown).map(label)}
       </div>
@@ -236,11 +238,11 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
           {rttAvailable === false && <small>RTT: not used by this firmware (no _SEGGER_RTT symbol)</small>}
         </div>
       </details>
-      <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
+      <button className="terminal-toggle" aria-expanded={open} aria-controls={ports}
         aria-label="Terminal" onClick={() => setOpen(!open)}><Icon name="down" /></button>
     </header>
     {saveError && <p role="alert">{saveError}</p>}
-    <div id="ports" className="uart-container">
+    <div id={ports} className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
       {uartPortsForBoard(board).map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>
         <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy || !!inputReason} disabledReason={inputReason}

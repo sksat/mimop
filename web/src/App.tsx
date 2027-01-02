@@ -18,7 +18,7 @@ import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { Components } from "./components/Components";
 import { BootMmioSettings } from "./components/BootMmioSettings";
 
-import { useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef, useEffectEvent } from "react";
+import { useSyncExternalStore, useState, useCallback, useEffect, useRef, useEffectEvent } from "react";
 import "./styles/workbench.css";
 import "./styles/layout.css";
 import type { Board } from "./wasm";
@@ -27,9 +27,8 @@ import {
   saveBoard,
   showBoardInUrl,
 } from "./boards";
-import { analogLevels, drivenPins, initialRecording } from "./recording/log";
-import type { BoardInputProps } from "./components/board/adapter";
-import { analogByPin, analogPins } from "./components/board/adcInput";
+import { initialRecording } from "./recording/log";
+import { useBoardInput } from "./components/board/useBoardInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
@@ -43,6 +42,7 @@ import type { SharedState } from "./share/link";
 import { useBootSettings, type BootSession } from "./hooks/useBootSettings";
 import { useSharedBootGate } from "./hooks/useSharedBootGate";
 import { BoardArea } from "./workbench/BoardArea";
+import { NetworkSession } from "./workbench/NetworkWorkbench";
 import { TopBar } from "./workbench/TopBar";
 import { TerminalPanel } from "./workbench/TerminalPanel";
 import { BootDriveNotice, Notices, RuntimeNotices } from "./workbench/Notices";
@@ -119,36 +119,8 @@ function Workbench({
   };
   const componentsLocked = denied.wiring ?? settingsControls.disabledReason ?? (settingsControls.running ? "Pause before changing components" :
     settingsControls.busy ? "Wait for loading to finish" : undefined);
-  const recordingAnalog = emu.recording?.analog;
-  const analog = useMemo(() => analogLevels({ analog: recordingAnalog ?? {} }), [recordingAnalog]);
-  const appliedAnalogByPin = useMemo(() => analogByPin(board, emu.inputCaps, analog), [board, emu.inputCaps, analog]);
+  const { boardInput, onButton } = useBoardInput(board, emu, scenarioBusy);
   const sendBoardInput = emu.sendBoardInput;
-  const onButton = useCallback((name: string, pressed: boolean) => {
-    sendBoardInput({ kind: "button", name, pressed });
-  }, [sendBoardInput]);
-  const boardInput: BoardInputProps = {
-    enabled: !denied.input && emu.wasmReady && !scenarioBusy,
-    disabledReason: denied.input ?? (scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : undefined),
-    driven: drivenPins(emu.recording ?? initialRecording()),
-    analog,
-    analogByPin: appliedAnalogByPin,
-    analogPins: analogPins(board, emu.inputCaps),
-    pending: emu.pendingDrives,
-    pendingAnalog: emu.pendingAnalog,
-    caps: emu.inputCaps,
-    usbCable: emu.usb?.cable,
-    onUsbCable: plugged => emu.sendUsb({ type: "usb_cable", plugged }),
-    onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
-    onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
-    onReset: () => emu.sendBoardInput({ kind: "reset" }),
-    onButton,
-    heldPins: emu.heldPins,
-    onBootsel: emu.loaded && emu.inputCaps?.buttons.includes("bootsel") ? () => {
-      onButton("bootsel", true);
-      sendBoardInput({ kind: "reset" });
-      onButton("bootsel", false);
-    } : undefined,
-  };
   const [view, setView] = useState<View>(incomingShare?.scn !== undefined && !ownAddress ? "Scenario" : "Board");
   const openRecordedScenario = useCallback((source: string) => {
     document.querySelector(".recorded-inputs details")?.removeAttribute("open");
@@ -629,6 +601,9 @@ export default function App() {
   const follow = useCallback((board: Board, remount: boolean) =>
     setActive(now => remount ? {board, key: now.key + 1} : {...now, board}), []);
 
+  const replace = useCallback((board: Board, opened?: OpenedProject, snapshot?: Uint8Array, home?: boolean, settings?: Session["settings"]) =>
+    new Promise<void>((resolve, reject) => setPending({board, snapshot, key: active.key + 1, opened, home, settings, resolve, reject})), [active.key]);
+
   const workbench = (emu: ReturnType<typeof useEmulatorWorker>, bootSession: BootSession) => <Workbench
         key={active.key}
         boardViews={boardViews}
@@ -639,10 +614,10 @@ export default function App() {
         home={!!active.home}
         pendingLink={incoming.gate}
         board={active.board}
-        replace={(board, opened, snapshot, home) => new Promise<void>((resolve, reject) => {
+        replace={(board, opened, snapshot, home) => {
           const {speed, mmio, rom} = bootSession;
-          setPending({board, snapshot, key: active.key + 1, opened, home, settings: {speed, mmio, rom}, resolve, reject});
-        })}
+          return replace(board, opened, snapshot, home, {speed, mmio, rom});
+        }}
         takePendingSnapshot={takePendingSnapshot}
         incomingShare={incoming.stateToApply}
         incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
@@ -651,8 +626,10 @@ export default function App() {
         bootSession={bootSession}
       />;
   if (nativeToken) return <NativeSession active={active} pending={pending} settle={settle} follow={follow}>{workbench}</NativeSession>;
-  return [active, ...(pending ? [pending] : [])].map(session =>
-    <BoardSession key={incoming.gate ? "pending" : session.key} session={session}
+  return [active, ...(pending ? [pending] : [])].map(session => session.opened?.project.network
+    ? <NetworkSession key={session.key} session={{...session, opened: session.opened, network: session.opened.project.network}}
+      pending={session === pending ? pending : undefined} settle={settle} replace={replace}/>
+    : <BoardSession key={incoming.gate ? "pending" : session.key} session={session}
       pending={session === pending ? pending : undefined} settle={settle} defer={incoming.gate}>
       {workbench}
     </BoardSession>);

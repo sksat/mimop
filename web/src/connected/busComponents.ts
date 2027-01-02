@@ -32,7 +32,7 @@ export function parseBusComponents(json: string): BusComponentInfo[] {
   });
 }
 
-interface ComponentSignal {
+export interface ComponentSignal {
   signal: string;
   pin: string;
   linked: boolean;

@@ -11,6 +11,8 @@ export interface Capabilities {
   input: boolean;
 }
 export interface SessionStatus {
+  /** Why the capabilities that are missing do. */
+  reason?: string;
   busy?: boolean;
   connection: Connection;
   capabilities: Capabilities;
@@ -62,5 +64,5 @@ export function blocked(status: SessionStatus, action: Action) {
   if (status.connection.state === "closed") return status.connection.reason || "Session closed";
   if (status.connection.state === "connecting") return "Connecting to the emulator";
   if (status.role === "observe") return "Observe only. Control is required for this action.";
-  if (action !== "run" && !status.capabilities[action]) return "This session does not allow this action.";
+  if (action !== "run" && !status.capabilities[action]) return status.reason ?? "This session does not allow this action.";
 }

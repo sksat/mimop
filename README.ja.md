@@ -426,6 +426,11 @@ file = "press.ts"
 mimop run my-project
 ```
 
+1 つのプロジェクトに複数のボードを入れ、ボード間の配線やネットワークケーブルも記述できます。
+次の例では、2 台の Pico が UART で、続いて 2 台の Nucleo-H743ZI2 が Ethernet で通信します。
+
+![2 台の Pico が UART で、続いて 2 台の Nucleo が Ethernet ケーブルで通信する。端末はボードごとにある](assets/demo/boards.gif)
+
 ブラウザクライアントでも、プロジェクトを保存し、開くことができます。
 記述できる項目は [Projects](docs/projects.md) を参照してください。
 

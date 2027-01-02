@@ -159,7 +159,7 @@ wire is low.
 |---|---|
 | End of the run | After 10 ms, or after `--timeout` as a time such as `200ms`. A board that halts ends the run with status 1 |
 | Options | `--timeout`, `--verbose`, `--mmio`, `--op-limits` and `--fault-policy`. They hold for all boards |
-| Not supported yet with several boards or `[[wires]]` | Scenarios, `mimop check`, saved states, debuggers and the browser client |
+| Not supported yet with several boards or `[[wires]]` | Scenarios, `mimop check`, saved states, debuggers, `--web` and `mimop serve` |
 | Wires | Digital levels of outputs. On the RP2040 and RP2350, also pull resistors and the UART in both directions. Other MCUs do not receive a UART over a wire yet, and no MCU SPI or I2C |
 | Ethernet | The boards are connected through a switch: a frame reaches the other boards after it has been sent completely, `latency` and `jitter` have passed, and earlier frames are out of the way. Frames from one board stay in order |
 
@@ -207,5 +207,14 @@ file. **Project → Open…** opens it again, and after unpacking, `mimop run` a
 
 If you load other firmware, the components and their wiring stay as they are.
 
-Projects with several boards, and projects that set `mmio`, `boot`, `revision`, `package`, `errata` or `load_addr` run only on the command
-line.
+A project with several boards shows them side by side, with the wires and network cables between
+them and a terminal for each board. **Run**, **Pause**, **Step** and **Reset** act on all boards.
+**UART ping-pong** and **Ethernet ping-pong** under **Sample projects** are the two
+[examples](#examples) above. To open such a project of your own, pack `mimop.toml` and the
+firmware of all boards into a ZIP file.
+
+![Two Picos exchange messages over UART wires, then two Nucleo boards exchange UDP packets over an Ethernet cable](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/boards.gif)
+
+The browser does not yet change or save a project with several boards, or show their CPU and memory.
+Projects that set `mmio`, `boot`, `revision`, `package`, `errata` or `load_addr` run only on the
+command line.

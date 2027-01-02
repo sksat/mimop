@@ -2769,6 +2769,8 @@ UART は、送信側の TXD の波形を `pad_drive` で見て、受信側がビ
 
 Ethernet の接続は store-and-forward のスイッチとして扱う。送信が終わったフレームは `latency` と、0 から `jitter` までの乱数を足した時刻に相手へ届く。乱数は `seed` とボードの ID から決まるので、ボードの順番や `run_for` の区切りには依存しない。1 つの送信元のフレームは追い越さない。相手の影響は最短でも `latency` 後なので、線のないボードは、同じ LAN の最も遅れたボードの時刻に `latency` を足した時刻までまとめて進める (conservative lookahead)。
 
+配線とケーブルの状態は `Links` が持ち、ボードは呼び出し側が持って毎回渡す (`Node` trait)。`Network` はボードと `Links` の両方を持つ。ブラウザ版では、ボードごとの `EmulatorBridge` を画面の各部分がそのまま使い、`NetworkBridge` が `Links` を持つ。1 つの worker がすべてのボードを進める。画面側は、ボードごとに 1 枚のときと同じセッションを持つ。命令の送り先と event の出どころをボードの番号で区別し、Run、Pause、Step、速度、実行の区切りだけを全体で共有する。
+
 ## 11. CLI ツール
 
 ### 11.1 目的

@@ -313,6 +313,17 @@ const catalog = [
     source: ["examples/press/press.c", scenario + "_startup.s", rp0 + "minimal.ld"],
     recipe: "rp2040-c",
   },
+  ...["ping", "pong"].map(name => ({
+    id: `uart-${name}`, project: "uart-ping-pong",
+    source: [`examples/uart-ping-pong/${name}.c`, scenario + "_startup.s", rp0 + "minimal.ld", "examples/uart-ping-pong/link.h"],
+    recipe: "rp2040-c",
+  })),
+  ...["ping", "pong"].map(name => ({
+    id: `eth-${name}`, project: "ethernet-ping-pong",
+    source: ["eth_ping.c", "h743.ld"].map(name => h743 + name),
+    recipe: "h743-c",
+    compilerArgs: [name === "pong" ? "-DANSWER" : "-DREPEAT"],
+  })),
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
   ...["s1", "s2", "s3", "s6", "s7"].map(name => ({
@@ -515,7 +526,7 @@ try {
       ]);
     } else if (recipe === "h743-c") {
       run("arm-none-eabi-gcc", ["-mcpu=cortex-m7", "-mthumb", "-nostdlib", "-ffreestanding", "-Os",
-        "-Wl,--build-id=none", "-T", src[1], src[0], "-o", elf]);
+        "-Wl,--build-id=none", ...(item.compilerArgs ?? []), "-T", src[1], src[0], "-o", elf]);
     } else if (recipe === "f4-c") {
       run("arm-none-eabi-gcc", ["-mcpu=cortex-m4", "-mthumb", "-nostdlib", "-ffreestanding", "-Os",
         "-Wl,--build-id=none", "-T", src[1], src[0], "-o", elf]);
@@ -591,9 +602,10 @@ try {
   // One project per board, including variants sharing the same firmware.
   const projects = path.join(root, "web/samples");
   for (const sample of samples) {
-    if (existsSync(path.join(root, "examples", sample.id, "mimop.toml"))) {
-      await copyFile(path.join(output, sample.file), path.join(root, "examples", sample.id, sample.file));
-      sample.projects = [`../../examples/${sample.id}/mimop.toml`];
+    const example = catalog.find(({ id }) => id === sample.id)?.project ?? sample.id;
+    if (existsSync(path.join(root, "examples", example, "mimop.toml"))) {
+      await copyFile(path.join(output, sample.file), path.join(root, "examples", example, sample.file));
+      sample.projects = [`../../examples/${example}/mimop.toml`];
       continue;
     }
     const dir = path.join(projects, sample.id);

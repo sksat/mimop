@@ -464,6 +464,11 @@ file = "press.ts"
 mimop run my-project
 ```
 
+A project can also hold several boards and the wires and network cables between them. Here two Picos
+talk over UART, then two Nucleo-H743ZI2 over Ethernet:
+
+![Two Picos exchange messages over UART wires, then two Nucleo boards exchange UDP packets over an Ethernet cable. Each board has its own terminal](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/boards.gif)
+
 The browser client saves and opens projects too. See
 [Projects](https://github.com/sksat/mimop/blob/main/docs/projects.md).
 

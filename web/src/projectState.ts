@@ -1,9 +1,11 @@
 import type { Sample } from "./samples";
 
 export interface OpenedProject {
-  project: Pick<Sample, "boards" | "title" | "file" | "components" | "at" | "seed" | "peer" | "fixedSysClock">;
+  project: Pick<Sample, "boards" | "title" | "file" | "components" | "at" | "seed" | "peer" | "fixedSysClock" | "network">;
   sample?: Sample;
   bytes: Uint8Array;
+  /** The firmware of each board of a network. */
+  parts?: Uint8Array[];
   draft?: string;
   run?: boolean;
 }

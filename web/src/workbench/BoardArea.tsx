@@ -17,18 +17,20 @@ interface BoardAreaProps {
   gpio: GpioSnapshot | undefined;
   input?: BoardInputProps;
   ethernet?: EthernetProps & { linkMbps: number };
+  /** Pins that something other than a component of this board uses. */
+  marks?: ReturnType<typeof componentPins>;
   specs: Parameters<typeof componentPins>[0];
   componentStatus: Parameters<typeof componentPins>[1];
 }
 
 export function BoardArea(props: BoardAreaProps) {
-  const { board, input, specs, componentStatus, ethernet, gpio } = props;
+  const { board, input, specs, marks, componentStatus, ethernet, gpio } = props;
   const drawing = drawingFor(board);
   const [selection, setSelection] = useState<Selection | { anchor: SVGGElement }>();
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
-      {drawing && <BoardDrawing {...drawing} marks={componentPins(specs, componentStatus, board)} state={drawingState(props)}
+      {drawing && <BoardDrawing {...drawing} marks={new Map([...componentPins(specs, componentStatus, board), ...marks ?? []])} state={drawingState(props)}
         jack={ethernet && {
           plugged: ethernet.plugged, mbps: ethernet.linkMbps,
           frames: ethernet.capture.count + ethernet.capture.dropped,

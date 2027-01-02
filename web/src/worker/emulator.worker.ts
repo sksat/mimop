@@ -2,7 +2,8 @@ import { usbInputs } from "../recording/usb";
 import { parseBusComponents } from "../connected/busComponents";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
 import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
-import type { LoadFailed, ProjectRead, ReadProject, WorkerCommand, WorkerEvent } from "./protocol";
+import type { LoadFailed, MemberCommand, OpenNetwork, ProjectRead, ReadProject, WorkerCommand, WorkerEvent } from "./protocol";
+import { createNetworkHandler, type NetworkBridgeLike } from "./network";
 import { fetchNewFile } from "./fetchNewFile";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
 import { uartPortsForBoard } from "../boards";
@@ -625,9 +626,9 @@ export function createHandler(
     }
   }
 
-  function runIteration() {
-    if (!emu || !running) return;
-
+  /** Hand over what is waiting for the next slice. */
+  function prepareSlice() {
+    if (!emu) return;
     // WF-E: offer the pending RX bytes before `run_slice`, so the slice
     // we are about to execute is the one that clocks them in. The
     // emulator spaces the arrivals one frame time apart at the
@@ -636,11 +637,11 @@ export function createHandler(
     drainPendingUartRx();
     drainPendingUsb();
     presses.poll(emu.current_tick());
+  }
 
-    const wallBefore = performance.now();
-    // Bound the first slice and adapt to ~8 ms even in unlimited mode.
-    const ticks = interactive ? Math.min(batchSize, 8_000) : batchSize;
-    const tickAfter = emu.run_slice(ticks);
+  /** Publish what a slice did. Returns its ticks, or undefined if the run has ended. */
+  function finishSlice(tickAfter = emu?.current_tick()): number | undefined {
+    if (!emu || tickAfter === undefined) return;
     if (display) pollFrame();
     pollMmioWarnings();
     const sliceHalted = emu.is_halted();
@@ -686,7 +687,7 @@ export function createHandler(
       // UI-5: surface a fresh envelope on the stall boundary so a
       // debugger looking at "why did it stop" sees consistent state.
       if (debugSnapshotSubscribed) emitDebugSnapshotNow();
-      return;
+      return undefined;
     }
 
     // Stop on halt
@@ -711,7 +712,7 @@ export function createHandler(
       });
       // UI-5: halt snapshot for post-mortem inspection.
       if (debugSnapshotSubscribed) emitDebugSnapshotNow();
-      return;
+      return undefined;
     }
 
     // Post state + drain UART at ~20Hz (every 50ms), or immediately on speed update
@@ -743,8 +744,18 @@ export function createHandler(
     // event so existing consumers stay unaffected; runs at its own
     // (slower) cadence.
     maybeEmitDebugSnapshot(wallAfter);
+    return ticksExecuted;
+  }
 
-    // Schedule next iteration with pacing
+  function runIteration() {
+    if (!emu || !running) return;
+    prepareSlice();
+    const wallBefore = performance.now();
+    // Bound the first slice and adapt to ~8 ms even in unlimited mode.
+    const ticks = interactive ? Math.min(batchSize, 8_000) : batchSize;
+    const ticksExecuted = finishSlice(emu.run_slice(ticks));
+    if (ticksExecuted === undefined) return;
+    const wallAfter = performance.now();
     const next = pacer.next(wallBefore, wallAfter, {
       ticksExecuted,
       sysClkHz: cachedSysClkHz,
@@ -863,8 +874,46 @@ export function createHandler(
     }
   }
 
+  function startRun() {
+    if (!emu || running) return false;
+    running = true;
+    batchSize = DEFAULT_BATCH_SIZE;
+    const now = performance.now();
+    lastSpeedWallTime = now;
+    lastStateWallTime = now;
+    lastSpeedTick = emu.current_tick();
+    lastIterationTick = lastSpeedTick;
+    return true;
+  }
+
+  function pauseRun() {
+    stopScheduling();
+    presses.flush();
+    postPausedState();
+  }
+
+  function step(run: () => void) {
+    if (!emu) {
+      post({ type: "error", message: "emulator not initialized" });
+      return;
+    }
+    // WF-E: a paste buffered while the emulator was paused is put on
+    // the wire here; single-stepping then advances virtual time
+    // towards the arrival ticks the emulator assigned.
+    drainPendingUartRx();
+    run();
+    pollMmioWarnings();
+    emu.poll_rtt();
+    drainUart();
+    drainRtt();
+    post({ type: "step_done", ...readState() });
+    // UI-5: single-step advances one instruction — the drawer wants
+    // the freshest register view without waiting for the interval.
+    if (debugSnapshotSubscribed) emitDebugSnapshotNow();
+  }
+
   let inputCapabilities: ReturnType<typeof parseInputCapabilities> | null = null;
-  return function handle(cmd: WorkerCommand) {
+  function handle(cmd: WorkerCommand) {
     if (scenario.gate(cmd)) return;
     switch (cmd.type) {
       case "scenario_run":
@@ -1098,43 +1147,17 @@ export function createHandler(
       }
 
       case "run": {
-        if (!emu || running) break;
-        running = true;
-        batchSize = DEFAULT_BATCH_SIZE;
-        const now = performance.now();
-        lastSpeedWallTime = now;
-        lastStateWallTime = now;
-        lastSpeedTick = emu.current_tick();
-        lastIterationTick = lastSpeedTick;
-        runIteration();
+        if (startRun()) runIteration();
         break;
       }
 
       case "pause": {
-        stopScheduling();
-        presses.flush();
-        postPausedState();
+        pauseRun();
         break;
       }
 
       case "step": {
-        if (!emu) {
-          post({ type: "error", message: "emulator not initialized" });
-          break;
-        }
-        // WF-E: a paste buffered while the emulator was paused is put on
-        // the wire here; single-stepping then advances virtual time
-        // towards the arrival ticks the emulator assigned.
-        drainPendingUartRx();
-        emu.step_one();
-        pollMmioWarnings();
-        emu.poll_rtt();
-        drainUart();
-        drainRtt();
-        post({ type: "step_done", ...readState() });
-        // UI-5: single-step advances one instruction — the drawer wants
-        // the freshest register view without waiting for the interval.
-        if (debugSnapshotSubscribed) emitDebugSnapshotNow();
+        step(() => emu!.step_one());
         break;
       }
 
@@ -1284,14 +1307,22 @@ export function createHandler(
         break;
       }
     }
+  }
+  /** What a network of boards uses instead of the run loop here. */
+  const member = {
+    start: startRun, pause: pauseRun, step, prepareSlice, finishSlice,
+    get bridge() { return emu; },
+    get running() { return running; },
+    get loaded() { return firmwareLoaded; },
   };
+  return Object.assign(handle, { member });
 }
 
 // --- Worker entry point ---
 // Only runs in a real Worker context (not during tests).
 if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
   (async () => {
-    const { default: init, EmulatorBridge, parse_project } = await import("mimop-wasm");
+    const { default: init, EmulatorBridge, NetworkBridge, parse_project } = await import("mimop-wasm");
     await init({ module_or_path: await fetchNewFile(wasmUrl) });
 
     const handle = createHandler(
@@ -1313,7 +1344,16 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
     );
 
     self.postMessage({ type: "ready", epoch: 0 });
-    self.onmessage = ({ data }: MessageEvent<WorkerCommand | ReadProject>) => {
+    let network: ReturnType<typeof createNetworkHandler> | undefined;
+    self.onmessage = ({ data }: MessageEvent<WorkerCommand | ReadProject | OpenNetwork | MemberCommand>) => {
+      if ("member" in data) return network?.(data.member, data.command);
+      if (data.type === "open_network") {
+        network = createNetworkHandler(data.network,
+          (member, event, transfer, epoch) => self.postMessage({ member, event: { ...event, epoch } }, { transfer }),
+          (board) => new EmulatorBridge(board) as unknown as EmulatorBridgeLike,
+          () => new NetworkBridge() as unknown as NetworkBridgeLike);
+        return;
+      }
       if (data.type !== "read_project") return handle(data);
       const answer: ProjectRead = { type: "project_read", id: data.id };
       try {

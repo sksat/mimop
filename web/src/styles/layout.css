@@ -257,6 +257,7 @@ summary { cursor: pointer; }
 .board-zoom { position: absolute; right: 10px; bottom: 8px; display: flex; gap: 3px; }
 .board-zoom button { padding-inline: 7px; font-variant-numeric: tabular-nums; }
 .board-view-options { display: flex; gap: 3px; margin-right: 8px; }
+.board-view-options[hidden] { display: none; }
 .board-scale { min-width: 56px; }
 @container surface (max-width: 690px) {
   .board-view-options { margin: 0; }
@@ -359,3 +360,24 @@ summary { cursor: pointer; }
 .component-actions { grid-column: 1 / -1; display: flex; justify-content: space-between; margin-block: 12px 8px; }
 .component-flag { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 .pin-panel:has(.component-heading) { --panel-height: 480px; }
+
+/* Each board of a network covers the surface, so only what it draws takes clicks. */
+.network-member { position: absolute; inset: 0; display: flex; padding-top: 4px; }
+.network-member, .network-member .workbench-sidebar { pointer-events: none; }
+.network-member :is(.pico-board-svg-wrapper, .component, .board-panel) { pointer-events: auto; }
+.network-wires { transform-origin: 0 0; }
+.network-wires text { fill: var(--text); font: 600 20px var(--font-ui); text-anchor: middle; }
+.network-wires [data-kind="cable"].wire { stroke-width: 10; }
+.network-wires [data-kind="cable"].casing { display: none; }
+/* The lights show it, and the cables pass here. */
+.network-member .pico-board-footer { opacity: 0; }
+/* The cable of a network leads to the other board instead. */
+.network-member .ethernet-cable { display: none; }
+.network-terminals { gap: 8px; overflow: auto; }
+.network-terminals .terminal { flex: 1 0 min(150px, 40%); }
+.dock.network-terminals .terminal { margin-top: 0; }
+@media (max-width: 899px) {
+  .network-terminals .terminal-header strong { display: inline; }
+  .workbench-main:has(.network-terminals) { overflow: auto; }
+  .workbench-main:has(.network-terminals) .board-surface { flex: 2 0 300px; }
+}

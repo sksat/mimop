@@ -141,7 +141,7 @@ export function wiresAbove(wires: readonly Wire[], board: Point & Size): string[
 }
 
 /** A line through the points with rounded corners. */
-function rounded(points: readonly Point[]) {
+export function rounded(points: readonly Point[]) {
   const toward = (a: Point, b: Point, distance: number) => {
     const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     return { x: a.x + (b.x - a.x) / length * distance, y: a.y + (b.y - a.y) / length * distance };

@@ -23,7 +23,8 @@ also UF2. The same menu lists the samples for the board. **Project** has
 | Speed | The target, from `0.1x` to `Max`. While running, the speed actually reached appears beside it |
 
 Opening other firmware or another project stops the current run. Firmware keeps the
-components and their wiring; a project replaces them.
+components and their wiring; a project replaces them. A project can also hold
+[several boards](projects.md#several-boards) that are connected to each other.
 
 ## Board
 

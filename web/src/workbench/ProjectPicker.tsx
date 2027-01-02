@@ -8,10 +8,15 @@ import { componentTitle, kindOf } from "../connected/components";
 import type { Sample } from "../samples";
 
 const ProjectDetails = memo(function ProjectDetails({sample}: {sample: Sample}) {
-  const drawing = drawingFor(sample.boards[0]);
+  const boards = sample.network?.boards.map(({ board }) => board) ?? [sample.boards[0]];
+  const names = [...new Set(boards)].map(board => {
+    const count = boards.filter(other => other === board).length;
+    return (count > 1 ? `${count} × ` : "") + getBoardInfo(board).displayName;
+  });
+  const drawing = drawingFor(boards[0]);
   return <>
     <span className="project-heading">{drawing && <BoardPicture {...drawing}/>}
-      <span><span className="elf-sample-title">{sample.title}</span><br/>{getBoardInfo(sample.boards[0]).displayName}</span>
+      <span><span className="elf-sample-title">{sample.title}</span><br/>{names.join(", ")}</span>
     </span>
     <span className="elf-sample-description">{sample.description}</span>
     <span className="project-parts">{sample.components?.map(spec=>

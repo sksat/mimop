@@ -19,7 +19,8 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(sample).not.toHaveProperty("boards");
     sample.boards = sample.projects.flatMap(path => {
       const project = JSON.parse(parse_project(readFileSync("samples/"+path,"utf8")));
-      expect(project.file).toBe(sample.file);
+      const boards: { file: string }[] = project.network?.boards ?? [project];
+      expect(boards.map(({ file }) => file)).toContain(sample.file);
       return project.boards;
     });
   }

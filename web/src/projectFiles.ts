@@ -22,6 +22,12 @@ export async function openProject(board: Board, bytes: Uint8Array, name: string)
   const peer = spec?.startsWith("board:")
     ? { spec:"board", bytes:get(spec.slice(6)) }
     : spec ? { spec, bytes:new Uint8Array() } : undefined;
+  if (project.network) {
+    if (!files) throw Error("Open a ZIP that contains the firmware of all boards.");
+    if (project.network.boards.some(({ usbPeer }) => usbPeer?.startsWith("board:"))) throw Error("The browser does not support a board as usb_peer here.");
+    const parts = project.network.boards.map(({ file }) => get(file));
+    return { project, bytes: parts[0], parts };
+  }
   const target = project.boards.includes(board) ? board : project.boards[0];
   if (project.view) {
     const bytes=get(project.view);

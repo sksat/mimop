@@ -3,6 +3,7 @@
 //   web/bindings/build-wasm.sh && (cd web && pnpm build:samples)
 //   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif, needs the DMA Pico sample
 //   node scripts/gifs/browser.mjs browser     # assets/demo/browser.gif, needs the DMA Pico sample
+//   node scripts/gifs/browser.mjs boards      # assets/demo/boards.gif, needs the samples of examples/
 //   PORT=8900 node scripts/gifs/browser.mjs c2a  # assets/demo/c2a.gif, needs the tools of scripts/c2a-devtools.sh
 //   node scripts/gifs/browser.mjs fprime      # assets/demo/fprime.gif, needs MIMOP_ZEPHYR_PYTHON of scripts/fprime-gds.sh
 //
@@ -126,6 +127,20 @@ async function jump(page, times) {
   }
 }
 
+/** Runs the two projects in which boards talk to each other. */
+async function boards(page) {
+  for (const [id, boards, answer] of [["uart-ping-pong", 2, "pong 008"], ["ethernet-ping-pong", 2, "reply: pong 9"]]) {
+    await click(page, page.locator("#project-select"));
+    await page.waitForTimeout(900);
+    await click(page, page.locator(`[data-sample-id=${id}]`));
+    await expect(page.locator("[data-member]")).toHaveCount(boards);
+    await page.waitForTimeout(1500);
+    await click(page, page.getByRole("button", { name: "Run", exact: true }));
+    await expect(page.locator(".xterm-rows").first()).toContainText(answer, { timeout: 60_000 });
+    await page.waitForTimeout(800);
+  }
+}
+
 /** Sends commands from the ground system page to F Prime on the emulated board. */
 async function fprime(page) {
   const tab = (name) => page.getByText(name, { exact: true }).first();
@@ -148,7 +163,7 @@ async function fprime(page) {
 
 const webUi = {
   server: ["pnpm", ["exec", "vite", "--host", "127.0.0.1", "--port", port, "--strictPort"], `${root}web`],
-  ready: (page) => page.getByRole("button", { name: "Run Blink" }),
+  ready: (page) => page.getByRole("button", { name: "Projects", exact: true }),
 };
 /** Sends commands from C2A DevTools to C2A on the emulated board and opens the telemetry. */
 async function c2a(page) {
@@ -174,6 +189,7 @@ async function c2a(page) {
 const scenes = {
   overview: { ...webUi, play: overview },
   browser: { ...webUi, play: game },
+  boards: { ...webUi, play: boards },
   fprime: {
     server: ["scripts/fprime-gds.sh", ["pico2", "--web", "--skip-browser-open", "--gui-port", port], root],
     ready: (page) => page.getByRole("textbox", { name: /^Command string/ }),

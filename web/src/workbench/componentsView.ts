@@ -3,10 +3,10 @@ import { type Point, type Scene, type Size } from "./boardView";
 import { around, arrangedAbove, arrangedLayout, facingSide, nearestRail, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
 
 // Distinct on the light and the dark surface.
-const COLORS = ["#e0a100", "#2f7fe0", "#1f9d55", "#d6457f", "#8a5cd6", "#e06a1c", "#12a0a8", "#8b6b4a"];
+export const COLORS = ["#e0a100", "#2f7fe0", "#1f9d55", "#d6457f", "#8a5cd6", "#e06a1c", "#12a0a8", "#8b6b4a"];
 
 /** Reads the ends that the drawing marks, relative to its centre at 100%. */
-function boardAnchors(art: HTMLElement, board: Size) {
+export function boardAnchors(art: HTMLElement, board: Size) {
   const box = art.getBoundingClientRect();
   const anchors = new Map<string, Anchor>();
   const rails = new Map<string, Anchor[]>();

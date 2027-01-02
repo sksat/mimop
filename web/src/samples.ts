@@ -4,7 +4,31 @@ import type { Board } from "./wasm";
 import { isKnownBoard } from "./boards";
 import { readProjectFile } from "./session/worker";
 
+/** One board of a project that has several. */
+export interface NetworkBoard {
+  id: string;
+  board: Board;
+  file: string;
+  view: string | null;
+  components: string[];
+  at: Record<string, {x:number;y:number}>;
+  fixedSysClock: boolean;
+  usbPeer: string | null;
+}
+
+/** The boards of a project that run together, and what connects them. */
+export interface NetworkPlan {
+  boards: NetworkBoard[];
+  /** Pins on one wire, as the id of a board and its pin. */
+  wires: [string, string][][];
+  /** Times in nanoseconds. */
+  cables: { boards: string[]; latency: number; jitter: number; seed: string }[];
+}
+
 export interface Sample {
+  network?: NetworkPlan;
+  /** The firmware of each board of a network. */
+  parts?: Firmware[];
   peer?: import("./session/protocol").UsbPeer;
   components?: string[];
   at?: Record<string, {x:number;y:number}>;
@@ -23,8 +47,8 @@ export interface Sample {
   source: string[];
 }
 
-export function isSampleProject(sample: Pick<Sample, "components" | "scenario">) {
-  return !!(sample.components?.length || sample.scenario);
+export function isSampleProject(sample: Pick<Sample, "components" | "scenario" | "network">) {
+  return !!(sample.network || sample.components?.length || sample.scenario);
 }
 
 const base = `${import.meta.env.BASE_URL}firmware/`;
@@ -32,15 +56,18 @@ let manifestPromise: Promise<Sample[]> | undefined;
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
-const projects = import.meta.glob<string>(["../samples/**/mimop.toml", "../../examples/press/mimop.toml"], { query: "?raw", import: "default", eager: true });
+const projects = import.meta.glob<string>(["../samples/**/mimop.toml", "../../examples/{press,uart-ping-pong,ethernet-ping-pong}/mimop.toml"], { query: "?raw", import: "default", eager: true });
 
 export async function readProject(source: string) {
-  const project = JSON.parse(await readProjectFile(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file"|"fixedSysClock">> & {view?:string;scenario:string|null;seed:string|null;usbPeer?:string};
+  const project = JSON.parse(await readProjectFile(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file"|"fixedSysClock">> & {network?:NetworkPlan;view?:string;scenario:string|null;seed:string|null;usbPeer?:string};
   if (!isKnownBoard(project.boards[0]) && !registeredBoard(project.boards[0])) throw Error("Unknown board " + project.boards[0] + ". Connect its native runner.");
-  if (!validComponentSpecs(project.components)) throw Error("Unsupported components.");
+  const unknown = project.network?.boards.find(({ board }) => !isKnownBoard(board));
+  if (unknown) throw Error("Unknown board " + unknown.board + ".");
+  if (!(project.network?.boards ?? [project]).every(({ components }) => validComponentSpecs(components))) throw Error("Unsupported components.");
   return {...project, scenario:project.scenario ?? undefined, seed:project.seed ?? undefined};
 }
 
+type Firmware = Pick<Sample, "file" | "sha256">;
 type Distribution = Pick<Sample, "id"|"file"|"license"|"size"|"source"|"sha256"> & {projects:string[]};
 
 function valid(value: unknown): value is Distribution {
@@ -77,12 +104,18 @@ async function manifest(): Promise<Sample[]> {
     throw Error("Invalid sample manifest");
   }
   const samples: Sample[] = [];
-  for (const {projects: paths, ...entry} of data.samples.filter(valid)) {
+  const entries = data.samples.filter(valid);
+  for (const {projects: paths, ...entry} of entries) {
     for (const path of paths) {
       const source = projects["../samples/" + path] ?? projects[path];
       if (!source) continue;
       const project = await readProject(source);
-      if (project.file === entry.file) samples.push({...entry, ...project});
+      if (project.file !== entry.file) continue;
+      if (!project.network) samples.push({...entry, ...project});
+      else {
+        const parts = project.network.boards.flatMap(({ file }) => entries.find(entry => entry.file === file) ?? []);
+        if (parts.length === project.network.boards.length) samples.push({...entry, ...project, id: path.split("/").at(-2)!, parts});
+      }
     }
   }
   return samples;
@@ -97,7 +130,7 @@ export async function getSamplesForBoard(board?: Board): Promise<Sample[]> {
   return (await manifestPromise).filter((sample) => sample.boards.includes(board));
 }
 
-export async function loadSample(sample: Sample): Promise<Uint8Array> {
+export async function loadSample(sample: Firmware): Promise<Uint8Array> {
   // The browser checks the digest itself: SubtleCrypto is missing on plain HTTP.
   const digest = btoa(String.fromCharCode(...sample.sha256.match(/../g)!.map((byte) => parseInt(byte, 16))));
   const response = await fetch(`${base}${sample.file}`, { integrity: `sha256-${digest}` }).catch(() => {
