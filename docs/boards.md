@@ -72,9 +72,9 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 2 MB, identifies itself as a Winbond W25Q16JV |
 | BOOTSEL button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
-| RUN pin | 🟡 | Resets the chip. It cannot be held low |
-| VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
-| 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
+| RUN pin | ✅ | Resets the chip, and stops it while it is [held low](#run-3v3_en-and-vsys) |
+| VSYS measurement | ✅ | ADC channel 3 (GPIO29) reads a third of VSYS, 4.7 V unless [set](#run-3v3_en-and-vsys) |
+| Regulator | ✅ | [3V3_EN low](#run-3v3_en-and-vsys) switches the chip off. The power-save pin (GPIO23) only changes the ripple of the supply, and the supply of mimop has none |
 
 ## Raspberry Pi Pico 2
 
@@ -84,12 +84,40 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 |---|---|---|
 | LED | ✅ | GPIO25 |
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
-| USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). GPIO24 does not show VBUS. [What is missing](mcu.md#usb-device) |
+| USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
 | Flash | ✅ | 4 MB, identifies itself as a Winbond W25Q32 |
 | BOOTSEL button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
-| RUN pin | ❌ | |
-| VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
-| 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
+| RUN pin | ✅ | Resets the chip, and stops it while it is [held low](#run-3v3_en-and-vsys) |
+| VSYS measurement | ✅ | ADC channel 3 (GPIO29) reads a third of VSYS, 4.7 V unless [set](#run-3v3_en-and-vsys) |
+| Regulator | ✅ | [3V3_EN low](#run-3v3_en-and-vsys) switches the chip off. The power-save pin (GPIO23) only changes the ripple of the supply, and the supply of mimop has none |
+
+### RUN, 3V3_EN and VSYS
+
+These pins of the Pico and the Pico 2 are not GPIOs. In the browser, click RUN or 3V3_EN to hold it
+low, and click it again to release it. Click VSYS to set the voltage at GPIO29, a third of VSYS.
+In a file for [`--input`](testing.md#timed-input) and in scenarios, the pins are the buttons `run` and
+`3v3_en`, and the voltage is that of VSYS itself:
+
+```toml
+[[event]]
+t = "10ms"
+adc = "VSYS"
+volts = 3.6
+
+[[event]]
+t = "20ms"
+button = "3v3_en"
+pressed = true
+```
+
+```ts
+s.adc("VSYS").volts(3.6);
+s.button("3v3_en").press();
+```
+
+While RUN is low, the chip is in reset and keeps its SRAM. While 3V3_EN is low, the chip has no power and
+loses its SRAM, and firmware that was loaded into SRAM with it. The chip starts when both pins are
+released. `run` also exists on the XIAO RP2040 and XIAO RP2350, as their RESET button.
 
 ## Seeed Studio XIAO RP2040
 
@@ -102,7 +130,7 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
 | Flash | 🟡 | 2 MB. It identifies itself as a Winbond chip, while the board has a GigaDevice GD25Q16 |
-| BOOT button | 🟡 | Firmware can read it, and holding it during a reset starts the USB boot loader of the [boot ROM](debugging.md#boot-roms). Missing in the browser |
+| BOOT button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
 | RESET button | ✅ | |
 
 ## Seeed Studio XIAO RP2350
@@ -116,7 +144,8 @@ ADC inputs that the 28-pin chip of the UNO does not have. They have no digital f
 | UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
 | USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
 | Flash | 🟡 | 4 MB Winbond. The board has a 2 MB Puya P25Q16H |
-| BOOT and RESET buttons | ❌ | |
+| BOOT button | ✅ | Firmware can read it, and holding it during a reset starts [BOOTSEL mode](mcu.md#usb-boot) |
+| RESET button | ✅ | |
 | Battery voltage (GPIO29, switched by GPIO19) | ❌ | |
 | Battery charger and its LED | ❌ | |
 
@@ -372,7 +401,9 @@ function in the token for colour. Use a table for extra data, for example
 
 An entry in `electrical.leds` names a signal. Set `active_low = true` for an active-low LED. The pin must
 be an output to light the LED. RP2040 also accepts three active-low channels in
-red, green and blue order and an optional `usb.vbus` sense signal. On RP boards
+red, green and blue order. On RP boards, `usb.vbus` names the signal that senses VBUS, and a
+supply pin such as `{ pin = "VSYS", sense = { signal = "GP29", divider = 3, millivolts = 5000 } }`
+connects an ADC pin through a divider. A pin `3V3_EN` switches the chip off when it is low.
 `pixel` names power and data signals. The runner reports the line levels but
 does not decode the colour. On the ATmega328P the serial bridge uses USART0
 on PD1 and PD0.

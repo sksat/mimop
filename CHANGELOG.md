@@ -31,6 +31,9 @@ All crates in the workspace share one version and are released together.
   below the board, or `reset_usb_boot()` in firmware, shows the drive `RPI-RP2` or `RP2350`. A UF2 file dropped
   on the page goes to flash and the board restarts. UF2 files are checked as the boot ROM does, for
   `mimop run` too: the family, the addresses and the block numbers.
+- RUN and 3V3_EN of the Raspberry Pi Pico and Pico 2 can be held low, with the buttons `run` and `3v3_en`
+  or a click on the pin in the browser. ADC channel 3 measures a third of VSYS, which
+  `adc = "VSYS"` sets, and GPIO24 of the Pico 2 shows VBUS.
 - On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
   exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
