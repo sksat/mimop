@@ -510,6 +510,19 @@ RP2350 の WATCHDOG timer/force reset は datasheet §7.3〜7.4、§12.9 に従�
 
 PSM_READY、BUSFABRIC、ROM、SRAM0〜9 と未実装 peripheral は reset 対象に選んでも model 上は no-op とする。GPIO を dirty にして再解決する。PROC0 の flash boot は `load_elf` が記録した IMAGE_DEF の PC/SP/VTOR/MSPLIM に戻り、ROM HLE 関数表は保持する。IMAGE_DEF target の記録がない場合は理由を明示して halt する。SCRATCH4 の magic が一致すれば検証成否に関わらず消し、SCRATCH5 の XOR が一致すれば SCRATCH6/7 を vector とする。Arm の偶数 PC は ROM と同様に停止し、FLASH_UPDATE(4) は通常の flash boot に進む。BOOTSEL(2) は BOOTSEL mode (「ブートシーケンス」を参照) に入り、RAM_IMAGE(3) は指定範囲の IMAGE_DEF から起動する。RP2350 A2 で E19 が有効な場合、PROC0 または PROC_COLD を選んだ WATCHDOG reset 時に PSM.FRCE_OFF の PROC1 (bit 24) 以外の bit が立っていると、boot ROM の停止を理由付き halt として再現する。PROC1 だけ、または FRCE_OFF=0 なら通常の boot に進む。POWMAN boot と core0-only debugger reset への E19 適用は未モデル化。POWMAN_WATCHDOG chip-level reset (POWMAN 未実装)、RUN pin、debugger reset、POWMAN boot vector、vector から return した後の通常 boot 継続は未モデル化。
 
+#### RP 系ボードの RUN、3V3_EN、電源
+
+RUN と 3V3_EN は、押している間だけ low になるボタンとして `BoardInput::set_button` で扱う。low の間は `Dormant::Held` として、clk_sys が止まったときと同じ経路で両 core と周辺を止める。命令の実行経路に判定を足さずに済むためである。仮想時刻は進み、ボタンを離した時点で chip-level reset から起動する。
+
+| ピン | 失う状態 | CHIP_RESET の記録 |
+| --- | --- | --- |
+| RUN | PSM と RESETS の全対象。SRAM の内容は残る | HAD_RUN |
+| 3V3_EN | 上に加えて SRAM、USB RAM、BOOTRAM、POWMAN | HAD_POR |
+
+両方が low のときは、片方を離しても止まったままとする。3V3_EN を離した後も、起動するまで電源を失ったことを `Held::cold` に残す。flash と外付け部品の状態は変えない。low の間にファームウェアを読み込むと、ピンを離した時点でそのファームウェアが起動する。
+
+基板が ADC に分圧してつなぐ電源は `Wiring::SUPPLY` に置く。Pico 系の VSYS は 1/3 で ADC 3 に入り、値は host の ADC 入力として持つため、保存と復元、reset、画面の入力は GPIO の電圧と同じ経路を通る。VBUS は USB cable の有無から GPIO24 の level を決める。
+
 #### STM32 の周辺レジスタのアクセス幅
 
 CPU、DMA、デバッガの転送は SoC のアドレスデコード後に `stm32-common::bus` で幅を決める。
