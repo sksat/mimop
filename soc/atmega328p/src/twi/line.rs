@@ -1,13 +1,7 @@
 use super::*;
 use mimop::{
     board_io::{I2cResult, I2cTransfer, InputError},
-    bus_component::{BusComponentSpec, BusSignal},
-    components::{
-        bus_wiring::PinWiring,
-        i2c_bus::{HostMaster, I2cBus as Bus},
-        i2c_target::{I2cComponent, I2cPort, I2cRoute},
-        spi_target::{SpiComponent, SpiPort},
-    },
+    components::i2c_bus::{HostMaster, I2cBus as Bus},
 };
 use std::collections::VecDeque;
 
@@ -15,10 +9,9 @@ use std::collections::VecDeque;
 pub(crate) struct Line {
     pub(super) slave: Slave,
     pub(super) action_cycles: Option<u32>,
-    pub(super) bus: Bus,
+    pub(crate) bus: Bus,
     pub(super) hosts: Vec<HostMaster>,
     results: VecDeque<I2cResult>,
-    wired: Vec<(BusComponentSpec, u8)>,
 }
 
 impl AvrTwi {
@@ -204,64 +197,10 @@ impl AvrTwi {
     }
 }
 
-impl PinWiring for Line {
-    type Pad = u16;
-    fn wired(&self) -> &[(BusComponentSpec, u8)] {
-        &self.wired
-    }
-    fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
-        &mut self.wired
-    }
-    fn instances(&self, spi: bool) -> Vec<u8> {
-        if spi { vec![] } else { vec![1] }
-    }
-    fn instance_name(&self, _: bool, _: u8) -> String {
-        "I2C0".into()
-    }
-    fn pad(&self, name: &str) -> Option<(u16, String)> {
-        match name {
-            "A4" | "PC4" | "SDA" => Some((4, "PC4".into())),
-            "A5" | "PC5" | "SCL" => Some((5, "PC5".into())),
-            _ => None,
-        }
-    }
-    fn route_error(&self, _: u16, _: BusSignal, _: u8) -> Option<String> {
-        None
-    }
-    fn route_label(&self, pad: u16, s: BusSignal, _: u8) -> Option<String> {
-        matches!((s, pad), (BusSignal::Sda, 4) | (BusSignal::Scl, 5)).then(|| "TWI".into())
-    }
-    fn pad_key(pad: u16) -> u16 {
-        pad
-    }
-    fn wired_spi_port(&self, _: u8) -> &SpiPort {
-        unreachable!()
-    }
-    fn wired_i2c_port(&self, _: u8) -> &I2cPort {
-        &self.bus.port
-    }
-    fn attach_spi_routed(
-        &mut self,
-        _: u8,
-        _: SpiComponent,
-        _: Option<u16>,
-        _: u16,
-        _: Option<u16>,
-        _: Option<u16>,
-    ) {
-        unreachable!()
-    }
-    fn attach_i2c_routed(&mut self, _: u8, model: I2cComponent, scl: u16, sda: u16) {
-        self.bus.port.attach_routed(model, I2cRoute { scl, sda });
-        self.bus.port.refresh_links(|_| true);
-    }
-}
-
 impl mimop::state::RestoreState for Line {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         use mimop::state::StateError;
         self.bus.validate_restored()?;
-        self.validate_wired().map_err(StateError::InvalidState)?;
         if self.bus.owner() == Some(Owner::Controller(1))
             || (self.bus.owner() == Some(Owner::External) && self.hosts.is_empty())
             || (self.bus.owner().is_none() && !self.hosts.is_empty())

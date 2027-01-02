@@ -33,6 +33,7 @@ pub struct Atmega328pState {
     pub(crate) ac: AvrAnalogComparator,
     pub(crate) spi: AvrSpi,
     pub(crate) twi: AvrTwi,
+    pub(crate) wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
     pub(crate) eeprom: AvrEeprom,
     pub(crate) extint: AvrExtInt,
     pub(crate) wdt: AvrWatchdog,

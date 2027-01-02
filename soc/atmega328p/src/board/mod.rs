@@ -4,6 +4,7 @@
 //! `Atmega328pSystem` with UNO-specific fixed wiring: LED on D13 (PB5),
 //! 16 MHz resonator, and Arduino pin mapping.
 
+mod components;
 pub mod state;
 
 use crate::system::Atmega328pSystem;
@@ -12,12 +13,9 @@ use mimop::board::{
 };
 use mimop::time::Tick;
 use mimop::{
-    board_io::{I2cResult, I2cTransfer, InputError},
+    board_io::{I2cResult, I2cTransfer, InputError, SpiResult, SpiTransfer},
     bus_component::{BusComponentInfo, BusComponentSpec},
-    components::{
-        bus_wiring::PinWiring,
-        i2c_target::{I2cHost, I2cTarget},
-    },
+    components::bus_wiring::PinWiring,
 };
 
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
@@ -176,6 +174,9 @@ impl<W: Wiring> Board<W> {
             (self.host_drive.drive >> 15) as u8,
             (self.host_drive.level >> 15) as u8,
         );
+        if self.system.spi.uses_pins() {
+            self.system.observe_serial();
+        }
     }
 
     /// LED on D13 (PB5): true if output-enabled and high.
@@ -576,12 +577,6 @@ mod board_io_contract_tests {
     }
 }
 
-impl<W: Wiring> I2cHost for Board<W> {
-    fn attach_i2c(&mut self, target: Box<dyn I2cTarget>) -> Result<usize, String> {
-        self.system.twi.line.attach_i2c_target(target)
-    }
-}
-
 impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn i2c_transfer(&mut self, x: I2cTransfer) -> Result<(), InputError> {
         self.system.twi.i2c_transfer(x)
@@ -589,15 +584,19 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn take_i2c_result(&mut self) -> Option<I2cResult> {
         self.system.twi.take_i2c_result()
     }
+    fn spi_transfer(&mut self, transfer: SpiTransfer) -> Result<(), InputError> {
+        self.system.spi.transfer(transfer)?;
+        self.system.observe_serial();
+        Ok(())
+    }
+    fn take_spi_result(&mut self) -> Option<SpiResult> {
+        self.system.spi.take_result()
+    }
     fn bus_component_support(&self) -> bool {
         true
     }
     fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
-        self.system
-            .twi
-            .line
-            .attach_wired(spec)
-            .map_err(InputError::InvalidArgument)
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
 
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
@@ -774,7 +773,16 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
 
 impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
     fn bus_components(&self) -> Vec<BusComponentInfo> {
-        self.system.twi.line.wired_info()
+        self.wired_info()
+    }
+
+    fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
+        use mimop::components::spi_target::SpiComponent;
+        let mut components = self.system.spi.port.components().iter();
+        components.find_map(|peer| match &peer.model {
+            SpiComponent::St7789(display) => Some(display.frame()),
+            _ => None,
+        })
     }
 
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {

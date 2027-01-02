@@ -179,6 +179,8 @@ pub struct Atmega328pSystem {
     pub ac: AvrAnalogComparator,
     pub spi: AvrSpi,
     pub twi: AvrTwi,
+    /// The declarations of the components on `spi` and `twi`.
+    pub(crate) wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
     pub eeprom: AvrEeprom,
     pub extint: AvrExtInt,
     pub wdt: AvrWatchdog,
@@ -310,6 +312,7 @@ impl Atmega328pSystem {
             ac: AvrAnalogComparator::new(),
             spi: AvrSpi::new(),
             twi: AvrTwi::new(),
+            wired: Vec::new(),
             eeprom: AvrEeprom::new(),
             extint: AvrExtInt::new(),
             wdt: AvrWatchdog::new(),
@@ -2136,6 +2139,7 @@ impl Atmega328pSystem {
             ac,
             spi,
             twi,
+            wired,
             eeprom,
             extint,
             wdt,
@@ -2185,6 +2189,7 @@ impl Atmega328pSystem {
             ac: ac.clone(),
             spi: spi.clone(),
             twi: twi.clone(),
+            wired: wired.clone(),
             eeprom: eeprom.clone(),
             extint: extint.clone(),
             wdt: wdt.clone(),
@@ -2229,6 +2234,7 @@ impl Atmega328pSystem {
             ac,
             spi,
             twi,
+            wired: _,
             eeprom,
             extint,
             wdt,
@@ -2281,6 +2287,7 @@ impl Atmega328pSystem {
         system.ac = state.ac;
         system.spi = state.spi;
         system.twi = state.twi;
+        system.wired = state.wired;
         system.eeprom = state.eeprom;
         system.extint = state.extint;
         system.wdt = state.wdt;

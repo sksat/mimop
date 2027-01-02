@@ -5,6 +5,7 @@ use super::{Board, Wiring};
 use crate::{state::Atmega328pState, system::Atmega328pSystem};
 use mimop::{
     board_io::GpioDrive,
+    components::bus_wiring::PinWiring,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
@@ -69,7 +70,7 @@ impl<W: Wiring> SaveState for Board<W> {
             },
             host_adc: state.host_adc,
         };
-        Ok(())
+        self.validate_wired().map_err(StateError::InvalidState)
     }
 }
 
