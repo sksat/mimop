@@ -7,6 +7,12 @@ The Pico 2 has the pinout of the Pico and a newer MCU.
 | [Raspberry Pi Pico](pico.md) | `pico` | [RP2040](../mcu/rp2040.md) |
 | [Raspberry Pi Pico 2](pico2.md) | `pico2` | [RP2350](../mcu/rp2350.md) |
 
+## Pinouts
+
+| [Raspberry Pi Pico](pico.md) | [Raspberry Pi Pico 2](pico2.md) |
+|:-:|:-:|
+| [<img src="../../assets/boards/pico.png" alt="Pinout of the Raspberry Pi Pico" width="320">](pico.md) | [<img src="../../assets/boards/pico2.png" alt="Pinout of the Raspberry Pi Pico 2" width="320">](pico2.md) |
+
 ## Parts of the boards
 
 <!-- support:begin boards:pico,pico2 -->

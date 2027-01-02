@@ -10,6 +10,14 @@ them the functions of each pin.
 | [Seeed Studio XIAO CH32X035](xiao-ch32x035.md) | `xiao-ch32x035` | [CH32X035](../mcu/ch32x035.md) |
 | [Seeed Studio XIAO nRF52840](xiao-nrf52840.md) | `xiao-nrf52840` | [nRF52840](../mcu/nrf52840.md) |
 
+## Pinouts
+
+| [XIAO RP2040](xiao-rp2040.md) | [XIAO RP2350](xiao-rp2350.md) |
+|:-:|:-:|
+| [<img src="../../assets/boards/xiao-rp2040.png" alt="Pinout of the XIAO RP2040" width="340">](xiao-rp2040.md) | [<img src="../../assets/boards/xiao-rp2350.png" alt="Pinout of the XIAO RP2350" width="340">](xiao-rp2350.md) |
+| **[XIAO CH32X035](xiao-ch32x035.md)** | **[XIAO nRF52840](xiao-nrf52840.md)** |
+| [<img src="../../assets/boards/xiao-ch32x035.png" alt="Pinout of the XIAO CH32X035" width="340">](xiao-ch32x035.md) | [<img src="../../assets/boards/xiao-nrf52840.png" alt="Pinout of the XIAO nRF52840" width="340">](xiao-nrf52840.md) |
+
 ## Parts of the boards
 
 <!-- support:begin boards:xiao-rp2040,xiao-rp2350,xiao-ch32x035,xiao-nrf52840 -->
