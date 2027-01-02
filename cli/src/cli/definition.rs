@@ -501,7 +501,7 @@ usb={vbus="Cable"}
         assert_eq!(step.pin_label(3), "Status");
         for b in [&mut step, &mut batch] {
             b.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
-            b.soc_mut().gpio.portb.ddr = 8;
+            b.soc_mut().gpio.portb.set_ddr(8);
             b.soc_mut().gpio.portb.set_port(8);
             assert!(b.led_on());
             b.soc_mut().usart0.io_write(0xc4, 7);

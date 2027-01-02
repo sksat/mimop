@@ -12,7 +12,7 @@ fn system(code: &[u16]) -> System {
     let code: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     s.load_flash(0, &[0; 256]);
     s.load_flash(0, &code);
-    s.gpio.portb.ddr = 8;
+    s.gpio.portb.set_ddr(8);
     s
 }
 

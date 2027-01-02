@@ -160,7 +160,7 @@ impl AvrSpi {
                 self.receive(byte);
                 event = true;
             }
-            let miso = (live && portb.ddr & MISO != 0)
+            let miso = (live && portb.ddr() & MISO != 0)
                 .then(|| self.miso())
                 .flatten();
             if let Some(host) = &mut self.host
@@ -172,7 +172,7 @@ impl AvrSpi {
                 {
                     self.results.push_back(host.into_result());
                 }
-                event |= live && self.observe(lines, portb.ddr & SS == 0);
+                event |= live && self.observe(lines, portb.ddr() & SS == 0);
             }
         }
         event
@@ -249,7 +249,7 @@ impl AvrSpi {
     /// System clocks for half a period of SCK, honoring SPI2X.
     fn half_period(&self) -> u32 {
         let divisor = SPR_DIVISOR[(self.spcr & SPR_MASK) as usize];
-        divisor / 2 >> (self.spsr & (1 << SPI2X))
+        (divisor / 2) >> (self.spsr & (1 << SPI2X))
     }
 
     fn start_frame(&mut self) {
@@ -278,12 +278,12 @@ impl AvrSpi {
             sck: level & SCK != 0,
             mosi: level & MOSI != 0,
         };
-        self.observe(lines, portb.ddr & SS == 0);
+        self.observe(lines, portb.ddr() & SS == 0);
         if self.port.has_routes() {
             let master = self.is_enabled() && self.is_master();
             let links = SpiLinks {
-                sck: master && portb.ddr & SCK != 0,
-                mosi: master && portb.ddr & MOSI != 0,
+                sck: master && portb.ddr() & SCK != 0,
+                mosi: master && portb.ddr() & MOSI != 0,
                 miso: master,
             };
             show_pins(&mut self.port, gpio, links);

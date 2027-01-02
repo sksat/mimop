@@ -117,7 +117,7 @@ mod tests {
         for _ in 0..7 {
             sys.step_one();
         }
-        sys.gpio.portb.ddr = 0xff;
+        sys.gpio.portb.set_ddr(0xff);
         sys.gpio.portb.set_port(0xa5);
         sys.timer0.io_write(TimerBase::Timer0, 0x45, 1);
         sys.timer1.io_write(0x81, 1);
@@ -168,10 +168,10 @@ mod tests {
     fn peripheral_reset_retains_only_host_state_and_config() {
         let mut gpio = AvrGpio::default();
         gpio.portd.set_host_input(0x40, 0x40);
-        gpio.portd.ddr = 0xff;
+        gpio.portd.set_ddr(0xff);
         gpio.portd.set_port(0xff);
         gpio.reset();
-        assert_eq!(gpio.portd.ddr, 0);
+        assert_eq!(gpio.portd.ddr(), 0);
         assert_eq!(gpio.portd.port(), 0);
         assert_eq!(gpio.portd.read_pin(), 0x40);
 

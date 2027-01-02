@@ -15,7 +15,7 @@ impl Format {
     }
 
     fn data(self, byte: u8, bit9: bool) -> u16 {
-        (u16::from(byte) | u16::from(bit9) << 8) & (1 << self.data_bits) - 1
+        (u16::from(byte) | u16::from(bit9) << 8) & ((1 << self.data_bits) - 1)
     }
 
     /// The levels of a frame, its start bit first. The line is high behind it.
@@ -33,7 +33,7 @@ impl Format {
     }
 
     fn decode(self, levels: u16) -> RxFrame {
-        let data = levels >> 1 & (1 << self.data_bits) - 1;
+        let data = (levels >> 1) & ((1 << self.data_bits) - 1);
         let mut end = 1 + self.data_bits;
         let mut parity_error = false;
         if let Some(odd) = self.parity {

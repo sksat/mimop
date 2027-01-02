@@ -16,7 +16,7 @@ fn force_ddr_and_compare_inhibit() {
     s.timer0.io_write(Timer0, 0x45, 128);
     s.step_one();
     assert_eq!(s.gpio.portd.read_pin(), 0);
-    s.gpio.portd.ddr = 64;
+    s.gpio.portd.set_ddr(64);
     assert_eq!(s.gpio.portd.read_pin(), 64);
     assert_eq!((s.timer0.tifr, s.timer0.tccrb), (0, 0));
     s.timer0.io_write(Timer0, 0x46, 0);
@@ -57,7 +57,7 @@ fn timer1_top_and_period() {
 #[test]
 fn t1_counts_oc0b_with_three_samples() {
     let mut s = system();
-    s.gpio.portd.ddr = 32;
+    s.gpio.portd.set_ddr(32);
     s.timer0.tccra = 0x12;
     s.timer0.ocra = 4;
     s.timer0.ocrb = 2;
@@ -76,7 +76,7 @@ proptest::proptest! {
  #[test]
  fn resume_pwm(mode in 0u8..16,split in 1u64..600, end in 601u64..3000, compare in 0u16..80){
  let mut s=system();
- s.gpio.portb.ddr=14;s.gpio.portd.ddr=104;
+ s.gpio.portb.set_ddr(14);s.gpio.portd.set_ddr(104);
  s.timer1.icr=53;s.timer1.ocra=59;s.timer1.ocrb=compare;
  s.timer1.io_write(0x80,0xb0|mode&3);
  s.timer1.io_write(0x81,((mode&12)<<1)|1);
@@ -109,7 +109,7 @@ fn sub_instruction_vcd() {
     let mut b = Board::<Uno>::new();
     let s = b.soc_mut();
     s.load_flash(0, &0xcfffu16.to_le_bytes());
-    s.gpio.portb.ddr = 2;
+    s.gpio.portb.set_ddr(2);
     s.timer1.tccra = 64;
     s.timer1.tccrb = 9;
     let mut bytes = Vec::new();
@@ -206,7 +206,7 @@ fn update_points_and_extremes() {
     s.timer0.tccrb = 1;
     s.timer0.ocra = 0;
     s.timer0.ocrb = 255;
-    s.gpio.portd.ddr = 96;
+    s.gpio.portd.set_ddr(96);
     s.run_until(Tick(256));
     assert_eq!(s.gpio.portd.read_pin(), 64);
     s.step_one();
@@ -222,7 +222,7 @@ fn update_points_and_extremes() {
     assert_eq!(s.gpio.portd.read_pin(), 0);
 
     let mut s = system();
-    s.gpio.portb.ddr = 6;
+    s.gpio.portb.set_ddr(6);
     s.timer1.tccra = 0xa1;
     s.timer1.tccrb = 1;
     s.timer1.ocrb = 255;
@@ -270,7 +270,7 @@ fn shared_prescaler_and_external_falling() {
 #[test]
 fn asynchronous_oc_and_pin_interrupt() {
     let mut s = system();
-    s.gpio.portb.ddr = 8;
+    s.gpio.portb.set_ddr(8);
     s.extint.io_write(0x6b, 8);
     s.timer2.connect_external_clock(1_000_000).unwrap();
     for (a, v) in [(0xb6, 64), (0xb6, 96), (0xb0, 0x42), (0xb1, 1), (0xb3, 3)] {
@@ -295,7 +295,7 @@ fn asynchronous_oc_and_pin_interrupt() {
 fn variable_top_toggle_and_reserved_b() {
     for mode in [5, 7] {
         let mut s = system();
-        s.gpio.portd.ddr = 96;
+        s.gpio.portd.set_ddr(96);
         s.gpio.portd.set_port(32);
         s.timer0.io_write(Timer0, 0x47, 7);
         s.timer0.io_write(Timer0, 0x48, 3);

@@ -104,6 +104,8 @@ pub struct AvrExtInt {
     prev_pins: Option<[u8; 3]>,
     /// When the first and the last of the changes on their way set each PCIFx.
     changes: [Option<(u64, u64)>; 3],
+    /// When the next of `changes` sets its flag.
+    next_flag: u64,
 }
 
 /// Clocks from a pin change to PCIFx (figure 13-1).
@@ -128,10 +130,8 @@ impl AvrExtInt {
     }
 
     pub fn reset(&mut self, pinb: u8, pinc: u8, pind: u8) {
-        *self = Self {
-            prev_pins: Some([pinb, pinc, pind]),
-            ..Self::new()
-        };
+        *self = Self::new();
+        self.prime_pins(pinb, pinc, pind);
     }
     /// Side-effect-free check of everything observe_ports can change,
     /// including the previous-pin snapshot and low-level INT flags.
@@ -161,15 +161,14 @@ impl AvrExtInt {
             pcmsk2: 0,
             prev_pins: None,
             changes: [None; 3],
+            next_flag: u64::MAX,
         }
     }
 
     /// The next time at which a pin change sets its flag.
     #[inline]
     pub(crate) fn next_flag(&self) -> u64 {
-        let first = |change: Option<(u64, u64)>| change.map_or(u64::MAX, |(first, _)| first);
-        let [b, c, d] = self.changes;
-        first(b).min(first(c)).min(first(d))
+        self.next_flag
     }
 
     fn settle(&mut self, now: u64) {
@@ -181,6 +180,12 @@ impl AvrExtInt {
                 *change = (last > now).then_some((last, last));
             }
         }
+        self.update_next_flag();
+    }
+
+    fn update_next_flag(&mut self) {
+        let firsts = self.changes.iter().flatten().map(|&(first, _)| first);
+        self.next_flag = firsts.min().unwrap_or(u64::MAX);
     }
 
     /// Initialise the previous-pins snapshot without raising any events.
@@ -201,10 +206,18 @@ impl AvrExtInt {
     }
     /// Sample PINB, PINC and PIND. Without `clocked`, the I/O clock stands still: INT0 and INT1
     /// do not see edges, and pin changes wake the chip asynchronously.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn sample(&mut self, curr: [u8; 3], clocked: bool, now: u64) {
+        let quiet = if clocked { now } else { u64::MAX - 1 };
+        if self.prev_pins != Some(curr) || self.next_flag <= quiet {
+            self.observe_change(curr, clocked, now);
+        }
+    }
+
+    #[inline(never)]
+    fn observe_change(&mut self, curr: [u8; 3], clocked: bool, now: u64) {
         let pind = curr[2];
-        if self.changes != [None; 3] {
+        if self.next_flag != u64::MAX {
             self.settle(if clocked { now } else { u64::MAX });
         }
         let prev = match self.prev_pins {
@@ -218,7 +231,6 @@ impl AvrExtInt {
         };
 
         if curr == prev {
-            self.update_level_flags(pind);
             return;
         }
         for (idx, pin_bit) in [(0u8, 2u8), (1u8, 3u8)] {
@@ -255,6 +267,7 @@ impl AvrExtInt {
         }
 
         self.prev_pins = Some(curr);
+        self.update_next_flag();
     }
 
     /// A low-level interrupt requests for as long as its pin is low. INTFx stays

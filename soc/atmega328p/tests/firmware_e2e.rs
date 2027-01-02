@@ -209,7 +209,7 @@ fn blink_sets_ddrb() {
 
     // DDRB should have bit 5 set (PB5 output)
     assert_eq!(
-        sys.gpio.portb.ddr & 0x20,
+        sys.gpio.portb.ddr() & 0x20,
         0x20,
         "DDRB bit 5 should be set after init"
     );
@@ -497,7 +497,7 @@ fn arduino_blink_sets_led() {
 
     // PB5 (D13) should be output and HIGH
     assert_eq!(
-        sys.gpio.portb.ddr & 0x20,
+        sys.gpio.portb.ddr() & 0x20,
         0x20,
         "DDRB bit 5 should be set (pinMode OUTPUT)"
     );
@@ -936,7 +936,7 @@ fn bit_ops_combined() {
 
     // DDRB.5 set by `sbi 0x04, 5` (DDRB output direction)
     assert_eq!(
-        sys.gpio.portb.ddr & 0x20,
+        sys.gpio.portb.ddr() & 0x20,
         0x20,
         "DDRB bit 5 should be set after SBI"
     );

@@ -881,6 +881,7 @@ impl Atmega328pSystem {
             || self.wdt.pending_irq()
     }
 
+    #[inline(always)]
     fn capture_input(&self) -> bool {
         if self.ac.acic_enabled() {
             self.ac.compute_aco(
@@ -892,6 +893,7 @@ impl Atmega328pSystem {
             self.gpio.portb.read_pin() & 1 != 0
         }
     }
+    #[inline(always)]
     fn coupled(&self) -> bool {
         self.adc.source() != 0 || !self.timer1.capture_settled(self.capture_input())
     }
@@ -1401,7 +1403,9 @@ impl Atmega328pSystem {
     #[inline(always)]
     fn observe_extint_pins(&mut self) {
         self.observe_serial();
-        self.gpio.portc.connect(self.twi.pins());
+        if self.twi.enabled() {
+            self.gpio.portc.connect(self.twi.pins());
+        }
         self.extint
             .sample(self.gpio.read_pins(), true, self.current_tick.0);
         if self.adc.source() != 0 {
@@ -1477,13 +1481,13 @@ impl Atmega328pSystem {
     fn peripheral_io_view(&self, addr: u32) -> Option<u8> {
         match addr {
             0x23 => Some(self.gpio.portb.read_pin()),
-            0x24 => Some(self.gpio.portb.ddr),
+            0x24 => Some(self.gpio.portb.ddr()),
             0x25 => Some(self.gpio.portb.port()),
             0x26 => Some(self.gpio.portc.read_pin()),
-            0x27 => Some(self.gpio.portc.ddr),
+            0x27 => Some(self.gpio.portc.ddr()),
             0x28 => Some(self.gpio.portc.port()),
             0x29 => Some(self.gpio.portd.read_pin()),
-            0x2a => Some(self.gpio.portd.ddr),
+            0x2a => Some(self.gpio.portd.ddr()),
             0x2b => Some(self.gpio.portd.port()),
             0x5d => Some(self.cpu.sp as u8),
             0x5e => Some((self.cpu.sp >> 8) as u8),
@@ -1534,13 +1538,13 @@ impl Atmega328pSystem {
         self.adc_result_snap = self.adc.observable_result();
         for (addr, value) in [
             (0x23, self.gpio.portb.read_pin()),
-            (0x24, self.gpio.portb.ddr),
+            (0x24, self.gpio.portb.ddr()),
             (0x25, self.gpio.portb.port()),
             (0x26, self.gpio.portc.read_pin()),
-            (0x27, self.gpio.portc.ddr),
+            (0x27, self.gpio.portc.ddr()),
             (0x28, self.gpio.portc.port()),
             (0x29, self.gpio.portd.read_pin()),
-            (0x2a, self.gpio.portd.ddr),
+            (0x2a, self.gpio.portd.ddr()),
             (0x2b, self.gpio.portd.port()),
             (0x5d, self.cpu.sp as u8),
             (0x5e, (self.cpu.sp >> 8) as u8),
@@ -1853,6 +1857,7 @@ impl Atmega328pSystem {
                     self.sys_clk_hz(),
                 );
                 self.twi.io_write(addr, io[(addr - 0x20) as usize]);
+                self.gpio.portc.connect(self.twi.pins());
             }
         }
 
@@ -2454,7 +2459,7 @@ mod tests {
             sys.cpu.sp = u16::from_le_bytes([next(), next()]);
             sys.cpu.sreg = next();
             for port in [&mut sys.gpio.portb, &mut sys.gpio.portc, &mut sys.gpio.portd] {
-                port.ddr = next(); port.set_port(next()); port.set_pin_input(next());
+                port.set_ddr(next()); port.set_port(next()); port.set_pin_input(next());
             }
             for &addr in PERIPHERAL_IO_ADDRS {
                 let value = next();
@@ -2739,7 +2744,7 @@ mod tests {
         assert_eq!(sys.cpu.r[16], 0xFF);
 
         sys.step_one(); // OUT DDRD, R16
-        assert_eq!(sys.gpio.portd.ddr, 0xFF);
+        assert_eq!(sys.gpio.portd.ddr(), 0xFF);
     }
 
     #[test]
@@ -4298,7 +4303,7 @@ mod tests {
         // state. Enable PCMSK0=PB3, PCICR=PCIE0, clear PCIFR; do NOT enable
         // SEI — we only want to assert that PCIF0 latches in the same step
         // as the OUT, independent of ISR entry.
-        sys.gpio.portb.ddr = 0xFF;
+        sys.gpio.portb.set_ddr(0xFF);
         sys.gpio.portb.set_port(0x00);
         sys.gpio.portb.set_pin_input(0x00);
         // Prime the extint snapshot with the current pin levels so the first

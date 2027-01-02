@@ -2,7 +2,6 @@
 use mimop::{
     board::Board,
     board_io::{BoardInput, BoardSignals},
-    state::SaveState,
     time::Tick,
 };
 use mimop_arduino_uno::ArduinoUno;

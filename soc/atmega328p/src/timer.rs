@@ -407,8 +407,11 @@ struct Capture {
 }
 
 impl Capture {
+    /// Every step asks this, so it is one comparison.
+    #[inline(always)]
     fn settled(&self, level: bool) -> bool {
-        self.filtered == level && self.count == 0 && self.samples & 7 == if level { 7 } else { 0 }
+        let state = u32::from_le_bytes([u8::from(self.filtered), self.count, self.samples & 7, 0]);
+        state == u32::from(level) * 0x07_00_01
     }
     /// Take the sample of one clock. Returns the level after an edge.
     fn sample(&mut self, level: bool, cancel_noise: bool) -> Option<bool> {
@@ -563,7 +566,7 @@ impl Timer16 {
         );
     }
     /// Whether the capture unit has nothing left to do for this level.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn capture_settled(&self, level: bool) -> bool {
         self.capture.settled(level)
     }

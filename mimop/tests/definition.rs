@@ -141,7 +141,7 @@ fn starter_boards() {
     }
     assert_eq!(uno.pin_label(5), "D13");
     assert!(!uno.led_on());
-    uno.soc_mut().gpio.portb.ddr = 32;
+    uno.soc_mut().gpio.portb.set_ddr(32);
     uno.soc_mut().gpio.portb.set_port(32);
     assert!(uno.led_on());
 }

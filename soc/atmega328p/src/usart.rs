@@ -466,6 +466,24 @@ impl AvrUsart {
     pub fn advance(&mut self, n: u64) -> bool {
         !self.tick_idle() && self.advance_active(n)
     }
+    /// Advance if nothing happens but that a bit on TXD goes on, so that the pins stay as they
+    /// are. Firmware that waits for UDRE0 looks at the USART many times within a bit.
+    #[inline]
+    pub(crate) fn advance_within_bit(&mut self, n: u64) -> bool {
+        let alone = self.ucsr0c >> 6 == 0
+            && self.rx_pending.is_empty()
+            && self.receiver.next_sample_in().is_none()
+            && self.spi.is_none()
+            && self.edge.is_none();
+        match &mut self.tx_shift {
+            Some(frame) if alone && (frame.cycles_left - 1) % u64::from(frame.bit) >= n => {
+                frame.cycles_left -= n;
+                true
+            }
+            _ => false,
+        }
+    }
+
     // Keep the receive path out of the idle peripheral tick loop.
     #[inline(never)]
     fn advance_active(&mut self, mut n: u64) -> bool {
@@ -611,7 +629,7 @@ impl AvrUsart {
     /// drives is idle.
     pub(crate) fn observe_pins(&mut self, gpio: &AvrGpio) {
         let portd = &gpio.portd;
-        let output = portd.ddr & XCK != 0;
+        let output = portd.ddr() & XCK != 0;
         if output != self.xck_output {
             self.xck_output = output;
             self.restart_line();

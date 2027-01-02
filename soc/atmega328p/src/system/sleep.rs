@@ -228,8 +228,10 @@ impl Atmega328pSystem {
 
     #[inline]
     pub(super) fn advance_usart(&mut self, n: u64) {
-        self.usart0.advance(n);
-        self.gpio.portd.connect(self.usart0.pins());
+        if !self.usart0.advance_within_bit(n) {
+            self.usart0.advance(n);
+            self.gpio.portd.connect(self.usart0.pins());
+        }
     }
 
     /// Show the USART a change of its registers or the pins.
@@ -273,7 +275,7 @@ impl Atmega328pSystem {
             if self.timer0.tccrb & 6 == 6 && self.timer0.wave.unstable(pd & 16 != 0) {
                 return 1;
             }
-            if self.timer0.tccra & 240 != 0 && self.gpio.portd.ddr & 96 != 0 {
+            if self.timer0.tccra & 240 != 0 && self.gpio.portd.ddr() & 96 != 0 {
                 d = d.min(self.timer0.next_pin_event());
             }
         }
@@ -281,13 +283,13 @@ impl Atmega328pSystem {
             if self.timer1.tccrb & 6 == 6 && self.timer1.wave.unstable(pd & 32 != 0) {
                 return 1;
             }
-            if self.timer1.tccra & 240 != 0 && self.gpio.portb.ddr & 6 != 0 {
+            if self.timer1.tccra & 240 != 0 && self.gpio.portb.ddr() & 6 != 0 {
                 d = d.min(self.timer1.next_pin_event());
             }
         }
         if c.live(TIMER2)
             && (self.timer2.tccra & 240 != 0
-                && (self.gpio.portb.ddr | self.gpio.portd.ddr) & 8 != 0
+                && (self.gpio.portb.ddr() | self.gpio.portd.ddr()) & 8 != 0
                 || self.timer2.asynchronous())
         {
             d = d.min(self.timer2.next_pin_event());

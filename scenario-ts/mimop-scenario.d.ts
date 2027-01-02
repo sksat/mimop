@@ -319,8 +319,8 @@ declare module "mimop-scenario" {
       "SDA" | "SCL";
   }
   export interface AdcMap {
-    "arduino-nano": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-    "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
+    "arduino-nano": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | "AREF" | "VCC";
+    "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5 | 8 | 9 | "AREF" | "VCC";
     "blue-pill": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
     "nrf52840-dk": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
     "nrf52840-dongle": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;

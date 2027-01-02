@@ -192,9 +192,9 @@ impl<W: Wiring> Board<W> {
                 15..=22 => (&gpio.portd, pin - 15),
                 _ => return false,
             };
-            return port.ddr & (1 << bit) != 0 && (port.read_pin() & (1 << bit) != 0) != low;
+            return port.ddr() & (1 << bit) != 0 && (port.read_pin() & (1 << bit) != 0) != low;
         }
-        gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.read_pin() & (1 << W::LED_PIN) != 0
+        gpio.portb.ddr() & (1 << W::LED_PIN) != 0 && gpio.portb.read_pin() & (1 << W::LED_PIN) != 0
     }
 
     /// ADC6 and ADC7 have pins on the 32-lead packages only.
@@ -556,7 +556,7 @@ mod board_io_contract_tests {
         assert!(board.input_capabilities().reset);
         board.drive_gpio(LED_PIN, Some(true)).unwrap();
         board.drive_gpio(17, Some(true)).unwrap();
-        board.system.gpio.portb.ddr = 1 << LED_PIN;
+        board.system.gpio.portb.set_ddr(1 << LED_PIN);
         board.system.gpio.portb.set_port(1 << LED_PIN);
         assert!(board.led_on());
         let drive = board.external_gpio_drive();
@@ -933,7 +933,7 @@ mod board_io_detail_tests {
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
         let mut board = ArduinoUno::new();
-        board.soc_mut().gpio.portb.ddr = 0xff;
+        board.soc_mut().gpio.portb.set_ddr(0xff);
         for (i, instruction) in [0xB109u16, 0xB905, 0xCFFD].iter().enumerate() {
             board
                 .soc_mut()
@@ -1046,7 +1046,10 @@ mod board_io_detail_tests {
         board.set_adc_voltage(vcc, 2.0).unwrap();
         assert_eq!(board.host_adc_millivolts(vcc), Some(2000));
         let fork = board.fork().unwrap();
-        assert_eq!((fork.system.supply_mv(), fork.system.wdt.mcusr()), (2000, 5));
+        assert_eq!(
+            (fork.system.supply_mv(), fork.system.wdt.mcusr()),
+            (2000, 5)
+        );
     }
 
     #[test]

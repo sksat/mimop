@@ -161,7 +161,7 @@ impl Atmega328pSystem {
         self.power.clock = clock;
         self.retime(old);
         self.power.paused = reset;
-        self.gpio.portb.clko = self.clock_output();
+        self.gpio.portb.set_clock_output(self.clock_output());
         self.gpio.portb.set_dedicated(match f.low & 15 {
             0 => 1 << 6,
             2 | 3 => 0,
