@@ -55,6 +55,10 @@ enum Silicon {
     },
 }
 
+/// The clk_sys frequency from which no status signal of the controller is lost (RP2040-E16 and
+/// RP2350-E12).
+pub const SAFE_CLK_SYS: u64 = 52_800_000;
+
 /// Bits of idle bus that end the reset with RP2040-E5: 800 µs.
 const RESET_IDLE: u64 = 9600;
 

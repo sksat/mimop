@@ -83,11 +83,13 @@ impl Rp2040System {
     }
 }
 impl Rp2040System {
-    /// RP2040-E16. The caller supplies the clock phase failure.
+    /// RP2040-E16. The caller supplies the clock phase failure. Returns false where it cannot
+    /// happen: a clk_sys at least 10 % faster than clk_usb is the workaround.
     pub fn lose_usb_host_status(&mut self) -> bool {
         if !self.errata.has(crate::errata::RP2040_E16)
             || self.periph.usb.due == u64::MAX
             || self.usb_peer_state().is_none()
+            || self.periph.sys_clock.hz() >= mimop_rp_common::usb::SAFE_CLK_SYS
         {
             return false;
         }

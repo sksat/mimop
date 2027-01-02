@@ -96,7 +96,7 @@ Their names on the command line start with `ATMEGA328P-`. The source is Microchi
 | E13 | B0, B1, B2 | ❌ | ABORT of a DMA channel clears too early and can raise a late interrupt. |
 | E14 | B0, B1, B2 | ROM | Sparse or misaligned UF2 files are not always written correctly. |
 | E15 | B0, B1, B2 | 🟡 | A corrupted ACK of an IN transfer hangs the USB device until it is reset. mimop does not corrupt one by itself. Call `Rp2040System::corrupt_usb_in_ack()` while an IN packet waits for its handshake. |
-| E16 | B0, B1, B2 | ✅ | USB host status can be lost. Inject it with `lose_usb_host_status()`. |
+| E16 | B0, B1, B2 | ✅ | USB host status can be lost while clk_sys is not at least 10 % faster than clk_usb. Inject it with `lose_usb_host_status()`. |
 
 ### RP2350 errata
 
@@ -113,7 +113,7 @@ Their names on the command line start with `ATMEGA328P-`. The source is Microchi
 | E9 | A2 | 🟡 | An input released from high can stay high despite its pull-down. Voltage and impedance are not simulated. |
 | E10 | A2 | ROM | Copying a UF2 file to the drive fails with partition tables. |
 | E11 | A2, A3, A4 | ✅ | Cleaning the XIP cache by set and way changes the tag of dirty lines. |
-| E12 | A2, A3, A4 | ✅ | USB host status can be lost. Inject it with `lose_usb_host_status()`. |
+| E12 | A2, A3, A4 | ✅ | USB host status can be lost while clk_sys is not at least 10 % faster than clk_usb. Inject it with `lose_usb_host_status()`. |
 | E13 | A2 | 🟡 | An invalid IMAGE_DEF before the valid one prevents booting. Without the ROM, mimop stops with a message if the first block loop of the flash has an IMAGE_DEF for the RP2040 there. It does not check rollback versions. |
 | E14 | A2 | ROM | `connect_internal_flash()` ignores the chip select pin in FLASH_DEVINFO. |
 | E15 | A2 | ROM | `otp_access()` applies wrong permissions to pages 62 and 63. |
