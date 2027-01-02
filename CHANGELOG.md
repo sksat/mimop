@@ -54,7 +54,8 @@ All crates in the workspace share one version and are released together.
   and scenarios read it with `s.pixel(0)`.
 - Firmware that reads `GPIO_IN` in a loop, such as one that waits for a button, and PIO programs that drive
   WS2812 LEDs run several times faster on the RP2040 and RP2350.
-- ST7789 displays accept `x_offset` and `y_offset` for panels smaller than display memory.
+- ST7789 displays accept `x_offset` and `y_offset` for panels smaller than display memory. The browser client
+  draws them at their own resolution before the first frame.
 - A click on a component in the browser client shows its properties: its state, settings and pins. They
   can be edited there, and the component keeps its place.
 - The status of SPI and I2C components names the controllers of the nRF52840 as its manual does, and that of the
