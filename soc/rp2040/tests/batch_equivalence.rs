@@ -4266,6 +4266,100 @@ fn poll_ff_unarmed_without_pollable_read() {
     assert_eq!(probe.poll_ff_ticks(), 0);
 }
 
+const GPIO_IN: u32 = 0xD000_0004;
+/// `ldr r2,[r1]; tst r2,r0; beq <ldr>; str r3,[r4]; adds r3,#1; b <ldr>`: count the laps that see
+/// the pin high in memory.
+const GPIO_IN_POLL: [u16; 6] = [0x680A, 0x4202, 0xD0FC, 0x6023, 0x3301, 0xE7F9];
+const GPIO_IN_POLL_BYTE: [u16; 6] = [0x780A, 0x4202, 0xD0FC, 0x6023, 0x3301, 0xE7F9];
+/// As `examples/press`: `ldr r2,[r1]; tst r2,r0; bne <ldr>; b <ldr>`.
+const GPIO_IN_IDLE: [u16; 4] = [0x680A, 0x4202, 0xD1FC, 0xE7FB];
+
+fn gpio_poll(code: &[u16], mask: u32) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    for (reg, value) in [(0, mask), (1, GPIO_IN), (3, 0), (4, 0x2001_0000)] {
+        sys.core0.cpu.r[reg] = value;
+    }
+    sys
+}
+
+/// Input changes between windows, at every distance up to a few laps, so that the first reads
+/// fall into the two ticks of the input synchroniser.
+#[test]
+fn poll_ff_gpio_in_external_input_matches_step_one_and_skips() {
+    for (name, code) in [("word", GPIO_IN_POLL), ("byte", GPIO_IN_POLL_BYTE)] {
+        let (mut reference, mut candidate) = (gpio_poll(&code, 4), gpio_poll(&code, 4));
+        for (i, high) in [false, true, false, true, true, false]
+            .into_iter()
+            .cycle()
+            .take(60)
+            .enumerate()
+        {
+            for sys in [&mut reference, &mut candidate] {
+                sys.set_gpio_drive(4, if high { 4 } else { 0 });
+            }
+            let until = candidate.current_tick.0
+                + 1
+                + (i as u64 * 7) % 23
+                + if i % 5 == 0 { 400 } else { 0 };
+            while reference.current_tick.0 < until {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(until));
+            assert_same(&reference, &candidate, &format!("{name} {i}"));
+        }
+        assert!(
+            candidate.core0.cpu.r[3] > 0,
+            "{name}: the pin was never seen high"
+        );
+        assert!(
+            candidate.poll_ff_ticks() > 1000,
+            "{name}: {}",
+            candidate.poll_ff_ticks()
+        );
+    }
+}
+
+/// PIO drives the pin that the CPU polls.
+#[test]
+fn poll_ff_gpio_in_driven_by_pio_matches_step_one_and_skips() {
+    for divider in [1, 3, 50] {
+        let make = || {
+            let mut sys = gpio_poll(&GPIO_IN_POLL, 1);
+            sys.periph.io_bank0.write(0x4001_4004, 6);
+            // set pins,1 [31]; nop [31]; set pins,0 [31]; nop [31]
+            pio_program(&mut sys, 0, &[0xFF01, 0xBF42, 0xFF00, 0xBF42], divider);
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(probe.current_tick.0 + 20_000));
+        assert!(
+            probe.core0.cpu.r[3] > 0,
+            "div {divider}: the pin was never seen high"
+        );
+        assert!(
+            probe.poll_ff_ticks() > 1000,
+            "div {divider}: {}",
+            probe.poll_ff_ticks()
+        );
+    }
+}
+
+/// Waiting for a button must cost next to nothing.
+#[test]
+fn gpio_in_poll_skips_almost_all_ticks() {
+    let mut probe = gpio_poll(&GPIO_IN_IDLE, 4);
+    // The first window finds out that the firmware polls.
+    probe.run_until(Tick(probe.current_tick.0 + 100));
+    let start = probe.current_tick.0;
+    let exits = probe.batch_exits();
+    probe.run_until(Tick(start + 1_000_000));
+    assert!(probe.poll_ff_ticks() > 990_000, "{}", probe.poll_ff_ticks());
+    assert!(probe.batch_exits() - exits < 10);
+}
+
 const FIFO_ST: u32 = 0xD000_0050;
 const FIFO_RD: u32 = 0xD000_0058;
 

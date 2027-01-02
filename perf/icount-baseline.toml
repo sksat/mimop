@@ -149,6 +149,11 @@ ticks = 2000000
 ir = 13427791
 firmware = "4bf5538820897230"
 
+[workloads."rp2040/gpio_poll/run_until"]
+ticks = 2000000
+ir = 5928313
+firmware = "6277250443734e8f"
+
 [workloads."rp2040/mpu_loop/run_until"]
 ticks = 2000000
 ir = 394991644
@@ -278,6 +283,11 @@ firmware = "e85900a5867d785b"
 ticks = 2000000
 ir = 63601125
 firmware = "148ba703db43d68e"
+
+[workloads."rp2350/gpio_poll/run_until"]
+ticks = 2000000
+ir = 56379
+firmware = "e32bcf6ad6ba3841"
 
 [workloads."rp2350/h3_compute/run_until"]
 ticks = 2000000

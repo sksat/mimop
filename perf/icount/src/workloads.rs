@@ -149,6 +149,14 @@ const SPECS: &[Spec] = &[
     ),
     // Timer interrupt delivery.
     ("rp2040", "timer_irq", "run_until", "asm", Path::Fused(90.0)),
+    // A loop that waits for a button.
+    (
+        "rp2040",
+        "gpio_poll",
+        "run_until",
+        "asm",
+        Path::PollFastForward(95.0),
+    ),
     // Active PIO state machine and CPU polling.
     ("rp2040", "pio_blink", "run_until", "c", Path::Fused(90.0)),
     // PIO waveform generation and FIFO feed.
@@ -406,6 +414,14 @@ const SPECS: &[Spec] = &[
         "run_until",
         "m33_c",
         Path::Fused(90.0),
+    ),
+    // A loop that waits for a button.
+    (
+        "rp2350",
+        "gpio_poll",
+        "run_until",
+        "m33_asm",
+        Path::PollFastForward(95.0),
     ),
     // RP2350 PIO waveform and FIFO feed; the FSTAT poll is fast-forwarded (93% of ticks).
     (

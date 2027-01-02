@@ -462,8 +462,8 @@ fn adc_package_temperature_and_fifo_pop() {
 #[test]
 fn adc_ready_polling_firmware_completes_at_same_tick() {
     let sys = parked();
-    assert_eq!(pio_poll_value(&sys.periph, ADC_BASE, 4), None);
-    assert_eq!(pio_poll_value(&sys.periph, PWM_BASE + 8, 4), None);
+    assert_eq!(poll_value(&sys.periph, ADC_BASE, 4), None);
+    assert_eq!(poll_value(&sys.periph, PWM_BASE + 8, 4), None);
     fn make() -> Rp2350System {
         let mut sys = parked();
         let code: [u16; 5] = [0x6808, 0x4210, 0xd0fc, 0x6018, 0xe7fe];

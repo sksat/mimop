@@ -1121,7 +1121,8 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
                 *next_pio = pio_next_due(inner.periph);
                 #[cfg(feature = "profile")]
                 profile.lazy_pwm_pio_post_resolve();
-                quiet_gpio.as_mut().unwrap().settle::<PWM>(
+                let quiet = quiet_gpio.as_mut().unwrap();
+                quiet.settle::<PWM>(
                     inner.periph,
                     #[cfg(debug_assertions)]
                     tick.0,
@@ -1129,6 +1130,11 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
                     resolved_gpio_hi,
                     profile,
                 );
+                if quiet.strips {
+                    inner
+                        .periph
+                        .sample_strips(tick, resolved_gpio, resolved_gpio_hi);
+                }
             } else if inner.effects.gpio_dirty {
                 resolve_gpio_quiet::<PWM>(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
                 inner.effects.gpio_dirty = false;
@@ -1166,6 +1172,7 @@ const IO_BANK0_BASE: u32 = 0x4002_8000;
 const GPIO_COUNT: usize = 48;
 /// SIO register block (4KB window at the usual RP base).
 const SIO_BASE: u32 = 0xD000_0000;
+const GPIO_IN: u32 = 0x004;
 const SIO_END: u32 = 0xD000_1000;
 /// PL011 register block size.
 const UART_SIZE: u32 = 0x1000;
@@ -1679,7 +1686,9 @@ impl Peripherals {
                 offset: TIMEHR | TIMELR | TIMERAWH | TIMERAWL,
                 ..
             }
-            | MmioRegion::Sio { offset: 0x050 } => true,
+            | MmioRegion::Sio {
+                offset: GPIO_IN | 0x050,
+            } => true,
             _ => false,
         }
     }
@@ -2246,6 +2255,15 @@ mod qspi_ss_tests {
 }
 
 impl Peripherals {
+    /// Show the LED chains the pads at `tick`, inside an execution window.
+    #[cold]
+    #[inline(never)]
+    fn sample_strips(&mut self, tick: Tick, gpio: &GpioState, gpio_hi: &GpioState) {
+        self.strips.sample(
+            self.sysctrl.sys_clock.time(tick.0),
+            banks(gpio_pin_level_lo_of(gpio), gpio_pin_level_lo_of(gpio_hi)),
+        );
+    }
     /// Side-effect-free SIO read with the same pad view as CPU reads.
     pub fn sio_debug_read(&self, core_id: u32, offset: u32) -> u32 {
         let value =
@@ -2270,6 +2288,8 @@ struct QuietGpioResolve {
     hi_oe: u32,
     relocated: bool,
     primed: bool,
+    /// Whether PIO drives a pin of an LED chain, which then takes every change.
+    strips: bool,
 }
 
 impl QuietGpioResolve {
@@ -2281,7 +2301,7 @@ impl QuietGpioResolve {
         gpio_hi: &mut GpioState,
         profile: &mut ProfileCounters,
     ) {
-        if self.relocated {
+        if self.relocated || self.strips {
             return;
         }
         let due = [&p.pio0, &p.pio1, &p.pio2].map(|block| block.next_due_or_max() <= reached.0);
@@ -2342,6 +2362,12 @@ impl QuietGpioResolve {
             hi_oe: (periph.sio.gpio_hi.oe() & hi_sio_mask) | (pwm_oe >> 32) as u32,
             relocated: periph.relocated(),
             primed: false,
+            strips: periph.strips.pins().any(|pin| {
+                matches!(
+                    periph.io_bank0.funcsel(pin.into()),
+                    FUNCSEL_PIO0..=FUNCSEL_PIO2
+                )
+            }),
         }
     }
 
@@ -2548,19 +2574,24 @@ fn peek_poll_word(block: &PioBlock, offset: u32) -> Option<u32> {
 /// Value of a naturally aligned CPU read of `width` bytes at `address` when
 /// it is a pollable PIO register (any alias window), else `None`. Mirrors
 /// `SystemBus::read8/16/32` -> `route_read32`.
-fn pio_poll_value(periph: &Peripherals, address: u32, width: u32) -> Option<u32> {
+fn poll_value(periph: &Peripherals, address: u32, width: u32) -> Option<u32> {
     if !matches!(width, 1 | 2 | 4) || !address.is_multiple_of(width) {
         return None;
     }
     let word_address = address & !3;
-    let index = SystemBus::<CoreBusBinding<'_>>::direct_pio_index(word_address)?;
-    let offset = word_address & 0xFFF;
-    let block = match index {
-        0 => &periph.pio0,
-        1 => &periph.pio1,
-        _ => &periph.pio2,
+    let word = if word_address == SIO_BASE + GPIO_IN {
+        // The value of a Secure read once the input synchroniser has settled.
+        pad_levels(periph) as u32
+    } else {
+        let index = SystemBus::<CoreBusBinding<'_>>::direct_pio_index(word_address)?;
+        let offset = word_address & 0xFFF;
+        let block = match index {
+            0 => &periph.pio0,
+            1 => &periph.pio1,
+            _ => &periph.pio2,
+        };
+        peek_poll_word(block, offset)?
     };
-    let word = peek_poll_word(block, offset)?;
     match width {
         4 => Some(word),
         2 => Some((word >> (((address >> 1) & 1) * 16)) & 0xFFFF),
@@ -2584,7 +2615,7 @@ struct PollProbeBus<'a> {
 impl PollProbeBus<'_> {
     fn poll_read(&mut self, address: u32, width: u32) -> Result<u32, BusError> {
         if self.read.is_none()
-            && let Some(value) = pio_poll_value(self.periph, address, width)
+            && let Some(value) = poll_value(self.periph, address, width)
         {
             self.read = Some((address, width, value));
             Ok(value)
@@ -6295,8 +6326,8 @@ impl Rp2350System {
             }
             if !core1_running && !self.is_asleep(0) && self.arm_thumb_state(0) {
                 let alive = if !PWM && !INLINE_DMA {
-                    if INLINE_PIO && self.poll_ff_armed {
-                        self.run_single_quiet::<true, false, true, true, false>(0, end)
+                    if self.poll_ff_armed {
+                        self.run_single_quiet::<INLINE_PIO, false, true, true, false>(0, end)
                     } else {
                         self.run_single_quiet::<INLINE_PIO, false, true, false, false>(0, end)
                     }
@@ -6450,7 +6481,7 @@ fn poll_fast_forward(
     // CpuState equality covers privilege/mode/IT/FP regs, and the probe
     // rejects memory and system-register accesses in the lap. The read value
     // is not keyed: instructions before the read do not depend on it, and
-    // `pio_poll_value` below rechecks it at the first read before skipping.
+    // `poll_value` below rechecks it at the first read before skipping.
     let hit = memo.as_ref().is_some_and(|m| {
         m.matches(
             state,
@@ -6497,8 +6528,18 @@ fn poll_fast_forward(
     if !cpu_bus.allows(&(), lap.addr, lap.width, crate::mpu::Access::Read) {
         return None;
     }
+    let bus = cpu_bus.inner();
+    if lap.addr & !3 == SIO_BASE + GPIO_IN
+        && (!bus.periph.sysctrl.syscfg.inputs.settled(h.0)
+            || fabric_non_secure(bus.periph, bus.effects, &bus.local, lap.addr))
+    {
+        return None;
+    }
     debug_assert!(!cpu_bus.inner().effects.gpio_dirty);
-    debug_assert_eq!(*next_pio, pio_next_due(cpu_bus.inner().periph));
+    debug_assert!(
+        quiet_gpio.is_none() && *next_pio == u64::MAX
+            || *next_pio == pio_next_due(cpu_bus.inner().periph)
+    );
 
     // `end - h >= POLL_FF_MIN_TICKS > read_offset`, so `t < end`; compare
     // through `end - t` so a tick near `u64::MAX` cannot overflow.
@@ -6532,7 +6573,7 @@ fn poll_fast_forward(
             tails += 1;
         }
         cur = t;
-        if pio_poll_value(cpu_bus.inner().periph, lap.addr, lap.width) != Some(lap.value) {
+        if poll_value(cpu_bus.inner().periph, lap.addr, lap.width) != Some(lap.value) {
             break;
         }
         if lap.period > end.0 - t {
@@ -6575,7 +6616,7 @@ impl Rp2350System {
         end: Tick,
     ) -> bool {
         debug_assert!(!SINGLE_CORE || (core_id == 0 && !self.core1_running && !PWM && !INLINE_DMA));
-        debug_assert!(!POLL_FF || (SINGLE_CORE && INLINE_PIO));
+        debug_assert!(!POLL_FF || SINGLE_CORE);
         let core_id = if SINGLE_CORE { 0 } else { core_id };
         let arm_poll = SINGLE_CORE && INLINE_PIO && !POLL_FF;
         // A sleeping peer still contributes an IRQ probe on every settled tick.
@@ -6678,6 +6719,10 @@ impl Rp2350System {
             let probe = &mut self.chain_probes[core_id];
             let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
+                // Without PIO a poll is found here, so the loop below carries no check.
+                if SINGLE_CORE && !INLINE_PIO && !POLL_FF && cpu_bus.inner().effects.poll_hint {
+                    break 'chunks;
+                }
                 if tick >= chunk_end {
                     let mut budget = end.0 - tick.0;
                     let mut lag = None;
@@ -6811,7 +6856,7 @@ impl Rp2350System {
                     if POLL_FF && cpu_bus.inner().effects.poll_hint {
                         cpu_bus.inner_mut().effects.poll_hint = false;
                         // Only the polling copies may escape the per-tick loop.
-                        let mut poll_next = next_pio;
+                        let mut poll_next = if INLINE_PIO { next_pio } else { u64::MAX };
                         let mut poll_gpio = quiet_gpio;
                         let advanced = poll_fast_forward(
                             state,
@@ -6829,8 +6874,10 @@ impl Rp2350System {
                             &mut self.poll_ff_backoff,
                             &mut self.poll_lap_cache,
                         );
-                        next_pio = poll_next;
-                        quiet_gpio = poll_gpio;
+                        if INLINE_PIO {
+                            next_pio = poll_next;
+                            quiet_gpio = poll_gpio;
+                        }
                         if let Some(new_tick) = advanced {
                             let skipped = new_tick.0 - tick.0;
                             fused_ticks += skipped;
@@ -6848,7 +6895,7 @@ impl Rp2350System {
         // `run_cpu_only_ticks` re-reads the flag on its next iteration, so
         // this continues the same window with the POLL_FF instantiation.
         // Both instantiations produce the same CPU and peripheral state.
-        if arm_poll && effects.poll_hint {
+        if SINGLE_CORE && !POLL_FF && effects.poll_hint {
             self.poll_ff_armed = true;
         }
         if dual {
@@ -7462,15 +7509,6 @@ impl Rp2350System {
         };
         if GATED {
             due = due.min(next_pio);
-        }
-        // Leave just the tick that can change DIN to the ordinary GPIO tail.
-        for pin in self.periph.strips.pins() {
-            due = match self.periph.io_bank0.funcsel(pin.into()) {
-                6 if off & gate::PIO0 == 0 => due.min(self.periph.pio0.next_due_or_max()),
-                7 if off & gate::PIO1 == 0 => due.min(self.periph.pio1.next_due_or_max()),
-                8 if off & gate::PIO2 == 0 => due.min(self.periph.pio2.next_due_or_max()),
-                _ => due,
-            };
         }
         let mut inline_pio = inline_dma || (!GATED && next_pio != u64::MAX);
         // Every window, including sleeping and dual-core runs, ends before
@@ -8325,6 +8363,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 if alias && from_ns || !self.periph.sio.permits(local.core_id, offset, ns) {
                     return None;
                 }
+                self.effects.poll_hint |= offset == GPIO_IN;
                 if matches!(offset, 4 | 8) {
                     let live = self.periph.sio_debug_read(local.core_id, offset);
                     let cfg = &self.periph.sysctrl.syscfg;
@@ -11417,7 +11456,7 @@ mod tests {
                         let expected = PioBlock::is_poll_register(raw & !3)
                             .then_some(cpu.expect("poll register is CPU-readable"));
                         assert_eq!(
-                            pio_poll_value(bus.periph, address, width),
+                            poll_value(bus.periph, address, width),
                             expected,
                             "{address:#010x} width {width}"
                         );
@@ -11855,7 +11894,7 @@ mod tests {
             }
         }
         for offset in [0, 4, 0x50, 0x51, 0x52, 0x54, 0x58, 0x100] {
-            assert_eq!(local(SIO_BASE + offset), offset == 0x50);
+            assert_eq!(local(SIO_BASE + offset), matches!(offset, 4 | 0x50));
         }
         assert!(!local(0xe000_e010));
 

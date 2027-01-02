@@ -150,7 +150,9 @@ impl Strip {
         self.visible.fill(0);
         self.pending.fill(0);
         (self.received, self.bits, self.word) = (0, 0, 0);
-        (self.since, self.high) = (now, high);
+        if high != self.high {
+            (self.since, self.high) = (now, high);
+        }
     }
 }
 

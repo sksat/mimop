@@ -316,7 +316,8 @@ impl HartBus<'_> {
                 let stable = p.sysctrl.xosc.stable_at();
                 p.sysctrl.sys_clock.tick(stable.unwrap_or(u64::MAX))
             }
-            _ if pio_poll_value(p, addr, 4).is_some() => u64::MAX,
+            0xd000_0004 if !p.sysctrl.syscfg.inputs.settled(now) => return None,
+            _ if poll_value(p, addr, 4).is_some() => u64::MAX,
             _ => return None,
         };
         // Poll candidates are aligned peripheral words. They never need an XIP lookup.

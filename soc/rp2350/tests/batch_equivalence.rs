@@ -1815,6 +1815,73 @@ fn compare_poll_ladder(make: impl Fn() -> Rp2350System, targets: &[u64]) {
     }
 }
 
+/// `ldr r3,[r2]; tst r3,r0; beq <ldr>; str r4,[r1]; adds r4,#1; b <ldr>`: count the laps that
+/// see the pin high.
+const GPIO_IN_POLL: [u16; 6] = [0x6813, 0x4203, 0xD0FC, 0x600C, 0x3401, 0xE7F9];
+const GPIO_IN_POLL_BYTE: [u16; 6] = [0x7813, 0x4203, 0xD0FC, 0x600C, 0x3401, 0xE7F9];
+
+fn gpio_poll(code: &[u16], address: u32, mask: u32) -> Rp2350System {
+    poll_case(code, |sys| {
+        for pin in 0..3 {
+            enable_pad(&mut sys.periph, pin);
+        }
+        poll_regs(sys, address, mask, 0x2001_0000)
+    })
+}
+
+/// Input changes between windows, also during the two ticks of the input synchroniser.
+#[test]
+fn poll_ff_gpio_in_external_input_matches_step_one_and_skips() {
+    for (name, code, address, skips) in [
+        ("word", GPIO_IN_POLL, 0xD000_0004, true),
+        ("byte", GPIO_IN_POLL_BYTE, 0xD000_0004, true),
+        ("Non-secure alias", GPIO_IN_POLL, 0xD002_0004, false),
+    ] {
+        let make = || gpio_poll(&code, address, 4);
+        let (mut reference, mut candidate) = (make(), make());
+        let levels = [false, true, false, true, true, false];
+        for (i, high) in levels.into_iter().cycle().take(60).enumerate() {
+            for sys in [&mut reference, &mut candidate] {
+                sys.set_gpio_drive(4, if high { 4 } else { 0 });
+            }
+            let wait = if i % 5 == 0 { 400 } else { 0 };
+            let until = candidate.current_tick().0 + 1 + (i as u64 * 7) % 23 + wait;
+            while reference.current_tick().0 < until {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(until));
+            assert_same(&reference, &candidate, &format!("{name} {i}"));
+        }
+        let ticks = candidate.poll_ff_ticks();
+        assert_eq!(ticks > 1000, skips, "{name}: {ticks}");
+        if skips {
+            assert!(cpu(&mut candidate, 0).reg.r[4] > 0, "{name}: never high");
+        }
+    }
+}
+
+/// PIO drives the pin that the CPU polls.
+#[test]
+fn poll_ff_gpio_in_driven_by_pio_matches_step_one_and_skips() {
+    for divider in [1, 3, 50] {
+        let make = || {
+            let mut sys = gpio_poll(&GPIO_IN_POLL, 0xD000_0004, 2);
+            route_pad(&mut sys.periph, 1, 6);
+            // set pindirs,1; set pins,1 [31]; nop [31]; set pins,0 [31]; nop [31]
+            let program = [0xE081, 0xFF01, 0xBF42, 0xFF00, 0xBF42];
+            arm_pio(&mut sys.periph.pio0, &program, divider, 1, Tick(0));
+            sys
+        };
+        compare(make(), make());
+        compare_every_tick_n(make, 600);
+        let mut probe = make();
+        probe.run_until(Tick(30_000));
+        assert!(cpu(&mut probe, 0).reg.r[4] > 0, "div {divider}: never high");
+        let ticks = probe.poll_ff_ticks();
+        assert!(ticks > 1000, "div {divider}: {ticks}");
+    }
+}
+
 #[test]
 fn poll_ff_word_byte_half_and_aliases_match_step_one() {
     for divider in [1, 3] {
@@ -10469,6 +10536,40 @@ li a3,42",
         assert_same(&reference, &fast, "XOSC startup");
         assert!(fast.batched_ticks() > 3100);
     }
+}
+
+#[test]
+fn hazard3_gpio_in_poll() {
+    let Some(elf) = hazard3_firmware::assemble(
+        0x10000000,
+        "li a0,0xd0000000
+poll: lw a2,4(a0)
+andi a2,a2,4
+beqz a2,poll
+addi a3,a3,1
+j poll",
+    ) else {
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        enable_pad(&mut sys.periph, 2);
+        sys
+    };
+    let (mut reference, mut fast) = (make(), make());
+    for i in 0..40 {
+        for sys in [&mut reference, &mut fast] {
+            sys.set_gpio_drive(4, if i % 3 == 1 { 4 } else { 0 });
+        }
+        let until = fast.current_tick().0 + 1 + (i * 7) % 23 + if i % 5 == 0 { 2000 } else { 0 };
+        while reference.current_tick().0 < until {
+            assert!(reference.step_one());
+        }
+        fast.run_until(Tick(until));
+        assert_same(&reference, &fast, &format!("change {i}"));
+    }
+    assert!(fast.batched_ticks() > 10_000);
 }
 
 #[test]

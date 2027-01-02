@@ -52,6 +52,8 @@ All crates in the workspace share one version and are released together.
 - RP2040, RP2350 and CH32X035 boards can drive a WS2812 strip or matrix. Scenarios can read each pixel.
 - The RGB LED of the XIAO RP2040, XIAO RP2350 and XIAO CH32X035 shows its colour in the browser client,
   and scenarios read it with `s.pixel(0)`.
+- Firmware that reads `GPIO_IN` in a loop, such as one that waits for a button, and PIO programs that drive
+  WS2812 LEDs run several times faster on the RP2040 and RP2350.
 - ST7789 displays accept `x_offset` and `y_offset` for panels smaller than display memory.
 - A click on a component in the browser client shows its properties: its state, settings and pins. They
   can be edited there, and the component keeps its place.

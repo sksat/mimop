@@ -70,6 +70,10 @@ impl Synchronizer {
         self.last = (self.last & !first) | (old & first);
         self.changed |= old ^ new;
     }
+    /// Whether samples from `now` on are the live levels until the next [`Self::edge`].
+    pub fn settled(&self, now: u64) -> bool {
+        now.saturating_sub(self.tick) >= 2
+    }
     pub fn sample(&self, now: u64, live: u64, bypass: u64) -> u64 {
         let held = match now.saturating_sub(self.tick) {
             0 => self.before,

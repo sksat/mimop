@@ -698,7 +698,7 @@ pub(crate) struct StepEffects {
     #[serde(skip)]
     psm_stages: u32,
     /// Set by a core 0 read of a pollable PIO status register
-    /// (`PioBlock::is_poll_register`), SIO FIFO_ST, or a TIMER time register
+    /// (`PioBlock::is_poll_register`), SIO GPIO_IN or FIFO_ST, or a TIMER time register
     /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL); consumed by the fused loop,
     /// which may then try a polling fast-forward. A stale value is harmless:
     /// the fast-forward proves everything itself.
@@ -1089,6 +1089,12 @@ fn gpio_sources(periph: &Peripherals) -> (u32, u32) {
     (resolved_out | out as u32, resolved_oe | oe as u32)
 }
 impl Peripherals {
+    /// Show the LED chains the pads at `tick`, inside an execution window.
+    #[cold]
+    #[inline(never)]
+    fn sample_strips(&mut self, tick: Tick, pads: u32) {
+        self.strips.sample(self.sys_clock.time(tick.0), pads.into());
+    }
     fn write_io(&mut self, addr: u32, value: u32, kind: WriteKind, now: u64) {
         // The SDK and Embassy acknowledge stale edges before arming INTE.
         // When sampling was idle the W1C must also establish the pad baseline.
@@ -1164,6 +1170,8 @@ struct QuietGpioResolve {
     /// Whether a resolve already ran in this loop invocation; until then
     /// `resolved_gpio` may be stale against host pokes and must be rebuilt.
     primed: bool,
+    /// Whether PIO drives a pin of an LED chain, which then takes every change.
+    strips: bool,
 }
 
 impl QuietGpioResolve {
@@ -1179,6 +1187,10 @@ impl QuietGpioResolve {
         };
         let sio_mask = periph.io_bank0.func_mask(5) as u32;
         let spi = periph.serial_outputs();
+        let strips = periph
+            .strips
+            .pins()
+            .any(|pin| u64::from(pio0_mask | pio1_mask) >> pin & 1 != 0);
         Self {
             base_out: (periph.sio.gpio.out() & sio_mask) | (pwm_out & pwm_mask) | spi.0 as u32,
             base_oe: (periph.sio.gpio.oe() & sio_mask) | (pwm_oe & pwm_mask) | spi.1 as u32,
@@ -1186,6 +1198,7 @@ impl QuietGpioResolve {
             pio1_mask,
             input,
             primed: false,
+            strips,
         }
     }
 
@@ -1206,6 +1219,7 @@ impl QuietGpioResolve {
         periph: &mut Peripherals,
         gpio: &mut GpioState,
         profile: &mut ProfileCounters,
+        tick: Tick,
     ) {
         // No host code runs in this window. SIO, IO_BANK0 and PWM writes exit
         // it, and the input layers are not modified here. Only PIO outputs
@@ -1221,7 +1235,11 @@ impl QuietGpioResolve {
         gpio.set_out(out);
         gpio.set_oe(oe);
         gpio.set_input(self.input);
-        periph.sio.gpio.set_input((out & oe) | (self.input & !oe));
+        let pads = (out & oe) | (self.input & !oe);
+        periph.sio.gpio.set_input(pads);
+        if self.strips {
+            periph.sample_strips(tick, pads);
+        }
     }
 }
 
@@ -1237,7 +1255,7 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
 #[derive(Clone, Copy, PartialEq)]
 struct PollRead {
     /// `Some(block)` for a PIO status register at `offset`, `None` for
-    /// core 0's SIO FIFO_ST.
+    /// GPIO_IN or core 0's FIFO_ST in SIO.
     pio: Option<u8>,
     offset: u32,
     shift: u32,
@@ -1246,8 +1264,8 @@ struct PollRead {
 
 impl PollRead {
     /// Decode a naturally aligned CPU read of `width` bytes (1, 2 or 4) at
-    /// `address` of a pollable PIO status register (any alias window) or of
-    /// core 0's SIO FIFO_ST, else `None`. The lane is extracted from the
+    /// `address` of a pollable PIO status register (any alias window), of SIO
+    /// GPIO_IN or of core 0's SIO FIFO_ST, else `None`. The lane is extracted from the
     /// aligned word as `SystemBus::read8/16` do.
     fn decode(address: u32, width: u32) -> Option<Self> {
         if !matches!(width, 1 | 2 | 4) || !address.is_multiple_of(width) {
@@ -1260,8 +1278,8 @@ impl PollRead {
                 return None;
             }
             (Some(index as u8), offset)
-        } else if word_address == 0xD000_0050 {
-            (None, 0x050)
+        } else if matches!(word_address, 0xD000_0004 | 0xD000_0050) {
+            (None, word_address & 0xFF)
         } else {
             return None;
         };
@@ -1281,6 +1299,8 @@ impl PollRead {
     /// The value the read returns now, without side effects. FIFO_ST
     /// cannot change inside a core-0-alone window: only MMIO writes or pops
     /// (which leave the window), the boot handshake and host APIs change it.
+    /// GPIO_IN changes only with a PIO step there. It is the live level, so
+    /// the callers wait until the input synchroniser has settled.
     // Plain `#[inline]`: `#[inline(always)]` measured within ±1% Ir/tick
     // either way (DESIGN.md §12.1), so no codegen-forcing attribute here.
     #[inline]
@@ -1288,6 +1308,7 @@ impl PollRead {
         let word = match self.pio {
             Some(0) => periph.pio0.poll_peek(self.offset)?,
             Some(_) => periph.pio1.poll_peek(self.offset)?,
+            None if self.offset == 0x004 => periph.peripheral_input(periph.sio.gpio.input()),
             None => periph.sio.debug_read(0, 0x050),
         };
         Some((word >> self.shift) & self.mask)
@@ -1956,7 +1977,7 @@ fn step_quiet_pio(
     if periph.pio1.next_due_or_max() == tick.0 {
         periph.pio1.step(tick, gpio_pin_level_of(resolved_gpio));
     }
-    quiet_gpio.settle(periph, resolved_gpio, profile);
+    quiet_gpio.settle(periph, resolved_gpio, profile, tick);
 }
 
 fn count_quiet_cpu_ticks(bus: &mut QuietBus<'_>, skipped: u64) {
@@ -1987,7 +2008,7 @@ fn idle_spin_fast_forward(
     while next_pio < end.0 {
         // Only after a settle are the levels outside the active FUNCSEL
         // mask known to include all fixed sources and external inputs.
-        if quiet.primed {
+        if quiet.primed && !quiet.strips {
             let single = match (
                 p.pio0.next_due_or_max() < end.0,
                 p.pio1.next_due_or_max() < end.0,
@@ -2004,7 +2025,8 @@ fn idle_spin_fast_forward(
                 });
                 if cycles != 0 {
                     bus.profile.add_gpio_resolves(cycles - 1);
-                    quiet.settle(p, gpio, bus.profile);
+                    // Only an LED chain looks at the time, and none observes this run.
+                    quiet.settle(p, gpio, bus.profile, Tick(next_pio));
                     next_pio = pio_next_due(p);
                     if next_pio >= end.0 {
                         break;
@@ -2055,6 +2077,9 @@ fn poll_fast_forward_plain(
     // The active-DMA check is defence in depth: the inline-DMA call site
     // never calls this helper, and DMA could change the polled FIFO anyway.
     if bus.dma.has_active_channels() {
+        return None;
+    }
+    if !bus.periph.syscfg.inputs.settled(tick.0) {
         return None;
     }
     if cpu.pc == backoff.pc && backoff.skip > 0 {
@@ -2361,7 +2386,7 @@ fn ff_event_tick(
                 .pio1
                 .step(Tick(tick), gpio_pin_level_of(resolved_gpio));
         }
-        quiet_gpio.settle(bus.periph, resolved_gpio, bus.profile);
+        quiet_gpio.settle(bus.periph, resolved_gpio, bus.profile, Tick(tick));
     }
     if pio_due && batch_dma_next == u64::MAX && bus.dma.has_active_channels() {
         batch_dma_next = tick + 1;
@@ -2414,6 +2439,9 @@ fn poll_fast_forward_dma(
     backoff: &mut PollFfBackoff,
     lap_cache: &mut PollLapCache,
 ) -> Option<PollFfStop> {
+    if !bus.periph.syscfg.inputs.settled(tick.0) {
+        return None;
+    }
     if cpu.pc == backoff.pc && backoff.skip > 0 {
         backoff.skip -= 1;
         return None;
@@ -4660,6 +4688,7 @@ impl Rp2040System {
                             sys_bus.periph,
                             &mut self.resolved_gpio,
                             sys_bus.profile,
+                            tick,
                         );
                         debug_assert!(!sys_bus.effects.gpio_dirty);
                     }
@@ -5023,6 +5052,7 @@ impl Rp2040System {
                             sys_bus.periph,
                             &mut self.resolved_gpio,
                             sys_bus.profile,
+                            tick,
                         );
                         debug_assert!(!sys_bus.effects.gpio_dirty);
                     }
@@ -5324,14 +5354,6 @@ impl Rp2040System {
         }
         if off & gate::PIO1 == 0 {
             pio_due = pio_due.min(self.periph.pio1.next_due_or_max());
-        }
-        // Leave just the tick that can change DIN to the ordinary GPIO tail.
-        for pin in self.periph.strips.pins() {
-            match self.periph.io_bank0.funcsel(pin.into()) {
-                6 if off & gate::PIO0 == 0 => end = end.min(self.periph.pio0.next_due_or_max()),
-                7 if off & gate::PIO1 == 0 => end = end.min(self.periph.pio1.next_due_or_max()),
-                _ => {}
-            }
         }
         if inline_dma && (GATED || !sleeping_dma) && !self.dma.can_inline() {
             return None;
@@ -8033,8 +8055,8 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
     }
 
     /// CPU read policy over [`decode_mmio`]: full visibility, destructive
-    /// reads (SIO FIFO pop, UART DR pop, timer latch). A FIFO_ST read is
-    /// side-effect free and window-local: it never breaks the batch, and a
+    /// reads (SIO FIFO pop, UART DR pop, timer latch). A GPIO_IN or FIFO_ST read
+    /// is side-effect free and window-local: it never breaks the batch, and a
     /// core 0 read arms the polling fast-forward. TIMER time reads
     /// (TIMEHR/TIMELR/TIMERAWH/TIMERAWL) are likewise pure functions of the
     /// tick and stay window-local, with a core 0 read setting the timer
@@ -8055,7 +8077,7 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
             return Some(pio.cpu_read(offset));
         }
         let region = decode_mmio(address);
-        let fifo_st = matches!(region, MmioRegion::Sio { offset: 0x050 });
+        let sio_poll = matches!(region, MmioRegion::Sio { offset: 4 | 0x050 });
         let timer_time = matches!(
             region,
             MmioRegion::Timer {
@@ -8064,8 +8086,8 @@ impl<'a, const WATCH: bool> CpuBus<'a, WATCH> {
             }
         );
         self.effects.batch_break |=
-            !fifo_st && !timer_time && !self.pio_access_stays_local(&region, false);
-        if fifo_st && self.core_id == 0 {
+            !sio_poll && !timer_time && !self.pio_access_stays_local(&region, false);
+        if sio_poll && self.core_id == 0 {
             self.effects.poll_hint = true;
         }
         if timer_time && self.core_id == 0 {
@@ -10248,7 +10270,7 @@ mod tests {
                     assert_eq!(value, real, "{name} {address:#010x} width={width}");
                 }
             }
-            for address in [0xD000_0000, 0xD000_0004, 0xD000_0054, 0xD000_0058] {
+            for address in [0xD000_0000, 0xD000_0008, 0xD000_0054, 0xD000_0058] {
                 assert_eq!(poll_value(&*bus.periph, address, 4), None, "{name}");
             }
             assert_eq!(poll_value(&*bus.periph, 0xD000_0051, 2), None, "{name}");
