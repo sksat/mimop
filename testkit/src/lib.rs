@@ -5,6 +5,7 @@ pub mod bootrom;
 pub mod cli_bin;
 pub mod cpu_fixture;
 pub mod elf_fingerprint;
+pub mod errata;
 pub mod ethernet;
 pub mod firmware;
 pub mod firmware_fixture;

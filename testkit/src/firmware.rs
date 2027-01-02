@@ -819,6 +819,17 @@ pub fn build_m33_c_hardfp_with_libs(
 /// Returns `None` if the toolchain is not available, allowing callers to
 /// skip gracefully; panics if it is and the build fails.
 pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_m33_asm_with(manifest_dir, name, &[], "minimal.ld")
+}
+
+/// [`build_m33_asm`] with another linker script of the firmware directory, and with absolute
+/// symbols for conditional assembly, such as `"WORKAROUND=1"`.
+pub fn build_m33_asm_with(
+    manifest_dir: &str,
+    name: &str,
+    symbols: &[&str],
+    script: &str,
+) -> Option<Vec<u8>> {
     if !require_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
@@ -831,8 +842,11 @@ pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     run_step(
         Command::new("arm-none-eabi-as")
             .args(["-mcpu=cortex-m33", "-mthumb"])
+            .args(symbols.iter().flat_map(|symbol| ["--defsym", symbol]))
             .arg("-I")
             .arg(&dir)
+            .arg("-I")
+            .arg(dir.join("../../../rp-common/tests/firmware"))
             .arg(&src)
             .arg("-o")
             .arg(&obj),
@@ -840,7 +854,7 @@ pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     run_step(
         Command::new("arm-none-eabi-ld")
             .arg("-T")
-            .arg(dir.join("minimal.ld"))
+            .arg(dir.join(script))
             .arg(&obj)
             .arg("-o")
             .arg(&elf),
@@ -852,6 +866,11 @@ pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// Returns `None` if the toolchain is not available; panics if it is and
 /// the build fails.
 pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_asm_with(manifest_dir, name, &[])
+}
+
+/// [`build_asm`] with absolute symbols for conditional assembly, such as `"WORKAROUND=1"`.
+pub fn build_asm_with(manifest_dir: &str, name: &str, symbols: &[&str]) -> Option<Vec<u8>> {
     if !require_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
@@ -864,8 +883,11 @@ pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     run_step(
         Command::new("arm-none-eabi-as")
             .args(["-mcpu=cortex-m0plus", "-mthumb"])
+            .args(symbols.iter().flat_map(|symbol| ["--defsym", symbol]))
             .arg("-I")
             .arg(&dir)
+            .arg("-I")
+            .arg(dir.join("../../../rp-common/tests/firmware"))
             .arg(&src)
             .arg("-o")
             .arg(&obj),
