@@ -86,6 +86,13 @@ impl HartBus<'_> {
             }
             return Ok(user);
         }
+        // No other rule applies to SRAM, which takes most accesses.
+        if address >> 28 == 2 {
+            return match permission_register(address) {
+                Some(off) if !self.allowed(off, privilege) => Err(denied),
+                _ => Ok(false),
+            };
+        }
         let reason = match address & !3 {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),

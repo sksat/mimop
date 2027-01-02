@@ -276,6 +276,11 @@ impl Hart {
     pub fn set_timer_irq(&mut self, level: bool) {
         self.mip = (self.mip & !128) | (u32::from(level) << 7);
     }
+    /// An enabled interrupt is pending, whatever `mstatus.MIE` says. This ends WFI.
+    #[inline]
+    pub fn irq_wakes(&self) -> bool {
+        self.mip & self.mie != 0
+    }
     pub(crate) fn refresh_irq(&mut self) {
         self.mip = (self.mip & !0x800) | (u32::from(self.irq.meip) << 11);
     }

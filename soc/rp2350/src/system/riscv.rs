@@ -283,7 +283,7 @@ impl Rp2350System {
             h.set_irq(n as usize, lines & (1 << n) != 0);
             changed &= changed - 1;
         }
-        if h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0 {
+        if h.irq_wakes() {
             self.wfi_sleeping[id as usize] = false;
             self.wfe_sleeping[id as usize] = false;
         }
