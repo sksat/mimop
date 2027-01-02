@@ -30,8 +30,22 @@ pub struct InputCapabilities {
     pub usb: bool,
     /// Number of CAN controllers.
     pub can: u8,
+    /// Voltages of the board that an ADC channel measures through a divider.
+    pub supplies: Vec<Supply>,
+}
+/// A voltage of the board, such as VSYS, and how the ADC sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Supply {
+    pub name: String,
+    pub channel: u8,
+    pub divider: u8,
 }
 impl InputCapabilities {
+    pub fn supply(&self, name: &str) -> Option<&Supply> {
+        self.supplies
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+    }
     pub fn can_drive(&self, pin: u8) -> bool {
         match pin {
             0..64 => self.gpio_drive_mask & (1 << pin) != 0,
@@ -175,6 +189,12 @@ pub trait BoardInput {
     /// rely on which side a board falls on, **set the override after
     /// loading firmware, not before.**
     fn set_uart_rx_baud_override(&mut self, _index: u8, _baud: Option<u32>) {}
+
+    /// The pins that stop the chip, such as `run`, and that are low now. They are buttons of
+    /// [`InputCapabilities`].
+    fn held_pins(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
 
     /// The name of the USB drive that takes UF2 files, while the boot ROM shows it.
     fn boot_drive(&self) -> Option<&'static str> {

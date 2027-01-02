@@ -87,7 +87,7 @@ mod board_io_detail_tests {
         board.load_components(&graph).unwrap();
         assert_eq!(
             board.input_capabilities().buttons,
-            vec!["bootsel", "key", "key"]
+            vec!["bootsel", "run", "3v3_en", "key", "key"]
         );
         board.set_button("key", true).unwrap();
         assert!(matches!(
@@ -154,7 +154,7 @@ mod board_io_detail_tests {
         assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 10), 0);
         assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 24), 0);
         assert!(board.usb_attached());
-        assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
+        assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "run", "3v3_en", "key"]);
         assert!(matches!(
             board.components().unwrap().component_state(0),
             Some(mimop::components::gpio::runtime::ComponentState::PushButton { pressed: true })

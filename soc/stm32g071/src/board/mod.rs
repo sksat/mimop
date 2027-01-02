@@ -597,6 +597,7 @@ impl<W: Wiring> BoardInput for Board<W> {
             ethernet: false,
             usb: false,
             can: 0,
+            supplies: Vec::new(),
             reset: true,
         }
     }

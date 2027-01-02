@@ -198,6 +198,20 @@ impl Scenario {
         Ok(AdcInput {
             scenario: self.clone(),
             channel,
+            divider: 1.0,
+        })
+    }
+    /// A voltage of the board that an ADC channel measures, such as `VSYS`.
+    #[track_caller]
+    pub fn supply(&self, name: &str) -> Result<AdcInput, Failure> {
+        let supply = self.shared.borrow().caps.supply(name).cloned();
+        let Some(supply) = supply else {
+            return Err(self.error(format!("unsupported supply {name}")));
+        };
+        Ok(AdcInput {
+            scenario: self.clone(),
+            channel: supply.channel,
+            divider: supply.divider.into(),
         })
     }
     #[track_caller]
@@ -648,6 +662,7 @@ impl ButtonInput {
 pub struct AdcInput {
     scenario: Scenario,
     channel: u8,
+    divider: f64,
 }
 impl AdcInput {
     #[track_caller]
@@ -661,7 +676,7 @@ impl AdcInput {
             .engine
             .queue_input(Action::Adc {
                 channel: self.channel,
-                volts,
+                volts: volts / self.divider,
             });
         Ok(())
     }

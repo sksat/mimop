@@ -99,6 +99,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [Some(mimop::definition::ButtonConfig { name: "B1", gpio: 45, pressed_low: true }), None, None, None],
     vbus: None,
     pixel: None,
+    supply: None,
+    regulator_enable: false,
 };
 impl Wiring for NucleoG071rbWiring {
     const ID: &'static str = CONFIG.id;

@@ -117,7 +117,8 @@ fn read_pins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Pad>, D::Erro
 
 record!(Sense {
     signal: String,
-    divider: u8
+    divider: u8,
+    millivolts: Option<u32>
 });
 record!(Look {
     art: Option<String>, size: Option<Size>, background: Option<Background>,
@@ -608,6 +609,16 @@ pub struct ButtonConfig<S> {
     pub pressed_low: bool,
 }
 
+/// A voltage of the board that an ADC channel measures through a divider.
+#[derive(Debug, Clone, Copy)]
+pub struct SupplyConfig<S> {
+    pub name: S,
+    pub channel: u8,
+    pub divider: u8,
+    /// The voltage until a user sets another one.
+    pub millivolts: Option<u32>,
+}
+
 #[derive(Debug)]
 pub struct BoardConfig<N = Vec<(String, u8)>, S = String> {
     pub id: &'static str,
@@ -620,6 +631,9 @@ pub struct BoardConfig<N = Vec<(String, u8)>, S = String> {
     pub buttons: [Option<ButtonConfig<S>>; 4],
     pub vbus: Option<u8>,
     pub pixel: Option<(u8, u8)>,
+    pub supply: Option<SupplyConfig<S>>,
+    /// Whether the board has a 3V3_EN pin.
+    pub regulator_enable: bool,
 }
 
 impl<N, S> BoardConfig<N, S> {

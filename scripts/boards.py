@@ -174,7 +174,7 @@ def validate_wiring(path, board):
         hz = None
     require("clocks", e.get("clocks", {}).get("external_hz") == hz)
     require("usb", ("usb" in e) == (rp or nrf or ch32 or f1 or h7))
-    require("usb.vbus", mcu == "rp2040" or "vbus" not in e.get("usb", {}))
+    require("usb.vbus", rp or "vbus" not in e.get("usb", {}))
     require("pixel", rp or "pixel" not in e)
     boot = e.get("boot", {})
     require("boot", not boot or (nrf and boot == {"vector_fallback": 0x1000}))
@@ -255,6 +255,15 @@ def static_config(board):
                for b in e.get("buttons", [])]
     vbus = e.get("usb", {}).get("vbus")
     pixel = e.get("pixel")
+    senses = [(p["rail"], p["sense"]) for h in board["connectors"] for p in h["pins"] if "sense" in p]
+    if len(senses) > 1:
+        raise ValueError(f"{info['id']}: at most one measured supply")
+    supply = "None"
+    for name, s in senses:
+        mv = s.get("millivolts")
+        supply = (f'Some(mimop::definition::SupplyConfig {{ name: "{name}", channel: {gpio[s["signal"]] - 26}, '
+                  f'divider: {s["divider"]}, millivolts: {f"Some({mv})" if mv else "None"} }})')
+    enable = any(p.get("rail") == "3V3_EN" for h in board["connectors"] for p in h["pins"])
     signals = "".join(f"        ({json.dumps(n, ensure_ascii=False)}, {g}),\n" for n, g in gpio.items())
     return f"""pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConfig {{
     id: "{info['id']}",
@@ -267,6 +276,8 @@ def static_config(board):
     buttons: {array(buttons)},
     vbus: {f"Some({gpio[vbus]})" if vbus else "None"},
     pixel: {f"Some(({gpio[pixel['power']]}, {gpio[pixel['data']]}))" if pixel else "None"},
+    supply: {supply},
+    regulator_enable: {str(enable).lower()},
 }};
 """
 
@@ -310,7 +321,9 @@ def rust(board, name):
             out += f"    type Adc = [Option<u32>; {len(set(adc).intersection(gpio.values()))}];\n"
         else:
             out += "    const RGB: Option<[u8; 3]> = CONFIG.rgb();\n"
-            out += "    const VBUS: Option<u8> = CONFIG.vbus;\n"
+        out += "    const VBUS: Option<u8> = CONFIG.vbus;\n"
+        out += "    const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;\n"
+        out += "    const REGULATOR_ENABLE: bool = CONFIG.regulator_enable;\n"
         out += """    fn pin_by_name(name: &str) -> Option<u8> {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
             .or_else(|| CONFIG.names.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())).map(|(_,p)|*p))

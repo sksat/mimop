@@ -27,7 +27,7 @@ side = "right"
 first = 40
 reverse = true
 pins = [
-  "VBUS", { pin = "VSYS", sense = { signal = "GP29", divider = 3 } }, "GND", "3V3_EN",
+  "VBUS", { pin = "VSYS", sense = { signal = "GP29", divider = 3, millivolts = 4_700 } }, "GND", "3V3_EN",
   "3V3", "ADC_VREF", "GP28", "GND", "GP27", "GP26", "RUN", "GP22", "GND", "GP21", "GP20",
   "GP19", "GP18", "GND", "GP17", "GP16",
 ]

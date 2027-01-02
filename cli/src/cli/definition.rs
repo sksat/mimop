@@ -137,8 +137,8 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         .as_ref()
         .and_then(|u| u.vbus.as_ref())
         .and_then(|v| b.pin(v));
-    if vbus.is_some() && mcu != "rp2040" {
-        return Err("usb.vbus requires RP2040".into());
+    if vbus.is_some() && !mcu.starts_with("rp") {
+        return Err("usb.vbus requires an RP board".into());
     }
     if let Some(s) = &e.serial_bridge
         && (mcu != "atmega328p"
@@ -158,7 +158,7 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
                 switch.name
             ));
         }
-        if ["reset", "bootsel"]
+        if ["reset", "bootsel", "run", "3v3_en"]
             .iter()
             .any(|n| switch.name.eq_ignore_ascii_case(n))
             || !used.insert(gpio)
@@ -206,12 +206,32 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
     }) {
         return Err("look: use an outline or an embedded image".into());
     }
-    if b.connectors
-        .iter()
-        .flat_map(|h| &h.pins)
-        .any(|p| p.sense.is_some())
-    {
-        return Err("pads.sense: external dividers need Rust wiring".into());
+    let pads = || b.connectors.iter().flat_map(|h| &h.pins);
+    let mut supply = None;
+    for pad in pads() {
+        let Some(sense) = &pad.sense else { continue };
+        let name = pad
+            .rail
+            .clone()
+            .ok_or("pads.sense: use it on a supply pin")?;
+        let channel = b
+            .pin(&sense.signal)
+            .and_then(|pin| pin.checked_sub(26))
+            .filter(|channel| mcu.starts_with("rp") && *channel < 4)
+            .ok_or("pads.sense: the signal needs an ADC channel of an RP board")?;
+        if supply.is_some() {
+            return Err("pads.sense: at most one supply".into());
+        }
+        supply = Some(mimop::definition::SupplyConfig {
+            name,
+            channel,
+            divider: sense.divider,
+            millivolts: sense.millivolts,
+        });
+    }
+    let regulator_enable = pads().any(|p| p.rail.as_deref() == Some("3V3_EN"));
+    if regulator_enable && !mcu.starts_with("rp") {
+        return Err("3V3_EN requires an RP board".into());
     }
     let hash = mimop::state::firmware_fingerprint(source.as_bytes());
     use std::fmt::Write;
@@ -229,6 +249,8 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         buttons,
         vbus,
         pixel,
+        supply,
+        regulator_enable,
     })
 }
 
@@ -370,6 +392,37 @@ usb={vbus="Cable"}
         let mut other = (factory.web)();
         other.restore_state(&bytes).unwrap();
         assert_eq!(other.state_id(), config.state_id);
+    }
+
+    #[test]
+    fn rp_supply_pins() {
+        let src = |sense: &str| {
+            format!(
+                "version = 1\nidentity = {{ id = \"test-rp\", name = \"Test\", mcu = \"rp2350\" }}\n\
+                 [electrical]\nusb = {{ vbus = \"GP24\" }}\n\
+                 [[connectors]]\nid = \"J1\"\npins = [\"3V3_EN\", {{ pin = \"VBAT\", sense = {{ {sense} }} }}]\n"
+            )
+        };
+        let good = src("signal = \"GP28\", divider = 2, millivolts = 3900");
+        let (_, factory) = load("rp.toml", &good).unwrap();
+        let mut b = (factory.web)();
+        assert_eq!(b.host_adc_millivolts(2), Some(1950));
+        let caps = b.input_capabilities();
+        assert_eq!(caps.buttons, ["bootsel", "run", "3v3_en"]);
+        assert_eq!(caps.supply("vbat").map(|s| s.channel), Some(2));
+        b.set_button("3v3_en", true).unwrap();
+        assert_eq!(b.held_pins(), ["3v3_en"]);
+        for sense in [
+            "signal = \"GP2\", divider = 2",
+            "signal = \"GP30\", divider = 2",
+        ] {
+            assert!(load("rp.toml", &src(sense)).is_err(), "{sense}");
+        }
+        let other = good
+            .replace("rp2350", "stm32f411")
+            .replace("GP24", "PA9")
+            .replace("GP28", "PA0");
+        assert!(load("rp.toml", &other).is_err());
     }
 
     // ATmega328P §14.2.1 DDRx/PORTx and §20.6.2 asynchronous reception.

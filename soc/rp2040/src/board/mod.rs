@@ -13,12 +13,59 @@ pub trait Wiring: Sized {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
     }
     const VBUS: Option<u8> = None;
+    const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = None;
+    /// Whether the board has a 3V3_EN pin.
+    const REGULATOR_ENABLE: bool = false;
     const RGB: Option<[u8; 3]> = None;
 }
 impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
+        self.connect_supply();
         self
+    }
+
+    fn hold_pins(&self) -> &'static [mimop_rp_common::HoldPin] {
+        use mimop_rp_common::HoldPin::{Enable, Run};
+        let enable = self
+            .config
+            .as_ref()
+            .map_or(W::REGULATOR_ENABLE, |c| c.regulator_enable);
+        if enable { &[Run, Enable] } else { &[Run] }
+    }
+
+    /// The voltage of the board that the ADC measures: name, channel, divider and initial value.
+    fn supply(&self) -> Option<(&str, u8, u8, Option<u32>)> {
+        match &self.config {
+            Some(c) => c
+                .supply
+                .as_ref()
+                .map(|s| (s.name.as_str(), s.channel, s.divider, s.millivolts)),
+            None => W::SUPPLY.map(|s| (s.name, s.channel, s.divider, s.millivolts)),
+        }
+    }
+
+    fn supplies(&self) -> Vec<mimop::board_io::Supply> {
+        self.supply()
+            .map(|(name, channel, divider, _)| mimop::board_io::Supply {
+                name: name.into(),
+                channel,
+                divider,
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Applies what the board itself puts on pins.
+    fn connect_supply(&mut self) {
+        if let Some((_, channel, divider, Some(mv))) = self.supply() {
+            let mv = (mv + u32::from(divider) / 2) / u32::from(divider);
+            let mv = *self.host_adc[usize::from(channel)].get_or_insert(mv);
+            self.system
+                .periph
+                .adc
+                .set_channel_mv(usize::from(channel), mv);
+        }
     }
 
     pub fn neopixel_power_on(&self) -> bool {
@@ -166,6 +213,7 @@ impl<W: Wiring> Board<W> {
             button_labels: Vec::new(),
         };
         W::connect(&mut board);
+        board.connect_supply();
         board
     }
 
@@ -186,6 +234,7 @@ impl<W: Wiring> Board<W> {
             button_labels: Vec::new(),
         };
         W::connect(&mut board);
+        board.connect_supply();
         board
     }
 
@@ -703,6 +752,13 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         }
     }
 
+    fn held_pins(&self) -> Vec<&'static str> {
+        self.hold_pins()
+            .iter()
+            .filter(|pin| self.system.held(**pin))
+            .map(|pin| pin.button())
+            .collect()
+    }
     fn boot_drive(&self) -> Option<&'static str> {
         self.system.boot_drive()
     }
@@ -717,7 +773,9 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 30) - 1,
             gpio_drive_upper: 0,
-            buttons: std::iter::once("bootsel".to_string())
+            buttons: std::iter::once("bootsel")
+                .chain(self.hold_pins().iter().map(|pin| pin.button()))
+                .map(str::to_string)
                 .chain(self.config.iter().flat_map(|c| c.button_names()))
                 .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
                 .collect(),
@@ -727,6 +785,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             usb: true,
             can: 0,
             reset: true,
+            supplies: self.supplies(),
         }
     }
     fn reset(&mut self) -> Result<(), mimop::board_io::InputError> {
@@ -772,6 +831,12 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             .and_then(|c| c.button_drive(name, pressed))
         {
             return self.drive_gpio(pin, level);
+        }
+        if let Some(hold) = mimop_rp_common::HoldPin::from_button(name)
+            && self.hold_pins().contains(&hold)
+        {
+            self.system.hold(hold, pressed);
+            return Ok(());
         }
         if name.eq_ignore_ascii_case("bootsel") {
             self.set_bootsel(pressed);

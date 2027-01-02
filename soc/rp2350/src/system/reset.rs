@@ -1,10 +1,52 @@
 //! RP2350 watchdog system and subsystem reset (datasheet §§5.2.4, 7.4, 12.9).
 
 use super::{usb_boot::Boot, *};
+use mimop_rp_common::{Dormant, Held, HoldChange, HoldPin};
 
 impl Rp2350System {
+    /// A pulse on RUN at the host's current step boundary.
     pub fn run_pin_reset(&mut self) {
-        self.chip_reset(18);
+        if !self.periph.sysctrl.xosc.power.held() {
+            self.chip_reset(18);
+        }
+    }
+
+    /// Whether the pin is low.
+    pub fn held(&self, pin: HoldPin) -> bool {
+        self.periph.sysctrl.xosc.power.holds(pin)
+    }
+
+    /// Changes a board pin that stops the chip while it is low.
+    pub fn hold(&mut self, pin: HoldPin, low: bool) {
+        let old = self.periph.sysctrl.xosc.power;
+        let (next, lost) = match old.hold(pin, low) {
+            HoldChange::None => return,
+            HoldChange::Reset(next) => (next, false),
+            HoldChange::PowerLoss(next) => (next, true),
+        };
+        if lost {
+            self.bus.sram_mut().as_mut_slice().fill(0);
+            let s = &mut self.periph.sysctrl;
+            s.usb.clear_ram();
+            s.bootram = Default::default();
+            s.rom.powman.lose_power();
+            if matches!(self.boot_mode, bootrom::BootMode::DirectElf) {
+                s.bootram.write(0, 0x4770, WriteKind::Normal); // bx lr
+            }
+            if self
+                .boot_target
+                .is_some_and(|t| (0x2000_0000..0x3000_0000).contains(&t.pc))
+            {
+                self.boot_target = None;
+            }
+            self.decode_cache = DecodeCache::new();
+            self.clear_block_cache();
+        }
+        let cold = lost || matches!(old, Dormant::Held(Held { cold: true, .. }));
+        self.chip_reset(if cold { 16 } else { 18 });
+        if next != Dormant::Running {
+            self.periph.sysctrl.xosc.power = next;
+        }
     }
 
     pub fn inject_brownout(&mut self) {
@@ -48,6 +90,12 @@ impl Rp2350System {
         }
         self.switch_ram();
         self.apply_reset_domains(0x01ff_ffff, 0);
+        // §9.7: the other resets leave the isolated pads as they are.
+        if bit <= 21 {
+            self.periph.io_bank0.pads.reset_latches();
+            self.periph.refresh_pad_input(0);
+            self.resolve_dirty_gpio();
+        }
         if bit == 26 {
             // §10.9.2 keeps POWMAN running during the nominal 120 µs reset.
             let ready = self.time().0 + crate::timer::SYS_CLK_HZ * 120 / 1_000_000;

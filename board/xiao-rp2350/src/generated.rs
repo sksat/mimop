@@ -46,6 +46,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [None, None, None, None],
     vbus: None,
     pixel: Some((23, 22)),
+    supply: None,
+    regulator_enable: false,
 };
 impl BoardMeta for XiaoRp2350Meta {
     const NAME: &'static str = "Seeed Studio XIAO RP2350";
@@ -75,6 +77,9 @@ impl Wiring for XiaoRp2350Wiring {
     const PIXEL: Option<(u8, u8)> = CONFIG.pixel;
     const ACTIVE_LOW: bool = CONFIG.leds[0].unwrap().1;
     type Adc = [Option<u32>; 3];
+    const VBUS: Option<u8> = CONFIG.vbus;
+    const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;
+    const REGULATOR_ENABLE: bool = CONFIG.regulator_enable;
     fn pin_by_name(name: &str) -> Option<u8> {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
             .or_else(|| CONFIG.names.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())).map(|(_,p)|*p))

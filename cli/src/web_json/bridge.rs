@@ -397,6 +397,11 @@ impl Emulator {
         result
     }
 
+    /// The pins that stop the chip, such as `run`, and that are low now.
+    pub fn held_pins(&self) -> Vec<&'static str> {
+        self.board.held_pins()
+    }
+
     /// The name of the USB drive that the board shows in BOOTSEL mode.
     pub fn boot_drive(&self) -> Option<&'static str> {
         self.board.boot_drive()
@@ -1977,7 +1982,7 @@ mod tests {
             .restore_state(&source.save_state(false).unwrap())
             .unwrap();
         assert_eq!(target.host_gpio_drives_json(), r#"{"2":"high"}"#);
-        assert_eq!(target.host_adc_inputs_json(), r#"{"0":1650}"#);
+        assert_eq!(target.host_adc_inputs_json(), r#"{"0":1650,"3":1567}"#);
     }
 
     #[test]

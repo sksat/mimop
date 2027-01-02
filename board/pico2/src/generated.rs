@@ -28,6 +28,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("GP20", 20),
         ("GP21", 21),
         ("GP22", 22),
+        ("GP24", 24),
         ("GP25", 25),
         ("GP26", 26),
         ("GP27", 27),
@@ -36,8 +37,10 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     ],
     leds: [Some((25, false)), None, None, None],
     buttons: [None, None, None, None],
-    vbus: None,
+    vbus: Some(24),
     pixel: None,
+    supply: Some(mimop::definition::SupplyConfig { name: "VSYS", channel: 3, divider: 3, millivolts: Some(4700) }),
+    regulator_enable: true,
 };
 impl Wiring for Pico2Wiring {
     const ID: &'static str = CONFIG.id;
@@ -47,6 +50,9 @@ impl Wiring for Pico2Wiring {
     const PIXEL: Option<(u8, u8)> = CONFIG.pixel;
     const ACTIVE_LOW: bool = CONFIG.leds[0].unwrap().1;
     type Adc = [Option<u32>; 4];
+    const VBUS: Option<u8> = CONFIG.vbus;
+    const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = CONFIG.supply;
+    const REGULATOR_ENABLE: bool = CONFIG.regulator_enable;
     fn pin_by_name(name: &str) -> Option<u8> {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
             .or_else(|| CONFIG.names.iter().find(|(n,_)|n.eq_ignore_ascii_case(name.trim())).map(|(_,p)|*p))

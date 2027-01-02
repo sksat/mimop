@@ -9,6 +9,7 @@ pub struct BoardTypeInfo {
     pub pins: Vec<(String, u8)>,
     pub gpio_count: u8,
     pub adc_channels: Vec<u8>,
+    pub supplies: Vec<String>,
     pub uart_ports: Vec<u8>,
     pub buttons: Vec<String>,
     pub ethernet: bool,
@@ -35,6 +36,7 @@ impl BoardTypeInfo {
                 .filter(|n| caps.adc_channels & (1 << n) != 0)
                 .map(|n| n as u8)
                 .collect(),
+            supplies: caps.supplies.into_iter().map(|s| s.name).collect(),
             uart_ports: (0..8)
                 .filter(|n| caps.paced_uart_ports & (1 << n) != 0)
                 .map(|n| n as u8)
@@ -60,6 +62,15 @@ fn union(items: impl IntoIterator<Item = String>) -> String {
             .collect::<Vec<_>>()
             .join(" |\n      ")
     }
+}
+
+/// ADC channels, and the voltages of the board that `s.adc` takes by name.
+fn channels(board: &BoardTypeInfo) -> String {
+    let mut all = numeric_union(board.adc_channels.iter().copied());
+    for name in &board.supplies {
+        all.push_str(&format!(" | {name:?}"));
+    }
+    all
 }
 
 fn numeric_union(items: impl IntoIterator<Item = u8>) -> String {
@@ -148,12 +159,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
             "AdcMap",
             boards
                 .iter()
-                .map(|b| {
-                    (
-                        b.name.as_str(),
-                        numeric_union(b.adc_channels.iter().copied()),
-                    )
-                })
+                .map(|b| (b.name.as_str(), channels(b)))
                 .collect(),
         ),
         (

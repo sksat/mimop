@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::watchdog::WatchdogCause;
+use mimop_rp_common::{Dormant, Held, HoldChange, HoldPin};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResetCause {
@@ -29,9 +30,45 @@ impl Rp2040System {
         }
     }
 
-    /// Apply rst_n_run at the host's current step boundary.
+    /// A pulse on RUN at the host's current step boundary.
     pub fn run_pin_reset(&mut self) {
+        if !self.periph.xosc.power.held() {
+            self.reset_with_cause(ResetCause::RunPin);
+        }
+    }
+
+    /// Whether the pin is low.
+    pub fn held(&self, pin: HoldPin) -> bool {
+        self.periph.xosc.power.holds(pin)
+    }
+
+    /// Changes a board pin that stops the chip while it is low.
+    pub fn hold(&mut self, pin: HoldPin, low: bool) {
+        let old = self.periph.xosc.power;
+        let (next, lost) = match old.hold(pin, low) {
+            HoldChange::None => return,
+            HoldChange::Reset(next) => (next, false),
+            HoldChange::PowerLoss(next) => (next, true),
+        };
+        if lost {
+            self.bus.sram_mut().as_mut_slice().fill(0);
+            self.periph.usb.clear_ram();
+            self.flush_code_caches();
+            if self
+                .boot_params
+                .as_ref()
+                .is_some_and(|p| (0x2000_0000..0x3000_0000).contains(&p.entry_point))
+            {
+                self.boot_params = None;
+            }
+        }
         self.reset_with_cause(ResetCause::RunPin);
+        if matches!(old, Dormant::Held(Held { cold: true, .. })) || lost {
+            self.periph.vreg = Vreg::new();
+        }
+        if next != Dormant::Running {
+            self.periph.xosc.power = next;
+        }
     }
 
     fn reset_with_cause(&mut self, cause: ResetCause) {

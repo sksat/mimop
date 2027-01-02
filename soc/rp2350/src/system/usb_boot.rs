@@ -135,6 +135,9 @@ impl Rp2350System {
 
     /// The name of the USB drive, while the chip is in BOOTSEL mode.
     pub fn boot_drive(&self) -> Option<&'static str> {
+        if self.periph.sysctrl.xosc.power.held() {
+            return None;
+        }
         let (pc, park) = match &self.core0 {
             CpuCore::Arm(core) => (core.reg.pc(), ARM_PARK),
             CpuCore::RiscV(hart) => (hart.pc(), hazard3::PARK),

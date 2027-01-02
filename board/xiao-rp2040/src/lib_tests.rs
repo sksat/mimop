@@ -79,7 +79,7 @@ mod board_io_detail_tests {
     #[test]
     fn bootsel_is_advertised_and_settable() {
         let mut board = XiaoRp2040::new();
-        assert_eq!(board.input_capabilities().buttons, vec!["bootsel"]);
+        assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "run"]);
         board.set_button("bootsel", true).unwrap();
         assert!(board.bootsel_pressed());
     }
@@ -139,7 +139,7 @@ mod board_io_detail_tests {
         assert_eq!(board.soc().core0.cpu.pc, 0x2000_0000);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
         assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 10), 0);
-        assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
+        assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "run", "key"]);
         board.step_one();
         assert!(board.soc().current_tick > tick);
     }

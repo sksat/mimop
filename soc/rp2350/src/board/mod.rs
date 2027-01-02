@@ -13,6 +13,10 @@ pub trait Wiring: Sized {
         mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30)
     }
     const ACTIVE_LOW: bool = false;
+    const VBUS: Option<u8> = None;
+    const SUPPLY: Option<mimop::definition::SupplyConfig<&'static str>> = None;
+    /// Whether the board has a 3V3_EN pin.
+    const REGULATOR_ENABLE: bool = false;
     type Adc: Copy
         + Default
         + AsRef<[Option<u32>]>
@@ -23,7 +27,73 @@ pub trait Wiring: Sized {
 impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
         self.config = Some(config);
+        self.connect_supply();
         self
+    }
+
+    fn hold_pins(&self) -> &'static [mimop_rp_common::HoldPin] {
+        use mimop_rp_common::HoldPin::{Enable, Run};
+        let enable = self
+            .config
+            .as_ref()
+            .map_or(W::REGULATOR_ENABLE, |c| c.regulator_enable);
+        if enable { &[Run, Enable] } else { &[Run] }
+    }
+
+    /// The voltage of the board that the ADC measures: name, channel, divider and initial value.
+    fn supply(&self) -> Option<(&str, u8, u8, Option<u32>)> {
+        match &self.config {
+            Some(c) => c
+                .supply
+                .as_ref()
+                .map(|s| (s.name.as_str(), s.channel, s.divider, s.millivolts)),
+            None => W::SUPPLY.map(|s| (s.name, s.channel, s.divider, s.millivolts)),
+        }
+    }
+
+    fn supplies(&self) -> Vec<mimop::board_io::Supply> {
+        self.supply()
+            .map(|(name, channel, divider, _)| mimop::board_io::Supply {
+                name: name.into(),
+                channel,
+                divider,
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Applies what the board itself puts on pins.
+    fn connect_supply(&mut self) {
+        if let Some((_, channel, divider, Some(mv))) = self.supply() {
+            let mv = (mv + u32::from(divider) / 2) / u32::from(divider);
+            let mv = *self.host_adc.as_mut()[usize::from(channel)].get_or_insert(mv);
+            self.system
+                .periph
+                .set_adc_channel_mv(usize::from(channel), mv);
+        }
+        if self.pin_drive().drive != 0 {
+            self.drive_pins();
+        }
+    }
+
+    /// The levels from the host, and VBUS on the pin that senses it.
+    fn pin_drive(&self) -> mimop::board_io::GpioDrive {
+        let mut drive = self.host_drive;
+        let vbus = self.config.as_ref().map_or(W::VBUS, |c| c.vbus);
+        if let Some(bit) = vbus.map(|pin| 1u64 << pin)
+            && drive.drive & bit == 0
+        {
+            drive.drive |= bit;
+            if self.system.cable_plugged() {
+                drive.level |= bit;
+            }
+        }
+        drive
+    }
+
+    fn drive_pins(&mut self) {
+        let drive = self.pin_drive();
+        self.system.set_gpio_drive(drive.drive, drive.level);
     }
 
     pub fn neopixel_power_on(&self) -> bool {
@@ -44,6 +114,7 @@ impl<W: Wiring> Board<W> {
 }
 use crate::system::{ArchSel, Rp2350System};
 use mimop::board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, UartRxAccept};
+use mimop::usb::UsbHost;
 
 const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 
@@ -107,6 +178,7 @@ impl<W: Wiring> Board<W> {
             firmware_fingerprint: None,
         };
         W::connect(&mut board);
+        board.connect_supply();
         Ok(board)
     }
     pub fn with_boot_mode(mode: crate::bootrom::BootMode) -> Result<Self, String> {
@@ -129,6 +201,7 @@ impl<W: Wiring> Board<W> {
             firmware_fingerprint: None,
         };
         W::connect(&mut board);
+        board.connect_supply();
         board
     }
 
@@ -158,6 +231,7 @@ impl<W: Wiring> Board<W> {
             host_adc: Default::default(),
         };
         W::connect(&mut board);
+        board.connect_supply();
         board
     }
 
@@ -174,8 +248,8 @@ impl<W: Wiring> Board<W> {
     fn prepare_load(&mut self) -> Result<(), String> {
         self.system.reset_for_load()?;
         W::connect(self);
-        self.system
-            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
+        self.connect_supply();
+        self.drive_pins();
         for (channel, millivolts) in self.host_adc.as_ref().iter().enumerate() {
             if let Some(mv) = millivolts {
                 self.system.periph.set_adc_channel_mv(channel, *mv);
@@ -326,6 +400,46 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 }
 
+impl<W: Wiring> UsbHost for Board<W> {
+    fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
+        self.system.bus_event(event)
+    }
+    fn submit(&mut self, transfer: mimop::usb::Transfer) -> Result<(), &'static str> {
+        self.system.submit(transfer)
+    }
+    fn result(&mut self) -> Option<Result<Vec<u8>, mimop::usb::Status>> {
+        self.system.result()
+    }
+    fn configurations(&self) -> &[Vec<u8>] {
+        self.system.configurations()
+    }
+    fn cable_plugged(&self) -> bool {
+        self.system.cable_plugged()
+    }
+    fn set_cable(&mut self, plugged: bool) {
+        self.system.set_cable(plugged);
+        self.drive_pins();
+    }
+    fn send_capacity(&self) -> usize {
+        self.system.send_capacity()
+    }
+    fn send(&mut self, bytes: &[u8]) -> usize {
+        self.system.send(bytes)
+    }
+    fn receive(&mut self) -> Vec<u8> {
+        self.system.receive()
+    }
+    fn set_dtr(&mut self, high: bool) {
+        self.system.set_dtr(high);
+    }
+    fn status(&self) -> mimop::usb::Status {
+        self.system.status()
+    }
+    fn extra_functions(&self) -> u8 {
+        self.system.extra_functions()
+    }
+}
+
 impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if self.system.uart_stopped(index) {
@@ -429,7 +543,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         )
     }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
-        Some(&mut self.system)
+        Some(self)
     }
     fn fault_capabilities(&self) -> mimop::fault::FaultCapabilities {
         use mimop::fault::UartLineError::{Break, Framing, Parity};
@@ -478,6 +592,13 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         }
     }
 
+    fn held_pins(&self) -> Vec<&'static str> {
+        self.hold_pins()
+            .iter()
+            .filter(|pin| self.system.held(**pin))
+            .map(|pin| pin.button())
+            .collect()
+    }
     fn boot_drive(&self) -> Option<&'static str> {
         self.system.boot_drive()
     }
@@ -492,7 +613,9 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
             gpio_drive_upper: 0,
-            buttons: std::iter::once("bootsel".to_string())
+            buttons: std::iter::once("bootsel")
+                .chain(self.hold_pins().iter().map(|pin| pin.button()))
+                .map(str::to_string)
                 .chain(self.config.iter().flat_map(|c| c.button_names()))
                 .collect(),
             adc_channels: (1 << self.host_adc.as_ref().len()) - 1,
@@ -501,6 +624,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             usb: true,
             can: 0,
             reset: true,
+            supplies: self.supplies(),
         }
     }
     fn reset(&mut self) -> Result<(), mimop::board_io::InputError> {
@@ -515,6 +639,12 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             .and_then(|c| c.button_drive(name, pressed))
         {
             return self.drive_gpio(pin, level);
+        }
+        if let Some(hold) = mimop_rp_common::HoldPin::from_button(name)
+            && self.hold_pins().contains(&hold)
+        {
+            self.system.hold(hold, pressed);
+            return Ok(());
         }
         if name.eq_ignore_ascii_case("bootsel") {
             self.system.set_bootsel(pressed);
@@ -549,8 +679,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
                 self.host_drive.level &= !bit;
             }
         }
-        self.system
-            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
+        self.drive_pins();
         Ok(())
     }
     fn set_adc_voltage(

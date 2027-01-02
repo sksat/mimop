@@ -248,6 +248,14 @@ impl Powman {
         self.epoch = now;
     }
 
+    pub(crate) fn lose_power(&mut self) {
+        *self = Self {
+            pins: self.pins,
+            debug_request: self.debug_request,
+            ..Self::default()
+        };
+    }
+
     pub(crate) fn rescue(&mut self) {
         self.record_reset(21);
     }

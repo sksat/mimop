@@ -58,6 +58,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [None, None, None, None],
     vbus: None,
     pixel: None,
+    supply: None,
+    regulator_enable: false,
 };
 impl Wiring for ArduinoUnoWiring {
     const ID: &'static str = CONFIG.id;

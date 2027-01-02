@@ -460,7 +460,15 @@ impl Host {
                 Action::Temperature(field(v, "celsius")?.as_f64().ok_or("invalid temperature")?)
             }
             "adc" => {
-                let channel = small(v, "channel")?;
+                let (channel, divider) = match field(v, "channel")?.as_str() {
+                    Some(name) => {
+                        let s = caps
+                            .supply(name)
+                            .ok_or_else(|| format!("unsupported supply {name}"))?;
+                        (s.channel, s.divider)
+                    }
+                    None => (small(v, "channel")?, 1),
+                };
                 let volts = field(v, "volts")?.as_f64().ok_or("invalid voltage")?;
                 if channel >= 32
                     || caps.adc_channels & (1u32 << channel) == 0
@@ -470,7 +478,10 @@ impl Host {
                 {
                     return Err("invalid ADC input".into());
                 }
-                Action::Adc { channel, volts }
+                Action::Adc {
+                    channel,
+                    volts: volts / f64::from(divider),
+                }
             }
             "uart" => {
                 let port = small(v, "port")?;

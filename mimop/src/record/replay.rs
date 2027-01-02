@@ -50,6 +50,7 @@ impl InputSchedule {
                 Action::Adc { channel, .. } => {
                     *channel >= 32 || caps.adc_channels & (1u32 << channel) == 0
                 }
+                Action::Supply { name, .. } => caps.supply(name).is_none(),
                 Action::Uart { port, .. } => {
                     *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
                 }
@@ -234,6 +235,13 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Temperature(c) => board.set_temperature(*c)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
+        Action::Supply { name, volts } => {
+            let caps = board.input_capabilities();
+            let supply = caps
+                .supply(name)
+                .ok_or_else(|| InputError::InvalidArgument(format!("supply {name}")))?;
+            board.set_adc_voltage(supply.channel, volts / f64::from(supply.divider))?
+        }
         Action::Can(x) => x
             .apply(
                 board

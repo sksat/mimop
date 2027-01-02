@@ -3416,6 +3416,9 @@ impl Rp2350System {
     }
     fn waiting_external(&self) -> bool {
         let p = &self.periph.sysctrl.rom.powman;
+        if self.periph.sysctrl.xosc.power.held() {
+            return true;
+        }
         if p.powered_down() {
             return p.wake() == 0 && p.deadline() == u64::MAX;
         }
@@ -3437,6 +3440,8 @@ impl Rp2350System {
             self.waiting_external()
                 .then_some(if self.periph.sysctrl.rom.powman.powered_down() {
                     "POWMAN P1 waiting for external input"
+                } else if self.periph.sysctrl.xosc.power.held() {
+                    mimop_rp_common::Dormant::HELD
                 } else if self.clock_lost() {
                     mimop_rp_common::Dormant::CLOCK_LOST
                 } else {
@@ -3550,6 +3555,10 @@ impl Rp2350System {
         next.periph.sysctrl.usb = std::mem::take(&mut self.periph.sysctrl.usb);
         next.periph.sysctrl.usb.reset();
         next.periph.schedule_usb(0);
+        let power = self.periph.sysctrl.xosc.power;
+        if power.held() {
+            next.periph.sysctrl.xosc.power = power;
+        }
         *self = next;
         Ok(())
     }

@@ -7187,6 +7187,7 @@ impl Rp2040System {
     }
     fn waiting_external(&self) -> bool {
         self.clock_lost()
+            || self.periph.xosc.power.held()
             || self.periph.xosc.power.waiting()
                 && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())
                 && self.periph.io_bank0.pending_pins(2) == 0
@@ -7200,6 +7201,8 @@ impl Rp2040System {
             use mimop_rp_common::Dormant;
             self.waiting_external().then_some(if self.clock_lost() {
                 Dormant::CLOCK_LOST
+            } else if self.periph.xosc.power.held() {
+                Dormant::HELD
             } else {
                 Dormant::EXTERNAL_WAIT
             })

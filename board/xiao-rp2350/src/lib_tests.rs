@@ -539,7 +539,7 @@ mod board_io_detail_tests {
     #[test]
     fn bootsel_during_a_reset_shows_the_usb_drive() {
         let mut board = XiaoRp2350::new();
-        assert_eq!(board.input_capabilities().buttons, ["bootsel"]);
+        assert_eq!(board.input_capabilities().buttons, ["bootsel", "run"]);
         assert!(board.copy_to_boot_drive(&[]).is_err());
         board.set_button("bootsel", true).unwrap();
         board.reset().unwrap();

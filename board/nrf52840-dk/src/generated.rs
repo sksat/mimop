@@ -89,6 +89,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [Some(mimop::definition::ButtonConfig { name: "B1", gpio: 11, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B2", gpio: 12, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B3", gpio: 24, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B4", gpio: 25, pressed_low: true })],
     vbus: None,
     pixel: None,
+    supply: None,
+    regulator_enable: false,
 };
 pub const LEDS: [u8; 4] = [13, 14, 15, 16];
 impl Wiring for Nrf52840DkWiring {

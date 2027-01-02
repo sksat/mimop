@@ -37,6 +37,15 @@ impl PadBank {
             ..Self::rp2040()
         }
     }
+    /// Isolates every RP2350 pad in its reset state (§9.7).
+    pub fn reset_latches(&mut self) {
+        *self = Self {
+            mask: self.mask,
+            level: self.level,
+            e9: self.e9,
+            ..Self::rp2350()
+        };
+    }
     pub fn external(&mut self, mask: u64, level: u64) {
         self.mask = mask;
         self.level = level & mask;

@@ -66,8 +66,82 @@ pub enum Dormant {
     PowerDown,
     /// `clk_sys` has no running source. The clocks change next at this tick.
     ClockLost(u64),
+    /// The board keeps the chip in reset or without power.
+    Held(Held),
+}
+/// What holds a chip, from the pins of the board.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Held {
+    pub run: bool,
+    pub enable: bool,
+    /// The chip had no power since it last ran.
+    pub cold: bool,
+}
+/// A board pin that stops the chip while it is low.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldPin {
+    /// The reset input of the chip.
+    Run,
+    /// The enable input of the regulator that supplies the chip.
+    Enable,
+}
+impl HoldPin {
+    /// The name of the button that pulls this pin low.
+    pub fn button(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Enable => "3v3_en",
+        }
+    }
+    pub fn from_button(name: &str) -> Option<Self> {
+        [Self::Run, Self::Enable]
+            .into_iter()
+            .find(|pin| name.eq_ignore_ascii_case(pin.button()))
+    }
+}
+/// What a chip does when one of its [`HoldPin`]s changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldChange {
+    None,
+    /// The reset starts or ends, and the chip stays in the given state.
+    Reset(Dormant),
+    /// The chip loses its memory first.
+    PowerLoss(Dormant),
 }
 impl Dormant {
+    pub fn held(self) -> bool {
+        matches!(self, Self::Held(_))
+    }
+    pub fn holds(self, pin: HoldPin) -> bool {
+        match (self, pin) {
+            (Self::Held(held), HoldPin::Run) => held.run,
+            (Self::Held(held), HoldPin::Enable) => held.enable,
+            _ => false,
+        }
+    }
+    pub fn hold(self, pin: HoldPin, low: bool) -> HoldChange {
+        let old = match self {
+            Self::Held(held) => held,
+            _ => Held::default(),
+        };
+        let mut new = old;
+        match pin {
+            HoldPin::Run => new.run = low,
+            HoldPin::Enable => new.enable = low,
+        }
+        new.cold |= new.enable;
+        if new == old {
+            HoldChange::None
+        } else if !new.run && !new.enable {
+            HoldChange::Reset(Self::Running)
+        } else if new.cold && !old.cold {
+            HoldChange::PowerLoss(Self::Held(new))
+        } else {
+            HoldChange::Reset(Self::Held(new))
+        }
+    }
+    pub const HELD: &'static str =
+        "the RUN or 3V3_EN pin is low. The chip starts when the pin is released";
     pub const CLOCK_LOST: &'static str = "clk_sys is stopped because its source is not running. Only a reset with RUN or a power cycle restarts the chip";
     pub const EXTERNAL_WAIT: &'static str = "DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped";
     pub fn waiting(self) -> bool {

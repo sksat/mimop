@@ -23,6 +23,12 @@ pub struct Link<const MHZ: u64> {
     #[serde(skip)]
     pub irq: bool,
 }
+impl<const MHZ: u64> Link<MHZ> {
+    /// The USB RAM of a chip that had no power.
+    pub fn clear_ram(&mut self) {
+        self.device.dpram_mut().fill(0);
+    }
+}
 impl<const MHZ: u64> Default for Link<MHZ> {
     fn default() -> Self {
         Self {

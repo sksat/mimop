@@ -171,6 +171,15 @@ impl EmulatorBridge {
         Ok(())
     }
 
+    /// The pins that stop the chip, such as `run`, and that are low now.
+    pub fn held_pins(&self) -> Vec<String> {
+        self.system
+            .held_pins()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
     /// The name of the USB drive that the board shows in BOOTSEL mode.
     pub fn boot_drive(&self) -> Option<String> {
         self.system.boot_drive().map(Into::into)
@@ -909,10 +918,13 @@ mod tests {
     #[test]
     fn host_adc_inputs_follow_injection() {
         let mut bridge = EmulatorBridge::new("pico").unwrap();
-        assert_eq!(bridge.host_adc_inputs_json(), "{}");
+        assert_eq!(bridge.host_adc_inputs_json(), "{\"3\":1567}"); // VSYS
         bridge.set_adc_millivolts(0, 1650).unwrap();
         bridge.set_adc_millivolts(2, 3300).unwrap();
-        assert_eq!(bridge.host_adc_inputs_json(), "{\"0\":1650,\"2\":3300}");
+        assert_eq!(
+            bridge.host_adc_inputs_json(),
+            "{\"0\":1650,\"2\":3300,\"3\":1567}"
+        );
     }
 
     #[cfg(feature = "scenario")]

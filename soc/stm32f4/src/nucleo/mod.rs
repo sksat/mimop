@@ -580,6 +580,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
             usb: false,
             can: if B::Chip::NAME == "Stm32f446" { 2 } else { 0 },
             reset: true,
+            supplies: Vec::new(),
         }
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {

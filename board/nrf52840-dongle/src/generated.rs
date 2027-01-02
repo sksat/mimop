@@ -37,6 +37,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [Some(mimop::definition::ButtonConfig { name: "SW1", gpio: 38, pressed_low: true }), None, None, None],
     vbus: None,
     pixel: None,
+    supply: None,
+    regulator_enable: false,
 };
 pub const LEDS: [u8; 4] = [6, 8, 41, 12];
 impl Wiring for Nrf52840DongleWiring {

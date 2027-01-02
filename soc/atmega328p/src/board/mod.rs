@@ -685,6 +685,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             ethernet: false,
             usb: false,
             can: 0,
+            supplies: Vec::new(),
             reset: true,
         }
     }

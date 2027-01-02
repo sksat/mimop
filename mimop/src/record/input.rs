@@ -126,6 +126,11 @@ pub enum Action {
         channel: u8,
         volts: f64,
     },
+    /// A voltage of the board that an ADC channel measures, such as VSYS.
+    Supply {
+        name: String,
+        volts: f64,
+    },
     Reset,
     Fault(Fault),
 }
@@ -186,7 +191,7 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     i2c: Option<crate::board_io::I2cTransfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    adc: Option<u8>,
+    adc: Option<RawPin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -580,7 +585,10 @@ impl InputScript {
                     if !volts.is_finite() {
                         return Err("volts must be finite".into());
                     }
-                    Action::Adc { channel, volts }
+                    match channel {
+                        RawPin::Number(channel) => Action::Adc { channel, volts },
+                        RawPin::Name(name) => Action::Supply { name, volts },
+                    }
                 } else {
                     if r.reset != Some(true)
                         || r.level.is_some()
@@ -729,7 +737,11 @@ impl InputScript {
                     }
                     Action::Temperature(c) => r.temperature = Some(*c),
                     Action::Adc { channel, volts } => {
-                        r.adc = Some(*channel);
+                        r.adc = Some(RawPin::Number(*channel));
+                        r.volts = Some(*volts)
+                    }
+                    Action::Supply { name, volts } => {
+                        r.adc = Some(RawPin::Name(name.clone()));
                         r.volts = Some(*volts)
                     }
                     Action::Can(x) => r.can = Some(x.clone()),

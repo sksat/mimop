@@ -330,8 +330,8 @@ declare module "mimop-scenario" {
     "nucleo-h743zi2": 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31;
     "nucleo-h753zi": 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31;
     "nucleo-l476rg": 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
-    "pico": 0 | 1 | 2 | 3;
-    "pico2": 0 | 1 | 2 | 3;
+    "pico": 0 | 1 | 2 | 3 | "VSYS";
+    "pico2": 0 | 1 | 2 | 3 | "VSYS";
     "xiao-ch32x035": 0 | 1 | 2 | 3 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 13;
     "xiao-nrf52840": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
     "xiao-rp2040": 0 | 1 | 2 | 3;
@@ -368,12 +368,12 @@ declare module "mimop-scenario" {
     "nucleo-h743zi2": "B1";
     "nucleo-h753zi": "B1";
     "nucleo-l476rg": "B1";
-    "pico": "bootsel";
-    "pico2": "bootsel";
+    "pico": "3v3_en" | "bootsel" | "run";
+    "pico2": "3v3_en" | "bootsel" | "run";
     "xiao-ch32x035": "B" | "R";
     "xiao-nrf52840": never;
-    "xiao-rp2040": "bootsel";
-    "xiao-rp2350": "bootsel";
+    "xiao-rp2040": "bootsel" | "run";
+    "xiao-rp2350": "bootsel" | "run";
   }
   export interface CanMap {
     "arduino-nano": never;

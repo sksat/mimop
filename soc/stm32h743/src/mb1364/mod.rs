@@ -650,6 +650,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
             ethernet: self.system.bus().ethernet_pads().is_some(),
             usb: true,
             can: 2,
+            supplies: Vec::new(),
             reset: true,
         }
     }

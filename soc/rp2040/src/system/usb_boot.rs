@@ -24,6 +24,9 @@ const MAGIC: u32 = 0xb007_c0d3;
 impl Rp2040System {
     /// The name of the USB drive, while the chip is in BOOTSEL mode.
     pub fn boot_drive(&self) -> Option<&'static str> {
+        if self.periph.xosc.power.held() {
+            return None;
+        }
         let cpu = &self.core0.cpu;
         let shown = match self.boot_mode {
             BootMode::DirectElf => {

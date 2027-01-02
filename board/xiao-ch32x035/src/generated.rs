@@ -62,6 +62,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [Some(mimop::definition::ButtonConfig { name: "R", gpio: 28, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B", gpio: 49, pressed_low: false }), None, None],
     vbus: None,
     pixel: None,
+    supply: None,
+    regulator_enable: false,
 };
 impl Wiring for XiaoCh32x035Wiring {
     const ID: &'static str = CONFIG.id;

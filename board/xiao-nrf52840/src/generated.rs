@@ -51,6 +51,8 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     buttons: [None, None, None, None],
     vbus: None,
     pixel: None,
+    supply: None,
+    regulator_enable: false,
 };
 pub const LEDS: [u8; 3] = [26, 30, 6];
 pub const DIGITAL: [u8; 11] = [2, 3, 28, 29, 4, 5, 43, 44, 45, 46, 47];
