@@ -16,9 +16,19 @@ use crate::toolchain::require_toolchain_or_skip;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Convert flash PT_LOAD data to RP2040-family UF2 blocks. Each block holds one aligned flash
-/// page, which is the only form that the boot ROM accepts (RP2040 §2.8.5.3).
+/// UF2 family of Secure Arm images for the RP2350 (§5.5.3).
+pub const UF2_RP2350_ARM_S: u32 = 0xe48b_ff59;
+/// UF2 family of RISC-V images for the RP2350 (§5.5.3).
+pub const UF2_RP2350_RISCV: u32 = 0xe48b_ff5a;
+
+/// Convert flash PT_LOAD data to RP2040-family UF2 blocks.
 pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
+    elf_to_uf2_family(elf_data, 0xe48b_ff56)
+}
+
+/// Convert flash PT_LOAD data to UF2 blocks. Each block holds one aligned flash page, which is
+/// the only form that the boot ROMs accept (RP2040 §2.8.5.3, RP2350 §5.5.2).
+pub fn elf_to_uf2_family(elf_data: &[u8], family: u32) -> Result<Vec<u8>, String> {
     use object::LittleEndian;
     use object::elf::{FileHeader32, PT_LOAD};
     use object::read::elf::{FileHeader, ProgramHeader};
@@ -62,7 +72,7 @@ pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
             (16, 256),
             (20, index as u32),
             (24, count),
-            (28, 0xe48b_ff56),
+            (28, family),
             (508, 0x0ab1_6f30),
         ] {
             block[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
