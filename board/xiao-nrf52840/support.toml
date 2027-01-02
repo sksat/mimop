@@ -1,0 +1,59 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "XIAO nRF52840"
+
+[[part]]
+name = "LED"
+status = "full"
+details = "red P0.26, green P0.30, blue P0.06, all active low"
+
+[[part]]
+name = "UART 0"
+status = "full"
+details = "UART0 or UARTE0, TX D6, RX D7"
+
+[[part]]
+name = "UART 1"
+status = "full"
+details = "UARTE1"
+
+[[part]]
+name = "USB"
+status = "full"
+details = "[Serial port of the firmware](docs/connecting.md#usb-serial-port)"
+
+[[part]]
+name = "Flash chip"
+status = "full"
+details = "QSPI, 2 MB Puya P25Q16H"
+
+[[part]]
+name = "[SPI and I2C targets](docs/connecting.md#nrf52840-serial-wiring)"
+status = "full"
+details = "SPIS0–2 and TWIS0–1"
+
+[[part]]
+name = "Reset button"
+status = "full"
+
+[[part]]
+name = "NFC antenna pads"
+status = "full"
+details = "P0.09 and P0.10"
+
+[[part]]
+name = "Battery voltage"
+status = "missing"
+details = "P0.31, switched by P0.14. ADC input 7 reads the voltage given with `--input`"
+
+[[part]]
+name = "Battery charger and its LED"
+status = "missing"
+
+[[part]]
+name = "UF2 boot loader"
+status = "missing"
+
+[[part]]
+name = "Motion sensor and microphone of the Sense version"
+status = "missing"

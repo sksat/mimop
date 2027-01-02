@@ -239,19 +239,19 @@ fn mask_rom_errata_require_matching_rom() {
     }
 }
 
-/// docs/mcu.md lists every registered erratum with its revisions and the state of its model.
+/// The page of each MCU lists every registered erratum with its revisions and the state of its model.
 #[test]
 fn documented_errata_match_the_registries() {
     use mimop::errata::ModelStatus;
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/mcu.md");
-    let text = std::fs::read_to_string(path).unwrap();
     for (chip, registry) in [
         ("ATmega328P", &mimop_atmega328p::errata::REGISTRY),
         ("RP2040", &mimop_rp2040::errata::REGISTRY),
         ("RP2350", &mimop_rp2350::errata::REGISTRY),
     ] {
-        let heading = format!("\n### {chip} errata\n");
-        let section = text.split_once(&heading).expect(&heading).1;
+        let page = format!("../docs/mcu/{}.md", chip.to_lowercase());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(page);
+        let text = std::fs::read_to_string(path).unwrap();
+        let section = text.split_once("\n## Errata\n").expect(chip).1;
         let section = section.split("\n#").next().unwrap();
         let documented: Vec<[&str; 3]> = section
             .lines()

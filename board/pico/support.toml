@@ -1,0 +1,48 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "Raspberry Pi Pico"
+
+[[part]]
+name = "LED"
+status = "full"
+details = "GPIO25"
+
+[[part]]
+name = "UART 0"
+status = "full"
+details = "UART0, on the pins that the firmware selects"
+
+[[part]]
+name = "UART 1"
+status = "full"
+details = "UART1, on the pins that the firmware selects"
+
+[[part]]
+name = "USB"
+status = "partial"
+details = "[Serial port of the firmware](docs/connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](docs/mcu/raspberry-pi.md#usb-device)"
+
+[[part]]
+name = "Flash chip"
+status = "full"
+details = "2 MB Winbond W25Q16JV"
+
+[[part]]
+name = "BOOTSEL button"
+status = "full"
+details = "Firmware can read it, and holding it during a reset starts [BOOTSEL mode](docs/mcu/raspberry-pi.md#usb-boot)"
+
+[[part]]
+name = "RUN pin"
+status = "full"
+details = "Resets the chip, and stops it while it is [held low](docs/boards/raspberry-pi.md#run-3v3_en-and-vsys)"
+
+[[part]]
+name = "VSYS measurement"
+status = "full"
+details = "ADC channel 3 (GPIO29) reads a third of VSYS, 4.7 V unless [set](docs/boards/raspberry-pi.md#run-3v3_en-and-vsys)"
+
+[[part]]
+name = "Regulator"
+status = "full"
+details = "[3V3_EN low](docs/boards/raspberry-pi.md#run-3v3_en-and-vsys) switches the chip off. The power-save pin (GPIO23) only changes the ripple of the supply, and the supply of mimop has none"

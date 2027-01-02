@@ -1,0 +1,59 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "Nucleo-H743ZI2"
+
+[[part]]
+name = "LED"
+status = "full"
+details = "LD1 on PB0, LD2 on PE1, LD3 on PB14"
+
+[[part]]
+name = "User button"
+status = "full"
+details = "B1 on PC13"
+
+[[part]]
+name = "Reset button"
+status = "full"
+
+[[part]]
+name = "UART 0"
+status = "full"
+details = "USART3 on PD8 and PD9, connected to the ST-LINK virtual COM port"
+
+[[part]]
+name = "Ethernet"
+status = "full"
+details = "LAN8742A PHY on RMII. [Connect it with `--ethernet`](docs/connecting.md#ethernet)"
+
+[[part]]
+name = "Ethernet connector LEDs"
+status = "missing"
+
+[[part]]
+name = "USB"
+status = "partial"
+details = "Connector CN13. [Serial port of the firmware](docs/connecting.md#usb-serial-port). Firmware cannot switch or measure VBUS (PD10, PG7, PA9), and the connector does not act as a host"
+
+[[part]]
+name = "8 MHz clock from the ST-LINK"
+status = "full"
+details = "`--st-link-mco off` disconnects it"
+
+[[part]]
+name = "32.768 kHz crystal"
+status = "full"
+
+[[part]]
+name = "BOOT0 pin"
+status = "missing"
+details = "The chip starts from its flash"
+
+[[part]]
+name = "SWO"
+status = "missing"
+details = "PB3"
+
+[[part]]
+name = "Communication, power and USB fault LEDs"
+status = "missing"

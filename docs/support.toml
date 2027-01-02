@@ -1,4 +1,4 @@
-# The functions mimop can emulate, by table of docs/mcu.md, and the README row each one counts
+# The functions mimop can emulate, by table of the pages in docs/mcu/, and the README row each one counts
 # towards. The state of each chip is in support*.toml of its SoC crate. After a change, run
 # `python3 scripts/support.py`.
 [[chip]]
@@ -262,7 +262,7 @@ id = "other"
 en = "Other functions"
 ja = "その他の機能"
 
-# Functions of the README matrix without a row in docs/mcu.md.
+# Functions of the README matrix without a row in these tables.
 [[table]]
 id = "core"
 optional = true
@@ -281,29 +281,6 @@ gdb = { name = "GDB", row = "gdb" }
 probe-rs = { name = "probe-rs", row = "probe-rs", link = "docs/debugging.md#probe-rs-and-humility" }
 revisions = { name = "Chip revision selection", row = "revisions" }
 errata = { name = "Errata", row = "errata" }
-
-[[table]]
-id = "rp-usb"
-chips = [["rp2040"], ["rp2350"]]
-first = "Device function"
-details = "Scope and gaps"
-[table.feature]
-registers = { name = "ADDR_ENDP, MAIN_CTRL, SIE_CTRL and SIE_STATUS", row = "usb-device", note = "Address, enable, SETUP, EP0 controls and status. No simulation timing or serial line sampling" }
-endpoints = { name = "Endpoint enable, type, interrupt enables, aligned base", row = "usb-device", note = "Control, bulk and interrupt use handshakes. Isochronous endpoints skip them" }
-buffers = { name = "Both buffer halves", row = "usb-device", note = "FULL, LAST, PID, AVAILABLE, length, selector reset and STALL. EP0 buffers start at 0x100" }
-isochronous = { name = "Isochronous data and buffer 1 offset", row = "usb-device", note = "Up to 1023 bytes, DATA0, strides of 128, 256, 512 or 1024 bytes" }
-buffer-status = { name = "BUFF_STATUS, BUFF_CPU_SHOULD_HANDLE", row = "usb-device", note = "Per-buffer and per-pair completion, queued second completion on clear" }
-abort-and-stall = { name = "EP_ABORT, EP_ABORT_DONE, EP_STALL_ARM, EP_STATUS_STALL_NAK", row = "usb-device", note = "Per direction, abort cancels pending ownership immediately, SETUP disarms EP0" }
-interrupts = { name = "SOF_RD, INTR, INTE, INTF, INTS", row = "usb-device", note = "Frame read clears SOF, status sources, mask and force" }
-bus-events = { name = "Bus reset, suspend and resume", row = "usb-device", note = "Reset clears address and selectors. Three milliseconds without SOF suspends the device. Host and device resume restart frames. No K signalling duration" }
-errors = { name = "Transaction errors", row = "usb-device", note = "Overflow, PID and missing ACK. Inject CRC, bit stuffing, sequence and timeout errors during a pending transaction. No bitstream decoding" }
-muxing-and-power = { name = "USB_MUXING, USB_PWR", row = "usb-device", note = "VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. VBUS output override, external PHY and digital pad routing warn" }
-phy-direct = { name = "USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM", row = "usb-device", note = "Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. Pull-down overrides, trim and slew adjustments warn. No overvoltage or current limits" }
-clocks-and-wake = { name = "Clocks and wake", row = "usb-device", note = "Loss of 48 MHz detaches the link. IRQ delivery depends on clock gates. RP2350 DP/DM can wake DORMANT through GPIO bank 1. No phase model or LPOSC recovery" }
-phy-pads = { name = "PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING", row = "usb-device", note = "Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing" }
-debug-registers = { name = "SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG", row = "usb-device", note = "Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable" }
-endpoint-errors = { name = "Short OUT, EP_TX_ERROR, EP_RX_ERROR", row = "usb-device", note = "Short packet stop, timeout count and sequence/transaction flags. No serial decode stages" }
-virtual-host = { name = "Virtual host", row = "usb-device", note = "All configuration descriptors, raw transfers, HID and single-sector bulk-only storage. No automatic class discovery beyond CDC, hub support or error recovery for storage" }
 
 [[table]]
 id = "rp-cores"
@@ -420,12 +397,35 @@ infrastructure-gates = { name = "Infrastructure gates, PSM and wake timing", row
 powman = { name = "POWMAN P0 and P1: cores and SRAM lose power", row = "sleep" }
 
 [[table]]
+id = "rp-usb"
+chips = [["rp2040"], ["rp2350"]]
+first = "Device function"
+details = "Scope and gaps"
+[table.feature]
+registers = { name = "ADDR_ENDP, MAIN_CTRL, SIE_CTRL and SIE_STATUS", row = "usb-device", note = "Address, enable, SETUP, EP0 controls and status. No simulation timing or serial line sampling" }
+endpoints = { name = "Endpoint enable, type, interrupt enables, aligned base", row = "usb-device", note = "Control, bulk and interrupt use handshakes. Isochronous endpoints skip them" }
+buffers = { name = "Both buffer halves", row = "usb-device", note = "FULL, LAST, PID, AVAILABLE, length, selector reset and STALL. EP0 buffers start at 0x100" }
+isochronous = { name = "Isochronous data and buffer 1 offset", row = "usb-device", note = "Up to 1023 bytes, DATA0, strides of 128, 256, 512 or 1024 bytes" }
+buffer-status = { name = "BUFF_STATUS, BUFF_CPU_SHOULD_HANDLE", row = "usb-device", note = "Per-buffer and per-pair completion, queued second completion on clear" }
+abort-and-stall = { name = "EP_ABORT, EP_ABORT_DONE, EP_STALL_ARM, EP_STATUS_STALL_NAK", row = "usb-device", note = "Per direction, abort cancels pending ownership immediately, SETUP disarms EP0" }
+interrupts = { name = "SOF_RD, INTR, INTE, INTF, INTS", row = "usb-device", note = "Frame read clears SOF, status sources, mask and force" }
+bus-events = { name = "Bus reset, suspend and resume", row = "usb-device", note = "Reset clears address and selectors. Three milliseconds without SOF suspends the device. Host and device resume restart frames. No K signalling duration" }
+errors = { name = "Transaction errors", row = "usb-device", note = "Overflow, PID and missing ACK. Inject CRC, bit stuffing, sequence and timeout errors during a pending transaction. No bitstream decoding" }
+muxing-and-power = { name = "USB_MUXING, USB_PWR", row = "usb-device", note = "VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. VBUS output override, external PHY and digital pad routing warn" }
+phy-direct = { name = "USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM", row = "usb-device", note = "Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. Pull-down overrides, trim and slew adjustments warn. No overvoltage or current limits" }
+clocks-and-wake = { name = "Clocks and wake", row = "usb-device", note = "Loss of 48 MHz detaches the link. IRQ delivery depends on clock gates. RP2350 DP/DM can wake DORMANT through GPIO bank 1. No phase model or LPOSC recovery" }
+phy-pads = { name = "PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING", row = "usb-device", note = "Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing" }
+debug-registers = { name = "SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG", row = "usb-device", note = "Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable" }
+endpoint-errors = { name = "Short OUT, EP_TX_ERROR, EP_RX_ERROR", row = "usb-device", note = "Short packet stop, timeout count and sequence/transaction flags. No serial decode stages" }
+virtual-host = { name = "Virtual host", row = "usb-device", note = "All configuration descriptors, raw transfers, HID and single-sector bulk-only storage. No automatic class discovery beyond CDC, hub support or error recovery for storage" }
+
+[[table]]
 id = "rp-other"
 chips = [["rp2040"], ["rp2350"]]
 [table.feature]
 timers-adc-watchdog = { name = "Timers, PWM, ADC, watchdog", row = ["timer", "adc", "watchdog"] }
 rtc = { name = "RTC", row = "rtc" }
-usb-device = { name = "[USB device](#usb-device)", sum = "rp-usb" }
+usb-device = { name = "[USB device](docs/mcu/raspberry-pi.md#usb-device)", sum = "rp-usb" }
 usb-host = { name = "USB host", row = "usb-host" }
 sha256 = { name = "SHA-256", row = "other" }
 trng = { name = "TRNG (deterministic numbers)", row = "other" }

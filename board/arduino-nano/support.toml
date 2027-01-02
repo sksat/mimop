@@ -1,0 +1,32 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "Arduino Nano"
+
+[[part]]
+name = "LED `L`"
+status = "full"
+details = "D13"
+
+[[part]]
+name = "Reset button"
+status = "full"
+
+[[part]]
+name = "UART 0"
+status = "full"
+details = "USART0 on D0 (RX) and D1 (TX)"
+
+[[part]]
+name = "USB serial converter"
+status = "partial"
+details = "FT232RL. Serial data passes through. Opening the port does not reset the board, and the TX and RX LEDs stay dark"
+
+[[part]]
+name = "Bootloader"
+status = "missing"
+details = "A sketch starts at address 0. The [fuse options](docs/mcu/atmega328p.md#fuses-and-the-boot-section) can select the boot section for a bootloader of your own"
+
+[[part]]
+name = "AREF pin"
+status = "missing"
+details = "The ADC reference is always 5 V"

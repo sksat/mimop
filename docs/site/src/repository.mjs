@@ -1,4 +1,4 @@
-// The pages are the README and docs/*.md, unchanged. GitHub shows the same files, so
+// The pages are the README and docs/**/*.md, unchanged. GitHub shows the same files, so
 // they have no front matter and their links are relative to the repository.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -16,14 +16,14 @@ const NOT_FOR_USERS = new Set(["docs/RELEASING.md"]);
 /** The page of a file, or undefined for a file that only GitHub shows. */
 function page(file) {
   if (file in HOME) return HOME[file];
-  const name = /^docs\/([^/]+)\.md$/.exec(file)?.[1];
+  const name = /^docs\/((?:mcu\/|boards\/)?[^/]+)\.md$/.exec(file)?.[1];
   return NOT_FOR_USERS.has(file) ? undefined : name;
 }
 
 export function repositoryDocs() {
   const files = glob({
     base: ROOT,
-    pattern: [...Object.keys(HOME), "docs/*.md", ...[...NOT_FOR_USERS].map((file) => `!${file}`)],
+    pattern: [...Object.keys(HOME), "docs/*.md", "docs/{mcu,boards}/*.md", ...[...NOT_FOR_USERS].map((file) => `!${file}`)],
     generateId: ({ entry }) => page(entry),
   });
   return {

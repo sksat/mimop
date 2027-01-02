@@ -21,7 +21,7 @@ for (const [file, html] of pages) {
   }
 }
 // Headings of the Markdown pages are those of the HTML page beside them.
-const sources = globSync("docs/*.{md,txt}", { cwd: root });
+const sources = globSync("docs/**/*.{md,txt}", { cwd: root });
 for (const file of sources) {
   for (const [, url] of readFileSync(path.join(root, file), "utf8").matchAll(/(https:\/\/mimop\.dev\/docs\/[^\s)>"`]*)/g)) {
     const to = new URL(url);

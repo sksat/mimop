@@ -14,7 +14,7 @@ mimop serve fw.elf --board ./board.toml
 
 Use `Status`, `PB3` or `lamp` for the same pin. In a project, put
 `type = "./board.toml"` in the board entry in `mimop.toml`. See the
-[board guide](../../docs/boards.md#define-a-custom-board) for supported
+[board guide](../../docs/boards/custom.md) for supported
 chips and how to draw the board.
 
 ## Use a Rust crate
@@ -39,7 +39,7 @@ Run `cargo run -- run firmware.elf --board panel --web` to see the layout in
 [src/panel.toml](src/panel.toml). Add `--no-default-features` before the
 standalone `--` to draw the board from its pin inventory. Use
 `cargo run -- serve firmware.elf --board panel` to edit wiring, run scenarios
-or save and restore state. See [the board format](../../docs/boards.md#define-a-custom-board).
+or save and restore state. See [the board format](../../docs/boards/custom.md).
 
 To run both browser tests, start at the repository root with the web client
 built in `web/dist`, Chromium installed for Playwright and `arm-none-eabi-gcc`

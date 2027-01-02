@@ -12,7 +12,7 @@ errata = "full"
 
 [atmega328p]
 avr-gdb = "full"
-debugwire = { status = "full", note = "DWEN with unprogrammed lock bits takes over RESET. BREAK halts execution in this mode (§25.4). Section 25 omits the wire command encoding and sleep clock list. mimop has no wire transport and retains normal sleep clocks." }
+debugwire = { status = "full", note = "DWEN with unprogrammed lock bits takes over RESET. BREAK halts execution in this mode ([§25.4][atmega328p]). Section 25 omits the wire command encoding and sleep clock list. mimop has no wire transport and retains normal sleep clocks." }
 timers = "full"
 pwm = "full"
 timer2-async = "full"

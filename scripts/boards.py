@@ -606,7 +606,7 @@ def main():
     outputs[WEB / "generatedPins.ts"] = typescript(boards)
     outputs[WEB / "generatedCatalog.ts"] = catalogue(boards)
     outputs[ROOT / "cli/src/boards.rs"] = registry(boards, names)
-    docs = ROOT / "docs/boards.md"
+    docs = ROOT / "docs/boards/xiao-ch32x035.md"
     outputs[docs] = pin_table(boards, docs.read_text())
     for path, content in outputs.items():
         if args.check:

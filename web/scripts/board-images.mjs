@@ -1,4 +1,4 @@
-// Redraw the pictures in docs/boards.md from the gallery served by pnpm demo:
+// Redraw the pictures in docs/boards/ from the gallery served by pnpm demo:
 //   node scripts/board-images.mjs http://localhost:5173 [board...]
 // ImageMagick trims them and reduces them to a palette.
 import { execFileSync } from "node:child_process";

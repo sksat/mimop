@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn documented_rp_board() {
-        let src = include_str!("../../../docs/boards.md")
+        let src = include_str!("../../../docs/boards/custom.md")
             .split_once("```toml\nversion = 1")
             .unwrap()
             .1;

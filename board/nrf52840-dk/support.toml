@@ -1,0 +1,52 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "nRF52840 DK"
+
+[[part]]
+name = "LED"
+status = "full"
+details = "LED1–LED4 on P0.13–P0.16, active low"
+
+[[part]]
+name = "User buttons"
+status = "full"
+details = "B1–B4 on P0.11, P0.12, P0.24 and P0.25, active low"
+
+[[part]]
+name = "Reset button"
+status = "full"
+
+[[part]]
+name = "UART 0"
+status = "partial"
+details = "UART0 or UARTE0 on the virtual COM port, TX P0.06, RX P0.08. The port ignores RTS (P0.05) and CTS (P0.07)"
+
+[[part]]
+name = "UART 1"
+status = "full"
+details = "UARTE1. The board does not connect it to the virtual COM port"
+
+[[part]]
+name = "USB"
+status = "full"
+details = "[Serial port of the firmware](docs/connecting.md#usb-serial-port)"
+
+[[part]]
+name = "Flash chip"
+status = "full"
+details = "QSPI, 8 MB Macronix MX25R6435F"
+
+[[part]]
+name = "[SPI and I2C targets](docs/connecting.md#nrf52840-serial-wiring)"
+status = "full"
+details = "SPIS0–2 and TWIS0–1"
+
+[[part]]
+name = "NFC antenna connector"
+status = "full"
+details = "P0.09 and P0.10"
+
+[[part]]
+name = "Trace connector"
+status = "partial"
+details = "SWO on P1.00. [Parallel trace is missing](docs/mcu/nrf52840.md#supported-functions)"

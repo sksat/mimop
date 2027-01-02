@@ -1,0 +1,42 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "XIAO CH32X035"
+
+[[part]]
+name = "LED"
+status = "full"
+details = "PA4, active low"
+
+[[part]]
+name = "RGB LED (WS2812)"
+status = "full"
+details = "Data on PB8"
+
+[[part]]
+name = "R button"
+status = "partial"
+details = "Pulls PB12 low. It does not start the TinyUF2 boot loader"
+
+[[part]]
+name = "B button"
+status = "partial"
+details = "Pulls the USB D+ line (PC17) high. It does not start the USB boot loader of the chip"
+
+[[part]]
+name = "UART 0"
+status = "full"
+details = "USART1 on D6 (TX, PB10) and D7 (RX, PB11)"
+
+[[part]]
+name = "USB"
+status = "full"
+details = "[Serial port of the firmware](docs/connecting.md#usb-serial-port)"
+
+[[part]]
+name = "Battery voltage"
+status = "full"
+details = "Give the battery voltage as ADC channel 10. Firmware reads 62 % of it while PB9 is high"
+
+[[part]]
+name = "Battery charger and its LED"
+status = "missing"

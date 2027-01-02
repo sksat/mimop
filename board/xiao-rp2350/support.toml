@@ -1,0 +1,51 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "XIAO RP2350"
+
+[[part]]
+name = "LED"
+status = "full"
+details = "yellow GPIO25, active low"
+
+[[part]]
+name = "RGB LED (WS2812)"
+status = "full"
+details = "Data on GPIO22. It has power while GPIO23 is high"
+
+[[part]]
+name = "UART 0"
+status = "full"
+details = "UART0, on the pins that the firmware selects"
+
+[[part]]
+name = "UART 1"
+status = "full"
+details = "UART1, on the pins that the firmware selects"
+
+[[part]]
+name = "USB"
+status = "partial"
+details = "[Serial port of the firmware](docs/connecting.md#usb-serial-port). [What is missing](docs/mcu/raspberry-pi.md#usb-device)"
+
+[[part]]
+name = "Flash chip"
+status = "full"
+details = "2 MB Puya P25Q16H"
+
+[[part]]
+name = "BOOTSEL button"
+status = "full"
+details = "Marked BOOT. Firmware can read it, and holding it during a reset starts [BOOTSEL mode](docs/mcu/raspberry-pi.md#usb-boot)"
+
+[[part]]
+name = "Reset button"
+status = "full"
+
+[[part]]
+name = "Battery voltage"
+status = "missing"
+details = "GPIO29, switched by GPIO19"
+
+[[part]]
+name = "Battery charger and its LED"
+status = "missing"

@@ -1,0 +1,48 @@
+# What mimop emulates of the hardware around the MCU: "full", "partial" or "missing".
+# After a change, run `python3 scripts/support.py`.
+name = "nRF52840 Dongle"
+
+[[part]]
+name = "LD1"
+status = "full"
+details = "Green LED on P0.06, active low"
+
+[[part]]
+name = "LD2"
+status = "full"
+details = "Red on P0.08, green on P1.09 and blue on P0.12; all channels are active low"
+
+[[part]]
+name = "User button"
+status = "full"
+details = "SW1 on P1.06, active low with an internal pull-up"
+
+[[part]]
+name = "Reset button"
+status = "full"
+details = "SW2 on P0.18, active low"
+
+[[part]]
+name = "USB"
+status = "full"
+details = "USB is connected directly to the nRF52840. The board has no USB-UART debugger bridge."
+
+[[part]]
+name = "VDD OUT"
+status = "full"
+details = "USB VBUS supplies VDDH. REGOUT0 selects VDD; its reset value produces 1.8 V in the model."
+
+[[part]]
+name = "Factory USB DFU bootloader"
+status = "missing"
+details = "The factory bootloader is not included. mimop starts the application directly."
+
+[[part]]
+name = "MBR"
+status = "missing"
+details = "The MBR is not included. An application linked at 0x1000 starts from the vectors there and receives its exceptions, as if the MBR forwarded them. Calls to the MBR (SVC) do not work."
+
+[[part]]
+name = "GDB and probe-rs"
+status = "full"
+details = "Use the nRF52840 chip name shown in the [debugging guide](docs/debugging.md)."

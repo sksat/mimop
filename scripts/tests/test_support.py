@@ -47,20 +47,23 @@ streams = "full"
 fifo = "missing"
 """
 CHIP_B = CHIP_A.replace('fifo = "missing"', 'fifo = "absent"')
-DETAIL = "# MCU support\n\n## Parts of `A`, B\n\n<!-- support:begin t -->\n<!-- support:end -->\n"
+DETAIL = "# Family\n\n## Parts of `A`, B\n\n<!-- support:begin t -->\n<!-- support:end -->\n"
+CHIP_PAGE = "# A\n\n## Supported features\n\n<!-- support:begin chip:a -->\n<!-- support:end -->\n"
 README = "<!-- support:begin matrix -->\n<!-- support:end -->\n"
 
 
 class SupportTest(unittest.TestCase):
-    def load(self, names=NAMES, a=CHIP_A, b=CHIP_B):
+    def load(self, names=NAMES, a=CHIP_A, b=CHIP_B, family=DETAIL):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        (root / "docs").mkdir()
+        (root / "docs/mcu").mkdir(parents=True)
         links = "<!-- support:begin links -->\n<!-- support:end -->\n"
         for path, text in {
             "docs/support.toml": names,
-            "docs/mcu.md": DETAIL,
+            "docs/mcu.md": "# MCU support\n",
+            "docs/mcu/family.md": family,
+            "docs/mcu/a.md": CHIP_PAGE,
             "a.toml": a,
             "b.toml": b,
             "README.md": README + links,
@@ -92,11 +95,44 @@ class SupportTest(unittest.TestCase):
 
     def test_one_gap_makes_the_readme_cell_partial(self):
         out = self.load().render()
-        self.assertIn("| DMA | [🟡 / ✅](docs/mcu.md#parts-of-a-b) |", out["README.ja.md"])
+        self.assertIn("| DMA | [🟡 / ✅](docs/mcu/family.md#parts-of-a-b) |", out["README.ja.md"])
         self.assertIn("| CPU | M0 |", out["README.md"])
         self.assertIn("| CAN | · |", out["README.md"])
-        self.assertIn("| FIFO | ❌ / · |", out["docs/mcu.md"])
-        self.assertIn(f"[support-parts-of-a-b]: {support.URL}docs/mcu.md#parts-of-a-b", out["README.md"])
+        self.assertIn("| FIFO | ❌ / · |", out["docs/mcu/family.md"])
+        self.assertIn(f"[support-family-parts-of-a-b]: {support.URL}docs/mcu/family.md#parts-of-a-b", out["README.md"])
+
+    def test_the_page_of_a_chip_lists_its_features(self):
+        names = NAMES.replace(
+            'streams = { name = "Streams", row = "dma" }',
+            'streams = { name = "[Streams](docs/mcu/family.md#parts-of-a-b)", row = "dma", note = "See [B](docs/b.md)" }',
+        )
+        a = CHIP_A.replace('streams = "full"', 'streams = { status = "partial", note = "Two of them" }')
+        text = self.load(names, a.replace('fifo = "missing"', 'fifo = "absent"')).render()["docs/mcu/a.md"]
+        self.assertIn("| **[Parts of `A`, B](family.md#parts-of-a-b)** | | |", text)
+        self.assertIn("| [Streams](family.md#parts-of-a-b) | 🟡 | See [B](../b.md) Two of them |", text)
+        self.assertNotIn("FIFO", text)
+
+    def test_boards(self):
+        loaded = self.load()
+        for name, parts in {"x": ["LED", "USB"], "y": ["LED", "Flash"]}.items():
+            (loaded.root / "board" / name).mkdir(parents=True)
+            (loaded.root / "board" / name / "support.toml").write_text(
+                f'name = "Board {name}"\n'
+                + "".join(f'[[part]]\nname = "{p}"\nstatus = "partial"\ndetails = "[more](docs/b.md)"\n' for p in parts)
+            )
+        (loaded.root / "docs/boards").mkdir()
+        page = loaded.root / "docs/boards/all.md"
+        page.write_text("".join(f"<!-- support:begin {n} -->\n<!-- support:end -->\n" for n in ("board:x", "boards:x,y")))
+        text = loaded.render()["docs/boards/all.md"]
+        self.assertIn("| LED | 🟡 | [more](../b.md) |", text)
+        self.assertIn("| Part | [Board x](x.md) | [Board y](y.md) |", text)
+        self.assertIn("| Flash | · | 🟡 |", text)
+
+    def test_every_table_needs_one_place(self):
+        for family, message in (("# Family\n", "no page has t"), (DETAIL * 2, "t is on two pages")):
+            with self.subTest(message=message), self.assertRaises(support.SupportError) as caught:
+                self.load(family=family).render()
+            self.assertIn(message, str(caught.exception))
 
     def test_mistakes_are_errors(self):
         cases = {

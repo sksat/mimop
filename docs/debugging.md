@@ -235,7 +235,8 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
   DEMCR.TRCENA before using the DWT. Data value matching uses readable
   memory after the instruction, so it misses peripheral values. The cycle
   and sleep counters use emulator ticks. EXCCNT approximates transitions
-  between exception numbers. See RP2350 §§3.7.4.10–11 and
+  between exception numbers. See
+  [RP2350 §§3.7.4.10–11](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf) and
   [Arm DDI0553 B14.2](https://community.arm.com/cfs-file/__key/communityserver-discussions-components-files/471/DDI0553B_5F00_y_5F00_armv8m_5F00_arm.pdf).
   The explicit four-comparator description takes precedence over the
   conflicting DWT_CTRL reset fields in table 149.
@@ -248,7 +249,7 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
   register operations, loads, stores, fences and CSR access. Other
   operations can report an abstract command exception. The four Debug-mode
   triggers match exact execution addresses. Load, store and instruction
-  count triggers are absent on this chip (§3.8.5.4). Guest trigger CSRs,
+  count triggers are absent on this chip ([RP2350 §3.8.5.4](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf)). Guest trigger CSRs,
   M-mode trigger traps and full Debug-mode privilege behavior are missing.
   The probe-rs 0.32 target file assigns no flash algorithm to
   `RP235x_riscv`. Use GDB for loading.

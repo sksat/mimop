@@ -74,7 +74,7 @@ Hello from mimop!
 | nRF52840 Dongle | `nrf52840-dongle` | nRF52840 |
 
 ピン配置、LED、ボタン、シリアルポートなどの詳細は[対応ボード](docs/boards.md)を参照してください。
-表にないボードも、これらの MCU を載せたものは [TOML または Rust で定義](docs/boards.md#define-a-custom-board)できます。
+表にないボードも、これらの MCU を載せたものは [TOML または Rust で定義](docs/boards/custom.md)できます。
 
 ## MCU ごとの対応機能
 
@@ -90,45 +90,45 @@ Hello from mimop!
 | TrustZone | · | · | ✅ | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | ✅ | ✅ |
-| I2S | · | · | · | [🟡](docs/mcu.md#serial-interfaces) | · | [🟡](docs/mcu.md#serial-interfaces) | · | [🟡](docs/mcu.md#serial-interfaces) | · | ✅ |
+| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | ✅ | ✅ |
+| I2S | · | · | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | ✅ |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | ✅ | ✅ | [✅ / 🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | ✅ |
+| Timer / PWM | ✅ | ✅ | ✅ | ✅ | ✅ | [✅ / 🟡](docs/mcu/stm32.md#timers-and-watchdogs) | ✅ | [🟡](docs/mcu/stm32.md#timers-and-watchdogs) | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
 | コンパレータ、オペアンプ | ✅ | · | · | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |
-| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
-| RTC | · | ✅ | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
+| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | · |
+| RTC | · | ✅ | · | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | · |
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
-| DMA | · | ✅ | ✅ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
+| DMA | · | ✅ | ✅ | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu/nrf52840.md#supported-functions) |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | ✅ | · |
-| Ethernet | · | · | · | · | · | · | · | [🟡](docs/mcu.md#serial-interfaces) | · | · |
+| Ethernet | · | · | · | · | · | · | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | · | · |
 | CAN | · | · | · | · | ✅ | · / ✅ | ✅ | ✅ | · | · |
-| 外部メモリ (QUADSPI、FMC) | · | · | · | · | · | [· / 🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
-| SDIO / SDMMC | · | · | · | · | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
-| カメラとディスプレイ (DCMI、LTDC、LCD) | · | · | · | · | · | [· / 🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
-| Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡](docs/mcu.md#nrf52840) |
-| Flash controller | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ✅ | ✅ |
+| 外部メモリ (QUADSPI、FMC) | · | · | · | · | · | [· / 🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu/nrf52840.md#supported-functions) |
+| SDIO / SDMMC | · | · | · | · | · | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | · |
+| カメラとディスプレイ (DCMI、LTDC、LCD) | · | · | · | · | · | [· / 🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | · |
+| Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡](docs/mcu/nrf52840.md#supported-functions) |
+| Flash controller | ✅ | ✅ | ✅ | [🟡](docs/mcu/stm32.md#flash) | [🟡](docs/mcu/stm32.md#flash) | [🟡](docs/mcu/stm32.md#flash) | [🟡](docs/mcu/stm32.md#flash) | [🟡](docs/mcu/stm32.md#flash) | ✅ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Deep sleep | ✅ | ✅ | [🟡](docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | ✅ | ✅ |
-| USB device | · | [🟡](docs/mcu.md#usb-device) | [🟡](docs/mcu.md#usb-device) | · | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | ✅ | ✅ |
-| USB host | · | ✅ | ✅ | · | · | [❌](docs/mcu.md#serial-interfaces) | [❌](docs/mcu.md#serial-interfaces) | [❌](docs/mcu.md#serial-interfaces) | ✅ | · |
-| USB PD | · | · | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · | · | · | ✅ | · |
-| GDB | ✅ | ✅ | [🟡](docs/mcu.md#other-peripherals) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| probe-rs | · | ✅ | [🟡](docs/mcu.md#rp2350-risc-v) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#nrf52840) |
-| トレース (ITM、ETM) | · | · | [🟡](docs/mcu.md#other-peripherals) | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
+| Deep sleep | ✅ | ✅ | [🟡](docs/mcu/raspberry-pi.md#deep-sleep) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | ✅ | ✅ |
+| USB device | · | [🟡](docs/mcu/raspberry-pi.md#usb-device) | [🟡](docs/mcu/raspberry-pi.md#usb-device) | · | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | [🟡](docs/mcu/stm32.md#serial-interfaces) | ✅ | ✅ |
+| USB host | · | ✅ | ✅ | · | · | [❌](docs/mcu/stm32.md#serial-interfaces) | [❌](docs/mcu/stm32.md#serial-interfaces) | [❌](docs/mcu/stm32.md#serial-interfaces) | ✅ | · |
+| USB PD | · | · | · | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | · | · | · | ✅ | · |
+| GDB | ✅ | ✅ | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| probe-rs | · | ✅ | [🟡](docs/mcu/rp2350.md#risc-v) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu/nrf52840.md#supported-functions) |
+| トレース (ITM、ETM) | · | · | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | · | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu/nrf52840.md#supported-functions) |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| その他の機能 | ✅ | [🟡](docs/mcu.md#other-peripherals) | [🟡](docs/mcu.md#other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌ / 🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
+| その他の機能 | ✅ | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | [🟡](docs/mcu/raspberry-pi.md#other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [❌ / 🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu/stm32.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu/nrf52840.md#supported-functions) |
 <!-- support:end -->
 
-CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。
+CH32X035 の PIO 行は [PIOC](docs/mcu/ch32x035.md) を示します。
 
 STM32 のブレーク入力と USB フレーム信号の接続、未対応の経路は
-[タイマごとの対応状況](docs/mcu.md#timer-gaps-by-instance)にまとめています。
+[タイマごとの対応状況](docs/mcu/stm32.md#timer-gaps-by-instance)にまとめています。
 
-RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
+RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu/raspberry-pi.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
 `--fixed-sys-clock` を付けると `clk_sys` を 125 / 150 MHz に保ち、オーバークロックするファームウェアを速く実行できます。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載

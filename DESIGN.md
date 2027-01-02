@@ -554,10 +554,13 @@ IWDG は KR に 0xCCCC を書くと起動し、LSI を強制的に有効にす�
 
 ### サポート状況のデータ
 
-README と docs/mcu.md の対応表は、手で書かずにデータから作る。
+README、docs/mcu/、docs/boards/ の対応表は、手で書かずにデータから作る。
 
-- `docs/support.toml`：機能の名前、docs/mcu.md のどの表に載せるか、README のどの行に数えるか
+- `docs/support.toml`：機能の名前、docs/mcu/ のどの表に載せるか、README のどの行に数えるか
 - SoC crate の `support.toml` (STM32F4 は `support-f411.toml` と `support-f446.toml`)：その MCU での状態。`full`、`partial`、`missing`、`absent` (チップにない) のどれかで、`note` に説明を書ける
+- ボードの crate の `support.toml`：LED、ボタン、コネクタなど、MCU の外側の部品の状態
+
+文書はシリーズごとのページ (比較表と共通の説明) と、MCU またはボードごとのページ (そのチップやボードの一覧、資料、固有の説明) に分ける。ページには `<!-- support:begin 名前 -->` で表を置く。`chip:`、`board:`、`boards:` を付けると、チップ 1 つ分、ボード 1 つ分、ボードの比較になる。
 
 README の印は、その行に数える機能をまとめて決める。すべて `full` なら ✅、すべて `missing` なら ❌、混ざっていれば 🟡 になる。機能の書き忘れ、存在しない名前、どの機能も `absent` もない README の行はエラーになる。
 
