@@ -224,6 +224,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             return b"0".to_vec();
         }
         // V1+: index(2) + apsel(2) + csw(8) + offset(8) + count(8)
+        let csw = parse_hex_u32(&params[4..12]).unwrap_or(0);
         let offset = parse_hex_u32(&params[12..20]).unwrap_or(0);
         let count = parse_hex_u32(&params[20..28]).unwrap_or(0) as usize;
 
@@ -233,7 +234,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             return vec![];
         }
         let mut data = vec![0; count];
-        if !self.transfer(ap, offset, &mut data, false) {
+        if !self.transfer(ap, csw, offset, &mut data, false) {
             return vec![];
         }
         data.iter()
@@ -248,6 +249,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             return b"0".to_vec();
         }
         // V1+: index(2) + apsel(2) + csw(8) + align(2) + offset(8) + count(8) + data
+        let csw = parse_hex_u32(&params[4..12]).unwrap_or(0);
         let offset = parse_hex_u32(&params[14..22]).unwrap_or(0);
         let count = parse_hex_u32(&params[22..30]).unwrap_or(0) as usize;
         let hex_data = &params[30..];
@@ -266,7 +268,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         if data.len() != count || offset.checked_add(count.saturating_sub(1) as u32).is_none() {
             self.fail();
         } else {
-            self.transfer(ap, offset, &mut data, true);
+            self.transfer(ap, csw, offset, &mut data, true);
         }
         b"0".to_vec()
     }

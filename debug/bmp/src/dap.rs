@@ -32,6 +32,7 @@ impl<T: DapTarget> Dap<T> {
     pub(super) fn transfer(
         &mut self,
         i: u8,
+        csw: u32,
         mut addr: u32,
         mut data: &mut [u8],
         write: bool,
@@ -44,11 +45,12 @@ impl<T: DapTarget> Dap<T> {
         while !data.is_empty() {
             let n = data.len().min(4 - (addr as usize & 3));
             let (chunk, rest) = data.split_at_mut(n);
-            let ok = if write {
-                self.sys.write(i, addr, chunk)
-            } else {
-                self.sys.read(i, addr, chunk)
-            };
+            let ok = self.sys.permits(i, csw, addr)
+                && if write {
+                    self.sys.write(i, addr, chunk)
+                } else {
+                    self.sys.read(i, addr, chunk)
+                };
             if !ok {
                 self.fail();
                 return false;
@@ -72,7 +74,7 @@ impl<T: DapTarget> Dap<T> {
         };
         let lane = addr as usize & 3;
         let mut bytes = value.unwrap_or_default().to_le_bytes();
-        if self.transfer(i, addr, &mut bytes[lane..lane + size], value.is_some())
+        if self.transfer(i, csw, addr, &mut bytes[lane..lane + size], value.is_some())
             && reg == AP_DRW
             && csw & CSW_INCREMENT_MASK == CSW_INCREMENT_SINGLE
         {
@@ -129,7 +131,7 @@ impl<T: DapTarget> Dap<T> {
         }
         let p = self.dap.ports[i as usize];
         self.dap.rdbuff = match a {
-            AP_CSW => p.csw,
+            AP_CSW => self.sys.csw(i, p.csw),
             AP_TAR => p.tar,
             AP_DRW | AP_BD0 | AP_BD1 | AP_BD2 | AP_BD3 => self.access(i, a, None),
             AP_IDR => ap.idr,

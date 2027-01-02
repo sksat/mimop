@@ -279,6 +279,15 @@ pub trait DapTarget: Sized {
     fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop::debug::DebugTarget> {
         None
     }
+    /// The CSW that the host reads back. Targets that lock their debug access clear the
+    /// enable bits.
+    fn csw(&self, _ap: u8, csw: u32) -> u32 {
+        csw
+    }
+    /// Whether the access port may issue a transfer with the attributes in `csw`.
+    fn permits(&self, _ap: u8, _csw: u32, _addr: u32) -> bool {
+        true
+    }
     fn read(&mut self, ap: u8, addr: u32, data: &mut [u8]) -> bool {
         self.memory(ap)
             .is_some_and(|core| core.read_memory(addr, data) == data.len())
