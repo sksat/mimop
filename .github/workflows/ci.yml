@@ -195,6 +195,11 @@ jobs:
           git -C lib/tinyusb sparse-checkout set src hw/bsp/rp2040 examples/device/{cdc_dual_ports,cdc_msc,hid_composite,hid_generic_inout}
           git -C lib/tinyusb fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C lib/tinyusb checkout -q FETCH_HEAD
+      # Without the image, the tests of the ROM boot path skip themselves.
+      - name: Fetch the RP2350 boot ROM (BSD-3-Clause)
+        run: |
+          scripts/fetch-rp2350-bootrom.sh --revision a4 --out "$RUNNER_TEMP/rp2350-a4.bin"
+          echo "MIMOP_RP2350_BOOTROM=$RUNNER_TEMP/rp2350-a4.bin" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-nextest@0.9.154

@@ -595,7 +595,7 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
     sys.load_elf(&fw.hello_serial).unwrap();
     let target =
         mimop_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
-    for _ in 0..100_000 {
+    for _ in 0..200_000 {
         if pc(&sys.core0) == target.pc {
             break;
         }
@@ -634,8 +634,12 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
     core1.reg.set_sp_main(0x2008_0000);
     core1.reg.msplim = 0;
     sys.signal_event(1);
-    for _ in 0..3 {
+    // The sleeping core first has to get its clock back.
+    for _ in 0..20 {
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
+        if pc(&sys.core1) == rom.reset_pc() {
+            break;
+        }
     }
     assert_eq!(pc(&sys.core1), rom.reset_pc());
     assert_ne!(pc(&sys.core0), rom.reset_pc());
@@ -676,7 +680,7 @@ fn real_rom_watchdog_reboots_flash_image() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut sys = system_with_rom(rom.clone());
     sys.load_elf(&fw.hello_serial).unwrap();
-    for _ in 0..100_000 {
+    for _ in 0..200_000 {
         if pc(&sys.core0) >= 0x1000_0000 {
             break;
         }

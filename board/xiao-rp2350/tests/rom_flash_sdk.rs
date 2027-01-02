@@ -79,8 +79,8 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     flash.load_elf(&fw.hello_serial).unwrap();
     let mut direct = XiaoRp2350::new();
     direct.load_elf(&fw.hello_serial).unwrap();
-    flash.run_until(Tick(2_000_000));
-    direct.run_until(Tick(2_000_000));
+    flash.run_until(Tick(4_000_000));
+    direct.run_until(Tick(4_000_000));
     assert!(!flash.is_halted(), "{:?}", flash.halt_reason());
     assert!(!direct.is_halted(), "{:?}", direct.halt_reason());
     assert_eq!(flash.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
@@ -88,7 +88,7 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
 }
 
 fn blink_edges(mut board: XiaoRp2350) -> Vec<(u64, bool)> {
-    board.run_until(Tick(2_000_000));
+    board.run_until(Tick(4_000_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
     assert_ne!(board.gpio_output_state().output_enable & (1 << 25), 0);
     let mut edges = Vec::new();

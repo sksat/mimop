@@ -30,7 +30,7 @@ MSG
 out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/mimop/rp2350-bootrom-$revision.bin"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-curl --fail --location --silent --show-error --output "$work/bootrom-combined.bin" "https://github.com/raspberrypi/pico-bootrom-rp2350/releases/download/${revision^^}/bootrom-combined.bin"
+curl --retry 5 --retry-all-errors --fail --location --silent --show-error --output "$work/bootrom-combined.bin" "https://github.com/raspberrypi/pico-bootrom-rp2350/releases/download/${revision^^}/bootrom-combined.bin"
 printf '%s  %s\n' "$bin_sha" "$work/bootrom-combined.bin" | sha256sum --check --status || { echo 'release ROM SHA-256 mismatch' >&2; exit 1; }
 mkdir -p "$(dirname "$out")"
 cp "$work/bootrom-combined.bin" "$out"

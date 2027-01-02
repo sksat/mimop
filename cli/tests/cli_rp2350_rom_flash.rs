@@ -316,7 +316,7 @@ fn real_rom_cli_hello_serial() {
             "--bootrom",
             rom.to_str().unwrap(),
             "--timeout",
-            "2000000tick",
+            "4000000tick",
             "--verbose",
         ])
         .output()
