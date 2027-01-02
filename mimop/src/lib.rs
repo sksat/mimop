@@ -41,6 +41,7 @@ pub mod can;
 pub mod debug;
 pub mod definition;
 pub mod defmt_bridge;
+pub mod derived_clock;
 pub mod errata;
 pub mod ethernet;
 pub mod event;

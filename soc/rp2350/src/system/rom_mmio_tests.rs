@@ -239,6 +239,7 @@ fn direct_elf_state_and_reset_domains() {
     assert_ne!(first, 0);
     assert!(sys.leniencies().contains(&Leniency::DeterministicTrng));
     sys.periph.sysctrl.rom.otp.preload_row(0, 123);
+    sys.periph.sysctrl.rom.take_pending_action();
     let mut restored = Rp2350System::new();
     restored.restore_state(&sys.save_state().unwrap()).unwrap();
     assert_eq!(restored.periph.sysctrl.rom, sys.periph.sysctrl.rom);

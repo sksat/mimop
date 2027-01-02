@@ -289,9 +289,18 @@ impl Rp2350System {
         }
     }
 
-    pub(super) fn run_hazard3(&mut self, limit: Tick) {
+    pub(super) fn run_hazard3(&mut self, last: Tick, time: Tick) {
+        let mut hz = self.periph.sysctrl.sys_clock.hz();
+        let mut limit = self.limit_at(last, time);
         while self.current_tick < limit && !self.halted {
-            if self.is_dormant() && self.wait_dormant(limit) {
+            if self.periph.sysctrl.sys_clock.hz() != hz {
+                hz = self.periph.sysctrl.sys_clock.hz();
+                limit = self.limit_at(last, time);
+                continue;
+            }
+            if self.is_dormant()
+                && (self.wait_dormant(limit) || self.periph.sysctrl.sys_clock.hz() != hz)
+            {
                 continue;
             }
             // Sample host changes and reset edges before trusting deadlines.

@@ -512,7 +512,11 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
             .rom
             .powman
             .write(0xd0, 0x1234_5678, normal);
-        sys.periph.sysctrl.rom.rosc.write(0x0, 0x5afe_0001, normal);
+        sys.periph
+            .sysctrl
+            .rom
+            .rosc
+            .write(0x0, 0x5afe_0001, normal, 0);
         sys.periph
             .qmi
             .as_mut()

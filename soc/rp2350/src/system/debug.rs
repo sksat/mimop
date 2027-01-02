@@ -188,7 +188,7 @@ impl DebugTarget for Target {
         2
     }
     fn current_tick(&self) -> Tick {
-        self.sys.current_tick
+        self.sys.time()
     }
     fn halt(&mut self, c: u8) {
         if c < 2 {
@@ -281,8 +281,9 @@ impl DebugTarget for Target {
         self.breaks.remove(&id.0)
     }
     fn run_until_stop(&mut self, end: Tick) -> StopReason {
-        while self.sys.current_tick < end && !self.sys.halted {
-            if self.sys.is_dormant() && self.sys.wait_dormant(end) {
+        while self.sys.time() < end && !self.sys.halted {
+            let last = self.sys.periph.sysctrl.sys_clock.tick(end.0);
+            if self.sys.is_dormant() && self.sys.wait_dormant(Tick(last)) {
                 continue;
             }
             let mut active = false;
@@ -425,7 +426,7 @@ impl Target {
             0xd0000000 => i as u32,
             0x4010_0000..=0x4010_00ec => {
                 let mut p = self.sys.periph.sysctrl.rom.powman.clone();
-                p.advance(self.sys.current_tick.0);
+                p.advance(self.sys.time().0);
                 p.read(a & 4095)
             }
             0xe000_efbc..=0xe000_efff => component(a & 4095, 0x2a04),
@@ -573,7 +574,7 @@ impl mimop::debug::DebugMachine for Rp2350System {
         c == 0 || c == 1 && self.core1_running
     }
     fn now(&self) -> Tick {
-        self.current_tick
+        self.time()
     }
     fn reg(&self, c: u8, r: u16) -> Option<u32> {
         let CpuCore::RiscV(h) = (match c {

@@ -22,6 +22,14 @@ it("saves firmware, wiring, positions, seed and scenario for the same board", as
   expect(opened.draft).toBe("hello");
   expect(Array.from(opened.bytes)).toEqual([1, 2]);
   expect((await openProject("blue-pill", zip, "example.zip")).project.boards).toEqual(["pico"]);
+  expect(opened.project.fixedSysClock).toBe(false);
+});
+
+it("saves the fixed clk_sys", async () => {
+  const zip = await projectArchive(
+    "pico", "Game", "app.elf", Uint8Array.of(1), [], new Arrangement({}), "", "0", true,
+  );
+  expect((await openProject("pico", zip, "game.zip")).project.fixedSysClock).toBe(true);
 });
 
 it("resolves a bare catalogue project only through its listed ELF", async () => {

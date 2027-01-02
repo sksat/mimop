@@ -18,6 +18,7 @@ pub mod peripheral;
 pub mod properties;
 pub mod scratch;
 pub mod spec_doc;
+pub mod sys_clock;
 pub mod tock;
 pub mod toolchain;
 pub mod zephyr;

@@ -104,12 +104,6 @@ pub fn pads_bank0_stub() -> StubPeripheral {
     bank
 }
 
-/// Create the ROSC stub (0x40060000).
-/// Accept writes, read back written values.
-pub fn rosc_stub() -> StubPeripheral {
-    StubPeripheral::new(0x40060000, 0x1000)
-}
-
 /// SSI stub (0x18000000, XIP SSI / QSPI flash controller).
 /// Silent: read → 0, write → nop. Flash erase/program deferred.
 pub fn ssi_stub() -> StubPeripheral {
@@ -118,7 +112,7 @@ pub fn ssi_stub() -> StubPeripheral {
 
 /// Create all SDK-critical stubs (excluding CLOCKS and IO_BANK0, which have dedicated types).
 pub fn create_all_stubs() -> Vec<StubPeripheral> {
-    vec![pads_bank0_stub(), rosc_stub(), ssi_stub()]
+    vec![pads_bank0_stub(), ssi_stub()]
 }
 
 #[cfg(test)]
@@ -137,7 +131,7 @@ mod tests {
     #[test]
     fn create_all_stubs_has_expected_count() {
         let stubs = create_all_stubs();
-        assert_eq!(stubs.len(), 3);
+        assert_eq!(stubs.len(), 2);
     }
 
     #[test]

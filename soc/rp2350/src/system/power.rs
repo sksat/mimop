@@ -33,19 +33,21 @@ impl Rp2350System {
         self.global_monitor.clear_core(1);
     }
     pub(super) fn wait_power(&mut self, limit: Tick) {
-        let p = &mut self.periph.sysctrl.rom.powman;
+        let s = &mut self.periph.sysctrl;
+        let p = &mut s.rom.powman;
         if p.wake() == 0 {
-            self.current_tick = Tick(limit.0.min(p.deadline()));
-            if self.current_tick.0 < p.deadline() {
+            let deadline = s.sys_clock.tick(p.deadline());
+            self.current_tick = Tick(limit.0.min(deadline));
+            if self.current_tick.0 < deadline {
                 return;
             }
-            p.advance(self.current_tick.0);
+            p.advance(s.sys_clock.time(self.current_tick.0));
             if p.wake() == 0 {
                 return;
             }
         } else {
             self.current_tick = Tick(limit.0.min(self.current_tick.0.saturating_add(1)));
-            p.advance(self.current_tick.0);
+            p.advance(s.sys_clock.time(self.current_tick.0));
         }
         let lost = p.read(0x38) & 3;
         let [magic, check, sp, pc] = p.power_up();
@@ -101,8 +103,9 @@ impl Rp2350System {
     pub(super) fn settle_power(&mut self) {
         let stopped = self.periph.sysctrl.xosc.power.waiting()
             || self.wfi_sleeping[0] && (!self.core1_running || self.wfi_sleeping[1]);
+        let time = self.time().0;
         let p = &mut self.periph.sysctrl.rom.powman;
-        p.advance(self.current_tick.0);
+        p.advance(time);
         let state = p.read(0x38);
         if stopped
             && state & 0x1000 != 0

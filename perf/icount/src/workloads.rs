@@ -1478,6 +1478,8 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
     let system = match soc {
         "rp2040" => {
             let mut s = Rp2040System::new();
+            // As the project file of the sample does.
+            s.fix_sys_clock(id == DMA_CPU_GAME);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Rp2040(Box::new(s))
         }

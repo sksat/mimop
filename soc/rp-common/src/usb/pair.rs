@@ -1,13 +1,19 @@
-//! One owner advances equal-frequency boards, device first on tied ticks.
+//! One owner advances both boards to the same time, device first on ties.
 //! Between steps each board owns its own serialized register bank.
 use super::*;
 
 pub trait Participant<const F: u64> {
     fn link(&mut self) -> &mut Link<F>;
     fn schedule_link(&mut self);
-    fn ticks(&self) -> u64;
+    /// Time in periods of the nominal clk_sys.
+    fn time(&self) -> u64;
+    /// Cycles of the board's own clk_sys.
+    fn cycles(&self) -> u64;
     fn step_tick(&mut self);
 }
+/// Time of one cycle of the slowest clk_sys that can run USB firmware.
+const MAX_CYCLE: u64 = 1000;
+
 pub struct Pair<const F: u64, H, D> {
     pub host: H,
     pub port: Companion<F, D>,
@@ -22,7 +28,7 @@ impl<const F: u64, H: Participant<F>, D: Participant<F>> Pair<F, H, D> {
         Ok(Self { host, port })
     }
     pub fn run_until(&mut self, end: u64) -> Result<(), &'static str> {
-        while self.host.ticks() < end {
+        while self.host.time() < end {
             self.step_one()?;
         }
         Ok(())
@@ -37,7 +43,7 @@ pub struct Companion<const F: u64, D> {
 }
 impl<const F: u64, D: Participant<F>> Companion<F, D> {
     pub fn new(host: &mut impl Participant<F>, mut device: D) -> Result<Self, &'static str> {
-        if host.ticks() != device.ticks() {
+        if host.time() != device.time() {
             return Err("attach USB firmware at tick zero");
         }
         let h = host.link();
@@ -59,7 +65,8 @@ impl<const F: u64, D: Participant<F>> Companion<F, D> {
     }
     /// Resume two snapshots taken together between steps.
     pub fn resume(host: &mut impl Participant<F>, mut device: D) -> Result<Self, &'static str> {
-        if host.ticks() != device.ticks()
+        // Each board stops at the first of its cycles that reaches a time.
+        if host.time().abs_diff(device.time()) > MAX_CYCLE
             || !host.link().port.paired
             || !device.link().external
             || device.link().device.hosting()
@@ -84,11 +91,14 @@ impl<const F: u64, D: Participant<F>> Companion<F, D> {
         host: &mut H,
         step: impl FnOnce(&mut H) -> R,
     ) -> Result<R, &'static str> {
-        let now = host.ticks();
-        if self.device.ticks() != now {
-            return Err("USB clocks diverged");
+        let now = host.time();
+        while self.device.time() <= now {
+            let cycle = self.device.cycles();
+            self.device.step_tick();
+            if self.device.cycles() == cycle {
+                return Err("USB board stopped");
+            }
         }
-        self.device.step_tick();
         if self.device.link().device.hosting() {
             return Err("two USB hosts");
         }
@@ -99,6 +109,7 @@ impl<const F: u64, D: Participant<F>> Companion<F, D> {
             self.spare.take().ok_or("USB link reset")?,
         ));
         host.schedule_link();
+        let cycle = host.cycles();
         let result = step(host);
         let d = self.device.link();
         self.spare = Some(std::mem::replace(
@@ -106,7 +117,7 @@ impl<const F: u64, D: Participant<F>> Companion<F, D> {
             host.link().port.board.take().ok_or("USB link reset")?,
         ));
         self.device.schedule_link();
-        if host.ticks() != now + 1 || self.device.ticks() != now + 1 {
+        if host.cycles() == cycle {
             return Err("USB board stopped");
         }
         Ok(result)

@@ -7,6 +7,7 @@ fn project_json_preserves_order_and_positions() {
     let p = project_json(text).unwrap();
     assert_eq!(p["components"][0], "button,pin=GP2,name=Press");
     assert_eq!(p["scenario"], "press.ts");
+    assert_eq!(p["fixedSysClock"], false);
     assert!(project_json(&text.replace("press.elf", "../fw")).is_err());
 }
 
@@ -36,6 +37,7 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
         "title":p.name, "description":p.description.unwrap_or_default(),
         "boards":[board.kind], "file":p.firmware,
         "view":board.view,
+        "fixedSysClock":board.fixed_sys_clock,
          "usbPeer":board.usb_peer,
         "components":specs,"at":at,
         "scenario":p.scenario.as_ref().map(|(file,_)|file),

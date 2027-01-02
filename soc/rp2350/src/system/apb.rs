@@ -136,7 +136,8 @@ impl Peripherals {
                         value,
                     )
                 };
-                self.adc.write(tick, offset, effective);
+                let time = self.sysctrl.sys_clock.time(tick.0);
+                self.adc.write(Tick(time), offset, effective);
                 true
             }
             MmioRegion::Pwm { offset, write_kind } => {

@@ -278,13 +278,12 @@ impl HartBus<'_> {
                     return None;
                 }
                 let index = ((addr >> 15) & 1) as usize;
-                let change = if index == 0 {
-                    p.timer0.next_change(Tick(now))
-                } else {
-                    p.timer1.next_change(Tick(now))
-                };
                 self.inner.tick = Tick(now);
-                let value = self.inner.periph.read_timer(index, addr & 0xfff, Tick(now));
+                let (value, change) = self
+                    .inner
+                    .periph
+                    .timer_for_read(index)
+                    .read_until(Tick(now), addr & 0xfff)?;
                 return Some((value, Some(change)));
             }
             0xd000_01b0 => {
@@ -292,10 +291,14 @@ impl HartBus<'_> {
                 self.inner.tick = Tick(now);
                 return Some((self.read32(&(), addr).ok()?, change));
             }
-            0x4004_8004 => p.sysctrl.xosc.stable_at().filter(|&t| t > now)?,
+            0x4004_8004 => {
+                let stable = p.sysctrl.sys_clock.tick(p.sysctrl.xosc.stable_at()?);
+                (stable > now).then_some(stable)?
+            }
             0xd000_0050 => u64::MAX,
             0x4007_0018 | 0x4007_8018 if !p.sysctrl.uart_clock_refresh_due(now) => {
-                p.sysctrl.xosc.stable_at().unwrap_or(u64::MAX)
+                let stable = p.sysctrl.xosc.stable_at();
+                p.sysctrl.sys_clock.tick(stable.unwrap_or(u64::MAX))
             }
             _ if pio_poll_value(p, addr, 4).is_some() => u64::MAX,
             _ => return None,

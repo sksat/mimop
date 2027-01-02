@@ -1,7 +1,6 @@
 //! System peripherals shared by firmware and the boot ROM.
 use super::{
-    accessctrl::Accessctrl, glitch::Glitch, otp::Otp, powman::Powman, rosc::Rosc, sha256::Sha256,
-    trng::Trng,
+    accessctrl::Accessctrl, glitch::Glitch, otp::Otp, powman::Powman, sha256::Sha256, trng::Trng,
 };
 use mimop_rp_common::write_kind::WriteKind;
 
@@ -12,6 +11,7 @@ pub struct PendingRomAction {
     pub proc1_release: bool,
     pub sysresetreq: bool,
     pub glitch_reset: bool,
+    pub systick_sync: bool,
     pub halt_reason: Option<&'static str>,
 }
 
@@ -52,7 +52,7 @@ pub struct RomMmio {
     pub trng: Trng,
     pub sha: Sha256,
     pub otp: Otp,
-    pub rosc: Rosc,
+    pub rosc: super::Rosc,
     pub glitch: Glitch,
 }
 impl RomMmio {
@@ -72,6 +72,15 @@ impl RomMmio {
 
     pub fn schedule_sysresetreq(&mut self) {
         self.pending_action.sysresetreq = true;
+    }
+
+    /// The tick generators of SysTick changed.
+    pub(crate) fn schedule_systick_sync(&mut self) {
+        self.pending_action.systick_sync = true;
+    }
+
+    pub(crate) fn systick_synced(&mut self) {
+        self.pending_action.systick_sync = false;
     }
 
     pub fn take_pending_action(&mut self) -> PendingRomAction {
@@ -101,9 +110,11 @@ impl RomMmio {
 
     pub fn start_rom_boot(&mut self) {
         let bootsel = self.bootsel;
+        let rosc = std::mem::take(&mut self.rosc);
         *self = Self {
             rom_boot: true,
             bootsel,
+            rosc,
             ..Self::default()
         };
     }
@@ -144,7 +155,6 @@ impl RomMmio {
             0x4010_0000 => self.powman.read(off),
             0x400f_8000 => self.sha.read(off),
             0x4012_0000 => self.otp.read(off),
-            0x400e_8000 => self.rosc.read(off),
             0x4015_8000 => self.glitch.read(off),
             _ => unreachable!(),
         }
@@ -182,7 +192,6 @@ impl RomMmio {
                     self.pending_action.halt_reason = Some("OTP programming is not modelled");
                 }
             }
-            0x400e_8000 => self.rosc.write(off, value, kind),
             0x4015_8000 => {
                 self.glitch.write(off, value, kind);
                 if off == 0x14 && value & 0xf != 0 && self.glitch.armed(self.otp.read(0x148)) {

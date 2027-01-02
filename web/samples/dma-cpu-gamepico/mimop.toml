@@ -7,6 +7,8 @@ description = "Play games on a Pico console. Use the arrows and Enter for the le
 id = "main"
 type = "pico"
 firmware = "dma-cpu-gamepico.elf"
+# The game selects 250 MHz. At 125 MHz it keeps up with real time in a browser.
+fixed_sys_clock = true
 
 [[components]]
 id = "display"

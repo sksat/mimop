@@ -550,22 +550,32 @@ fn uf2_boots_through_the_usb_drive_when_supplied() {
         return;
     };
     let dir = ScratchDir::new("rom-cli-usb");
-    let run = |name: &str, data: &[u8]| {
+    let run = |name: &str, data: &[u8], options: &[&str]| {
         let firmware = dir.join(name);
         std::fs::write(&firmware, data).unwrap();
         Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args(["run", firmware.to_str().unwrap()])
             .args(["--board", "pico", "--boot", "rom-usb", "--verbose"])
+            .args(options)
             .args(["--bootrom", rom.to_str().unwrap()])
             .args(["--timeout", "3s"])
             .output()
             .unwrap()
     };
-    let output = run("hello.uf2", &elf_to_uf2(&fw.hello_serial).unwrap());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    assert!(output.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
-    assert!(stderr.contains("UF2 copied over USB"), "{stderr}");
+    let uf2 = elf_to_uf2(&fw.hello_serial).unwrap();
+    let [selected, fixed] = [&[][..], &["--fixed-sys-clock"]].map(|options| {
+        let output = run("hello.uf2", &uf2, options);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        assert!(output.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+        stderr
+            .lines()
+            .find(|line| line.contains("UF2 copied over USB"))
+            .unwrap_or_else(|| panic!("{stderr}"))
+            .to_owned()
+    });
+    // The option already holds while the boot ROM receives the file.
+    assert_ne!(selected, fixed);
 
     // A project takes the ROM from the environment.
     std::fs::write(
@@ -582,7 +592,7 @@ fn uf2_boots_through_the_usb_drive_when_supplied() {
     assert!(project.status.success(), "{stderr}");
     assert!(project.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
 
-    let elf = run("hello.elf", &fw.hello_serial);
+    let elf = run("hello.elf", &fw.hello_serial, &[]);
     assert_eq!(elf.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&elf.stderr).contains("takes UF2 files"));
 }

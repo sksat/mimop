@@ -9,8 +9,6 @@ pub enum Leniency {
     ResetsAccessUngated,
     PllInstantLock,
     TimerWithoutTick,
-    FixedSysClock,
-    TickRateFixed,
     PowmanTiming,
     AdcFixedClock,
     CoreSightDreq,
@@ -40,10 +38,6 @@ impl Leniency {
             Self::PllInstantLock => "PLL locks immediately after valid programming and power-up",
             Self::TimerWithoutTick => {
                 "TIMER and SysTick advance without configured TICKS generators"
-            }
-            Self::FixedSysClock => "CPU and timers use fixed 150 MHz clk_sys",
-            Self::TickRateFixed => {
-                "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
             }
             Self::PowmanTiming => {
                 "POWMAN power sequencing is instantaneous. Rail voltages, thresholds and oscillator trim are unmodelled"
@@ -98,8 +92,6 @@ impl LeniencyBits {
             Leniency::ResetsAccessUngated,
             Leniency::PllInstantLock,
             Leniency::TimerWithoutTick,
-            Leniency::FixedSysClock,
-            Leniency::TickRateFixed,
             Leniency::PowmanTiming,
             Leniency::AdcFixedClock,
             Leniency::CoreSightDreq,
@@ -128,10 +120,10 @@ mod tests {
         let mut bits = LeniencyBits::default();
         bits.record(Leniency::PllInstantLock);
         bits.record(Leniency::PllInstantLock);
-        bits.record(Leniency::TickRateFixed);
+        bits.record(Leniency::TimerWithoutTick);
         assert_eq!(
             bits.list(),
-            vec![Leniency::PllInstantLock, Leniency::TickRateFixed]
+            vec![Leniency::PllInstantLock, Leniency::TimerWithoutTick]
         );
         assert!(bits.has(Leniency::PllInstantLock));
     }

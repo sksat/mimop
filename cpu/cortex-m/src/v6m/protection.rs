@@ -11,10 +11,14 @@ use super::pmsav6::{Access, Pmsa, default_map_xn};
 use super::scs::{MpuBank, Scs};
 use super::{CpuState, ExecMode, V6mProfile};
 use crate::pmsa::Window;
+use crate::v6m::systick::Reference;
 
 // DDI 0419E D3.6.1 reserves the v7-M fault registers. Tock's common
 // HardFault handler snapshots them even on M0+, where no syndrome exists.
-pub fn ppb_fallback<const I: usize, M: MpuBank>(scs: &Scs<I, M>, address: u32) -> Option<u32> {
+pub fn ppb_fallback<const I: usize, M: MpuBank, R: Reference>(
+    scs: &Scs<I, M, R>,
+    address: u32,
+) -> Option<u32> {
     match address {
         0xe000_ed28 | 0xe000_ed2c | 0xe000_ed34 | 0xe000_ed38 | 0xe000_ed3c => Some(0),
         _ => scs.read_mpu(address),

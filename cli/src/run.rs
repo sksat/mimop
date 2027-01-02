@@ -191,6 +191,9 @@ pub struct RunArgs {
     /// Halt on a stale cached flash read.
     #[arg(long, conflicts_with = "load_state")]
     pub xip_strict: bool,
+    /// Keep the RP-series clk_sys at its nominal frequency whatever the firmware selects.
+    #[arg(long, conflicts_with = "load_state")]
+    pub fixed_sys_clock: bool,
 
     /// External RP2040 CLK_GPIN0 frequency in Hz.
     #[arg(long, conflicts_with = "load_state")]
@@ -682,6 +685,8 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
         let firmware_file = args.firmware.as_ref().ok_or("firmware file is required")?;
         let firmware_path = firmware_file.to_string_lossy();
         let soc = self.soc_mut();
+        // The USB boot below already runs the boot ROM.
+        soc.fix_sys_clock(args.fixed_sys_clock);
         if args.boot == Some(BootArg::RomUsb) {
             soc.boot_from_usb_drive(data)
                 .map_err(|e| format!("--boot rom-usb: {e}"))?;
@@ -689,7 +694,7 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
                 eprintln!(
                     "UF2 copied over USB: {} blocks by tick {}",
                     data.len() / 512,
-                    soc.current_tick.0
+                    soc.time().0
                 );
             }
         } else if firmware_path.ends_with(".elf") || is_elf(data) {
@@ -815,6 +820,7 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
         output::print_rp2350_trace_line(self.soc(), regs);
     }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        self.soc_mut().fix_sys_clock(args.fixed_sys_clock);
         if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
             load_rp2350_rom_flash(self.soc_mut(), data, args)?;
             self.soc_mut()
@@ -1645,13 +1651,13 @@ fn execute_inner(
     } else {
         args.board.unwrap_or(Board::Pico)
     };
-    if (args.xip_cache_exact || args.xip_strict)
+    if (args.xip_cache_exact || args.xip_strict || args.fixed_sys_clock)
         && !matches!(
             board,
             Board::Pico | Board::Pico2 | Board::XiaoRp2040 | Board::XiaoRp2350
         )
     {
-        return Err("XIP cache options require an RP2040 or RP2350".into());
+        return Err("XIP cache and clk_sys options require an RP2040 or RP2350".into());
     }
     if (args.gpin0_hz.is_some() || args.gpin1_hz.is_some())
         && !matches!(board, Board::Pico | Board::XiaoRp2040)

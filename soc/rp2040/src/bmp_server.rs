@@ -128,7 +128,7 @@ impl DebugExecution for Target {
     }
     fn poll(&mut self) -> bool {
         for _ in 0..1000 {
-            if !self.running || self.sys.current_tick.0 >= self.limit {
+            if !self.running || self.sys.time().0 >= self.limit {
                 return false;
             }
             for core in 0..2 {

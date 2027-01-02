@@ -49,9 +49,10 @@ fn uart_host_drain_leniency_covers_both_ports() {
 }
 
 fn advance(sys: &mut Rp2350System, tick: u64) {
-    sys.run_until(Tick(tick));
+    sys.run_until_time(Tick(tick));
     assert!(!sys.is_halted(), "halt at {tick}: {:?}", sys.halt_reason());
-    assert_eq!(sys.current_tick().0, tick);
+    // A cycle of clk_ref lasts 12.5 units.
+    assert!((tick..tick + 14).contains(&sys.time().0));
 }
 
 #[test]
@@ -116,11 +117,7 @@ fn sdk_hello_watchdog_reboots_and_matches_batch() {
 fn frame_ticks(sys: &Rp2350System) -> u64 {
     let uart = &sys.periph.uart0;
     let (ibrd, fbrd) = (uart.read(0x24), uart.read(0x28));
-    let peri = sys
-        .periph
-        .sysctrl
-        .clk_peri_hz(sys.current_tick().0)
-        .unwrap();
+    let peri = sys.periph.sysctrl.clk_peri_hz(sys.time().0).unwrap();
     assert_eq!(peri, HZ);
     assert!(ibrd > 0);
     (10 * (64 * u64::from(ibrd) + u64::from(fbrd)) * HZ).div_ceil(4 * peri)
@@ -137,21 +134,21 @@ fn sdk_uart_advanced_rx_irq_echo_matches_batch() {
         sys.load_elf(&fw.uart_advanced).unwrap();
         let mut hello = Vec::new();
         while hello.len() < HELLO.len() {
-            let now = sys.current_tick().0;
+            let now = sys.time().0;
             let next = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 15_000);
             advance(&mut sys, next.max(now + 1));
             hello.extend(sys.periph.uart0.drain_tx());
-            assert!(sys.current_tick().0 < 10_000_000);
+            assert!(sys.time().0 < 10_000_000);
         }
         assert_eq!(hello, HELLO);
         for byte in b"abc" {
             assert!(sys.push_uart_rx_paced(0, *byte).is_accepted());
         }
-        let end = sys.current_tick().0 + 160_000;
+        let end = sys.time().0 + 160_000;
         if batched {
             advance(&mut sys, end);
         } else {
-            while sys.current_tick().0 < end {
+            while sys.time().0 < end {
                 sys.step_one();
                 assert!(!sys.is_halted());
             }
@@ -167,14 +164,14 @@ fn sdk_uart_advanced_rx_irq_echo_matches_batch() {
 fn watch_lines(sys: &mut Rp2350System, end: u64) -> (Vec<u8>, Vec<u64>) {
     let mut bytes = Vec::new();
     let mut lines = Vec::new();
-    while sys.current_tick().0 < end {
-        let now = sys.current_tick().0;
+    while sys.time().0 < end {
+        let now = sys.time().0;
         let next = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 15_000);
         advance(sys, next.max(now + 1).min(end));
         for byte in sys.periph.uart0.drain_tx() {
             bytes.push(byte);
             if byte == b'\n' {
-                lines.push(sys.current_tick().0);
+                lines.push(sys.time().0);
             }
         }
         if bytes.ends_with(b"Done\r\n") {
@@ -279,7 +276,8 @@ fn sdk_hello_timer() {
     let expected = STARTUP_US * TICKS_PER_US + 14 * frame_ticks(&sys);
     assert!((expected..=expected + 7_500).contains(&times[0]));
     let timer = &sys.periph.timer0;
-    assert_eq!(timer.debug_read(sys.current_tick(), 0x28), 400_000);
+    // The timer starts anew when the SDK configures its tick generator.
+    assert_eq!(timer.debug_read(sys.current_tick(), 0x28), 399_999);
     assert_eq!(timer.debug_read(sys.current_tick(), 0x20), 1 << 3);
     assert_eq!(timer.debug_read(sys.current_tick(), 0x3c), 0);
     assert_eq!(
@@ -300,14 +298,14 @@ fn sdk_hello_timer() {
 fn watch_lines_until_halt(sys: &mut Rp2350System, end: u64) -> (Vec<u8>, Vec<u64>) {
     let mut bytes = Vec::new();
     let mut lines = Vec::new();
-    while sys.current_tick().0 < end && !sys.is_halted() {
-        let now = sys.current_tick().0;
+    while sys.time().0 < end && !sys.is_halted() {
+        let now = sys.time().0;
         let next = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 15_000);
-        sys.run_until(Tick(next.max(now + 1).min(end)));
+        sys.run_until_time(Tick(next.max(now + 1).min(end)));
         for byte in sys.periph.uart0.drain_tx() {
             bytes.push(byte);
             if byte == b'\n' {
-                lines.push(sys.current_tick().0);
+                lines.push(sys.time().0);
             }
         }
     }
@@ -318,7 +316,7 @@ fn watch_lines_until_halt(sys: &mut Rp2350System, end: u64) -> (Vec<u8>, Vec<u64
     for byte in sys.periph.uart0.drain_tx() {
         bytes.push(byte);
         if byte == b'\n' {
-            lines.push(sys.current_tick().0);
+            lines.push(sys.time().0);
         }
     }
     (bytes, lines)
@@ -461,11 +459,11 @@ fn sdk_pwm_led_fade_wrap_irq_updates_gpio25() {
     }
     assert!(sys.resolved_gpio.pin_oe(25));
     let ctr = sys.periph.pwm().read(4 * 0x14 + 0x08);
-    let next_wrap = sys.current_tick().0 + (65_536 - u64::from(ctr)) * 4;
+    let next_wrap = sys.time().0 + (65_536 - u64::from(ctr)) * 4;
     advance(&mut sys, next_wrap - 8);
     let mut levels = [false; 2];
     for _ in 0..100 {
-        let next = sys.current_tick().0 + 1;
+        let next = sys.time().0 + 1;
         advance(&mut sys, next);
         let ctr = sys.periph.pwm().read(4 * 0x14 + 0x08);
         let cc = sys.periph.pwm().read(4 * 0x14 + 0x0c) >> 16;

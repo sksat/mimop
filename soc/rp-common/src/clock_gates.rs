@@ -1,4 +1,5 @@
-//! Serial deadlines share one event barrier on both RP chips.
+//! Serial deadlines share one event barrier on both RP chips. The I2C blocks run from clk_sys
+//! and count ticks. SPI and USB count time, and `tick` converts their deadlines.
 use crate::{dw_apb_i2c::network::Network, pl022::Spi, spi::SpiBus};
 
 pub struct SerialGates {
@@ -16,11 +17,12 @@ impl SerialGates {
         bus: &SpiBus,
         i2c: &Network,
         usb_due: u64,
+        tick: impl Fn(u64) -> u64,
     ) -> u64 {
-        let spi = bus.running_due(spis, self.spi.map(|mask| off & mask != 0), stable);
+        let spi = tick(bus.running_due(spis, self.spi.map(|mask| off & mask != 0), stable));
         let i2c = i2c.running_due(self.i2c.map(|mask| off & mask != 0));
         let usb = if off & self.usb == 0 {
-            usb_due
+            tick(usb_due)
         } else {
             u64::MAX
         };
@@ -31,20 +33,22 @@ impl SerialGates {
         &self,
         off: u64,
         ticks: u64,
+        time: u64,
         stable: Option<u64>,
         spis: [&mut Spi; 2],
         bus: &mut SpiBus,
         i2c: &mut Network,
+        tick: impl Fn(u64) -> u64,
     ) {
         let [a, b] = spis;
         let spi = self.spi.map(|mask| off & mask != 0);
         if spi.contains(&true) {
-            bus.defer([a, b], spi, ticks);
-            i2c.set_spi_due(
+            bus.defer([a, b], spi, time);
+            i2c.set_spi_due(tick(
                 a.next_event(stable)
                     .min(b.next_event(stable))
                     .min(bus.due()),
-            );
+            ));
         }
         if off & (self.i2c[0] | self.i2c[1]) != 0 {
             i2c.defer_controllers(self.i2c.map(|mask| off & mask != 0), ticks);

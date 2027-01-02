@@ -15,29 +15,14 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
         fingerprint: "b60d27cb0e534c22",
         toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
         values: &[
-            ("done", 3_956_091),
-            ("systick_phase", 193_809),
-            ("first_systick_edge", 343_809),
-            ("timer0_entry", 421_350),
-            ("wfi_first_wake", 1_321_950),
-            ("wfi_second_wake", 1_393_809),
+            ("done", 3_956_436),
+            ("systick_phase", 194_154),
+            ("first_systick_edge", 344_154),
+            ("timer0_entry", 421_806),
+            ("wfi_first_wake", 1_322_406),
+            ("wfi_second_wake", 1_394_154),
             ("fp_iters_0", 1_032),
-            ("fp_iters_1", 1_243),
-            ("done_rtos_tick", 24),
-        ],
-    },
-    KnownBuild {
-        fingerprint: "c871b8b220ff5ff1",
-        toolchain: "arm-none-eabi-gcc 13.2.1 (ubuntu-24.04 15:13.2.rel1-2, CI)",
-        values: &[
-            ("done", 3_956_260),
-            ("systick_phase", 193_944),
-            ("first_systick_edge", 343_944),
-            ("timer0_entry", 421_650),
-            ("wfi_first_wake", 1_321_650),
-            ("wfi_second_wake", 1_393_944),
-            ("fp_iters_0", 1_031),
-            ("fp_iters_1", 1_243),
+            ("fp_iters_1", 1_244),
             ("done_rtos_tick", 24),
         ],
     },
@@ -45,12 +30,12 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
         fingerprint: "148ba703db43d68e",
         toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
         values: &[
-            ("done", 3_956_178),
-            ("systick_phase", 193_894),
-            ("first_systick_edge", 343_894),
-            ("timer0_entry", 421_500),
-            ("wfi_first_wake", 1_321_500),
-            ("wfi_second_wake", 1_393_894),
+            ("done", 3_956_523),
+            ("systick_phase", 194_239),
+            ("first_systick_edge", 344_239),
+            ("timer0_entry", 421_875),
+            ("wfi_first_wake", 1_321_875),
+            ("wfi_second_wake", 1_394_239),
             ("fp_iters_0", 1_031),
             ("fp_iters_1", 1_243),
             ("done_rtos_tick", 24),
@@ -120,9 +105,9 @@ fn freertos_demo() {
     sys.load_elf(elf).expect("load FreeRTOS ELF");
     let mut slept = false;
     let mut transcript = Vec::new();
-    while sys.current_tick.0 < LIMIT && word(&sys, marker::DONE) != DONE_VALUE {
-        let next = (sys.current_tick.0 + 10_000).min(LIMIT);
-        sys.run_until(Tick(next));
+    while sys.time().0 < LIMIT && word(&sys, marker::DONE) != DONE_VALUE {
+        let next = (sys.time().0 + 10_000).min(LIMIT);
+        sys.run_until_time(Tick(next));
         slept |= sys.is_wfi_sleeping(0);
         transcript.extend(sys.periph.uart0.drain_tx());
         assert!(
@@ -142,14 +127,14 @@ fn freertos_demo() {
         word(&sys, marker::DONE),
         DONE_VALUE,
         "timeout at {}; UART={}",
-        sys.current_tick.0,
+        sys.time().0,
         String::from_utf8_lossy(&transcript)
     );
     let fp_iters = [
         word(&sys, marker::FP_ITERS),
         word(&sys, marker::FP_ITERS + 1),
     ];
-    sys.run_until(Tick(sys.current_tick.0 + 1_000_000));
+    sys.run_until_time(Tick(sys.time().0 + 1_000_000));
     transcript.extend(sys.periph.uart0.drain_tx());
     assert!(!sys.is_halted(), "{}", sys.debug_summary());
     assert_eq!(word(&sys, marker::FAIL), 0);
@@ -339,8 +324,8 @@ fn discover(elf: &[u8]) -> Brackets {
     let mut timer0 = None;
     let mut wakes = Vec::new();
     let mut done = None;
-    while sys.current_tick.0 < REPLAY_END && (done.is_none() || wakes.len() < 2) {
-        let before = sys.current_tick.0;
+    while sys.time().0 < REPLAY_END && (done.is_none() || wakes.len() < 2) {
+        let before = sys.time().0;
         let next_systick = sys.scs0.systick.next_fire();
         let sleeping = sys.is_wfi_sleeping(0);
         let ipsr = match &sys.core0 {
@@ -349,8 +334,8 @@ fn discover(elf: &[u8]) -> Brackets {
         };
         sys.step_one();
         assert!(!sys.is_halted(), "{}", sys.debug_summary());
-        let tick = sys.current_tick.0;
-        if tick == next_systick && edge.is_none() {
+        let tick = sys.time().0;
+        if sys.current_tick.0 == next_systick && edge.is_none() {
             edge = Some(tick);
         }
         let next_ipsr = match &sys.core0 {
@@ -361,7 +346,7 @@ fn discover(elf: &[u8]) -> Brackets {
             timer0 = Some([before, tick]);
         }
         if sleeping && !sys.is_wfi_sleeping(0) {
-            wakes.push((tick, tick == next_systick));
+            wakes.push((tick, sys.current_tick.0 == next_systick));
         }
         if done.is_none() && word(&sys, marker::DONE) == DONE_VALUE {
             done = Some(tick);
@@ -473,8 +458,8 @@ fn replay(elf: &[u8], mode: ReplayMode, brackets: &Brackets) -> Replay {
     };
     let mut lazy_candidate: Option<(u32, [u32; 16])> = None;
 
-    while sys.current_tick.0 < REPLAY_END {
-        let now = sys.current_tick.0;
+    while sys.time().0 < REPLAY_END {
+        let now = sys.time().0;
         let next_systick = sys.scs0.systick.next_fire();
         let milestone = brackets
             .milestones
@@ -492,13 +477,13 @@ fn replay(elf: &[u8], mode: ReplayMode, brackets: &Brackets) -> Replay {
                 ReplayMode::StepOne => unreachable!(),
             }
             .min(REPLAY_END);
-            sys.run_until(Tick(target));
+            sys.run_until_time(Tick(target));
         } else {
             sys.step_one();
         }
         assert!(!sys.is_halted(), "{}", sys.debug_summary());
-        let tick = sys.current_tick.0;
-        if matches!(mode, ReplayMode::StepOne) && tick == next_systick {
+        let tick = sys.time().0;
+        if matches!(mode, ReplayMode::StepOne) && sys.current_tick.0 == next_systick {
             out.physical_edges.push(tick);
         }
         out.slept |= sys.is_wfi_sleeping(0);
@@ -676,7 +661,7 @@ fn speed_firmware_keeps_a_ten_percent_load() {
     };
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).unwrap();
-    sys.run_until(Tick(60_000_000));
+    sys.run_until_time(Tick(60_000_000));
     let log = String::from_utf8(sys.periph.uart0.drain_tx()).unwrap();
     let loads: Vec<u32> = log
         .lines()

@@ -4,6 +4,7 @@
 //! equivalent to a read of that array for every address and protocol state.
 
 use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop::derived_clock::DerivedClock;
 use mimop_rp_common::bus::SimpleBus;
 use std::collections::VecDeque;
 mod psram;
@@ -95,6 +96,13 @@ pub struct Qmi {
     timing: Box<timing::Timing>,
     #[serde(skip)]
     request: (u64, usize),
+    /// Time of a clk_sys cycle. The flash chip has its own clock.
+    #[serde(skip, default = "nominal_timebase")]
+    timebase: DerivedClock,
+}
+
+fn nominal_timebase() -> DerivedClock {
+    DerivedClock::new(1, 1)
 }
 
 impl Default for Qmi {
@@ -136,6 +144,7 @@ impl Default for Qmi {
             restricted: false,
             timing: Default::default(),
             request: (0, 0),
+            timebase: nominal_timebase(),
         }
     }
 }
@@ -332,8 +341,7 @@ impl Qmi {
         };
         self.charge(a, data.len(), true);
         let storage = bus.flash_array_mut().as_mut_slice();
-        self.flash
-            .set_time(self.request.0, crate::timer::SYS_CLK_HZ / 1_000_000);
+        self.sync_flash(self.request.0);
         let Some(lanes) = self.flash_header(addr, 0x18 / 4, storage) else {
             return false;
         };
@@ -847,6 +855,13 @@ impl Qmi {
             last,
         });
     }
+    pub(crate) fn set_timebase(&mut self, timebase: &DerivedClock) {
+        self.timebase.clone_from(timebase);
+    }
+    pub(crate) fn sync_flash(&mut self, now: u64) {
+        self.flash
+            .set_time(self.timebase.at(now), crate::timer::SYS_CLK_HZ / 1_000_000);
+    }
     pub(crate) fn advance_direct(&mut self, bus: &mut SimpleBus, now: u64) {
         self.request.0 = now;
         while let Some(timing::Direct { end, word, last }) = self.timing.direct {
@@ -858,7 +873,7 @@ impl Qmi {
                 continue;
             }
             self.timing.direct = None;
-            self.flash.set_time(end, crate::timer::SYS_CLK_HZ / 1000000);
+            self.sync_flash(end);
             self.shift_direct(
                 word,
                 LineLevels::default(),

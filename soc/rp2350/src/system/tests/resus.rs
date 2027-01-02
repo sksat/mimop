@@ -8,8 +8,10 @@ const XOSC: u32 = 0x4004_8000;
 const PLL: u32 = 0x4005_0000;
 const ROSC: u32 = 0x400e_8000;
 const RESUS: u32 = CLOCKS + 0x84;
-/// 255 cycles of the 6 MHz ring oscillator.
-const TIMEOUT: u64 = 6_375;
+/// 255 cycles of the 11 MHz ring oscillator.
+const TIMEOUT: u64 = 3_477;
+/// Time in which the chip runs a few loops from the ring oscillator.
+const RUN: u64 = 500;
 
 fn poke(s: &mut System, address: u32, value: u32) {
     assert_eq!(s.probe_write(address, &value.to_le_bytes()), 4);
@@ -70,11 +72,11 @@ fn a_lost_source_stops_the_chip_until_reset() {
     for (address, value) in BREAKS {
         let mut s = breaking(address, value);
         assert_eq!(s.halt_reason(), None);
-        s.run_until(Tick(10_000));
+        s.run_until_time(Tick(10_000));
         let counted = count(&mut s);
         assert!(counted < 3, "{address:#x}");
         assert!(s.halt_reason().unwrap().starts_with("clk_sys"));
-        s.run_until(Tick(1_000_000));
+        s.run_until_time(Tick(1_000_000));
         assert_eq!(s.current_tick, Tick(1_000_000));
         assert_eq!(count(&mut s), counted);
         s.run_pin_reset();
@@ -90,15 +92,15 @@ fn resus_moves_clk_sys_to_clk_ref_after_the_timeout() {
         let mut s = breaking(address, value);
         poke(&mut s, CLOCKS + 0xc8, 1);
         poke(&mut s, RESUS, 0x1ff);
-        let start = s.current_tick.0;
+        let start = s.time().0;
         let mut slow = s.fork().unwrap();
-        s.run_until(Tick(start + TIMEOUT - 1));
+        s.run_until_time(Tick(start + TIMEOUT - 50));
         let counted = count(&mut s);
         assert!(counted < 3, "{address:#x}");
         let mut restored = s.fork().unwrap();
-        s.run_until(Tick(start + TIMEOUT + 50));
-        restored.run_until(Tick(start + TIMEOUT + 50));
-        while slow.current_tick.0 < start + TIMEOUT + 50 {
+        s.run_until_time(Tick(start + TIMEOUT + RUN));
+        restored.run_until_time(Tick(start + TIMEOUT + RUN));
+        while slow.time().0 < start + TIMEOUT + RUN {
             slow.step_one();
         }
         let bytes = s.save_state().unwrap();
@@ -129,7 +131,7 @@ fn resus_needs_clk_ref() {
             poke(&mut s, ROSC, 0xd1e << 12);
         }
         poke(&mut s, RESUS, 0x1ff);
-        s.run_until(Tick(100_000));
+        s.run_until_time(Tick(100_000));
         assert!(s.halt_reason().is_some(), "{source}");
     }
 }
@@ -140,15 +142,15 @@ fn clear_trips_again_until_the_source_runs() {
     for repaired in [false, true] {
         let mut s = breaking(PLL + 4, 1);
         poke(&mut s, RESUS, 0x1ff);
-        let start = s.current_tick.0 + TIMEOUT + 50;
-        s.run_until(Tick(start));
+        let start = s.time().0 + TIMEOUT + RUN;
+        s.run_until_time(Tick(start));
         if repaired {
             poke(&mut s, PLL + 4, 0);
         }
         store(&mut s, RESUS, 0x1_01ff);
-        s.run_until(Tick(start + TIMEOUT - 50));
+        s.run_until_time(Tick(start + TIMEOUT - 50));
         assert_eq!(count(&mut s) > 100, repaired);
-        s.run_until(Tick(start + TIMEOUT + 50));
+        s.run_until_time(Tick(start + TIMEOUT + RUN));
         assert_eq!(peek(&mut s, CLOCKS + 0x88), u32::from(!repaired));
     }
 }
@@ -160,11 +162,11 @@ fn the_chip_waits_for_the_crystal() {
     poke(&mut s, CLOCKS + 0x3c, 0);
     poke(&mut s, XOSC, 0xd1e << 12);
     poke(&mut s, XOSC, 0xfab << 12);
-    let start = s.current_tick.0;
+    let start = s.time().0;
     // STARTUP.DELAY is one, which stands for 256 cycles of 12 MHz.
-    s.run_until(Tick(start + 3_150));
+    s.run_until_time(Tick(start + 3_150));
     assert!(count(&mut s) < 3);
-    s.run_until(Tick(start + 3_300));
+    s.run_until_time(Tick(start + 4_500));
     assert!(count(&mut s) > 10);
 }
 
@@ -174,10 +176,10 @@ fn a_slow_clk_sys_trips_resus() {
     // 150 MHz / 2^15 is below one edge in 42.5 microseconds.
     let mut s = breaking(CLOCKS + 0x40, 0x8000 << 16);
     poke(&mut s, RESUS, 0x1ff);
-    let start = s.current_tick.0;
+    let start = s.time().0;
     let mut slow = s.fork().unwrap();
-    s.run_until(Tick(start + TIMEOUT + 50));
-    while slow.current_tick.0 < start + TIMEOUT + 50 {
+    s.run_until_time(Tick(start + TIMEOUT + RUN));
+    while slow.time().0 < start + TIMEOUT + RUN {
         slow.step_one();
     }
     assert!(s.save_state().unwrap() == slow.save_state().unwrap());

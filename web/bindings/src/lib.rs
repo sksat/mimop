@@ -191,6 +191,16 @@ impl EmulatorBridge {
         Ok(())
     }
 
+    pub fn set_fixed_sys_clock(&mut self, fixed: bool) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .set_fixed_sys_clock(fixed)
+            .map_err(|e| input_js_error(&e))
+    }
+
     pub fn set_mmio_policy(&mut self, policy: &str) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {

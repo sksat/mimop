@@ -139,6 +139,7 @@ On STM32, [timer coverage by instance][mcu-timer-gaps] lists
 the connected break and USB frame sources and the remaining routing gaps.
 
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
+`--fixed-sys-clock` keeps `clk_sys` at 125 or 150 MHz, which runs overclocked firmware faster.
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 

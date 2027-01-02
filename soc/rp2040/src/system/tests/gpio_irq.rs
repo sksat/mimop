@@ -52,7 +52,7 @@ fn gpio_irq_qspi_policy() {
         s.bus.sram_mut().load(0x20000100, &[8, 0x60]);
         s.periph
             .qspi
-            .write(0x4001_8004, 0, WriteKind::Normal, 0, &mut []);
+            .write(0x4001_8004, 0, WriteKind::Normal, 0, 0, &mut []);
         s.core0.cpu.r[0] = 1;
         s.core0.cpu.r[1] = 0x40018034;
         s.step_one();

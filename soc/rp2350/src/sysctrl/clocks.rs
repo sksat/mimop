@@ -129,8 +129,8 @@ pub enum Clock {
     Hstx,
 }
 
-/// Nominal; the ring oscillator varies with voltage and temperature.
-const ROSC_HZ: u64 = 6_000_000;
+/// Frequency of the ring oscillator after a reset.
+pub(crate) const ROSC_HZ: u64 = super::Rosc::RESET_HZ;
 const LPOSC_HZ: u64 = 32_768;
 
 pub const FC0_RUNNING: u32 = 1 << 8;
@@ -173,6 +173,9 @@ pub struct Clocks {
     fc0_flags: u32,
     hstx: HstxRate,
     hstx_nudges: u8,
+    /// `rosc_clksrc` and `rosc_clksrc_ph`, a copy from the oscillator.
+    #[serde(skip)]
+    pub(crate) rosc: [u64; 2],
 }
 
 /// `source / sys / div` cycles of clk_hstx per cycle of clk_sys.
@@ -213,10 +216,24 @@ impl Default for Clocks {
             fc0_flags: 0,
             hstx: HstxRate::default(),
             hstx_nudges: 0,
+            rosc: [ROSC_HZ; 2],
         }
     }
 }
 impl Clocks {
+    pub(crate) fn for_variant(variant: crate::errata::ChipVariant) -> Self {
+        let mut clocks = Self::default();
+        if variant.revision == "A2" {
+            // §8.1.1: clk_sys runs from clk_ref after a reset.
+            clocks.regs[0x3c / 4] = 0;
+        }
+        clocks
+    }
+
+    fn ring(&self, output: usize) -> Option<u64> {
+        Some(self.rosc[output]).filter(|&hz| hz != 0)
+    }
+
     pub(crate) fn refresh_cpu(&mut self) {
         self.cpu_until = if self.restart == [0; 2] {
             self.bus_until.max(self.apb.wait[0]).max(self.apb.wait[1])
@@ -292,16 +309,14 @@ impl Clocks {
         sys: &Pll,
         usb: &Pll,
         xosc: &Xosc,
-        rosc: bool,
         now: u64,
     ) -> (Option<u64>, Option<u64>) {
         let stable = xosc.stable(now);
         let crystal = stable.then_some(XOSC_HZ);
-        let ring = rosc.then_some(ROSC_HZ);
         let auxiliary = |offset| self.read(offset, now) >> 5 & 7;
         // GPIN pins carry no clock.
         let reference = match self.read(0x30, now) & 3 {
-            0 => ring,
+            0 => self.ring(1),
             1 => match auxiliary(0x30) & 3 {
                 0 => usb.output_hz(stable),
                 3 => crystal,
@@ -317,7 +332,7 @@ impl Clocks {
             match auxiliary(0x3c) {
                 0 => sys.output_hz(stable),
                 1 => usb.output_hz(stable),
-                2 => ring,
+                2 => self.ring(0),
                 3 => crystal,
                 _ => None,
             }
@@ -418,7 +433,7 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            3 | 4 => Some(ROSC_HZ),
+            3 | 4 => self.ring(usize::from(src) - 3),
             14 => Some(LPOSC_HZ),
             5 => stable.then_some(XOSC_HZ),
             8 => self.frequency_hz(Clock::Ref, sys, usb, xosc, now),
@@ -467,7 +482,7 @@ impl Clocks {
                         _ => None, // GPIN, pll_usb primary ref OPCG
                     },
                     3 => Some(LPOSC_HZ),
-                    _ => None, // ROSC
+                    _ => self.ring(1),
                 }?;
                 Some(div_int(source, (self.read(0x34, now) >> 16) & 0xff, 256))
             }
@@ -479,8 +494,9 @@ impl Clocks {
                     match (ctrl >> 5) & 7 {
                         0 => sys.output_hz(stable),
                         1 => usb.output_hz(stable),
+                        2 => self.ring(0),
                         3 if stable => Some(XOSC_HZ),
-                        _ => None, // ROSC, GPIN
+                        _ => None, // GPIN
                     }
                 }?;
                 Some(div_frac16(source, self.read(0x40, now)))
@@ -494,8 +510,9 @@ impl Clocks {
                     0 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
                     1 => sys.output_hz(stable),
                     2 => usb.output_hz(stable),
+                    3 => self.ring(1),
                     4 if stable => Some(XOSC_HZ),
-                    _ => None, // ROSC, GPIN
+                    _ => None, // GPIN
                 }?;
                 Some(div_int(source, (self.read(div_off, now) >> 16) & 3, 4))
             }
@@ -520,8 +537,9 @@ impl Clocks {
                 let source = match (ctrl >> 5) & 7 {
                     0 => usb.output_hz(stable),
                     1 => sys.output_hz(stable),
+                    2 => self.ring(1),
                     3 if stable => Some(XOSC_HZ),
-                    _ => None, // ROSC, GPIN
+                    _ => None, // GPIN
                 }?;
                 Some(div_int(source, (self.read(div_off, now) >> 16) & 0xf, 16))
             }
@@ -533,23 +551,26 @@ impl Clocks {
                 let source = match (ctrl >> 5) & 7 {
                     0 => usb.output_hz(stable),
                     1 => sys.output_hz(stable),
+                    2 => self.ring(1),
                     3 if stable => Some(XOSC_HZ),
-                    _ => None, // ROSC, GPIN
+                    _ => None, // GPIN
                 }?;
                 Some(div_int(source, (self.read(div_off, now) >> 16) & 0xf, 16))
             }
         }
     }
 
-    /// The rate that [`Self::hstx_cycles`] uses. A clk_sys source of unknown
-    /// frequency counts as 150 MHz.
-    pub(crate) fn refresh_hstx(&mut self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) {
+    /// The rate that [`Self::hstx_cycles`] uses. `clk_sys` is its actual frequency.
+    pub(crate) fn refresh_hstx(
+        &mut self,
+        clk_sys: u64,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) {
         let ctrl = self.read(0x54, now);
         let stable = xosc.stable(now);
-        let clk_sys = self
-            .frequency_hz(Clock::Sys, sys, usb, xosc, now)
-            .unwrap_or(SYS_CLK_HZ)
-            .max(1);
         let source = match (ctrl >> 5) & 7 {
             _ if !clock_enabled(ctrl) => None,
             0 => Some(clk_sys),
@@ -592,16 +613,21 @@ impl Clocks {
         self.hstx.sys != 0 && (1..=4).contains(&self.hstx.div) && self.hstx.lead < 4
     }
 
-    /// CPU/timers stay at the emulator's fixed 150 MHz; PL011 follows clk_peri.
-    pub fn clk_peri_hz(&self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
+    /// `clk_sys` is its actual frequency.
+    pub fn clk_peri_hz(
+        &self,
+        clk_sys: u64,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) -> Option<u64> {
         let ctrl = self.read(0x48, now);
         if !clock_enabled(ctrl) {
             return None;
         }
-        // Legacy: a clk_peri sourced from clk_sys follows the emulated CPU
-        // clock rather than the reconfigured clk_sys divider.
         if (ctrl >> 5) & 7 == 0 {
-            return Some(div_int(SYS_CLK_HZ, (self.read(0x4c, now) >> 16) & 3, 4));
+            return Some(div_int(clk_sys, (self.read(0x4c, now) >> 16) & 3, 4));
         }
         self.frequency_hz(Clock::Peri, sys, usb, xosc, now)
     }
@@ -629,7 +655,7 @@ mod tests {
     fn hstx_cycles_follow_source_and_divider() {
         let (pll, xosc) = (Pll::default(), Xosc::default());
         let count = |c: &mut Clocks| {
-            c.refresh_hstx(&pll, &pll, &xosc, 0);
+            c.refresh_hstx(SYS_CLK_HZ, &pll, &pll, &xosc, 0);
             (0..120).map(|t| c.hstx_cycles(t)).sum::<u64>()
         };
         let mut c = Clocks::default();
@@ -672,7 +698,7 @@ mod tests {
     fn hstx_phase_and_nudge_delay_by_input_cycles() {
         let (pll, xosc) = (Pll::default(), Xosc::default());
         let edges = |c: &mut Clocks| {
-            c.refresh_hstx(&pll, &pll, &xosc, 0);
+            c.refresh_hstx(SYS_CLK_HZ, &pll, &pll, &xosc, 0);
             (0..8)
                 .filter(|&t| c.hstx_cycles(t) == 1)
                 .collect::<Vec<_>>()
@@ -690,6 +716,7 @@ mod tests {
     }
     #[test]
     fn resets_masks_selected_and_divider() {
+        let (pll, xosc) = (Pll::default(), Xosc::default());
         let mut c = Clocks::default();
         assert_eq!(c.read(0x3c, 0), 0x41);
         assert_eq!(c.read(0x84, 0), 0xff);
@@ -706,13 +733,13 @@ mod tests {
         assert_eq!(c.read(0x38, 0), 4);
         c.write(0x48, 1 << 11, WriteKind::Normal, 0);
         assert_eq!(
-            c.clk_peri_hz(&Pll::default(), &Pll::default(), &Xosc::default(), 0),
-            Some(SYS_CLK_HZ)
+            c.clk_peri_hz(1_000_000, &pll, &pll, &xosc, 0),
+            Some(1_000_000)
         );
         c.write(0x4c, 2 << 16, WriteKind::Normal, 0);
         assert_eq!(
-            c.clk_peri_hz(&Pll::default(), &Pll::default(), &Xosc::default(), 0),
-            Some(SYS_CLK_HZ / 2)
+            c.clk_peri_hz(1_000_000, &pll, &pll, &xosc, 0),
+            Some(500_000)
         );
     }
 
@@ -794,7 +821,7 @@ mod tests {
     #[test]
     fn unknown_sources_have_no_frequency() {
         let mut c = Clocks::default();
-        c.write(0x30, 0, WriteKind::Normal, 0);
+        c.write(0x30, 1 | 1 << 5, WriteKind::Normal, 0);
         assert_eq!(
             c.frequency_hz(
                 Clock::Ref,

@@ -367,7 +367,7 @@ impl Default for Scs {
             pendst_set: false,
             nmi_pending: false,
             pend_edge: false,
-            systick: crate::systick::SysTick::new(),
+            systick: crate::systick::new(),
             nmi_mask: [0; 2],
             sleepctrl: 2,
             sysresetreq: false,

@@ -22,253 +22,21 @@
 //!   switch [`SYST_CALIB_VALUE`] if silicon reads TENMS = 100,000 — CMSIS
 //!   code scaling from TENMS gets a reload of 0 here, which never fires).
 //!
-//! Clock sources, in the virtual-time model (1 [`mimop::time::Tick`]
-//! = one `clk_sys` cycle):
-//!
-//! - `CLKSOURCE = 1` (processor clock): one count per tick.
-//! - `CLKSOURCE = 0` (external reference): RP2350 feeds each core's SysTick
-//!   from the TICKS block (proc0 / proc1 tick generators, §8.5). The TICKS
-//!   block is not modelled; like TIMER0/1 (`crate::timer`) the reference is
-//!   a fixed 1 µs timebase — one count on every tick that is a multiple of
-//!   [`REF_TICKS_PER_COUNT`] (`SYS_CLK_HZ / 1 MHz` = 150).
-//!
-//! The counter is evaluated lazily: the state is `(value, base)` = counter
-//! value at tick `base`, advanced on every register access and when the
-//! system reaches [`SysTick::next_fire`] (a single compare per core per
-//! tick in `Rp2350System::step_one`). Everything is a pure function of
-//! virtual time, so runs are deterministic.
+//! `CLKSOURCE = 0` counts the ticks of the core's generator in the TICKS block (§8.5),
+//! `CLKSOURCE = 1` the cycles of clk_sys.
 
-use crate::timer::SYS_CLK_HZ;
-
-/// SCS offsets (relative to 0xE000_E000).
-pub const SYST_CSR: u32 = 0x010;
-pub const SYST_RVR: u32 = 0x014;
-pub const SYST_CVR: u32 = 0x018;
-pub const SYST_CALIB: u32 = 0x01C;
-
-/// SYST_CSR bits.
-pub mod csr {
-    pub const ENABLE: u32 = 1 << 0;
-    pub const TICKINT: u32 = 1 << 1;
-    pub const CLKSOURCE: u32 = 1 << 2;
-    pub const COUNTFLAG: u32 = 1 << 16;
-}
-
-/// SYST_CALIB read value (Table 192 reset values).
-pub const SYST_CALIB_VALUE: u32 = 0x0000_0000;
-
-/// 24-bit counter / reload mask.
-pub const COUNTER_MASK: u32 = 0x00FF_FFFF;
-
-/// Ticks per external-reference count (1 µs timebase, see module docs).
-pub const REF_TICKS_PER_COUNT: u64 = SYS_CLK_HZ / 1_000_000;
-
-/// `next_fire` value when the counter cannot reach a 1 → 0 transition.
-pub const NEVER: u64 = u64::MAX;
+use mimop::derived_clock::DerivedClock;
+use mimop_cortex_m::v6m::systick::Generated;
+pub use mimop_cortex_m::v6m::systick::{
+    COUNTER_MASK, NEVER, SYST_CALIB, SYST_CALIB_VALUE, SYST_CSR, SYST_CVR, SYST_RVR, csr,
+};
 
 /// One core's SysTick.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SysTick {
-    enable: bool,
-    tickint: bool,
-    clksource: bool,
-    rvr: u32,
-    countflag: bool,
-    /// Counter value at tick `base`.
-    value: u32,
-    base: u64,
-    /// Tick of the next 1 → 0 transition ([`NEVER`] if none).
-    next_fire: u64,
-}
+pub type SysTick = mimop_cortex_m::v6m::systick::SysTick<Generated>;
 
-impl Default for SysTick {
-    fn default() -> Self {
-        Self {
-            enable: false,
-            tickint: false,
-            clksource: false,
-            rvr: 0,
-            countflag: false,
-            value: 0,
-            base: 0,
-            next_fire: NEVER,
-        }
-    }
-}
-
-/// Counter value and number of 1 → 0 transitions after `k` clock edges
-/// starting from `v` with reload value `rvr`.
-fn value_after(v: u32, rvr: u32, k: u64) -> (u32, u64) {
-    if k == 0 {
-        return (v, 0);
-    }
-    if v > 0 && k <= v as u64 {
-        return (v - k as u32, u64::from(k == v as u64));
-    }
-    // The counter sits at 0 after `v` edges (one 1 → 0 transition when it
-    // started above 0); `r` edges remain from there.
-    let (events, r) = if v > 0 { (1, k - v as u64) } else { (0, k) };
-    if r == 0 || rvr == 0 {
-        return (0, events);
-    }
-    let period = rvr as u64 + 1;
-    // Edge 1 reloads RVR, edge `period` reaches 0 again.
-    let pos = (r - 1) % period;
-    (rvr - pos as u32, events + r / period)
-}
-
-impl SysTick {
-    pub(crate) fn running_due(&self, reference_stopped: bool) -> u64 {
-        if reference_stopped && !self.clksource {
-            NEVER
-        } else {
-            self.next_fire
-        }
-    }
-    pub(crate) fn defer_reference(&mut self, n: u64) {
-        if !self.clksource {
-            self.defer(n);
-        }
-    }
-    pub fn defer(&mut self, n: u64) {
-        self.base = self.base.saturating_add(n);
-        self.next_fire = self.next_fire.saturating_add(n);
-    }
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Tick of the next 1 → 0 transition ([`NEVER`] when disabled or
-    /// unable to fire).
-    pub fn next_fire(&self) -> u64 {
-        self.next_fire
-    }
-
-    /// Clock edges in the tick interval `(from, to]`.
-    fn clocks(&self, from: u64, to: u64) -> u64 {
-        if self.clksource {
-            to - from
-        } else {
-            to / REF_TICKS_PER_COUNT - from / REF_TICKS_PER_COUNT
-        }
-    }
-
-    /// Tick of the `k`-th clock edge after `base` (`k >= 1`).
-    fn tick_of_edge(&self, base: u64, k: u64) -> u64 {
-        if self.clksource {
-            base.saturating_add(k)
-        } else {
-            (base / REF_TICKS_PER_COUNT)
-                .saturating_add(k)
-                .saturating_mul(REF_TICKS_PER_COUNT)
-        }
-    }
-
-    fn recompute_next_fire(&mut self) {
-        self.next_fire = if !self.enable {
-            NEVER
-        } else if self.value > 0 {
-            self.tick_of_edge(self.base, self.value as u64)
-        } else if self.rvr == 0 {
-            NEVER
-        } else {
-            self.tick_of_edge(self.base, self.rvr as u64 + 1)
-        };
-    }
-
-    /// Advance the counter to tick `now`. Returns the number of 1 → 0
-    /// transitions (COUNTFLAG is set when non-zero); the caller pends the
-    /// SysTick exception when [`Self::tickint`] is set.
-    pub fn advance(&mut self, now: u64) -> u64 {
-        if now <= self.base {
-            return 0;
-        }
-        let k = if self.enable {
-            self.clocks(self.base, now)
-        } else {
-            0
-        };
-        let (value, events) = value_after(self.value, self.rvr, k);
-        self.value = value;
-        self.base = now;
-        if events > 0 {
-            self.countflag = true;
-        }
-        self.recompute_next_fire();
-        events
-    }
-
-    pub fn tickint(&self) -> bool {
-        self.tickint
-    }
-
-    fn csr_value(&self) -> u32 {
-        let mut v = 0;
-        if self.enable {
-            v |= csr::ENABLE;
-        }
-        if self.tickint {
-            v |= csr::TICKINT;
-        }
-        if self.clksource {
-            v |= csr::CLKSOURCE;
-        }
-        if self.countflag {
-            v |= csr::COUNTFLAG;
-        }
-        v
-    }
-
-    /// Side-effect-free view of register `offset` as of the last advance
-    /// (debugger / probe paths).
-    pub fn peek(&self, offset: u32) -> u32 {
-        match offset {
-            SYST_CSR => self.csr_value(),
-            SYST_RVR => self.rvr,
-            SYST_CVR => self.value,
-            SYST_CALIB => SYST_CALIB_VALUE,
-            _ => 0,
-        }
-    }
-
-    /// Side-effect-free view of the timer as of tick `now`: a copy advanced
-    /// to `now` (counter value and COUNTFLAG exact, unlike [`Self::peek`]
-    /// on the live state, which shows the last lazy advance). Returns the
-    /// copy and whether a 1 -> 0 transition happened since that advance.
-    pub fn view_at(&self, now: u64) -> (SysTick, bool) {
-        let mut copy = self.clone();
-        let events = copy.advance(now);
-        (copy, events > 0)
-    }
-
-    /// Software read at tick `now` (the caller has already called
-    /// [`Self::advance`]). Reading SYST_CSR clears COUNTFLAG.
-    pub fn read(&mut self, offset: u32) -> u32 {
-        let v = self.peek(offset);
-        if offset == SYST_CSR {
-            self.countflag = false;
-        }
-        v
-    }
-
-    /// Software write (the caller has already called [`Self::advance`]
-    /// to the write's tick).
-    pub fn write(&mut self, offset: u32, value: u32) {
-        match offset {
-            SYST_CSR => {
-                self.enable = value & csr::ENABLE != 0;
-                self.tickint = value & csr::TICKINT != 0;
-                self.clksource = value & csr::CLKSOURCE != 0;
-            }
-            SYST_RVR => self.rvr = value & COUNTER_MASK,
-            SYST_CVR => {
-                self.value = 0;
-                self.countflag = false;
-            }
-            _ => {}
-        }
-        self.recompute_next_fire();
-    }
+/// A SysTick whose generator gives a tick each microsecond at the nominal clk_sys.
+pub fn new() -> SysTick {
+    SysTick::new(DerivedClock::new(crate::timer::SYS_CLK_HZ / 1_000_000, 1))
 }
 
 #[cfg(test)]
@@ -288,7 +56,7 @@ mod tests {
 
     #[test]
     fn reset_state() {
-        let mut st = SysTick::new();
+        let mut st = new();
         assert_eq!(r(&mut st, 0, SYST_CSR), 0);
         assert_eq!(r(&mut st, 0, SYST_RVR), 0);
         assert_eq!(r(&mut st, 0, SYST_CVR), 0);
@@ -297,29 +65,8 @@ mod tests {
     }
 
     #[test]
-    fn value_after_matches_a_step_by_step_model() {
-        for rvr in [0u32, 1, 2, 5] {
-            for v0 in [0u32, 1, 3, 7] {
-                let (mut v, mut ev) = (v0, 0u64);
-                for k in 1..40u64 {
-                    // one edge of the reference model
-                    if v == 0 {
-                        v = rvr;
-                    } else {
-                        v -= 1;
-                        if v == 0 {
-                            ev += 1;
-                        }
-                    }
-                    assert_eq!(value_after(v0, rvr, k), (v, ev), "v0={v0} rvr={rvr} k={k}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn processor_clock_period_is_reload_plus_one() {
-        let mut st = SysTick::new();
+        let mut st = new();
         w(&mut st, 100, SYST_RVR, 9);
         w(&mut st, 100, SYST_CVR, 0);
         w(
@@ -343,7 +90,7 @@ mod tests {
 
     #[test]
     fn countflag_clears_on_csr_read_and_cvr_write() {
-        let mut st = SysTick::new();
+        let mut st = new();
         w(&mut st, 0, SYST_RVR, 3);
         w(&mut st, 0, SYST_CSR, csr::ENABLE | csr::CLKSOURCE);
         let v = r(&mut st, 10, SYST_CSR);
@@ -367,7 +114,7 @@ mod tests {
 
     #[test]
     fn reload_zero_never_fires() {
-        let mut st = SysTick::new();
+        let mut st = new();
         w(
             &mut st,
             0,
@@ -381,7 +128,7 @@ mod tests {
 
     #[test]
     fn rvr_is_24_bits_and_counter_stops_when_disabled() {
-        let mut st = SysTick::new();
+        let mut st = new();
         w(&mut st, 0, SYST_RVR, 0xFFFF_FFFF);
         assert_eq!(st.peek(SYST_RVR), COUNTER_MASK);
         w(&mut st, 0, SYST_CSR, csr::ENABLE | csr::CLKSOURCE);
@@ -395,7 +142,7 @@ mod tests {
 
     #[test]
     fn external_reference_counts_once_per_microsecond() {
-        let mut st = SysTick::new();
+        let mut st = new();
         w(&mut st, 10, SYST_RVR, 1);
         w(&mut st, 10, SYST_CSR, csr::ENABLE | csr::TICKINT);
         // Edges at 150 (reload -> 1), 300 (1 -> 0), 450 (reload), 600 ...
@@ -409,7 +156,7 @@ mod tests {
 
     #[test]
     fn rvr_change_applies_at_the_next_reload() {
-        let mut st = SysTick::new();
+        let mut st = new();
         w(&mut st, 0, SYST_RVR, 4);
         w(&mut st, 0, SYST_CSR, csr::ENABLE | csr::CLKSOURCE);
         // tick 1: 4, tick 3: 2

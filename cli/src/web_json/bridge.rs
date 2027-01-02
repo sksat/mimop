@@ -59,6 +59,9 @@ pub trait WebBoard: mimop::SessionBoard {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
+    fn fixed_sys_clock(&self) -> bool {
+        false
+    }
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         None
     }
@@ -84,6 +87,9 @@ impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
             _ => None,
         }
     }
+    fn fixed_sys_clock(&self) -> bool {
+        self.soc().sys_clock_fixed()
+    }
 }
 impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
     fn web_profile(&self) -> &'static str {
@@ -98,6 +104,9 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
             mimop_rp2350::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2350(rom.clone())),
             _ => None,
         }
+    }
+    fn fixed_sys_clock(&self) -> bool {
+        self.soc().sys_clock_fixed()
     }
 }
 
@@ -315,6 +324,7 @@ impl Emulator {
                 } else {
                     <$ty>::new()
                 };
+                board.soc_mut().fix_sys_clock(config.fixed_sys_clock);
                 board
                     .set_mmio_policy(config.mmio)
                     .map_err(crate::BuildError::Configuration)?;
@@ -335,6 +345,11 @@ impl Emulator {
             }
             "xiao-rp2350" => {
                 return rp_board!(XiaoRp2350, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+            }
+            _ if config.fixed_sys_clock => {
+                return Err(crate::BuildError::Configuration(
+                    "fixed_sys_clock requires an RP2040 or RP2350".into(),
+                ));
             }
             "arduino-nano" => Box::new(ArduinoNano::new()),
             "arduino-uno" => Box::new(ArduinoUno::new()),
@@ -442,6 +457,7 @@ impl Emulator {
             self.config.mmio = mmio;
         }
         self.config.boot_rom = target.web_boot_rom();
+        self.config.fixed_sys_clock = target.fixed_sys_clock();
         self.config.components = components;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
@@ -499,9 +515,18 @@ impl Emulator {
         self.config.boot_rom = None;
     }
 
+    /// Keeps clk_sys at its nominal frequency from the next firmware load on.
+    pub fn set_fixed_sys_clock(&mut self, fixed: bool) -> Result<(), String> {
+        self.reconfigure(|config| config.fixed_sys_clock = fixed)
+    }
+
     pub fn set_mmio_policy(&mut self, policy: MmioPolicy) -> Result<(), String> {
+        self.reconfigure(|config| config.mmio = policy)
+    }
+
+    fn reconfigure(&mut self, change: impl FnOnce(&mut SessionConfig)) -> Result<(), String> {
         let mut proposed = self.config.clone();
-        proposed.mmio = policy;
+        change(&mut proposed);
         Self::create(&self.name, &proposed).map_err(|e| e.to_string())?;
         self.config = proposed;
         Ok(())
@@ -637,7 +662,12 @@ impl Emulator {
             .boot_rom
             .as_ref()
             .map_or_else(|| "null".to_owned(), WebBootRom::to_json);
-        let mut json = format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom},\"components\":[");
+        let fixed = if self.config.fixed_sys_clock {
+            "\"fixedSysClock\":true,"
+        } else {
+            ""
+        };
+        let mut json = format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom},{fixed}\"components\":[");
         for (index, spec) in self.config.components.iter().enumerate() {
             if index != 0 {
                 json.push(',');
@@ -1723,6 +1753,25 @@ mod tests {
         assert!(target.boot_info_json().contains("rom-flash"));
         target.clear_boot_rom();
         assert!(target.boot_info_json().contains("rom-flash"));
+    }
+
+    #[test]
+    fn a_fixed_clk_sys_survives_loads_and_states() {
+        for board in ["pico", "pico2"] {
+            let mut source = Emulator::new(board).unwrap();
+            assert!(!source.config_json().contains("fixedSysClock"));
+            source.set_fixed_sys_clock(true).unwrap();
+            source.set_components("").unwrap();
+            source.board = Emulator::create(board, &source.config).unwrap();
+            assert!(source.board.fixed_sys_clock());
+            let saved = source.save_state(false).unwrap();
+            let mut target = Emulator::new(board).unwrap();
+            target.restore_state(&saved).unwrap();
+            assert!(target.config_json().contains("\"fixedSysClock\":true"));
+        }
+        let mut other = Emulator::new("blue-pill").unwrap();
+        assert!(other.set_fixed_sys_clock(true).is_err());
+        other.set_fixed_sys_clock(false).unwrap();
     }
 
     #[test]

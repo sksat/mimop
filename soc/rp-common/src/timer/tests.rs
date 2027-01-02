@@ -145,7 +145,7 @@ fn pause_drops_whole_counts_of_the_running_tick_generator() {
     assert_eq!(t.read(at(15), PAUSE), 1);
     assert_eq!(time(&t, at(15)), 10);
     assert_eq!(t.next_due(at(15)), None);
-    assert_eq!(t.next_change(at(15)), u64::MAX);
+    assert_eq!(t.span(at(15)).until(), u64::MAX);
     t.write(Tick(30 * US + 50), PAUSE, 0);
     assert_eq!(time(&t, Tick(31 * US - 1)), 10);
     assert_eq!(time(&t, at(31)), 11);
@@ -224,7 +224,7 @@ proptest::proptest! {
         let mut t = Rp2350::new();
         let mut now = 0;
         for (wait, op, value) in ops {
-            let (due, change) = (t.next_due(Tick(now)), t.next_change(Tick(now)));
+            let (due, change) = (t.next_due(Tick(now)), t.span(Tick(now)).until());
             let before = time(&t, Tick(now));
             for tick in now..now + wait {
                 proptest::prop_assert_eq!(time(&t, Tick(tick)) != before, tick >= change);

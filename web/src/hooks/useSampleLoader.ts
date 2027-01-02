@@ -9,7 +9,7 @@ interface LoaderCallbacks {
   beginSampleLoad: (name: string) => boolean;
   failSampleLoad: (name: string, title: string, message: string) => void;
   loadElf: (bytes: Uint8Array, name: string) => void;
-  loadProject: (bytes: Uint8Array, name: string, specs: string[]) => Promise<void>;
+  loadProject: (bytes: Uint8Array, name: string, specs: string[], peer?: Sample["peer"], fixedSysClock?: boolean) => Promise<void>;
   retryLoad: () => void;
   loadError?: string | null;
   components?: string[];
@@ -75,7 +75,7 @@ export function useSampleLoader(
           sample.scenario && !skipDraft ? loadSampleScenario(sample.scenario) : undefined,
         ]);
         const project = isSampleProject(sample);
-        await loadProject(bytes, sample.file, wiring ?? (project ? sample.components ?? [] : components.current));
+        await loadProject(bytes, sample.file, wiring ?? (project ? sample.components ?? [] : components.current), undefined, sample.fixedSysClock);
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
         if (project && !keepLayout) setArrangement(new Arrangement({at:sample.at}));

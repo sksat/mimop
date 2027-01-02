@@ -89,6 +89,9 @@ pub struct Board {
     pub xip_cache_exact: bool,
     #[serde(default)]
     pub xip_strict: bool,
+    /// clk_sys keeps its nominal frequency whatever the firmware selects.
+    #[serde(default)]
+    pub fixed_sys_clock: bool,
     #[serde(default)]
     pub errata: Vec<String>,
     pub boot: Option<String>,

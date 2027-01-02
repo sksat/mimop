@@ -34,7 +34,8 @@ impl Rp2350System {
     pub(super) fn chip_reset(&mut self, bit: u8) {
         let s = &mut self.periph.sysctrl;
         if bit <= 21 {
-            s.rom.powman.reset_manager(bit, self.current_tick.0);
+            let time = s.sys_clock.time(self.current_tick.0);
+            s.rom.powman.reset_manager(bit, time);
         } else {
             s.rom.powman.record_reset(bit);
         }
@@ -48,9 +49,9 @@ impl Rp2350System {
         self.apply_reset_domains(0x01ff_ffff, 0);
         if bit == 26 {
             // §10.9.2 keeps POWMAN running during the nominal 120 µs reset.
-            let ticks = crate::timer::SYS_CLK_HZ * 120 / 1_000_000;
-            self.periph.sysctrl.xosc.power =
-                mimop_rp_common::Dormant::Starting(self.current_tick.0.saturating_add(ticks));
+            let ready = self.time().0 + crate::timer::SYS_CLK_HZ * 120 / 1_000_000;
+            let s = &mut self.periph.sysctrl;
+            s.xosc.power = mimop_rp_common::Dormant::Starting(s.sys_clock.tick(ready));
         }
         if bit >= 26 {
             self.periph.sysctrl.rom.glitch = glitch;
@@ -76,9 +77,10 @@ impl Rp2350System {
         let wdsel = self.periph.sysctrl.rom.powman.read(0x30);
         if domains & (1 << 5) != 0 && wdsel & 0x1111 != 0 {
             domains = 0x01ff_ffff;
+            let time = self.time().0;
             let p = &mut self.periph.sysctrl.rom.powman;
             if wdsel & 0x11 != 0 {
-                p.reset_manager(if wdsel & 1 != 0 { 22 } else { 23 }, self.current_tick.0);
+                p.reset_manager(if wdsel & 1 != 0 { 22 } else { 23 }, time);
             } else {
                 p.record_reset(if wdsel & 256 != 0 { 24 } else { 28 });
             }
@@ -137,7 +139,8 @@ impl Rp2350System {
             s.rom.accessctrl = Default::default();
         }
         if domains & (1 << 2) != 0 {
-            s.rom.rosc = Default::default();
+            let time = s.sys_clock.time(now.0);
+            s.rom.rosc.reset(time);
         }
         if domains & (1 << 1) != 0 {
             s.rom.otp.reset_control();
@@ -150,7 +153,9 @@ impl Rp2350System {
             s.xosc = Default::default();
         }
         if domains & (1 << 5) != 0 {
-            s.clocks = Default::default();
+            s.clocks = sysctrl::Clocks::for_variant(self.variant);
+            s.sys_clock.reset();
+            s.ticks.reset(now.0);
         }
         if domains & (1 << 4) != 0 {
             s.resets = Default::default();
@@ -259,18 +264,7 @@ impl Rp2350System {
         {
             s.update_uart_clock(&mut p.uart0, &mut p.uart1, now.0);
         }
-        if domains & ((1 << 3) | (1 << 5)) != 0 || peripherals & ((1 << 14) | (1 << 15)) != 0 {
-            s.ticks.rebase_all(now.0);
-            let clk_ref =
-                s.clocks
-                    .frequency_hz(sysctrl::Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now.0);
-            s.watchdog.set_watchdog_tick_rate(
-                s.ticks.running(4),
-                clk_ref,
-                s.ticks.cycles(4),
-                now.0,
-            );
-        }
+        p.refresh_sys_clock(now.0);
         // RP2350 §9.4. SPI samples pads using the post-reset PIO mapping.
         if domains & (1 << 22) != 0 || peripherals & (0b111 << 11) != 0 {
             p.refresh_isolation();
@@ -436,6 +430,7 @@ impl Rp2350System {
             self.halted = true;
             self.halt_reason = Some("RP2350-E19 boot ROM hang".into());
         }
+        self.sync_systick();
         // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];
         // Preserve the MMIO batch break so a ROM reset ends its window.
@@ -793,15 +788,15 @@ mod tests {
         sys.periph.uart0.write(0x30, 0x301);
         let before = sys.periph.uart0.rx_frame_ticks();
         sys.apply_reset_domains((1 << 3) | (1 << 5), 0);
-        assert!(sys.periph.sysctrl.ticks.running(4));
-        assert_eq!(sys.periph.sysctrl.ticks.cycles(4), 12);
+        assert_eq!(sys.periph.sysctrl.ticks.read(0x30, 0), 0);
+        assert_eq!(sys.periph.sysctrl.ticks.read(0x34, 0), 0);
         assert_eq!(sys.periph.sysctrl.clocks.read(0x30, 0), 0);
         assert_eq!(sys.periph.sysctrl.xosc.read(0, 0), 0);
         assert_ne!(sys.periph.uart0.rx_frame_ticks(), before);
     }
 
     #[test]
-    fn pll_usb_reset_refreshes_watchdog_tick_rate() {
+    fn pll_usb_reset_stops_the_clocks_that_it_feeds() {
         let mut sys = Rp2350System::new();
         let s = &mut sys.periph.sysctrl;
         s.xosc.write(12, 1, WriteKind::Normal, 0);
@@ -824,6 +819,7 @@ mod tests {
             ),
             Some(48_000_000)
         );
+        sys.periph.refresh_sys_clock(armed_at);
         sysctrl::write(
             &mut sys.periph,
             0x4010_8034,
@@ -851,7 +847,9 @@ mod tests {
         sys.current_tick = Tick(4150);
         sys.apply_reset_domains(0, 1 << 15);
         assert!(sys.periph.sysctrl.ticks.running(4));
-        assert_eq!(sys.periph.sysctrl.watchdog.watchdog_deadline(), 5050);
+        assert_eq!(sys.periph.sysctrl.watchdog.watchdog_deadline(), u64::MAX);
+        // Table 591: clk_sys comes from the ring oscillator.
+        assert!(!sys.is_dormant());
     }
 
     #[test]

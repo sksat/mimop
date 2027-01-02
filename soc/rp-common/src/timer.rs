@@ -3,7 +3,7 @@
 //! Register offsets follow the RP2350. The RP2040 lacks LOCKED and SOURCE, so its interrupt
 //! registers start 8 bytes lower.
 use crate::write_kind::WriteKind;
-use mimop::time::Tick;
+use mimop::{derived_clock::DerivedClock, time::Tick};
 
 pub const TIMEHW: u32 = 0x00;
 pub const TIMELW: u32 = 0x04;
@@ -23,70 +23,120 @@ pub const INTE: u32 = 0x40;
 pub const INTF: u32 = 0x44;
 pub const INTS: u32 = 0x48;
 
-/// Counts reference ticks, one in `period`, or every tick of `clk_sys`. The tick generator is
-/// outside the timer, so `phase` follows it whatever the timer does.
+/// Counts the edges of `reference`, or every tick of `clk_sys`. The tick generator is outside
+/// the timer and keeps its phase whatever the timer does.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Counter {
-    since: u64,
-    count: u64,
-    phase: u64,
-    period: u64,
+    reference: DerivedClock,
+    /// Difference to the running source, or the whole count while paused.
+    offset: u64,
     clk_sys: bool,
     paused: bool,
 }
 
 impl Counter {
-    fn elapsed(&self, tick: u64) -> u64 {
-        tick.saturating_sub(self.since) + self.phase
-    }
-
-    fn now(&self, tick: u64) -> u64 {
-        self.count.wrapping_add(if self.paused {
-            0
-        } else if self.clk_sys {
-            tick.saturating_sub(self.since)
-        } else {
-            self.elapsed(tick) / self.period
-        })
-    }
-
-    fn rebase(&mut self, tick: u64) {
-        self.count = self.now(tick);
-        self.phase = self.elapsed(tick) % self.period;
-        self.since = tick;
-    }
-
-    fn pause(&mut self, tick: u64, paused: bool) {
-        if self.paused != paused {
-            self.rebase(tick);
-            self.paused = paused;
-        }
-    }
-
-    /// First tick after `tick` at which the count differs.
-    fn next_change(&self, tick: u64) -> u64 {
-        if self.paused {
-            return u64::MAX;
-        }
+    #[inline]
+    fn source(&self, tick: u64) -> u64 {
         if self.clk_sys {
-            return tick.saturating_add(1);
+            tick
+        } else {
+            self.reference.at(tick)
         }
-        tick.saturating_add(self.period - self.elapsed(tick) % self.period)
+    }
+
+    #[inline]
+    fn now(&self, tick: u64) -> u64 {
+        if self.paused {
+            self.offset
+        } else {
+            self.offset.wrapping_add(self.source(tick))
+        }
+    }
+
+    fn set(&mut self, tick: u64, count: u64) {
+        self.offset = if self.paused {
+            count
+        } else {
+            count.wrapping_sub(self.source(tick))
+        };
+    }
+
+    /// Changes the source and keeps the count.
+    fn change(&mut self, tick: u64, change: impl FnOnce(&mut Self)) {
+        let count = self.now(tick);
+        change(self);
+        self.set(tick, count);
+    }
+
+    fn span(&self, tick: u64) -> TimeSpan {
+        let (count, until) = if self.paused {
+            (0, u64::MAX)
+        } else if self.clk_sys {
+            (tick, tick.saturating_add(1))
+        } else {
+            self.reference.period(tick)
+        };
+        TimeSpan {
+            from: tick,
+            until,
+            time: self.offset.wrapping_add(count),
+        }
     }
 
     /// First tick from `tick` on at which the count reaches `target`.
     fn reaches(&self, tick: u64, target: u64) -> u64 {
         let counts = target.wrapping_sub(self.now(tick));
-        if counts == 0 {
-            return tick;
+        if counts == 0 || self.clk_sys {
+            tick.saturating_add(counts)
+        } else {
+            self.reference
+                .tick_of(self.reference.at(tick).saturating_add(counts))
         }
-        let period = if self.clk_sys { 1 } else { self.period };
-        self.next_change(tick)
-            .saturating_add((counts - 1).saturating_mul(period))
     }
 }
 
-/// `MHZ` is the system clock. `RP2350` adds the LOCKED and SOURCE registers.
+/// Ticks in which the counter keeps one value.
+#[derive(Clone, Copy, Default)]
+pub struct TimeSpan {
+    from: u64,
+    until: u64,
+    time: u64,
+}
+
+impl TimeSpan {
+    #[inline]
+    pub fn contains(&self, tick: u64) -> bool {
+        (self.from..self.until).contains(&tick)
+    }
+
+    /// First tick at which the counter has another value.
+    pub fn until(&self) -> u64 {
+        self.until
+    }
+
+    /// Reads one of the time registers. A read of TIMELR latches the high word in `latch`.
+    #[inline]
+    pub fn read(&self, offset: u32, latch: &mut u32) -> Option<u32> {
+        time_register(offset, latch, || self.time)
+    }
+}
+
+#[inline]
+fn time_register(offset: u32, latch: &mut u32, time: impl FnOnce() -> u64) -> Option<u32> {
+    Some(match offset {
+        TIMEHR => *latch,
+        TIMELR => {
+            let time = time();
+            *latch = (time >> 32) as u32;
+            time as u32
+        }
+        TIMERAWH => (time() >> 32) as u32,
+        TIMERAWL => time() as u32,
+        _ => return None,
+    })
+}
+
+/// `MHZ` ticks make a microsecond until the SoC supplies a tick generator. `RP2350` adds the LOCKED and SOURCE registers.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Timer<const MHZ: u64, const RP2350: bool> {
     counter: Counter,
@@ -110,10 +160,8 @@ impl<const MHZ: u64, const RP2350: bool> Default for Timer<MHZ, RP2350> {
     fn default() -> Self {
         Self {
             counter: Counter {
-                since: 0,
-                count: 0,
-                phase: 0,
-                period: MHZ,
+                reference: DerivedClock::new(MHZ, 1),
+                offset: 0,
                 clk_sys: false,
                 paused: false,
             },
@@ -149,22 +197,28 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
     pub fn reset_at(&mut self, tick: Tick) {
         let old = std::mem::take(self);
         self.debug_halted = old.debug_halted;
-        self.counter.phase = old.counter.elapsed(tick.0) % MHZ;
-        self.counter.since = tick.0;
+        self.counter.reference = old.counter.reference;
+        self.counter.set(tick.0, 0);
         self.apply_pause(tick.0);
     }
 
     /// For `ticks` from `start` on, the clock of the timer or of the tick generator stands still.
     pub fn defer(&mut self, start: u64, ticks: u64, clock: bool, reference: bool) {
-        let c = &mut self.counter;
-        c.rebase(start);
-        if !clock && c.clk_sys && !c.paused {
-            c.count = c.count.wrapping_add(ticks);
+        let count = self.counter.now(start);
+        if reference {
+            self.counter.reference.defer(start, ticks);
         }
-        if !reference {
-            c.phase = (c.phase + ticks) % c.period;
+        let end = start + ticks;
+        self.counter.set(start, count);
+        if clock {
+            self.counter.set(end, count);
         }
-        c.since = start + ticks;
+    }
+
+    /// The tick generator changes its frequency or phase at `tick`.
+    pub fn set_reference(&mut self, tick: Tick, reference: &DerivedClock) {
+        self.counter
+            .change(tick.0, |c| c.reference = reference.clone());
     }
 
     /// `cores` has a bit for each core in debug state.
@@ -175,12 +229,14 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
 
     fn apply_pause(&mut self, tick: u64) {
         let paused = self.pause || self.dbgpause & self.debug_halted != 0;
-        self.counter.pause(tick, paused);
+        if self.counter.paused != paused {
+            self.counter.change(tick, |c| c.paused = paused);
+        }
     }
 
-    /// First tick after `tick` at which the time registers change.
-    pub fn next_change(&self, tick: Tick) -> u64 {
-        self.counter.next_change(tick.0)
+    /// The span of ticks that starts at `tick`.
+    pub fn span(&self, tick: Tick) -> TimeSpan {
+        self.counter.span(tick.0)
     }
 
     pub fn latched_high(&self) -> u32 {
@@ -195,18 +251,14 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
     /// Reads one of the time registers. A read of TIMELR latches the high word in `latch`.
     #[inline]
     pub fn time_read(&self, tick: Tick, offset: u32, latch: &mut u32) -> Option<u32> {
-        let time = || self.counter.now(tick.0);
-        Some(match offset {
-            TIMEHR => *latch,
-            TIMELR => {
-                let time = time();
-                *latch = (time >> 32) as u32;
-                time as u32
-            }
-            TIMERAWH => (time() >> 32) as u32,
-            TIMERAWL => time() as u32,
-            _ => return None,
-        })
+        time_register(offset, latch, || self.counter.now(tick.0))
+    }
+
+    /// Reads one of the time registers and gives the first tick at which it may change.
+    pub fn read_until(&mut self, tick: Tick, offset: u32) -> Option<(u32, u64)> {
+        let span = self.span(tick);
+        let value = span.read(offset, &mut self.latched_high)?;
+        Some((value, span.until))
     }
 
     /// TIMEHR shows the present high word, because a debugger leaves the latch alone.
@@ -251,8 +303,8 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
         match Self::register(offset) {
             TIMELW => self.staged_low = value,
             TIMEHW => {
-                self.counter.rebase(tick.0);
-                self.counter.count = u64::from(value) << 32 | u64::from(self.staged_low);
+                let time = u64::from(value) << 32 | u64::from(self.staged_low);
+                self.counter.set(tick.0, time);
                 for i in 0..4 {
                     self.aim(i, tick);
                 }
@@ -275,8 +327,7 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
             }
             LOCKED => self.locked = value & 1 != 0,
             SOURCE => {
-                self.counter.rebase(tick.0);
-                self.counter.clk_sys = value & 1 != 0;
+                self.counter.change(tick.0, |c| c.clk_sys = value & 1 != 0);
             }
             INTR => self.raw &= !bits,
             INTE => self.inte = bits,
@@ -333,10 +384,15 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
     }
 
     /// Tick at which the next alarm fires.
+    #[inline]
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
         if self.armed == 0 {
             return None;
         }
+        self.next_alarm(tick)
+    }
+
+    fn next_alarm(&self, tick: Tick) -> Option<Tick> {
         let now = self.counter.now(tick.0);
         let left = (0..4)
             .filter(|i| self.armed & (1 << i) != 0)
@@ -352,7 +408,7 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
 
 impl<const MHZ: u64, const RP2350: bool> mimop::state::RestoreState for Timer<MHZ, RP2350> {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        if self.counter.period != MHZ || self.counter.phase >= MHZ || self.armed > 15 {
+        if !self.counter.reference.valid() || self.armed > 15 {
             return Err(mimop::state::StateError::InvalidState("timer".into()));
         }
         Ok(())

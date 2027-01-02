@@ -12,9 +12,11 @@
 
 use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::state::CpuState;
+use mimop::derived_clock::DerivedClock;
 use mimop_cortex_m::v6m::scs::Scs;
+use mimop_cortex_m::v6m::systick::Generated;
 
-pub type RpScs = Scs<32, mimop_cortex_m::v6m::pmsav6::Pmsa<8>>;
+pub type RpScs = Scs<32, mimop_cortex_m::v6m::pmsav6::Pmsa<8>, Generated>;
 
 /// Instruction that suspended execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -63,7 +65,7 @@ impl Core {
         Self {
             cpu: CpuState::default(),
             // RP2040's watchdog TICK generator is approximated by a fixed 1 us reference grid.
-            scs: RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0),
+            scs: RpScs::new(DerivedClock::new(crate::timer::TICKS_PER_US, 1), 0),
             decode_cache: DecodeCache::new(),
             event_register: false,
             sleep_kind: None,

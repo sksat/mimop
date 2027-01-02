@@ -57,6 +57,7 @@ A project has one board.
 | `id` | A name of your choice |
 | `type` | The board, as for [`--board`](boards.md) |
 | `firmware` | The firmware file |
+| `fixed_sys_clock` | `true` keeps the system clock of an RP2040 or RP2350 at 125 or 150 MHz, whatever the firmware selects |
 | `load_addr` | Address of a raw binary, such as `0x20000000` |
 | `revision`, `package`, `errata` | [Chip revision and errata](../README.md#chip-revisions-and-errata), for example `package = "qfn60"` and `errata = ["RP2350-E2=off"]` |
 | `boot` | `"direct"` (default), or `"rom-flash"` or `"rom-usb"` to start through the [boot ROM](debugging.md#boot-roms) that you pass with `--bootrom` |

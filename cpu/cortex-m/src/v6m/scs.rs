@@ -4,7 +4,7 @@
 
 use super::nvic::Nvic;
 use super::pmsav6::{Access, Pmsa};
-use super::systick::{self, SysTick};
+use super::systick::{self, Divided, Reference, SysTick};
 
 const MPU_TYPE: u32 = 0xe000_ed90;
 
@@ -160,18 +160,18 @@ impl Scb {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 /// Per-core ARMv6-M PPB state; the SoC supplies the reference-clock period.
-pub struct Scs<const N: usize, M: MpuBank = NoMpu> {
+pub struct Scs<const N: usize, M: MpuBank = NoMpu, R = Divided> {
     /// External IRQ state (ARMv6-M B3.4.3).
     pub nvic: Nvic<N>,
     /// System exception state (ARMv6-M B3.4.2).
     pub scb: Scb,
     /// Per-core SysTick state (ARMv6-M B3.3).
-    pub systick: SysTick,
+    pub systick: SysTick<R>,
     calib: u32,
     mpu: M,
 }
 
-impl<const N: usize, M: MpuBank> Scs<N, M> {
+impl<const N: usize, M: MpuBank, R: Reference> Scs<N, M, R> {
     pub fn mpu(&self) -> &M {
         &self.mpu
     }
@@ -200,13 +200,13 @@ impl<const N: usize, M: MpuBank> Scs<N, M> {
         negative
     }
 
-    /// Create per-core SCS with the SoC's external-reference period, in CPU ticks,
-    /// and its SYST_CALIB register value (ARMv6-M B3.3).
-    pub fn new(reference_ticks: u64, calib: u32) -> Self {
+    /// Create per-core SCS with the SoC's external reference clock and its SYST_CALIB
+    /// register value (ARMv6-M B3.3).
+    pub fn new(reference: impl Into<R>, calib: u32) -> Self {
         Self {
             nvic: Nvic::new(),
             scb: Scb::default(),
-            systick: SysTick::new(reference_ticks),
+            systick: SysTick::new(reference),
             calib,
             mpu: M::default(),
         }

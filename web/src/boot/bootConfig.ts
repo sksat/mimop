@@ -3,7 +3,7 @@ import type { Board } from "../wasm";
 
 export type MmioPolicy = "strict" | "lenient";
 export interface RomInfo { soc: "rp2040" | "rp2350"; sha256: string; known: string | null; version: number; stepping: string }
-export interface BootConfig { controlPins?: Record<string,number>; mmio: MmioPolicy; bootRom: RomInfo | null; components: string[] }
+export interface BootConfig { controlPins?: Record<string,number>; mmio: MmioPolicy; bootRom: RomInfo | null; components: string[]; fixedSysClock?: boolean }
 export type LiveBoot = ({ mode: "direct" } | ({ mode: "rom-flash" } & RomInfo)) & { mmio: MmioPolicy; components?: string[] };
 export interface StateRequirements { board: string; bootRomSha256: string | null; bootRomKnown: string | null; variant: string | null }
 
@@ -32,7 +32,7 @@ export function parseBootConfig(json: string): BootConfig {
   if (v.mmio !== "strict" && v.mmio !== "lenient") throw new Error("Invalid MMIO policy.");
   const { components = [] } = v;
   if (!validComponentSpecs(components)) throw new Error("Invalid configured components.");
-  return { ...(v.controlPins ? {controlPins:v.controlPins as Record<string,number>} : {}), components, mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
+  return { ...(v.controlPins ? {controlPins:v.controlPins as Record<string,number>} : {}), ...(v.fixedSysClock === true ? {fixedSysClock: true} : {}), components, mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
 }
 export function parseLiveBoot(json: string, mmio: string): LiveBoot {
   const value: unknown = JSON.parse(json);

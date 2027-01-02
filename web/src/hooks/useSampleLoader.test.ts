@@ -67,7 +67,7 @@ describe("useSampleLoader", () => {
     await act(async () => result.current.retry());
     expect(callbacks.loadProject).toHaveBeenCalledWith(
       new Uint8Array([1, 2]),
-      "blink.elf", [],
+      "blink.elf", [], undefined, undefined,
     );
 
     act(() => result.current.loadFile(new Uint8Array([3]), "manual.elf"));
