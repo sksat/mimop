@@ -205,6 +205,16 @@ for (const board of [
           await expect(led).toContainText(/\bOFF\b/);
           await expect(uartText(page)).toHaveValue(text += "released\n");
         }
+      } else if (sample.id === "rp2040-ws2812") {
+        const pixel = page.getByRole("img", { name: /^Pixel \d, #/ });
+        await expect(pixel).toHaveCount(8, { timeout: 15000 });
+        await expect(pixel.first()).toHaveAccessibleName("Pixel 1, #0000ff");
+      } else if (sample.id === "rp2040-st7789") {
+        const lcd = page.getByLabel("ST7789", { exact: true });
+        await expect.poll(() => lcd.evaluate((canvas: HTMLCanvasElement) => {
+          const context = canvas.getContext("2d")!;
+          return [20, 65, 110].map(y => Array.from(context.getImageData(100, y, 1, 1).data.slice(0, 3)));
+        }), { timeout: 15000 }).toEqual([[255, 0, 0], [0, 255, 0], [0, 0, 255]]);
       } else if (sample.id === "g071-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
