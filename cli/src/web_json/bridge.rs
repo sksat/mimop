@@ -280,6 +280,23 @@ pub struct Emulator {
     config: SessionConfig,
 }
 
+impl mimop::network::Node for Emulator {
+    fn board(&self) -> &dyn mimop::SessionBoard {
+        self.board.as_ref()
+    }
+    fn board_mut(&mut self) -> &mut dyn mimop::SessionBoard {
+        self.board.as_mut()
+    }
+    fn run(&mut self, limit: u64) -> Result<(), String> {
+        let limit = mimop::time::Tick(limit);
+        match &mut self.tap {
+            Some(tap) => tap.run_segment(self.board.as_mut(), limit),
+            None => self.board.run_until_clock_change(limit),
+        }
+        Ok(())
+    }
+}
+
 impl Emulator {
     /// Stage a load with the same settings, preserving the live board on failure.
     pub fn configured_copy(&self) -> Result<Self, String> {

@@ -3,11 +3,13 @@
 use mimop_cli::web_json as bridge;
 #[cfg(test)]
 mod ethernet_tests;
+mod network;
 mod project;
 #[cfg(feature = "scenario")]
 mod scenario;
 
 use bridge::{Emulator, RttState};
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 
 /// `JsValue::from_str` calls into the JS host and aborts on native targets,
@@ -24,6 +26,21 @@ fn input_js_error(message: &str) -> JsValue {
     }
 }
 
+fn ethernet_records(
+    frames: impl IntoIterator<Item = mimop::record::session::CableFrame>,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for frame in frames {
+        bytes.extend(frame.ns.to_le_bytes());
+        bytes.push(u8::from(
+            frame.source == mimop::record::session::FrameSource::Host,
+        ));
+        bytes.extend((frame.data.len() as u16).to_le_bytes());
+        bytes.extend(frame.data);
+    }
+    bytes
+}
+
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `Emulator` (pure Rust).
@@ -33,7 +50,7 @@ fn input_js_error(message: &str) -> JsValue {
 /// of the board and the poller).
 #[wasm_bindgen]
 pub struct EmulatorBridge {
-    system: Emulator,
+    system: Rc<RefCell<Emulator>>,
     rtt_state: Option<RttState>,
     #[cfg(feature = "scenario")]
     scenario: scenario::ScenarioState,
@@ -93,17 +110,18 @@ impl EmulatorBridge {
         self.load_elf(&firmware)?;
         Ok(self
             .scenario
-            .start(&mut self.system, compiled, seed, limit_ticks))
+            .start(&mut self.system.borrow_mut(), compiled, seed, limit_ticks))
     }
 
     #[cfg(feature = "scenario")]
     pub fn scenario_resume(&mut self, max_ticks: f64) -> String {
-        self.scenario.resume(&mut self.system, max_ticks as u64)
+        self.scenario
+            .resume(&mut self.system.borrow_mut(), max_ticks as u64)
     }
 
     #[cfg(feature = "scenario")]
     pub fn scenario_stop(&mut self) -> String {
-        self.scenario.stop(&mut self.system)
+        self.scenario.stop(&mut self.system.borrow_mut())
     }
 
     #[cfg(feature = "scenario")]
@@ -120,7 +138,7 @@ impl EmulatorBridge {
         console_error_panic_hook::set_once();
         Emulator::new(board)
             .map(|system| EmulatorBridge {
-                system,
+                system: Rc::new(RefCell::new(system)),
                 rtt_state: None,
                 #[cfg(feature = "scenario")]
                 scenario: scenario::ScenarioState::default(),
@@ -144,6 +162,7 @@ impl EmulatorBridge {
         self.rtt_state = None;
 
         self.system
+            .borrow_mut()
             .load_elf(data)
             .map_err(|e| JsValue::from_str(&e))?;
         #[cfg(feature = "scenario")]
@@ -161,9 +180,13 @@ impl EmulatorBridge {
         // the window comes from the board's single RTT
         // capability, so "the board says it has RTT but we skipped the
         // poller anyway" is no longer reachable. `scan_range` is `Copy`,
-        // so the capability's `&mut` borrow of `self.system` ends on this
+        // so the capability's `&mut` borrow of `self.system.borrow_mut()` ends on this
         // statement and the accessor half (unused at load time) is dropped.
-        let scan_range = self.system.rtt_capability().map(|cap| cap.scan_range);
+        let scan_range = self
+            .system
+            .borrow_mut()
+            .rtt_capability()
+            .map(|cap| cap.scan_range);
         if let Some(range) = scan_range {
             self.rtt_state = RttState::from_elf(data, range);
         }
@@ -174,6 +197,7 @@ impl EmulatorBridge {
     /// The pins that stop the chip, such as `run`, and that are low now.
     pub fn held_pins(&self) -> Vec<String> {
         self.system
+            .borrow()
             .held_pins()
             .into_iter()
             .map(Into::into)
@@ -182,7 +206,7 @@ impl EmulatorBridge {
 
     /// The name of the USB drive that the board shows in BOOTSEL mode.
     pub fn boot_drive(&self) -> Option<String> {
-        self.system.boot_drive().map(Into::into)
+        self.system.borrow().boot_drive().map(Into::into)
     }
 
     /// Copies a UF2 file to that drive, which restarts the board. Returns whether the file has a
@@ -194,6 +218,7 @@ impl EmulatorBridge {
         }
         let program = self
             .system
+            .borrow_mut()
             .copy_uf2(file)
             .map_err(|e| JsValue::from_str(&e))?;
         if program {
@@ -212,6 +237,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .set_boot_rom(data.to_vec())
             .map(|info| info.to_json())
             .map_err(|e| input_js_error(&e))
@@ -222,7 +248,7 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return Err(input_js_error("scenario is running"));
         }
-        self.system.clear_boot_rom();
+        self.system.borrow_mut().clear_boot_rom();
         Ok(())
     }
 
@@ -232,6 +258,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .set_fixed_sys_clock(fixed)
             .map_err(|e| input_js_error(&e))
     }
@@ -247,6 +274,7 @@ impl EmulatorBridge {
             _ => return Err(input_js_error("MMIO policy must be strict or lenient")),
         };
         self.system
+            .borrow_mut()
             .set_mmio_policy(policy)
             .map_err(|e| input_js_error(&e))
     }
@@ -257,10 +285,13 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         let x = serde_json::from_str(transfer).map_err(|e| input_js_error(&e.to_string()))?;
-        self.system.spi_transfer(x).map_err(|e| input_js_error(&e))
+        self.system
+            .borrow_mut()
+            .spi_transfer(x)
+            .map_err(|e| input_js_error(&e))
     }
     pub fn take_spi_result(&mut self) -> String {
-        serde_json::to_string(&self.system.take_spi_result()).unwrap()
+        serde_json::to_string(&self.system.borrow_mut().take_spi_result()).unwrap()
     }
     pub fn i2c_transfer(&mut self, transfer: &str) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
@@ -268,14 +299,17 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         let x = serde_json::from_str(transfer).map_err(|e| input_js_error(&e.to_string()))?;
-        self.system.i2c_transfer(x).map_err(|e| input_js_error(&e))
+        self.system
+            .borrow_mut()
+            .i2c_transfer(x)
+            .map_err(|e| input_js_error(&e))
     }
     pub fn take_i2c_result(&mut self) -> String {
-        serde_json::to_string(&self.system.take_i2c_result()).unwrap()
+        serde_json::to_string(&self.system.borrow_mut().take_i2c_result()).unwrap()
     }
 
     pub fn bus_component_support(&self) -> bool {
-        self.system.bus_component_support()
+        self.system.borrow().bus_component_support()
     }
 
     pub fn set_components(&mut self, specs: &str) -> Result<(), JsValue> {
@@ -284,6 +318,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .set_components(specs)
             .map_err(|e| input_js_error(&e))
     }
@@ -294,45 +329,53 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .set_components_with_image(specs, bytes)
             .map_err(|e| input_js_error(&e))
     }
 
     pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
-        self.system.changed_frame()
+        self.system.borrow_mut().changed_frame()
     }
     pub fn bus_components_json(&self) -> String {
-        self.system.bus_components_json()
+        self.system.borrow().bus_components_json()
     }
 
     pub fn boot_info_json(&self) -> String {
-        self.system.boot_info_json()
+        self.system.borrow().boot_info_json()
     }
 
     pub fn mmio_policy(&self) -> Option<String> {
-        self.system.mmio_policy_live().map(|policy| match policy {
-            mimop::board::MmioPolicy::Strict => "strict".to_owned(),
-            mimop::board::MmioPolicy::Lenient => "lenient".to_owned(),
-        })
+        self.system
+            .borrow()
+            .mmio_policy_live()
+            .map(|policy| match policy {
+                mimop::board::MmioPolicy::Strict => "strict".to_owned(),
+                mimop::board::MmioPolicy::Lenient => "lenient".to_owned(),
+            })
     }
 
     pub fn config_json(&self) -> String {
-        self.system.config_json()
+        self.system.borrow().config_json()
     }
 
     pub fn lenient_mmio_warning_count(&self) -> u32 {
         self.system
+            .borrow()
             .lenient_mmio_warning_count()
             .try_into()
             .unwrap_or(u32::MAX)
     }
 
     pub fn lenient_mmio_warnings_json(&self, start: u32) -> String {
-        self.system.lenient_mmio_warnings_json(start as usize)
+        self.system
+            .borrow()
+            .lenient_mmio_warnings_json(start as usize)
     }
 
     pub fn state_requirements_json(&self, data: &[u8]) -> Result<String, JsValue> {
         self.system
+            .borrow()
             .state_requirements_json(data)
             .map_err(|e| input_js_error(&e))
     }
@@ -344,6 +387,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow()
             .save_state(compressed)
             .map_err(|e| input_js_error(&e))
     }
@@ -354,6 +398,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .restore_state(data)
             .map_err(|e| input_js_error(&e))?;
         self.rtt_state = None;
@@ -371,10 +416,14 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return false;
         }
-        if !self.system.state_fingerprint_matches(data) {
+        if !self.system.borrow_mut().state_fingerprint_matches(data) {
             return false;
         }
-        let scan_range = self.system.rtt_capability().map(|cap| cap.scan_range);
+        let scan_range = self
+            .system
+            .borrow_mut()
+            .rtt_capability()
+            .map(|cap| cap.scan_range);
         self.rtt_state = scan_range.and_then(|range| RttState::from_elf(data, range));
         #[cfg(feature = "scenario")]
         {
@@ -389,6 +438,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .usb_input(mimop::record::input::UsbInput::Peer {
                 spec: spec.into(),
                 bytes: bytes.into(),
@@ -402,6 +452,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .usb_cable(plugged)
             .map_err(|e| input_js_error(&e))
     }
@@ -410,28 +461,38 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return Err(input_js_error("scenario is running"));
         }
-        self.system.usb_dtr(high).map_err(|e| input_js_error(&e))
+        self.system
+            .borrow_mut()
+            .usb_dtr(high)
+            .map_err(|e| input_js_error(&e))
     }
     pub fn usb_serial(&mut self, data: &[u8]) -> Result<usize, JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
             return Err(input_js_error("scenario is running"));
         }
-        self.system.usb_serial(data).map_err(|e| input_js_error(&e))
+        self.system
+            .borrow_mut()
+            .usb_serial(data)
+            .map_err(|e| input_js_error(&e))
     }
     pub fn usb_state_json(&mut self) -> Option<String> {
-        self.system.usb_state_json()
+        self.system.borrow_mut().usb_state_json()
     }
     pub fn drain_usb_tx_bytes(&mut self) -> Vec<u8> {
-        self.system.drain_usb_tx()
+        self.system.borrow_mut().drain_usb_tx()
     }
     pub fn drain_usb_recording(&mut self) -> Result<String, JsValue> {
         self.system
+            .borrow_mut()
             .drain_usb_recording()
             .map_err(|e| input_js_error(&e))
     }
     pub fn ethernet_cable(&mut self) -> Option<bool> {
-        self.system.ethernet().map(|host| host.cable_plugged())
+        self.system
+            .borrow_mut()
+            .ethernet()
+            .map(|host| host.cable_plugged())
     }
 
     pub fn set_ethernet_cable(&mut self, plugged: bool) -> Result<(), JsValue> {
@@ -440,6 +501,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .ethernet()
             .ok_or_else(|| input_js_error("Ethernet unsupported"))?
             .set_cable(plugged);
@@ -448,32 +510,27 @@ impl EmulatorBridge {
 
     /// Little-endian records: ns (u64), source (0 firmware, 1 host), length (u16), data.
     pub fn drain_ethernet_frames(&mut self) -> Vec<u8> {
-        let mut bytes = Vec::new();
         #[cfg(feature = "scenario")]
         let frames = self.scenario.take_frames();
         #[cfg(not(feature = "scenario"))]
         let frames = Vec::new();
-        for frame in frames.into_iter().chain(self.system.take_frames()) {
-            bytes.extend(frame.ns.to_le_bytes());
-            bytes.push(u8::from(
-                frame.source == mimop::record::session::FrameSource::Host,
-            ));
-            bytes.extend((frame.data.len() as u16).to_le_bytes());
-            bytes.extend(frame.data);
-        }
-        bytes
+        ethernet_records(
+            frames
+                .into_iter()
+                .chain(self.system.borrow_mut().take_frames()),
+        )
     }
 
     pub fn input_capabilities_json(&self) -> String {
-        self.system.input_capabilities_json()
+        self.system.borrow().input_capabilities_json()
     }
 
     pub fn host_gpio_drives_json(&self) -> String {
-        self.system.host_gpio_drives_json()
+        self.system.borrow().host_gpio_drives_json()
     }
 
     pub fn host_adc_inputs_json(&self) -> String {
-        self.system.host_adc_inputs_json()
+        self.system.borrow().host_adc_inputs_json()
     }
 
     pub fn set_adc_millivolts(&mut self, channel: u32, mv: u32) -> Result<(), JsValue> {
@@ -484,6 +541,7 @@ impl EmulatorBridge {
         let channel =
             u8::try_from(channel).map_err(|_| input_js_error("ADC channel exceeds 255"))?;
         self.system
+            .borrow_mut()
             .set_adc_millivolts(channel, mv)
             .map_err(|e| input_js_error(&e))
     }
@@ -501,6 +559,7 @@ impl EmulatorBridge {
             _ => return Err(input_js_error("GPIO level must be -1, 0, or 1")),
         };
         self.system
+            .borrow_mut()
             .drive_gpio(pin, level)
             .map_err(|e| input_js_error(&e))
     }
@@ -511,6 +570,7 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         self.system
+            .borrow_mut()
             .set_button(name, pressed)
             .map_err(|e| input_js_error(&e))
     }
@@ -520,7 +580,10 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return Err(input_js_error("scenario is running"));
         }
-        self.system.board_reset().map_err(|e| input_js_error(&e))
+        self.system
+            .borrow_mut()
+            .board_reset()
+            .map_err(|e| input_js_error(&e))
     }
 
     /// Execute one scheduler step.
@@ -531,7 +594,7 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return false;
         }
-        self.system.step_one()
+        self.system.borrow_mut().step_one()
     }
 
     /// Execute up to `n` steps, stopping early on halt.
@@ -542,7 +605,7 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return 0;
         }
-        self.system.step_batch(n)
+        self.system.borrow_mut().step_batch(n)
     }
 
     /// Run emulation for up to `max_ticks` virtual ticks using the board's
@@ -554,10 +617,10 @@ impl EmulatorBridge {
     pub fn run_slice(&mut self, max_ticks: f64) -> f64 {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
-            return self.system.current_tick() as f64;
+            return self.system.borrow_mut().current_tick() as f64;
         }
         let max_ticks = max_ticks as u64;
-        let end_tick = self.system.current_tick() + max_ticks;
+        let end_tick = self.system.borrow_mut().current_tick() + max_ticks;
 
         if self.rtt_state.is_some() {
             // RTT active: split into sub-slices at poll boundaries.
@@ -568,48 +631,50 @@ impl EmulatorBridge {
                     .map(|r| r.next_poll_tick)
                     .unwrap_or(end_tick);
                 let next_stop = end_tick.min(next_poll);
-                let sub_ticks = next_stop.saturating_sub(self.system.current_tick());
+                let sub_ticks = next_stop.saturating_sub(self.system.borrow_mut().current_tick());
                 if sub_ticks > 0 {
-                    self.system.run_slice(sub_ticks);
+                    self.system.borrow_mut().run_slice(sub_ticks);
                 }
 
                 // Poll RTT if due.
-                let current = self.system.current_tick();
+                let current = self.system.borrow_mut().current_tick();
                 if let Some(ref mut rtt) = self.rtt_state
                     && current >= rtt.next_poll_tick
                 {
-                    if let Some(mem) = self.system.rtt_memory() {
+                    if let Some(mem) = self.system.borrow_mut().rtt_memory() {
                         rtt.poll(mem);
                     }
                     rtt.next_poll_tick = current + bridge::RTT_POLL_INTERVAL;
                 }
 
-                if self.system.current_tick() >= end_tick || self.system.is_halted() {
+                if self.system.borrow_mut().current_tick() >= end_tick
+                    || self.system.borrow_mut().is_halted()
+                {
                     break;
                 }
             }
             // Final poll: capture RTT data written just before halt or end-of-slice.
             if let Some(ref mut rtt) = self.rtt_state
-                && let Some(mem) = self.system.rtt_memory()
+                && let Some(mem) = self.system.borrow_mut().rtt_memory()
             {
                 rtt.poll(mem);
             }
         } else {
             // No RTT: single slice (no overhead).
-            self.system.run_slice(max_ticks);
+            self.system.borrow_mut().run_slice(max_ticks);
         }
 
-        self.system.current_tick() as f64
+        self.system.borrow_mut().current_tick() as f64
     }
 
     /// Whether the CPU has halted (BKPT, undefined instruction, etc.).
     pub fn is_halted(&self) -> bool {
-        self.system.is_halted()
+        self.system.borrow().is_halted()
     }
 
     /// Reason for halt, if halted.
     pub fn halt_reason(&self) -> Option<String> {
-        self.system.halt_reason()
+        self.system.borrow().halt_reason()
     }
 
     /// Current virtual tick count (as f64 for JS Number compatibility).
@@ -618,7 +683,7 @@ impl EmulatorBridge {
     /// represent integers up to 2^53 exactly, which is sufficient for
     /// practical emulation durations.
     pub fn current_tick(&self) -> f64 {
-        self.system.current_tick() as f64
+        self.system.borrow().current_tick() as f64
     }
 
     /// Inject a byte into UART0 RX (for terminal input).
@@ -631,7 +696,7 @@ impl EmulatorBridge {
         if self.scenario.active() {
             return;
         }
-        self.system.push_uart_rx(0, byte);
+        self.system.borrow_mut().push_uart_rx(0, byte);
     }
 
     /// Inject a byte into the specified UART's RX FIFO.
@@ -648,7 +713,7 @@ impl EmulatorBridge {
             return;
         }
         if let Ok(p) = u8::try_from(port) {
-            self.system.push_uart_rx(p, byte);
+            self.system.borrow_mut().push_uart_rx(p, byte);
         }
     }
 
@@ -680,7 +745,10 @@ impl EmulatorBridge {
             // the one rejection reason nothing pins.
             return crate::bridge::UartRxPushSummary::unknown_port(data.len()).to_json();
         };
-        self.system.push_uart_rx_bytes(p, data).to_json()
+        self.system
+            .borrow_mut()
+            .push_uart_rx_bytes(p, data)
+            .to_json()
     }
 
     /// WF-E: pin a UART's paced RX arrival rate to `baud`, independently of
@@ -702,6 +770,7 @@ impl EmulatorBridge {
             return false;
         };
         self.system
+            .borrow_mut()
             .set_uart_rx_baud_override(p, (baud > 0).then_some(baud));
         true
     }
@@ -736,9 +805,9 @@ impl EmulatorBridge {
             return Vec::new();
         };
         #[cfg(feature = "scenario")]
-        return self.scenario.drain_uart(&mut self.system, p);
+        return self.scenario.drain_uart(&mut self.system.borrow_mut(), p);
         #[cfg(not(feature = "scenario"))]
-        self.system.drain_uart_tx(p)
+        self.system.borrow_mut().drain_uart_tx(p)
     }
 
     /// Explicitly poll RTT. Call after step_one() / step_batch() to capture
@@ -751,7 +820,7 @@ impl EmulatorBridge {
             return;
         }
         if let Some(ref mut rtt) = self.rtt_state
-            && let Some(mem) = self.system.rtt_memory()
+            && let Some(mem) = self.system.borrow_mut().rtt_memory()
         {
             rtt.poll(mem);
         }
@@ -781,7 +850,7 @@ impl EmulatorBridge {
 
     /// Whether this is an RP2040 board (RTT-capable).
     pub fn is_rp2040(&self) -> bool {
-        self.system.has_rtt()
+        self.system.borrow().has_rtt()
     }
 
     /// Whether defmt decoding is active (ELF had defmt metadata).
@@ -795,14 +864,15 @@ impl EmulatorBridge {
     /// Query LED state. Returns `Some(true/false)` for Pico,
     /// `undefined` for boards without a single LED concept.
     pub fn led_on(&self) -> Option<bool> {
-        self.system.led_on()
+        self.system.borrow().led_on()
     }
 
     /// Low byte: board LEDs. High byte: PHY speed in Mbps (0 for link down).
     pub fn led_mask(&mut self) -> Option<u16> {
-        let mask = self.system.led_mask()?;
+        let mask = self.system.borrow_mut().led_mask()?;
         let mbps = self
             .system
+            .borrow_mut()
             .ethernet()
             .and_then(|host| host.link())
             .map_or(0, |link| link.mbps);
@@ -811,51 +881,51 @@ impl EmulatorBridge {
 
     /// Query red LED state (XIAO RP2040, active-low GPIO17).
     pub fn led_red_on(&self) -> Option<bool> {
-        self.system.led_rgb().map(|(r, _, _)| r)
+        self.system.borrow().led_rgb().map(|(r, _, _)| r)
     }
 
     /// Query green LED state (XIAO RP2040, active-low GPIO16).
     pub fn led_green_on(&self) -> Option<bool> {
-        self.system.led_rgb().map(|(_, g, _)| g)
+        self.system.borrow().led_rgb().map(|(_, g, _)| g)
     }
 
     /// Query blue LED state (XIAO RP2040, active-low GPIO25).
     pub fn led_blue_on(&self) -> Option<bool> {
-        self.system.led_rgb().map(|(_, _, b)| b)
+        self.system.borrow().led_rgb().map(|(_, _, b)| b)
     }
 
     /// System clock frequency in Hz (as f64 for JS).
     pub fn sys_clk_hz(&self) -> f64 {
-        self.system.sys_clk_hz() as f64
+        self.system.borrow().sys_clk_hz() as f64
     }
 
     /// Debug summary of current SoC state (PC, tick, halt, UART).
     pub fn debug_summary(&self) -> String {
-        self.system.debug_summary()
+        self.system.borrow().debug_summary()
     }
 
     /// Profiling counters as JSON string.
     pub fn profile_json(&self) -> String {
-        self.system.profile_json()
+        self.system.borrow().profile_json()
     }
 
     /// DMA controller state as a JSON string. Default `"{}"` for boards
     /// without a DMA exporter (AVR, RP2040 today). RP2350 boards return
     /// the 16-channel + IRQ schema; consumers parse with `JSON.parse`.
     pub fn dma_snapshot_json(&self) -> String {
-        self.system.dma_snapshot_json()
+        self.system.borrow().dma_snapshot_json()
     }
 
     /// PIO state as a JSON string. Default `"{}"` for boards without a
     /// PIO exporter. RP2350 boards return the 3 blocks × 4 SM schema;
     /// `instr_mem` is intentionally not included.
     pub fn pio_snapshot_json(&self) -> String {
-        self.system.pio_snapshot_json()
+        self.system.borrow().pio_snapshot_json()
     }
 
     /// The worker subscribes only while the debug panel is open.
     pub fn snapshot_all_json(&self) -> String {
-        self.system.snapshot_all_json()
+        self.system.borrow().snapshot_all_json()
     }
 
     /// GPIO output snapshot as a JSON string. See
@@ -866,7 +936,7 @@ impl EmulatorBridge {
     /// `state` / `step_done` event (~20 Hz max), so the JSON build cost
     /// stays negligible even in unlimited speed mode.
     pub fn gpio_snapshot_json(&self) -> String {
-        self.system.gpio_snapshot_json()
+        self.system.borrow().gpio_snapshot_json()
     }
 }
 
@@ -1152,7 +1222,7 @@ fn usb_actions_and_recording() {
         mimop::record::input::InputScript::from_jsonl(&b.drain_usb_recording().unwrap()).unwrap();
     assert_eq!(log.events.len(), 4);
     assert!(b.drain_usb_recording().unwrap().is_empty());
-    b.system.board_reset().unwrap();
+    b.system.borrow_mut().board_reset().unwrap();
     assert!(b.usb_state_json().unwrap().contains("\"cable\":true"));
     for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg"] {
         let mut other = EmulatorBridge::new(name).unwrap();
