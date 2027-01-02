@@ -39,6 +39,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("PB6", 22),
         ("D17", 23),
         ("PB7", 23),
+        ("PB8", 24),
         ("D6", 26),
         ("PB10", 26),
         ("TX", 26),
@@ -61,7 +62,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
     leds: [Some((4, true)), None, None, None],
     buttons: [Some(mimop::definition::ButtonConfig { name: "R", gpio: 28, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B", gpio: 49, pressed_low: false }), None, None],
     vbus: None,
-    pixel: None,
+    pixel: Some(mimop::components::ws2812::PixelConfig { data: 24, power: None, width: 1, height: 1, order: mimop::components::ws2812::Order::Grb }),
     supply: None,
     regulator_enable: false,
     flash: None,
@@ -69,6 +70,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
 impl Wiring for XiaoCh32x035Wiring {
     const ID: &'static str = CONFIG.id;
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
+    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;
     const BUTTONS: [u8; 2] = [28, 49];
     const USB: bool = true;
     const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;

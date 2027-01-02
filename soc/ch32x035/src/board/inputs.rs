@@ -91,6 +91,19 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn bus_component_support(&self) -> bool {
         true
     }
+    fn attach_strip(
+        &mut self,
+        pin: u8,
+        strip: mimop::components::ws2812::Strip,
+    ) -> Result<(), InputError> {
+        if pin >= 52 || MASK >> pin & 1 == 0 || !strip.uses_clock(HZ) {
+            return Err(InputError::InvalidArgument("invalid WS2812 wiring".into()));
+        }
+        let strips = &mut self.io.strips;
+        strips
+            .attach(pin, strip)
+            .map_err(InputError::InvalidArgument)
+    }
     fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
@@ -179,6 +192,12 @@ impl<W: Wiring> BoardInput for Board<W> {
 impl<W: Wiring> BoardSignals for Board<W> {
     fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
+    }
+    fn strip_frame(&self) -> Option<Framebuffer<'_>> {
+        self.io.strips.frame(self.soc.now)
+    }
+    fn board_pixels(&self) -> Option<Framebuffer<'_>> {
+        self.io.strips.board_frame(self.soc.now)
     }
     fn framebuffer(&self) -> Option<Framebuffer<'_>> {
         self.soc

@@ -76,6 +76,10 @@ name = "xiao"
 path = "xiao.rs"
 
 [[bin]]
+name = "rgb_led"
+path = "rgb_led.rs"
+
+[[bin]]
 name = "blinky_pwm"
 path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/blinky_pwm.rs"
 

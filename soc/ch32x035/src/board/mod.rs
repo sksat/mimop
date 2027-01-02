@@ -2,7 +2,10 @@
 mod components;
 use mimop::{
     bus_component::{BusComponentInfo, BusComponentSpec},
-    components::bus_wiring::PinWiring,
+    components::{
+        bus_wiring::PinWiring,
+        ws2812::{PixelConfig, Strips},
+    },
 };
 mod console;
 mod inputs;
@@ -17,13 +20,16 @@ use mimop::{
 };
 use serde::{Deserialize, Serialize};
 
+const HZ: u64 = 48_000_000;
+
 pub trait Wiring: Sized {
     const USB: bool = false;
     const ID: &'static str;
     const LED_PIN: u8;
     const SIGNALS: &'static [(&'static str, u8)] = &[];
     const BUTTONS: [u8; 2] = [28, 49];
-    const SCHEMA_VERSION: u32 = 4;
+    const PIXEL: Option<PixelConfig> = None;
+    const SCHEMA_VERSION: u32 = 5;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -39,6 +45,7 @@ pub struct Board<W> {
 struct Io {
     wired: Vec<(BusComponentSpec, u8)>,
     console: Console,
+    strips: Strips,
     drive: u64,
     levels: u64,
     r: bool,
@@ -63,6 +70,7 @@ impl<W: Wiring> Board<W> {
             fingerprint: None,
         };
         board.soc.bus.usb.wired = W::USB;
+        board.io.strips.set_board(W::PIXEL, HZ);
         board.apply_inputs().unwrap();
         W::connect(&mut board);
         board
@@ -136,6 +144,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         soc.bus.analog = self.soc.bus.analog;
         soc.bus.buses.spi = std::mem::take(self.soc.spi1());
         soc.bus.buses.i2c.port = std::mem::take(self.soc.i2c1());
+        self.io.strips.rebase(self.soc.now);
         self.soc = soc;
         self.io.console = Console::default();
         self.io.halt = None;
@@ -171,7 +180,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 
     fn sys_clk_hz(&self) -> u64 {
-        48_000_000
+        HZ
     }
 
     fn debug_summary(&self) -> String {
@@ -238,9 +247,11 @@ impl<W: Wiring> SaveState for Board<W> {
             || io.levels & !io.drive != 0
             || io.drive & !inputs::MASK != 0
             || !io.console.valid(soc.now)
+            || !io.strips.same_board(&self.io.strips)
         {
             return Err(StateError::InvalidState(W::ID.into()));
         }
+        io.strips.validate(HZ, 52)?;
         let candidate = Self {
             wiring: std::marker::PhantomData,
             soc,

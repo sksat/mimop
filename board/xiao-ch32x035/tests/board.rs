@@ -289,3 +289,23 @@ fn half_duplex_readback() {
     b.run_until(Tick(200000));
     assert_eq!(b.drain_uart_tx(0), [0x55, 0x56]);
 }
+
+#[test]
+fn firmware_lights_the_rgb_led() {
+    use mimop::board_io::BoardSignals;
+    let Some(mut b) = firmware("rgb_led") else {
+        return;
+    };
+    let colour = |b: &Board| b.board_pixels().unwrap().rgb888.to_vec();
+    assert!(b.strip_frame().is_none());
+    b.run_until(Tick(500));
+    assert_eq!(colour(&b), [0; 3]);
+    let state = b.save_state().unwrap();
+    let mut restored = Board::new();
+    restored.restore_state(&state).unwrap();
+    for mut b in [b, restored] {
+        b.run_until(Tick(1_000_000));
+        assert!(!b.is_halted(), "{}", b.debug_summary());
+        assert_eq!(colour(&b), [0, 0, 255]);
+    }
+}

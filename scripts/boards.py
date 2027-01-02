@@ -175,7 +175,7 @@ def validate_wiring(path, board):
     require("clocks", e.get("clocks", {}).get("external_hz") == hz)
     require("usb", ("usb" in e) == (rp or nrf or ch32 or f1 or h7))
     require("usb.vbus", rp or "vbus" not in e.get("usb", {}))
-    require("pixel", rp or "pixel" not in e)
+    require("pixel", rp or ch32 or "pixel" not in e)
     boot = e.get("boot", {})
     require("boot", not boot or (nrf and boot == {"vector_fallback": 0x1000}))
     supply = e.get("supply")
@@ -379,6 +379,7 @@ def rust(board, name):
         if info["id"].startswith("nucleo-"):
             out += "    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;\n"
         if info["mcu"] == "ch32x035":
+            out += "    const PIXEL: Option<mimop::components::ws2812::PixelConfig> = CONFIG.pixel;\n"
             out += f"""    const BUTTONS: [u8; 2] = {[gpio[b['signal']] for b in e['buttons']]};\n"""
         if "usb" in e and info["mcu"] == "ch32x035":
             out += "    const USB: bool = true;\n"

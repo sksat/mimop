@@ -94,6 +94,8 @@ impl<W: Wiring> Board<W> {
     pub(super) fn observe_tx(&mut self) -> Result<(), String> {
         let c = &mut self.io.console;
         for e in self.soc.take_pad_edges() {
+            let pin = e.port as u8 * 16 + e.pin as u8;
+            self.io.strips.edge(e.tick, pin, e.state.high);
             if (e.port, e.pin) != (B, 10) {
                 continue;
             }

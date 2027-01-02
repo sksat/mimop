@@ -6,10 +6,11 @@ name = "Seeed Studio XIAO CH32X035"
 mcu = "ch32x035"
 
 [electrical]
-unused = ["PB5", "PB8", "PB9", "PC0", "PC10", "PC11", "PC14", "PC15", "PC16"]
+unused = ["PB5", "PB9", "PC0", "PC10", "PC11", "PC14", "PC15", "PC16"]
 leds = [{ signal = "PA4", active_low = true }]
 buttons = [{ name = "R", signal = "PB12", pressed_low = true, pull = "up" }, { name = "B", signal = "PC17", pressed_low = false, pull = "none" }]
 usb = {}
+pixel = { data = "PB8" }
 serial_bridge = { peripheral = "USART1", tx = "D6", rx = "D7" }
 
 [electrical.aliases]
