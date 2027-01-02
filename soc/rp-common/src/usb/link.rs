@@ -63,6 +63,10 @@ impl Link<125> {
         link.port.e4 = e4;
         link
     }
+    /// Levels of GPIO15 (DP, bit 0) and GPIO16 (DM, bit 1) at the controller.
+    pub fn digital_pads(&mut self, levels: u32) {
+        self.device.set_digital_pads(levels);
+    }
     pub fn corrupt_in_ack(&mut self, e15: bool) -> bool {
         self.device.corrupt_in_ack(e15)
     }

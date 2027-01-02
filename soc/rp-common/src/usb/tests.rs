@@ -433,6 +433,33 @@ fn e5_busy_bus() {
     }
 }
 
+// The workaround of RP2040 B.5.4: the pads show J to the controller while the bus is busy.
+#[test]
+fn e5_idle_forced_on_the_digital_pads() {
+    const CONNECTED: u32 = SIE_STATUS_CONNECTED;
+    let status = |d: &mut Controller, at| d.read(0x50, at) & (CONNECTED | LINE_STATE);
+    let mut d = device(Variant::Rp2040);
+    d.configure_rp2040(false, true);
+    assert_eq!(status(&mut d, 0), CONNECTED | LINE_STATE_J);
+    d.bus_reset(0);
+    assert_eq!(status(&mut d, 119999), 0);
+    assert_eq!(status(&mut d, 120000), LINE_STATE_J);
+    d.token(125000, setup());
+    d.write(0x7c, 1 << 1, Normal).unwrap();
+    d.write(0x80, 1 << 2, Normal).unwrap();
+    d.write(0x74, 1 << 2 | 1 << 3, Normal).unwrap();
+    d.set_digital_pads(1);
+    assert!(d.pull_up());
+    assert_eq!(d.token(130000, setup()), Answer::Silent);
+    assert_eq!(status(&mut d, 134599), LINE_STATE_J);
+    assert_eq!(d.next_due(), Some(134600));
+    let mut d: Controller = restore(&d);
+    assert_eq!(status(&mut d, 134600), CONNECTED | LINE_STATE_J);
+    d.write(0x74, 1, Normal).unwrap();
+    d.set_digital_pads(0);
+    assert_eq!(d.token(134601, setup()), Answer::Ack);
+}
+
 // RP2040 B.5.5. The VL805 corrupts the ACK, ordinary timeouts remain retryable.
 #[test]
 fn e15_corrupted_ack() {

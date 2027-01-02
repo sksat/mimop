@@ -85,7 +85,7 @@ Their names on the command line start with `ATMEGA328P-`. The source is Microchi
 | E2 | B0, B1 | ✅ | A token for an aborted endpoint latches NAK on all endpoints until the USB controller is reset. |
 | E3 | B0, B1, B2 | ✅ | USB host: completion of an interrupt endpoint can report the buffer select of the previous transfer. |
 | E4 | B0, B1, B2 | ✅ | USB host: in single-buffered mode the status can be written to the upper half of the buffer control register. |
-| E5 | B0, B1 | 🟡 | Traffic on the USB bus keeps the device in reset until the bus is idle for 800 µs. mimop checks the idle time at each token. |
+| E5 | B0, B1 | 🟡 | Traffic on the USB bus keeps the device in reset until the bus is idle for 800 µs. mimop checks the idle time at each token. The workaround of the Pico SDK, which shows an idle bus through GPIO15, works. |
 | E6 | B0, B1 | 🟡 | The digital inputs of GPIO26–29 start enabled. With `--boot rom-flash` the ROM sets the pads. |
 | E7 | B0, B1, B2 | ✅ | The COUNT registers of ROSC and XOSC are unreliable. The datasheet does not say which wrong value they return, so mimop returns the right one and reports the read. |
 | E8 | B0, B1, B2 | ❌ | Aborting an XIP stream and starting the next one at once. mimop fills the stream FIFO without a QSPI read in flight. |

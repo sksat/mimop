@@ -14,9 +14,12 @@ pub(super) const HOST_MODE: u32 = 1 << 11;
 
 impl Peripherals {
     pub(crate) fn sample_usb_power(&mut self) {
-        self.usb.power_inputs(
-            self.io_bank0.inputs(self.sio.gpio.input().into()) & self.io_bank0.func_mask(9),
-        );
+        let inputs = self.io_bank0.inputs(self.sio.gpio.input().into());
+        self.usb.power_inputs(inputs & self.io_bank0.func_mask(9));
+        // Function 8 is not in the function table of the datasheet. pico_fix of the SDK uses it
+        // for the workaround of RP2040-E5.
+        let pads = inputs & self.io_bank0.func_mask(8);
+        self.usb.digital_pads((pads >> 15) as u32 & 3);
     }
 
     pub(super) fn reset_usb(&mut self, now: u64) {

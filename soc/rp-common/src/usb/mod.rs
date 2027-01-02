@@ -55,6 +55,9 @@ enum Silicon {
     },
 }
 
+/// Bits of idle bus that end the reset with RP2040-E5: 800 µs.
+const RESET_IDLE: u64 = 9600;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Controller {
     variant: Silicon,
@@ -172,7 +175,30 @@ impl Controller {
             self.remote_wake = false;
             self.update_status(SIE_STATUS_SUSPENDED, true, INTR_DEV_SUSPEND);
         }
-        self.update_status(SIE_STATUS_CONNECTED, link, INTR_DEV_CONN_DIS);
+        if !link {
+            self.set_reset_until(None);
+        }
+        let connected = link && self.reset_until().is_none();
+        self.update_status(SIE_STATUS_CONNECTED, connected, INTR_DEV_CONN_DIS);
+    }
+    /// When the device leaves the RESET state if the bus is idle until then (RP2040 B.5.4).
+    fn reset_until(&self) -> Option<u64> {
+        match self.variant {
+            Silicon::Early { idle_until, .. } => idle_until,
+            _ => None,
+        }
+    }
+    fn set_reset_until(&mut self, time: Option<u64>) {
+        if let Silicon::Early { idle_until, .. } = &mut self.variant {
+            *idle_until = time;
+        }
+    }
+    fn end_reset(&mut self, at: u64) {
+        if self.reset_until().is_some_and(|t| at >= t) {
+            let idle = self.line_state(at) == LINE_STATE_J;
+            self.set_reset_until((!idle).then(|| at.saturating_add(RESET_IDLE)));
+            self.refresh();
+        }
     }
     fn cancel(&mut self) {
         self.pending = None;
@@ -182,9 +208,11 @@ impl Controller {
     /// the watchdog on entry, rounding 48 MHz cycles up to a bus bit (minimum one).
     /// Expiry precedes a simultaneous handshake.
     pub fn next_due(&self) -> Option<u64> {
-        self.deadline.into_iter().chain(self.idle).min()
+        let times = [self.deadline, self.idle, self.reset_until()];
+        times.into_iter().flatten().min()
     }
     pub fn advance(&mut self, at: u64) {
+        self.end_reset(at);
         if self.idle.is_some_and(|t| at >= t) {
             self.suspend(at)
         }
@@ -261,7 +289,7 @@ impl Controller {
                 } else {
                     self.overcurrent
                 };
-                self.registers[SIE_STATUS] | (self.rx() & 6) << 1 | u32::from(oc) << 10
+                self.registers[SIE_STATUS] | self.line_state(at) | u32::from(oc) << 10
             }
             SM_STATE if self.is_rp2350() => u32::from(self.pending.is_some()),
             SOF_RD => {
@@ -572,6 +600,11 @@ impl RestoreState for Controller {
                         | SIE_STATUS_RESUME
                         | SIE_STATUS_SUSPENDED
                         | SIE_STATUS_VBUS_DETECTED
+                        | if self.on_digital_pads() {
+                            LINE_STATE
+                        } else {
+                            0
+                        }
                         | if self.is_rp2350() {
                             SIE_STATUS_ENDPOINT_ERROR | SIE_STATUS_RX_SHORT_PACKET
                         } else {

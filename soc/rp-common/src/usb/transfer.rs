@@ -112,18 +112,12 @@ impl Controller {
         if matches!(self.variant, Silicon::Hung { .. }) {
             return true;
         }
-        if let Silicon::Early {
-            idle_until: until @ Some(_),
-            ..
-        } = &mut self.variant
-        {
-            if at < until.unwrap() {
-                *until = Some(until.unwrap().max(at.saturating_add(9600)));
-                return true;
-            }
-            *until = None;
-        }
-        false
+        self.end_reset(at);
+        let Some(until) = self.reset_until() else {
+            return false;
+        };
+        self.set_reset_until(Some(until.max(at.saturating_add(RESET_IDLE))));
+        true
     }
     pub fn inject_error(&mut self, error: BusError) -> bool {
         let ep = match self.pending {
@@ -338,6 +332,9 @@ impl UsbDevicePort for Controller {
         self.attached()
     }
     fn bus_reset(&mut self, at: u64) {
+        if self.on_digital_pads() {
+            return;
+        }
         // The host starts 10 ms of SE0 here, followed by E5's idle interval.
         if let Silicon::Early {
             e5: true,
@@ -345,8 +342,9 @@ impl UsbDevicePort for Controller {
             ..
         } = &mut self.variant
         {
-            *idle_until = Some(at.saturating_add(120000 + 9600));
+            *idle_until = Some(at.saturating_add(120000 + RESET_IDLE));
         }
+        self.refresh();
         self.cancel();
         self.idle = None;
         self.remote_wake = false;
@@ -357,7 +355,7 @@ impl UsbDevicePort for Controller {
         self.registers[SIE_STATUS] |= SIE_STATUS_BUS_RESET;
     }
     fn sof(&mut self, at: u64, frame: u16) {
-        if self.reset_busy(at) {
+        if self.on_digital_pads() || self.reset_busy(at) {
             return;
         }
         self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
@@ -379,7 +377,7 @@ impl UsbDevicePort for Controller {
         self.registers[SIE_STATUS] |= SIE_STATUS_RESUME;
     }
     fn can_skip_nak(&self, t: Token) -> bool {
-        if matches!(self.variant, Silicon::Hung { .. }) {
+        if matches!(self.variant, Silicon::Hung { .. }) || self.on_digital_pads() {
             return false;
         }
         if let Silicon::Early {
@@ -395,6 +393,9 @@ impl UsbDevicePort for Controller {
         self.pending.is_none() && matches!(self.decide(t), Decision::Reject(Answer::Nak, false))
     }
     fn token(&mut self, at: u64, t: Token) -> Answer {
+        if self.on_digital_pads() {
+            return Answer::Silent;
+        }
         // A fresh SETUP supersedes an unfinished EP0 transaction. Already
         // completed buffers precede SETUP_REC and remain pending until W1C.
         self.cancel();

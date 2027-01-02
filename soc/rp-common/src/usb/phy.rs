@@ -25,6 +25,31 @@ impl Controller {
             normal
         }
     }
+    /// The pads of GPIO15 and GPIO16 replace the PHY as the input of the controller. The PHY can
+    /// still drive the pull-up of DP.
+    pub(super) fn on_digital_pads(&self) -> bool {
+        self.registers[USB_MUXING] & (USB_MUXING_TO_DIGITAL_PAD | USB_MUXING_TO_PHY)
+            == USB_MUXING_TO_DIGITAL_PAD
+    }
+    /// The levels of both pads at the controller, DP in bit 0.
+    pub(super) fn set_digital_pads(&mut self, levels: u32) {
+        self.registers[SIE_STATUS] &= !LINE_STATE;
+        if self.on_digital_pads() {
+            self.registers[SIE_STATUS] |= levels << 2;
+        }
+    }
+    pub(super) fn line_state(&self, at: u64) -> u32 {
+        if self.on_digital_pads() {
+            self.registers[SIE_STATUS] & LINE_STATE
+        } else if self
+            .reset_until()
+            .is_some_and(|t| t.saturating_sub(at) > RESET_IDLE)
+        {
+            0 // SE0 of the host
+        } else {
+            (self.rx() & 6) << 1
+        }
+    }
     pub(super) fn attached(&self) -> bool {
         let mux = self.registers[USB_MUXING];
         let sie = self.registers[SIE_CTRL];
@@ -32,13 +57,14 @@ impl Controller {
             && self.clock
             && self.registers[MAIN_CTRL] & (HOST_ENABLED | MAIN_CTRL_PHY_ISO)
                 == MAIN_CTRL_CONTROLLER_EN
-            && mux & (USB_MUXING_TO_PHY | USB_MUXING_SWAP_DPDM | USB_MUXING_USBPHY_AS_GPIO)
-                == USB_MUXING_TO_PHY
+            && (self.on_digital_pads()
+                || mux & (USB_MUXING_TO_PHY | USB_MUXING_SWAP_DPDM | USB_MUXING_USBPHY_AS_GPIO)
+                    == USB_MUXING_TO_PHY)
             && sie & SIE_CTRL_DIRECT_EN == 0
             && self.signal(
                 USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN,
                 USBPHY_DIRECT_DP_PULLUP_EN,
-                sie & SIE_CTRL_PULLUP_EN != 0,
+                sie & SIE_CTRL_PULLUP_EN != 0 && !self.on_digital_pads(),
             )
             && !self.signal(
                 USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN,
