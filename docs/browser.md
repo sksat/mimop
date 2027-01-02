@@ -95,16 +95,19 @@ voltages, buttons, UART bytes and cables. Pause to export it:
 
 - **Open as scenario** turns the list into a TypeScript scenario that makes the
   same inputs at the same times.
-- **Download .toml** saves a file for `mimop run --input`. The first lines of the
+- **Save .toml…** saves a file for `mimop run --input`. The first lines of the
   file contain the complete command.
 
 ## Save and share
 
 | To keep | Use |
 |---|---|
-| Firmware, wiring, layout and scenario | [**Project → Save**](projects.md#in-the-browser), which downloads a ZIP file |
-| The state at this moment, including RAM and flash | **Share → Save snapshot**. Open the file again under **Firmware**, or with `mimop run --load-state` |
+| Firmware, wiring, layout and scenario | [**Project → Save…**](projects.md#in-the-browser), which saves a ZIP file |
+| The state at this moment, including RAM and flash | **Share → Save snapshot…**. Open the file again under **Firmware**, or with `mimop run --load-state` |
 | A link for someone else | **Share → Copy link** |
+
+Saving asks for a name. Chromium-based browsers also ask for the folder; other browsers put the file
+into their download folder.
 
 A link contains the board, the firmware, the components and the speed. The
 scenario and a snapshot are optional. Opening a link does not run anything. Everything is

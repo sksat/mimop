@@ -2,6 +2,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { RecordedInputs } from "./RecordedInputs";
 import type { RecordingState } from "../recording/log";
+import { saveFile } from "../saveFile";
+
+vi.mock("../saveFile", () => ({ saveFile: vi.fn().mockResolvedValue(true) }));
 
 const recording: RecordingState = { status: "recording", truncated: false, driven: {}, analog: {}, ethernet: false, entries: [{ tick: 1000, action: { kind: "gpio", pin: 3, level: "high" } }, { tick: 2000, action: { kind: "reset" } }] };
 it("shows acknowledged entries and opens generated scenario", () => {
@@ -19,7 +22,7 @@ it("blocks all exports while running", () => {
   fireEvent.click(screen.getByText(/Recorded inputs \(2\)/));
   expect(screen.getByText("Recorded inputs (2) · recording")).toBeTruthy();
   expect(screen.getByText("Pause to export the recording")).toBeTruthy();
-  for (const name of ["Copy TOML", "Download .toml", "Open as scenario"]) expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  for (const name of ["Copy TOML", "Save .toml…", "Open as scenario"]) expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
 });
 it("shows invalid and truncated status in the collapsed summary", () => {
   const props = { board: "pico" as const, sysClkHz: 1000000, endTick: 3000, buttons: [], enabled: true, onButton: vi.fn() };
@@ -44,21 +47,15 @@ it("blocks export and presents the reason", () => {
   expect((screen.getByRole("button", { name: "Copy TOML" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("copies TOML and downloads a board-named file", async () => {
+it("copies TOML and saves a board-named file", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  const createObjectURL = vi.fn(() => "blob:recording");
-  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
-  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
-  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   render(<RecordedInputs board="pico" recording={recording} sysClkHz={1000000} endTick={3000} buttons={[]} enabled onButton={vi.fn()} />);
   fireEvent.click(screen.getByText(/Recorded inputs \(2\)/));
   fireEvent.click(screen.getByRole("button", { name: "Copy TOML" }));
   await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("gpio = 3")));
-  fireEvent.click(screen.getByRole("button", { name: "Download .toml" }));
-  expect(createObjectURL).toHaveBeenCalled();
-  expect(click).toHaveBeenCalled();
-  click.mockRestore();
+  fireEvent.click(screen.getByRole("button", { name: "Save .toml…" }));
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith("pico-inputs.toml", "Recorded inputs", expect.any(Blob));
 });
 
 it("sends momentary button press and release", () => {

@@ -50,9 +50,10 @@ export function useProject({
   const [failure, setFailure] = useState<{ message: string; request: Request }>();
 
   const save = source && loaded ? async () => {
-    const { downloadProject } = await import("../projectFiles");
-    await downloadProject(board, title, source, components, arrangement, draft, seed, fixedSysClock);
-    setSaved(contents);
+    const { saveProjectFile } = await import("../projectFiles");
+    const done = await saveProjectFile(board, title, source, components, arrangement, draft, seed, fixedSysClock);
+    if (done) setSaved(contents);
+    return done;
   } : undefined;
 
   async function open(request: Request) {

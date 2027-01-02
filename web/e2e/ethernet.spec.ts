@@ -1,4 +1,4 @@
-import { chooseBoard, shareMenu, loadExample, uartText } from "./app";
+import { chooseBoard, shareMenu, loadExample, uartText, saveAs } from "./app";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -52,9 +52,7 @@ async function runToLink(page: Page) {
 
 test("plug, capture ARP and unplug", async ({ page }) => {
   const terminal = await runToLink(page);
-  const pending = page.waitForEvent("download");
-  await page.getByText("Download .pcap").click();
-  const download = await pending;
+  const download = await saveAs(page, page.getByText("Save .pcap…"));
   expect(download.suggestedFilename()).toBe(`${board}.pcap`);
   const bytes = readFileSync(await download.path());
   expect(bytes.readUInt32LE(0)).toBe(0xa1b23c4d);

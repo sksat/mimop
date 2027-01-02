@@ -59,20 +59,23 @@ it("keeps the old board through rejection and retry until the new wiring is read
 
 it("keeps the dialog after a failed save and continues only on save or discard",async()=>{
   const finish = vi.fn();
-  const save = vi.fn().mockRejectedValueOnce(Error("invalid seed")).mockResolvedValue(undefined);
+  const save = vi.fn().mockRejectedValueOnce(Error("invalid seed")).mockResolvedValueOnce(false).mockResolvedValue(true);
   if (!HTMLDialogElement.prototype.showModal)
     HTMLDialogElement.prototype.showModal = function(){this.open=true;};
   render(<Unsaved save={save} finish={finish}/>);
   const dialog = within(screen.getByRole("dialog"));
   const click = (name:string)=>fireEvent.click(dialog.getByRole("button",{name}));
-  click("Save");
+  click("Save…");
   expect(await dialog.findByRole("alert")).toHaveTextContent("invalid seed");
   expect(finish).not.toHaveBeenCalled();
   click("Cancel");
   expect(finish).toHaveBeenLastCalledWith(false);
   click("Discard");
   expect(finish).toHaveBeenLastCalledWith(true);
-  click("Save");
+  click("Save…");
+  await waitFor(()=>expect(dialog.getByRole("button",{name:"Save…"})).toBeEnabled());
+  expect(finish).toHaveBeenCalledTimes(2);
+  click("Save…");
   await waitFor(()=>expect(finish.mock.calls).toEqual([[false],[true],[true]]));
 });
 

@@ -26,7 +26,8 @@ export function ProjectPicker({title, current, dirty, projects, disabled, denied
   projects: Sample[];
   disabled: boolean;
   denied?: string;
-  save?: () => Promise<void>;
+  /** False when the user cancels. */
+  save?: () => Promise<boolean>;
   choose: (sample: Sample) => void;
   create: () => void;
   open: (file: File) => void;
@@ -52,8 +53,8 @@ export function ProjectPicker({title, current, dirty, projects, disabled, denied
           }}/>
         <button disabled={!save || disabled} onClick={()=>{
           setError("");
-          void save?.().then(close, e=>setError(String(e)));
-        }}>Save</button>
+          void save?.().then(saved=>{ if (saved) close(); }, e=>setError(String(e)));
+        }}>Save…</button>
         <button disabled={disabled} onClick={()=>{ close(); create(); }}>New</button>
       </div>
       {error && <p role="alert">{error}</p>}
@@ -69,7 +70,7 @@ export function ProjectPicker({title, current, dirty, projects, disabled, denied
   </>;
 }
 
-export function Unsaved({save, finish}: {save?:()=>Promise<void>; finish:(proceed:boolean)=>void}) {
+export function Unsaved({save, finish}: {save?:()=>Promise<boolean>; finish:(proceed:boolean)=>void}) {
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   return <dialog ref={node=>{if (node && !node.open) node.showModal();}} aria-labelledby="unsaved-title"
@@ -80,8 +81,8 @@ export function Unsaved({save, finish}: {save?:()=>Promise<void>; finish:(procee
       <button disabled={busy} onClick={()=>{
         if (!save) return setError("Load firmware before saving a project.");
         setBusy(true);
-        void save().then(()=>finish(true),e=>{setBusy(false);setError(String(e));});
-      }}>Save</button>
+        void save().then(saved=>{ setBusy(false); if (saved) finish(true); },e=>{setBusy(false);setError(String(e));});
+      }}>Save…</button>
       <button disabled={busy} onClick={()=>finish(true)}>Discard</button>
       <button disabled={busy} onClick={()=>finish(false)}>Cancel</button>
     </div>

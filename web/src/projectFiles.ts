@@ -1,5 +1,6 @@
 import { nativeBoard } from "./nativeBoard";
 import { parseBoardView } from "@sksat/mimop-component-view";
+import { saveFile } from "./saveFile";
 import { parseSeed } from "./scenario/options";
 import { readProject, getSamplesForBoard, loadSample, loadSampleScenario } from "./samples";
 import { hasZipMagic, readZip, writeZip } from "./projectZip";
@@ -116,7 +117,8 @@ export async function projectArchive(
   return writeZip(files);
 }
 
-export async function downloadProject(
+/** False when the user cancels. */
+export async function saveProjectFile(
   board: Board,
   title: string,
   source: NonNullable<import("./hooks/useSampleLoader").Source>,
@@ -134,10 +136,5 @@ export async function downloadProject(
         ] as const)
       : ([source.name, source.bytes] as const);
   const zip = await projectArchive(board, title, name, bytes, specs, arrangement, draft, seed, fixedSysClock);
-  const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "mimop.zip";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return saveFile(`${title === "Untitled" ? "mimop-project" : title}.zip`, "mimop project", new Blob([zip], { type: "application/zip" }));
 }

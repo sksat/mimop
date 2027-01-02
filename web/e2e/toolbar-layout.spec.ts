@@ -54,7 +54,7 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     await expect(page.locator("#firmware-menu .elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
     await expect(page.locator(".elf-sample-row[aria-disabled=true]")).toHaveCount(0);
     await shareMenu(page);
-    await expect(page.getByRole("button", { name: "Save snapshot" })).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Save snapshot…" })).toBeInViewport();
   });
 }
 

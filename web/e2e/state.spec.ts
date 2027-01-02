@@ -1,4 +1,4 @@
-import { chooseBoard, openFile, boardButton, shareMenu } from "./app";
+import { chooseBoard, openFile, boardButton, shareMenu, saveAs } from "./app";
 import { loadExample, run, pause, reset, uartText } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -53,10 +53,8 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
 
 test("snapshot restores after reload and switches boards on drop", async ({ page }) => {
   const tick = await pauseWithState(page);
-  const downloadPromise = page.waitForEvent("download");
   await shareMenu(page);
-  await page.getByRole("button", { name: "Save snapshot" }).click();
-  const download = await downloadPromise;
+  const download = await saveAs(page, page.getByRole("button", { name: "Save snapshot…" }));
   expect(download.suggestedFilename()).toMatch(/^pico-tick\d+\.state$/);
   const file = await download.path();
   expect(file).not.toBeNull();
@@ -89,10 +87,8 @@ test("v2 state link resumes deterministically through the worker", async ({ page
     }
   }
   async function savedBytes(p: import("@playwright/test").Page) {
-    const downloadPromise = p.waitForEvent("download");
     await shareMenu(p);
-    await p.getByRole("button", { name: "Save snapshot" }).click();
-    const download = await downloadPromise;
+    const download = await saveAs(p, p.getByRole("button", { name: "Save snapshot…" }));
     return readFile(await download.path());
   }
 

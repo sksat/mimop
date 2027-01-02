@@ -202,7 +202,7 @@ In Rust, `mimop::network::Network` runs the same boards, wires and cables.
 
 **Project → Sample projects** opens a sample with its board, wiring and scenario. If you have
 edited a scenario, you can keep it.
-**Project → Save** downloads your current board, firmware, wiring, layout and scenario as a ZIP
+**Project → Save…** saves your current board, firmware, wiring, layout and scenario as a ZIP
 file. **Project → Open…** opens it again, and after unpacking, `mimop run` accepts it too.
 
 If you load other firmware, the components and their wiring stay as they are.

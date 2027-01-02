@@ -49,7 +49,7 @@ describe("ShareButton", () => {
     const props = setup({ kind: "too-large", sizeBytes: 50_000, limit: "encoded", field, drop, include: { firmware: false, scenario: false, state: true } });
     const downloadState = vi.fn();
     props.rerender(<ShareButton {...props} stateEnabled downloadState={downloadState} shareWithoutDropped={drop ? vi.fn() : undefined} />);
-    const save = screen.getByRole("button", { name: "Save snapshot" });
+    const save = screen.getByRole("button", { name: "Save snapshot…" });
     expect(save).toHaveAttribute("title", "The firmware, memory, registers and time at this moment, as a file");
     fireEvent.click(save);
     expect(downloadState).toHaveBeenCalledOnce();

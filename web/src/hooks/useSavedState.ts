@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { saveFile } from "../saveFile";
 import type { Board } from "../wasm";
 import { MAX_STATE_BYTES } from "../share/link";
 import { RequiredBootRomError, requiredRomMismatch } from "../boot/requiredRom";
@@ -31,12 +32,8 @@ export function useSavedState(board: Board, saveState: (compressed: boolean) => 
     try {
       if (!pending) setError(null);
       const { bytes, tick } = await saveState(true);
-      const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: "application/octet-stream" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = stateFileName(board, tick);
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      await saveFile(stateFileName(board, tick), "mimop snapshot",
+        new Blob([Uint8Array.from(bytes)], { type: "application/octet-stream" }));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }, [board, saveState, pending]);
   const load = useCallback(async (bytes: Uint8Array) => {

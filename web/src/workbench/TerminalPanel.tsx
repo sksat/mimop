@@ -2,6 +2,7 @@ import { isAvr, nativeBoard } from "../nativeBoard";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { UsbCommand, UsbState } from "../session/protocol";
 import { uartPortsForBoard } from "../boards";
+import { saveFile } from "../saveFile";
 import { Icon } from "../components/Icon";
 import { UartRxInput } from "../components/UartRxInput";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
@@ -111,6 +112,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const screen = useRef<HTMLDivElement>(null);
   const terminal = useRef<ReturnType<typeof mountTerminal> | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
+  const [saveError, setSaveError] = useState("");
   const raw = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasOutput);
   const decoded = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasOutput);
   const channels: Channel[] = uartPortsForBoard(board).map(uart => ({
@@ -190,12 +192,10 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
     }
   }
 
-  function download() {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([port.bytes()]));
-    link.download = name + (name === "defmt" ? ".txt" : ".log");
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  function save() {
+    setSaveError("");
+    void saveFile(`${board}-${name}${name === "defmt" ? ".txt" : ".log"}`, "Terminal output", new Blob([port.bytes()], { type: "text/plain" }))
+      .catch(error => setSaveError(`Could not save the file: ${error}`));
   }
   return <section className="terminal" data-open={open} data-mobile={mobileOpen}>
     <header className="terminal-header" title={keyboardHelp}>
@@ -231,7 +231,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
         <summary aria-label="Terminal actions" role="button">•••</summary>
         <div onClick={() => { actions.current!.open = false; }}>
           <button onClick={copy}>Copy</button>
-          <button onClick={download}>Download</button>
+          <button onClick={save}>Save…</button>
           <button onClick={() => port.reset(port.snapshot().epoch)}>Clear</button>
           {rttAvailable === false && <small>RTT: not used by this firmware (no _SEGGER_RTT symbol)</small>}
         </div>
@@ -239,6 +239,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
       <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
         aria-label="Terminal" onClick={() => setOpen(!open)}><Icon name="down" /></button>
     </header>
+    {saveError && <p role="alert">{saveError}</p>}
     <div id="ports" className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
       {uartPortsForBoard(board).map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>

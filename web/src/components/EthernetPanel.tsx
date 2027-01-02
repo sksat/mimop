@@ -1,6 +1,7 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import type { FrameLog } from "../ethernet/frames";
 import { pcap } from "../ethernet/pcap";
+import { saveFile } from "../saveFile";
 import { mac, summary } from "../ethernet/summary";
 
 export interface EthernetProps {
@@ -30,13 +31,12 @@ const FrameTable = memo(function FrameTable({ capture }: Pick<EthernetProps, "ca
 });
 
 export function EthernetPanel({ board, plugged, pending, disabledReason, capture, onCable, onClear }: EthernetProps) {
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([pcap(capture.frames())], { type: "application/vnd.tcpdump.pcap" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${board}.pcap`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+  const [error, setError] = useState("");
+  const save = () => {
+    setError("");
+    void saveFile(`${board}.pcap`, "Packet capture",
+      new Blob([pcap(capture.frames())], { type: "application/vnd.tcpdump.pcap" }))
+      .catch(error => setError(`Could not save the file: ${error}`));
   };
   return <>
     <header>Ethernet</header>
@@ -52,9 +52,10 @@ export function EthernetPanel({ board, plugged, pending, disabledReason, capture
       <p>{capture.count} frames · {capture.dropped} dropped{capture.count > 200 && " · showing last 200"}</p>
       <FrameTable capture={capture} />
       <div className="ethernet-actions">
-        <button className="btn" type="button" disabled={!capture.count} onClick={download}>Download .pcap</button>
+        <button className="btn" type="button" disabled={!capture.count} onClick={save}>Save .pcap…</button>
         <button className="btn" type="button" onClick={onClear}>Clear</button>
       </div>
+      {error && <p role="alert">{error}</p>}
     </div>
   </>;
 }

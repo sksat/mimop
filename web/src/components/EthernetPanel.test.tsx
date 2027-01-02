@@ -29,7 +29,7 @@ it("waits for the applied cable and explains locks", () => {
 it("shows virtual time, direction and dropped count", async () => {
   const { rerender } = render(<EthernetPanel {...props} />);
   await screen.findByRole("table");
-  for (const label of [/0.123456/, /to board/, /3 dropped/, /Download .pcap/]) expect(screen.getByText(label)).toBeVisible();
+  for (const label of [/0.123456/, /to board/, /3 dropped/, /Save .pcap/]) expect(screen.getByText(label)).toBeVisible();
   const clear = screen.getByText("Clear");
   clear.focus();
   fireEvent.click(clear);

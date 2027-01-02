@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addSpec, connections, loadExample, run, shareMenu, projectMenu, openFile } from "./app";
+import { addSpec, connections, loadExample, run, shareMenu, projectMenu, openFile, saveAs } from "./app";
 
 test("GamePico opens from another board and draws its menu at phone width", async ({page}) => {
   test.setTimeout(200_000);
@@ -208,10 +208,10 @@ test("opens a catalogue manifest and reopens a saved ZIP without fetching firmwa
   await openFile(page,"samples/rp2040-blink/pico/mimop.toml");
   await expect(page.getByRole("button",{name:"Run",exact:true})).toBeEnabled();
   await projectMenu(page);
-  const download=page.waitForEvent("download");
-  await page.getByRole("button",{name:"Save",exact:true}).click();
+  const download=await saveAs(page,page.getByRole("button",{name:"Save…",exact:true}),"my blink");
+  expect(download.suggestedFilename()).toBe("my blink.zip");
   const file=testInfo.outputPath("project.zip");
-  await (await download).saveAs(file);
+  await download.saveAs(file);
   await page.reload();
   await page.route("**/firmware/*.elf",route=>route.abort());
   await openFile(page,file);
@@ -233,9 +233,8 @@ test("project links, failed replacement, firmware edits and the unsaved dialog",
   for (const action of ["Cancel","Save"]) {
     await project.click();
     await page.getByRole("button",{name:"New",exact:true}).click();
-    const download = action==="Save" ? page.waitForEvent("download") : undefined;
-    await page.getByRole("dialog").getByRole("button",{name:action}).click();
-    await download;
+    const button = page.getByRole("dialog").getByRole("button",{name:action});
+    await (action==="Save" ? saveAs(page,button) : button.click());
     await expect(project).toHaveText(action==="Save"?/Untitled/:/Press a button/);
   }
   await expect(page).not.toHaveURL(/project=/);
@@ -275,7 +274,7 @@ test("a failed save keeps the dialog open until Discard",async({page})=>{
   await page.locator("#scenario-seed").fill("bad");
   await loadExample(page,"nucleo-eeprom");
   const dialog=page.getByRole("dialog");
-  await dialog.getByRole("button",{name:"Save"}).click();
+  await dialog.getByRole("button",{name:"Save…"}).click();
   await expect(dialog.getByRole("alert")).toContainText("seed");
   await dialog.getByRole("button",{name:"Discard"}).click();
   await expect(page.locator("#project-select")).toHaveText(/EEPROM/);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { RecordingState } from "../recording/log";
+import { saveFile } from "../saveFile";
 import { exportBlockReason } from "../recording/log";
 import { describeAction } from "../recording/describe";
 import { formatTick, toInputScriptToml, toScenarioTs } from "../recording/export";
@@ -53,16 +54,12 @@ export function RecordedInputs({
       await navigator.clipboard.writeText(toml());
       setMessage("Copied TOML");
     } catch {
-      setMessage("Could not copy TOML. Use Download .toml instead.");
+      setMessage("Could not copy TOML. Use Save .toml instead.");
     }
   };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([toml()], { type: "application/toml" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${board}-inputs.toml`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+  const save = () => {
+    void saveFile(`${board}-inputs.toml`, "Recorded inputs", new Blob([toml()], { type: "application/toml" }))
+      .catch(error => setMessage(`Could not save the file: ${error}`));
   };
   const hasUsb = useMemo(() => recording.entries.some(e => e.action.kind.startsWith("usb_")), [recording.entries]);
   const openScenario = () => onOpenScenario?.(toScenarioTs(recording.entries, {
@@ -102,8 +99,8 @@ export function RecordedInputs({
             <button type="button" disabled={!!reason} onClick={() => void copy()}>
               Copy TOML
             </button>
-            <button type="button" disabled={!!reason} onClick={download}>
-              Download .toml
+            <button type="button" disabled={!!reason} onClick={save}>
+              Save .toml…
             </button>
             {onOpenScenario && (
               <button type="button" disabled={!!reason || sysClkHz <= 0 || hasUsb}

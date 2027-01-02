@@ -56,7 +56,7 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
         <button type="button" className="btn" aria-disabled={!stateEnabled}
           title={stateEnabled ? "The firmware, memory, registers and time at this moment, as a file" : "Load firmware or a snapshot and pause the emulator first"}
           onClick={() => { if (stateEnabled) void downloadState(); }}>
-          Save snapshot
+          Save snapshot…
         </button>
       )}
       <div

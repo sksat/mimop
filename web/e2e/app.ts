@@ -28,6 +28,17 @@ export async function openFile(page: Page, file: string) {
   await (await chooser).setFiles(file);
 }
 
+/** Save under the suggested name. Playwright cannot answer the dialog of the browser, so use the one of the page. */
+export async function saveAs(page: Page, button: Locator, name?: string) {
+  await page.evaluate(() => { Object.assign(window, { showSaveFilePicker: undefined }); });
+  const download = page.waitForEvent("download");
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Save as" });
+  if (name) await dialog.getByLabel("File name").fill(name);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  return download;
+}
+
 export function run(page: Page) {
   return page.getByRole("button", { name: "Run", exact: true }).click();
 }
