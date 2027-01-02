@@ -103,7 +103,7 @@ Other boards with these MCUs can be [defined in TOML or Rust](https://github.com
 | [SPI][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
 | I2S | · | · | · | [🟡][support-serial-interfaces] | · | [🟡][support-serial-interfaces] | · | [🟡][support-serial-interfaces] | · | ✅ |
 | [I2C][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | [🟡][support-timers-and-watchdogs] | ✅ | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | ✅ | ✅ |
+| Timer / PWM | ✅ | ✅ | ✅ | ✅ | ✅ | [✅ / 🟡][support-timers-and-watchdogs] | ✅ | [🟡][support-timers-and-watchdogs] | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
 | Comparator, op-amp | ✅ | · | · | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |

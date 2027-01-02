@@ -779,10 +779,10 @@ for your MCU when writing firmware or changing a register in the debugger.
 | Input capture | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA on update and compare | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Down- and centre-aligned counting, repetition and one-pulse | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Slave modes, input filters, encoder and ITR0–3 | ✅ | ✅ | 🟡 | ✅ | ✅ |
-| Complementary outputs, dead time, break and commutation | 🟡 | ✅ | 🟡 | 🟡 | 🟡 |
+| Slave modes, input filters, encoder and ITR0–3 | ✅ | ✅ | ✅ / 🟡 | ✅ | ✅ |
+| Complementary outputs, dead time, break and commutation | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA bursts, DMA on trigger and commutation | ✅ | ✅ | ✅ | ✅ | ✅ |
-| LPTIM | 🟡 | · | · | 🟡 | 🟡 |
+| LPTIM | ✅ | · | · | ✅ | ✅ |
 | HRTIM | · | · | · | · | 🟡 |
 | IWDG and WWDG, WWDG early warning, debug freeze | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IWDG refresh window | ✅ | · | · | ✅ | ✅ |
@@ -792,9 +792,10 @@ for your MCU when writing firmware or changing a register in the debugger.
 TIM counts up, down or on both slopes. A qualified TI or ETR edge can reset,
 gate, start or clock a counter. Encoder mode reads the levels on both pins.
 TI1S combines three pad levels by XOR. A TRC capture from an internal timer
-samples CNT before a slave reset. Input prescaling applies to these captures.
-TRC requires an internal trigger (RM0383 §13.4.7). Filtered TRC is unsupported. OCxCE can hold the reference
-low from a qualified ETR edge until update. UIFREMAP copies UIF to CNT bit 31
+samples CNT before a slave reset. With TI1F_ED it measures the time between two changes
+of a Hall sensor. Input prescaling applies to these captures. OCxCE can hold the reference
+low from a qualified ETR edge or the OCREF_CLR input until update. In one-pulse mode,
+OCxFE starts the pulse at the trigger. UIFREMAP copies UIF to CNT bit 31
 on G071, L476 and H7.
 
 Timer links propagate in instance order within a tick. In a cycle, each route
@@ -810,14 +811,14 @@ SMS and OCxM fields where available, including combined and asymmetric PWM
 and retriggerable one-pulse modes. TIM DMA bursts transfer consecutive
 register slots through DMAR in one service pass.
 
-G071 and L476 expose LPTIM1–2, H743 and H753 expose LPTIM1–5. These support
+G071 and L476 have LPTIM1–2, H743 and H753 have LPTIM1–5. They support
 one-shot and continuous operation, PWM and set-once outputs, external
-counting, encoder and timeout modes. LSE and LSI can keep a timer running in
-Stop. ARR and CMP writes are acknowledged on the next kernel clock.
-The model omits analog synchronization latency. Input selection disconnects
-the GPIO source when an internal source is selected. RTC signals and H7
-LPTIM links can generate triggers. Comparator outputs and SAI frame clocks
-have no producer and remain inactive.
+counting, encoder and timeout modes. LSE and LSI keep a timer running in
+Stop. With CKSEL set, Input 1 clocks the whole timer, so it counts pulses without an
+oscillator and loses the first five edges after ENABLE. CKFLT and TRGFLT then still
+need the internal clock. Comparators, RTC signals, SAI frames and other LPTIMs can be inputs
+or triggers where the manual connects them.
+ARR and CMP writes are acknowledged on the next kernel clock.
 
 H743 and H753 HRTIM has a master and five timing units. CKPSC values 5–7
 divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves the phase after a stopped prescaler change unspecified. The model starts a new divider period. Compare and
@@ -869,30 +870,47 @@ delayed protection (RM0433 §§37.3.7–8, 37.3.13–15, 37.5.27–38 and
 
 #### Timer gaps by instance
 
-LPTIM external clock filtering is incomplete. With CKSEL set, the model
-rejects nonzero CKFLT or TRGFLT (RM0444 §26.7.4, RM0351 §34.7.4 and
-RM0433 §43.7.4). TIM DCR bursts that extend beyond BDTR are unsupported.
+TISEL, `TIMx_OR`, ETRSEL and the LPTIM options connect on-chip signals to the timer inputs.
+The selected signal replaces the pad. A level that is present when firmware selects it
+makes no edge. Internal clocks start with phase 0 at the selection. A clock faster than
+the CPU is sampled at CPU ticks, so a prescaled HSE or MCO is needed to measure it.
+Selecting a reserved source halts. A DCR burst that passes through DMAR also halts.
 
 Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
-BRK2 has a separate flag and shares the break interrupt. SYSCFG locks route
-core lockup and flash double errors to system break on G071, L476 and H7. H7 also routes selected RAM double errors and
-drives HRTIM SYSFLT (RM0444 §8.1.2, RM0351 §9.2.8, RM0433 §12.3.6).
-An active source holds MOE clear. TIM1/8 report SBIF. The smaller timers
-report BIF where present. For G071 TIM15 the model follows the status
-register in RM0444 §25.4.13 despite the SBIF label in figure 261.
-The PVD lock protects the detector settings. Comparator, PVD, CSS,
-SRAM parity and DFSDM event paths remain incomplete. G071 supports active-low bidirectional break on open-drain
-pads and software disarming. TIM channels, ETR, break pads and LPTIM routes were checked
-against STM32_open_pin_data revision `45c04599` for the R packages and
-H743ZI/H753ZI. HRTIM synchronization pins remain unsupported. Separate OCREF_CLR sources are incomplete.
+BRK2 has a separate flag and shares the break interrupt. Comparators and DFSDM watchdogs
+pass through the same filter as the pads. The system break comes from these sources:
 
-| Manual and connection tables | Instance-specific limits |
+| System break | G071 | F103, F411, F446 | L476 | H743 / H753 |
+|---|:-:|:-:|:-:|:-:|
+| HSE failure seen by the CSS | TIM1/15/16/17 | TIM1, F446 also TIM8 | TIM1/8/15/16/17 | TIM1/8/15/16/17 |
+| Core lockup, PVD, flash double error | SYSCFG_CFGR2 | · | SYSCFG_CFGR2 | SYSCFG_CFGR |
+| RAM error | SRAM parity | · | SRAM2 parity | ECC double error |
+
+A source holds MOE clear while it is active and BKE is set. TIM1/8 report SBIF even
+without BKE. The smaller timers and the F1 and F4 report BIF. For G071 TIM15 the model
+follows the status register in RM0444 §25.4.13 despite the SBIF label in figure 261.
+On H7 the system break also drives HRTIM SYSFLT. G071 supports active-low bidirectional
+break on open-drain pads and software disarming.
+
+These faults need a call from Rust, on `system`:
+
+| Call | Effect |
 |---|---|
-| G071 RM0444 119, 123, 130, 138–139 | See §§21.4.23, 21.4.27–29, 22.4.22–30, 24.4.12, 25.5.20, 25.6.17–20 and 26.7.9. High TS selections, TIM1/15 kernel selection and OR1 and TISEL remaps remain incomplete. Table 123 lists ITR0–3. LPTIM1 trigger 5 selects inactive COMP3. LPTIM2 trigger 5 selects TAMP3. |
-| F411 RM0383 49, 53, 56 | TIM2 ITR1 accepts USB FS SOF (§13.4.19). Ethernet and USB HS have no signal. TIM5 CH4 LSI, LSE and RTC wake-up and TIM11 CH1 HSE_RTC remain unsupported (§§13.4.20, 14.5.11). TIM4/5 ITR3 are reserved. |
-| F446 RM0390 108, 112, 115 | TIM2 ITR1 selects TIM8 or USB FS SOF (§17.4.19). USB HS is inactive. TIM8 feeds TIM4/5 ITR3. TIM12 takes TIM4/5 TRGO and TIM13/14 OC1. TIM5 CH4 clock and RTC remaps and TIM11 HSE_RTC remain unsupported. TIM11 SPDIFRX is inactive (§§17.4.20, 18.5.11). |
-| L476 RM0351 202, 207, 210, 217–218 | TIM2 ITR1 accepts USB SOF (§31.4.22). Other OR input remaps remain incomplete (§§30.4.23–24, 30.4.28–31, 31.4.22–25, 32.6.19–20, 32.7.17–20 and 34.7.9–10). TS is three bits. TIM15 takes OC1 from TIM16/17. |
-| H743/H753 RM0433 336, 341, 344, 349, 358–362 | OTG2 FS SOF clocks TIM2 and TIM5. OTG1 SOF and Ethernet PPS (TIM2/3) receive no events. TIM1/8 TI1 comparator selections are inactive. Other TISEL and ADC watchdog remaps remain incomplete (§§38.4.26–31, 39.4.22–29, 40.4.15, 40.5.12–13, 41.5.20 and 41.6.17–20). LPTIM3–5 lack SAI1/2/4 frame sync (§43.7). |
+| `inject_hse_failure()` | Stops HSE if CSSON and HSERDY are set. A SYSCLK from HSE moves to HSI (on L476 to the clock in STOPWUCK), and the NMI repeats until firmware clears the CSS flag. |
+| `set_vdd_mv(mv)` | Sets the supply that the PVD of G071, L476, H743 and H753 compares, 3300 mV at the start. It sets PVDO and EXTI line 16. The ADC reference stays as it is. |
+| `inject_sram_parity_error()` | Reports a parity error on G071 and L476 if the option bytes enable the check. It raises the NMI, on G071 also a HardFault. |
+
+TIM channels, ETR, break pads and LPTIM routes were checked
+against STM32_open_pin_data revision `45c04599` for the R packages and
+H743ZI/H753ZI.
+
+| Manual | Limits that remain |
+|---|---|
+| G071 RM0444 | COMP3 does not exist on this chip. Its selections stay inactive. |
+| F446 RM0390 | TIM2 ITR1 can select TIM8 or USB OTG FS SOF. USB OTG HS is not emulated, so its SOF gives no trigger (§17.4.19). |
+| H743/H753 RM0433 table 341 | TIM2 TS 8 and TIM3 TS 8 (Ethernet PPS) need PTP. TIM2 TS 9 and TIM5 TS 11 (OTG1 SOF) need a host on that port. Neither gives a trigger. OTG2 SOF and the FDCAN start of cycle do. |
+
+The infrared interface (IRTIM) of G071 and L476, which combines TIM16 and TIM17, is not emulated.
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
@@ -1202,12 +1220,14 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 | Segment LCD, touch sensing (TSC), firewall | · | · | · | ❌ | · |
 | SWPMI | · | · | · | ❌ | ❌ |
 | MDIOS, hardware semaphores (HSEM), clock recovery (CRS) | · | · | · | · | ❌ |
-| Supply supervision (PVD, brown-out reset) | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Supply supervision (PVD, brown-out reset) | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
 | Trace (ITM, ETM, TPIU) | · | ❌ | ❌ | ❌ | ❌ |
 <!-- support:end -->
 
 In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral.
-The supply voltage is always sufficient, so the detectors never trigger.
+The PVD compares the voltage from `set_vdd_mv` in the Rust API, or the PVD_IN pad
+on L476 and the H7 (`set_pvd_in_mv`). A low voltage does not reset the chip. The PVD of F103,
+F411 and F446 and the analog voltage detector (AVD) of the H7 are not emulated.
 
 **DMA streams.** The F4 and H7 share a 16-byte FIFO per stream, priority arbitration,
 packing in both directions, double buffering and flushing on disable. Direct transmit

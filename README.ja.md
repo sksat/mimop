@@ -93,7 +93,7 @@ Hello from mimop!
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | ✅ | ✅ |
 | I2S | · | · | · | [🟡](docs/mcu.md#serial-interfaces) | · | [🟡](docs/mcu.md#serial-interfaces) | · | [🟡](docs/mcu.md#serial-interfaces) | · | ✅ |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | [🟡](docs/mcu.md#timers-and-watchdogs) | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | ✅ |
+| Timer / PWM | ✅ | ✅ | ✅ | ✅ | ✅ | [✅ / 🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
 | コンパレータ、オペアンプ | ✅ | · | · | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |

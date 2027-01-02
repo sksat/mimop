@@ -192,7 +192,14 @@ All crates in the workspace share one version and are released together.
   and time-triggered CAN.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
-  G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
+  Hall sensor interfaces capture TI1F_ED through TRC, and OCxFE starts one-pulse outputs at the trigger.
+  TISEL, TIMx_OR, ETRSEL and OCREF_CLR take comparators, oscillators, MCO, the RTC, ADC watchdogs,
+  SAI and SPDIFRX frames and the pads of other timers. TIM1 and TIM15 of G071 can run from PLLQ.
+  The system break follows HSE failures on all STM32 MCUs, and the PVD and SRAM parity errors where
+  the chip has them. `inject_hse_failure`, `set_vdd_mv` and `inject_sram_parity_error` of the library
+  cause them. BKE now gates the system break.
+  G071, L476, H743 and H753 support LPTIM and wake-up from Stop. Input 1 can clock the whole LPTIM,
+  filters included, and SAI frames can trigger and clock it on H743 and H753.
   G071 adds three ADC watchdogs with delayed outputs to TIM1 ETR, VREFBUF,
   triggered DAC channels and comparators with EXTI and timer break outputs.
   G071 adds bidirectional break, timer input selection, UIFREMAP, TIM1 grouped PWM with TRGO2
