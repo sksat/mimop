@@ -237,8 +237,11 @@ impl Controller {
         let off = BUFFER_CONTROL + 4 * index as usize + 2 * usize::from(second);
         let status = half & (LAST | PID) | len | if out { FULL } else { 0 };
         self.ram[off..off + 2].copy_from_slice(&status.to_le_bytes());
-        let stop = short
-            && (index >= 2 || self.registers[SIE_CTRL] & SIE_CTRL_EP0_STOP_ON_SHORT_PACKET != 0);
+        // §12.7.2.2.3 names no control for the other endpoints, and the USB boot loader of the boot
+        // ROM relies on them to go on to the other buffer after the 31 bytes of a mass storage
+        // command.
+        let stop =
+            short && index < 2 && self.registers[SIE_CTRL] & SIE_CTRL_EP0_STOP_ON_SHORT_PACKET != 0;
         let next = if stop { second } else { !second };
         if control & DOUBLE_BUFFERED != 0 && next {
             self.select |= bit

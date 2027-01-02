@@ -279,25 +279,33 @@ fn nak_observability() {
     d.queued = 4;
     assert!(d.validate_restored().is_err());
 }
-// §4.1.2.8.3 / §12.7.2.2.3. A short OUT stops the RP2350 selector.
+// §4.1.2.8.3 / §12.7.2.2.3. SIE_CTRL.EP0_STOP_ON_SHORT_PACKET keeps the selector of EP0 after a
+// short OUT. Without it, and on the other endpoints, the next packet goes to the other buffer.
 #[test]
 fn short_double_out() {
     for v in [Variant::Rp2040, Variant::Rp2350] {
-        let mut d = device(v);
-        word(&mut d, 12, 0xd8000180);
-        word(&mut d, 140, 0x24400440);
-        assert_eq!(d.token(0, out(1, Pid::Data0, &[])), Answer::Ack);
-        d.handshake(1, true);
-        assert_eq!(d.read(0x58, 1), 0);
-        let a = d.token(2, out(1, Pid::Data1, &[1; 64]));
-        d.handshake(3, true);
-        if v == Variant::Rp2040 {
-            assert_eq!(a, Answer::Ack);
-            assert_eq!(d.read(0x58, 3), 8);
-            assert_eq!(d.dpram()[448], 1);
-        } else {
-            assert_eq!(a, Answer::Nak);
-            assert_eq!(d.read(0x58, 3), 0);
+        for (ep, stop) in [(0, false), (0, true), (1, false), (1, true)] {
+            let mut d = device(v);
+            // Double buffered EP0 with an interrupt for two buffers, and the pull-up.
+            let sie = 0x5001_0000 | u32::from(stop) << 19;
+            d.write(0x4c, sie, Normal).unwrap();
+            word(&mut d, 12, 0xd8000180);
+            word(&mut d, 132 + 8 * usize::from(ep), 0x24400440);
+            assert_eq!(d.token(0, out(ep, Pid::Data0, &[])), Answer::Ack);
+            d.handshake(1, true);
+            assert_eq!(d.read(0x58, 1), 0);
+            let a = d.token(2, out(ep, Pid::Data1, &[1; 64]));
+            d.handshake(3, true);
+            let bit = 2 << (2 * ep);
+            if v == Variant::Rp2350 && ep == 0 && stop {
+                assert_eq!(a, Answer::Nak);
+                assert_eq!(d.read(0x58, 3), 0);
+            } else {
+                assert_eq!(a, Answer::Ack);
+                assert_eq!(d.read(0x58, 3), bit);
+                let base = if ep == 0 { 0x140 } else { 0x1c0 };
+                assert_eq!(d.dpram()[base], 1);
+            }
         }
     }
 }
