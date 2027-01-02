@@ -86,7 +86,7 @@ pub enum BootArg {
     #[default]
     Direct,
     RomFlash,
-    /// Hold BOOTSEL and copy the UF2 file to the USB drive of the boot ROM (RP2040)
+    /// Hold BOOTSEL and copy the UF2 file to the USB drive of the boot ROM
     RomUsb,
 }
 
@@ -688,15 +688,8 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
         // The USB boot below already runs the boot ROM.
         soc.fix_sys_clock(args.fixed_sys_clock);
         if args.boot == Some(BootArg::RomUsb) {
-            soc.boot_from_usb_drive(data)
-                .map_err(|e| format!("--boot rom-usb: {e}"))?;
-            if args.verbose {
-                eprintln!(
-                    "UF2 copied over USB: {} blocks by tick {}",
-                    data.len() / 512,
-                    soc.time().0
-                );
-            }
+            let copied = soc.boot_from_usb_drive(data);
+            finish_usb_boot(copied, data, soc.time(), args)?;
         } else if firmware_path.ends_with(".elf") || is_elf(data) {
             let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
             if args.verbose {
@@ -821,6 +814,10 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
     }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         self.soc_mut().fix_sys_clock(args.fixed_sys_clock);
+        if args.boot == Some(BootArg::RomUsb) {
+            let copied = self.soc_mut().boot_from_usb_drive(data);
+            return finish_usb_boot(copied, data, self.soc().time(), args);
+        }
         if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
             load_rp2350_rom_flash(self.soc_mut(), data, args)?;
             self.soc_mut()
@@ -1111,6 +1108,23 @@ fn resolve_boot_mode(args: &RunArgs, board: &dyn CliBoard) -> Result<BootMode, S
         .or_else(|| std::env::var_os("MIMOP_RP2040_BOOTROM").map(PathBuf::from))
         .ok_or("booting through the ROM requires --bootrom <file> or MIMOP_RP2040_BOOTROM")?;
     Ok(BootMode::RomFlash(load_boot_rom(&path, args.verbose)?))
+}
+
+fn finish_usb_boot(
+    copied: Result<(), String>,
+    uf2: &[u8],
+    time: mimop::time::Tick,
+    args: &RunArgs,
+) -> Result<(), String> {
+    copied.map_err(|e| format!("--boot rom-usb: {e}"))?;
+    if args.verbose {
+        eprintln!(
+            "UF2 copied over USB: {} blocks by tick {}",
+            uf2.len() / 512,
+            time.0
+        );
+    }
+    Ok(())
 }
 
 fn load_rp2350_boot_rom(path: &std::path::Path, verbose: bool) -> Result<Rp2350BootRom, String> {
@@ -1728,7 +1742,7 @@ fn execute_inner(
         errata_cmd::resolve(board, restore_variant.as_ref().unwrap_or(&args.variant))?;
     let mut sys = create_resolved(board, args.st_link_mco, resolved_variant)?;
     let boot_mode = if state_bytes.is_some()
-        || (sys.as_rp2350().is_some() && args.boot == Some(BootArg::RomFlash))
+        || (sys.as_rp2350().is_some() && args.boot.unwrap_or_default() != BootArg::Direct)
     {
         BootMode::DirectElf
     } else {
@@ -1743,18 +1757,20 @@ fn execute_inner(
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
     if state_bytes.is_none() && sys.as_rp2350().is_some() {
-        if args.boot == Some(BootArg::RomFlash) {
+        if args.boot.unwrap_or_default() != BootArg::Direct {
             let path = args
                 .bootrom
                 .clone()
                 .or_else(|| std::env::var_os("MIMOP_RP2350_BOOTROM").map(PathBuf::from))
-                .ok_or("--boot rom-flash requires --bootrom <file> or MIMOP_RP2350_BOOTROM")?;
+                .ok_or(
+                    "booting through the ROM requires --bootrom <file> or MIMOP_RP2350_BOOTROM",
+                )?;
             sys.set_rp2350_boot_mode(Rp2350BootMode::RomFlash(load_rp2350_boot_rom(
                 &path,
                 args.verbose,
             )?))?;
         } else if args.bootrom.is_some() {
-            return Err("--bootrom requires --boot rom-flash".into());
+            return Err("--bootrom requires --boot rom-flash or rom-usb".into());
         }
     }
     if let Some(policy) = args.mmio {

@@ -364,3 +364,30 @@ fn real_rom_cli_hello_serial() {
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("DirectElf"));
 }
+
+#[test]
+fn uf2_boots_through_the_usb_drive_when_supplied() {
+    use mimop_testkit::firmware::{
+        PICO_SDK_HELLO_SERIAL_LINE, UF2_RP2350_ARM_S, build_pico_sdk_rp2350, elf_to_uf2_family,
+    };
+    let (Some(rom), Some(fw)) = (
+        mimop_testkit::bootrom::supplied_rp2350_rom(),
+        build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")),
+    ) else {
+        return;
+    };
+    let dir = ScratchDir::new("rp2350-cli-usb");
+    let firmware = dir.join("hello.uf2");
+    let uf2 = elf_to_uf2_family(&fw.hello_serial, UF2_RP2350_ARM_S).unwrap();
+    std::fs::write(&firmware, uf2).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .args(["run", firmware.to_str().unwrap(), "--board", "pico2"])
+        .args(["--boot", "rom-usb", "--verbose", "--timeout", "5s"])
+        .args(["--bootrom", rom.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(output.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+    assert!(stderr.contains("UF2 copied over USB"), "{stderr}");
+}
