@@ -128,10 +128,7 @@ impl<P: CortexMProfile> CortexMRegs<P> {
             if id == P::PC {
                 return &mut self.pc;
             }
-            if self.extra.len() <= id as usize {
-                self.extra.resize(id as usize + 1, 0)
-            }
-            return &mut self.extra[id as usize];
+            return self.extra_mut(id);
         }
         use arm_reg::*;
         match id {
@@ -148,8 +145,15 @@ impl<P: CortexMProfile> CortexMRegs<P> {
             CONTROL => &mut self.control,
             S0..=S31 => &mut self.s[(id - S0) as usize],
             FPSCR => &mut self.fpscr,
-            _ => unreachable!(),
+            _ => self.extra_mut(id),
         }
+    }
+    fn extra_mut(&mut self, id: u16) -> &mut u32 {
+        let i = id as usize;
+        if self.extra.len() <= i {
+            self.extra.resize(i + 1, 0)
+        }
+        &mut self.extra[i]
     }
     fn ids() -> impl Iterator<Item = u16> {
         P::layout().iter().flat_map(|r| r.words())

@@ -32,7 +32,7 @@ fn profile<P: CortexMProfile>(count: usize, size: usize) {
     }
     assert_eq!(offset, size);
     assert!(CortexMRegId::<P>::from_raw_id(count).is_none());
-    let bytes: Vec<_> = (0..size as u8).collect();
+    let bytes: Vec<_> = (0..size).map(|i| i as u8).collect();
     let mut file = CortexMRegs::<P>::default();
     file.gdb_deserialize(&bytes).unwrap();
     let mut out = vec![];
@@ -45,6 +45,7 @@ fn layouts() {
     profile::<ArmV6M>(21, 84);
     profile::<ArmV7M>(23, 92);
     profile::<ArmV7EMFpu>(40, 224);
+    profile::<ArmV8MFpu>(56, 288);
     let mut file = CortexMRegs::<ArmV7EMFpu>::default();
     file.s[0] = 0x12345678;
     file.s[1] = 0xabcdef01;

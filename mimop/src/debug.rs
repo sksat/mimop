@@ -171,6 +171,24 @@ pub mod arm_reg {
     pub const FAULTMASK: RegisterId = 21;
     pub const CONTROL: RegisterId = 22;
 
+    // Armv8-M Security Extension.
+    pub const MSP_NS: RegisterId = 24;
+    pub const PSP_NS: RegisterId = 25;
+    pub const MSP_S: RegisterId = 26;
+    pub const PSP_S: RegisterId = 27;
+    pub const MSPLIM_S: RegisterId = 28;
+    pub const PSPLIM_S: RegisterId = 29;
+    pub const MSPLIM_NS: RegisterId = 30;
+    pub const PSPLIM_NS: RegisterId = 31;
+    pub const PRIMASK_S: RegisterId = 0x80;
+    pub const BASEPRI_S: RegisterId = 0x81;
+    pub const FAULTMASK_S: RegisterId = 0x82;
+    pub const CONTROL_S: RegisterId = 0x83;
+    pub const PRIMASK_NS: RegisterId = 0x84;
+    pub const BASEPRI_NS: RegisterId = 0x85;
+    pub const FAULTMASK_NS: RegisterId = 0x86;
+    pub const CONTROL_NS: RegisterId = 0x87;
+
     pub const FPSCR: RegisterId = 0x21;
     /// S registers are contiguous, indexed by adding the register number.
     pub const S0: RegisterId = 0x40;

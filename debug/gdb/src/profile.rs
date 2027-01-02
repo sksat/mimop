@@ -1,6 +1,6 @@
 use super::*;
 use arm_reg::*;
-pub use mimop_cortex_m::debug::{ArmV6M, ArmV7EMFpu, ArmV7M};
+pub use mimop_cortex_m::debug::{ArmV6M, ArmV7EMFpu, ArmV7M, ArmV8MFpu};
 use std::{fmt::Write, sync::OnceLock};
 
 #[derive(Clone, Copy)]
@@ -51,7 +51,7 @@ pub trait CortexMProfile: Copy + Default + std::fmt::Debug + PartialEq + 'static
             format: if fp { Format::Float } else { Format::Hex },
             set: match spec.feature {
                 "m-profile" => "General Purpose Registers",
-                "m-system" => "System Registers",
+                "m-system" | "m-system-security" | "secext" => "System Registers",
                 _ => "Floating Point Registers",
             },
             gcc: general,
@@ -92,7 +92,7 @@ fn description(layout: &[RegisterSpec]) -> String {
             writeln!(xml, "  <feature name=\"org.gnu.gdb.arm.{feature}\">").unwrap();
         }
         let ty = match r.first {
-            SP | MSP | PSP => "data_ptr",
+            SP | MSP | PSP | MSP_NS..=PSPLIM_NS => "data_ptr",
             LR | PC => "code_ptr",
             S0..=S31 => "ieee_double",
             _ => "uint32",
@@ -115,6 +115,43 @@ const V7: &[(&str, u16)] = &[
     ("faultmask", FAULTMASK),
     ("control", CONTROL),
 ];
+const V8_SECURITY: &[(&str, u16)] = &[
+    ("msplim_s", MSPLIM_S),
+    ("psplim_s", PSPLIM_S),
+    ("primask_s", PRIMASK_S),
+    ("basepri_s", BASEPRI_S),
+    ("faultmask_s", FAULTMASK_S),
+    ("control_s", CONTROL_S),
+    ("msplim_ns", MSPLIM_NS),
+    ("psplim_ns", PSPLIM_NS),
+    ("primask_ns", PRIMASK_NS),
+    ("basepri_ns", BASEPRI_NS),
+    ("faultmask_ns", FAULTMASK_NS),
+    ("control_ns", CONTROL_NS),
+];
+fn secure_layout() -> Vec<RegisterSpec> {
+    let mut regs = layout(V7, true);
+    let mut add = |feature, name, first| {
+        regs.push(RegisterSpec {
+            feature,
+            name,
+            first,
+            width: 4,
+        })
+    };
+    for (name, id) in [
+        ("msp_ns", MSP_NS),
+        ("psp_ns", PSP_NS),
+        ("msp_s", MSP_S),
+        ("psp_s", PSP_S),
+    ] {
+        add("secext", name, id);
+    }
+    for &(name, id) in V8_SECURITY {
+        add("m-system-security", name, id);
+    }
+    regs
+}
 fn layout(system: &[(&'static str, u16)], vfp: bool) -> Vec<RegisterSpec> {
     let mut regs = Vec::new();
     let mut add = |feature, name, first, width| {
@@ -168,12 +205,12 @@ fn layout(system: &[(&'static str, u16)], vfp: bool) -> Vec<RegisterSpec> {
 }
 
 macro_rules! profile {
-    ($name:ident,$triple:literal,$system:expr,$fp:expr) => {
+    ($name:ident,$triple:literal,$layout:expr) => {
         impl CortexMProfile for $name {
             const TRIPLE: &'static str = $triple;
             fn layout() -> &'static [RegisterSpec] {
                 static REGS: OnceLock<Vec<RegisterSpec>> = OnceLock::new();
-                REGS.get_or_init(|| layout($system, $fp))
+                REGS.get_or_init(|| $layout)
             }
             fn xml() -> &'static str {
                 static XML: OnceLock<String> = OnceLock::new();
@@ -184,9 +221,10 @@ macro_rules! profile {
 }
 // LLDB 23.1.7 never finishes connecting with an ELF file when an Armv7-M triple
 // names the environment, and shows Armv6-M code as Arm instructions when it does not.
-profile!(ArmV6M, "armv6m-none-eabi", V6, false);
-profile!(ArmV7M, "armv7m", V7, false);
-profile!(ArmV7EMFpu, "armv7em", V7, true);
+profile!(ArmV6M, "armv6m-none-eabi", layout(V6, false));
+profile!(ArmV7M, "armv7m", layout(V7, false));
+profile!(ArmV7EMFpu, "armv7em", layout(V7, true));
+profile!(ArmV8MFpu, "armv8m.main", secure_layout());
 
 fn rv_layout(hazard: bool) -> Vec<RegisterSpec> {
     let mut regs = vec![];

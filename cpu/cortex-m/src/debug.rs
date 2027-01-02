@@ -228,6 +228,9 @@ pub struct ArmV6M;
 pub struct ArmV7M;
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct ArmV7EMFpu;
+/// Armv8-M Mainline with the FPU and the Security Extension.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ArmV8MFpu;
 
 /// Register set and cores currently visible to a debugger.
 pub trait CortexMDebug: mimop::debug::DebugTarget {
