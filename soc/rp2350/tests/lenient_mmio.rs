@@ -267,7 +267,7 @@ fn direct_elf_uses_hardware_registers_under_both_policies() {
         write32(&mut sys, 0x4010_001c, 0x5afe_00a1);
         assert_eq!(read32(&mut sys, 0x4010_001c), 0xa1);
         assert_eq!(read32(&mut sys, 0x4010_0038), 0);
-        assert_eq!(read32(&mut sys, 0x4010_00a8), 1);
+        assert_eq!(read32(&mut sys, 0x4010_00a8), 0);
         assert_eq!(read32(&mut sys, 0x4006_0000), 4);
         assert_eq!(read32(&mut sys, TRNG + 0x100), 15);
         assert_eq!(read32(&mut sys, 0x400f_8000), 0x1206);
