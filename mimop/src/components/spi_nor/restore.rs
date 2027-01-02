@@ -15,15 +15,16 @@ impl SpiNor {
             }
             Phase::Dummy(bits) => {
                 let max = match command {
-                    0x0b | 0x5a => 8,
-                    0x3b | 0xeb => 16,
+                    0x25 => 1,
+                    0x0b | 0x5a | 0x48 | 0xe7 => 8,
+                    0x3b | 0xeb | 0x94 => 16,
                     0xab => 24,
                     0x4b | 0x6b => 32,
                     _ => return false,
                 };
                 (1..=max).contains(&bits)
             }
-            Phase::Input => matches!(command, 0x01 | 0x02 | 0x31 | 0x11),
+            Phase::Input => matches!(command, 0x01 | 0x02 | 0x31 | 0x11 | 0x42),
             Phase::Read => matches!(
                 command,
                 0x03 | 0x0b
@@ -36,6 +37,12 @@ impl SpiNor {
                     | 0x15
                     | 0x9f
                     | 0x90
+                    | 0x92
+                    | 0x94
+                    | 0xe7
+                    | 0x25
+                    | 0x3d
+                    | 0x48
                     | 0x4b
                     | 0xab
                     | 0x5a
@@ -64,11 +71,12 @@ impl RestoreState for SpiNor {
             && self.read_index < self.read_period()
             && (matches!(self.phase, Phase::Input) || self.write_count == 0)
             && self.write_count
-                <= if self.decoded_command().0 == 2 {
-                    255
-                } else {
-                    2
-                };
+                <= match self.decoded_command().0 {
+                    0x02 | 0x42 => self.page() - 1,
+                    _ => 2,
+                }
+            && matches!(self.wrap, 0 | 8 | 16 | 32 | 64)
+            && matches!(self.security.len(), 0 | 2048);
         if valid {
             Ok(())
         } else {

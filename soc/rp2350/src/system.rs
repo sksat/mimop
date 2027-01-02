@@ -3849,18 +3849,24 @@ impl Rp2350System {
         }
         let qmi = self.periph.qmi.as_mut().ok_or("RomFlash QMI missing")?;
         let storage = self.bus.xip_mut().as_mut_slice();
-        // A2/A3/A4 handoff leaves both M0/M1 on BBh dual I/O with a
-        // command prefix; the NOR is outside continuous-read mode.
+        // Datasheet table 463: EBh comes first and fails when QE is clear, and then BBh.
+        // A2/A3/A4 handoff leaves both M0/M1 on that read with a command prefix; the NOR
+        // is outside continuous-read mode.
+        let (format, command) = if qmi.flash.quad_enabled() {
+            (0x0004_92a8, 0xeb)
+        } else {
+            (0x9154, 0xbb)
+        };
         for (offset, value) in [
             (0, 0x00c1_0800),
             (0x0c, 0x6000_7203),
-            (0x10, 0x9154),
-            (0x14, 0xbb),
+            (0x10, format),
+            (0x14, command),
             (0x18, 0x1000),
             (0x1c, 0xa002),
             (0x20, 0x6000_7203),
-            (0x24, 0x9154),
-            (0x28, 0xbb),
+            (0x24, format),
+            (0x28, command),
             (0x2c, 0x1000),
             (0x30, 0xa002),
         ] {
