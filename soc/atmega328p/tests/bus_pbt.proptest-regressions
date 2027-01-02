@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 9c71c03cd0a69bfd8d081d348a982f1b8c2432aca051ee148e3d9e45f789e140 # shrinks to offset = 9, val = 1
+cc 9723833e516e0dbef070456ae83decaa2e328f9dc0b4d8dbbd15357df0d12c4f # shrinks to sram_off = 0, io_off = 70, val = 0

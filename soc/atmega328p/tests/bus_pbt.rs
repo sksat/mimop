@@ -52,9 +52,10 @@ proptest! {
         let sram_addr = 0x0100 + sram_off;
         let io_addr = 0x20 + io_off;
         let mut bus = Atmega328pBus::new();
+        let reset = bus.read8(&CTX, io_addr).unwrap();
 
         bus.write8(&CTX, sram_addr, val).unwrap();
-        prop_assert_eq!(bus.read8(&CTX, io_addr).unwrap(), 0, "SRAM write leaked to I/O");
+        prop_assert_eq!(bus.read8(&CTX, io_addr).unwrap(), reset, "SRAM write leaked to I/O");
 
         let mut bus2 = Atmega328pBus::new();
         bus2.write8(&CTX, io_addr, val).unwrap();

@@ -46,6 +46,7 @@ impl Atmega328pSystem {
         self.adc.reset();
         self.ac.reset();
         self.spi.reset();
+        self.gpio.portb.connect(self.spi.pins());
         self.twi.reset();
         self.silicon.twdr_tick = None;
         self.eeprom.reset();
@@ -173,7 +174,10 @@ mod tests {
         usart.inject_rx(b'Y');
         usart.inject_rx_after_frame(b'Z');
         assert_eq!(usart.pending_rx_len(), 1);
+        usart.advance(usart.frame_cycles());
+        usart.io_write(0xc6, b'W');
         usart.reset();
+        assert!(usart.tick_idle(), "a reset stops the transmitter");
         assert_eq!(usart.drain_tx(), vec![b'X']);
         assert_eq!(usart.rx_baud_override(), Some(9600));
         assert_eq!(usart.io_read(0xc0), Some(0x20));
@@ -210,6 +214,7 @@ mod tests {
         adc.reset();
         assert_eq!(adc.io_read_raw(0x7c), Some(0));
         assert_eq!(adc.io_read_raw(0x7a), Some(0));
+        adc.io_write(0x7c, 0x40);
         adc.io_write(0x7a, 0xc7);
         adc.advance(4000);
         assert_eq!(adc.observable_result(), 225);
@@ -224,8 +229,6 @@ mod tests {
         assert_eq!(ac.io_read_raw(0x50, false, false, None), Some(0x20));
 
         let mut spi = AvrSpi::new();
-        spi.set_miso(0xa5);
-        spi.set_loopback(true);
         spi.io_write(0x4c, 0x50);
         spi.io_write(0x4e, 0x12);
         spi.reset();

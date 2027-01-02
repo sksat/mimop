@@ -529,7 +529,8 @@ impl Atmega328pSystem {
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
 
-        let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
+        let i_flag_before =
+            self.cpu.flag(crate::cpu::state::SREG_I) && !matches!(insn, DecodedInsn::Reti);
 
         // PINx bit strobes need no read or peripheral mirror, even when an OC
         // override hides the PORT latch that the instruction toggles.
@@ -627,8 +628,8 @@ impl Atmega328pSystem {
         // delayed by one instruction.
         self.observe_extint_pins();
 
-        // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
-        // interrupts are inhibited for one more instruction.
+        // One instruction executes after the I flag was set, and always after
+        // RETI (section 7.7). Callers pass false for RETI.
         let i_flag_after = self.cpu.flag(crate::cpu::state::SREG_I);
         if !i_flag_before && i_flag_after {
             self.irq_inhibit = true;
@@ -696,7 +697,8 @@ impl Atmega328pSystem {
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
 
-        let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
+        let i_flag_before =
+            self.cpu.flag(crate::cpu::state::SREG_I) && !matches!(insn, DecodedInsn::Reti);
 
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
         self.bus.reg_shadow = self.cpu.r;
@@ -868,7 +870,7 @@ impl Atmega328pSystem {
             || self.timer1.timsk & self.timer1.tifr & 0x27 != 0
             || self.timer2.timsk & self.timer2.tifr & 7 != 0
             || self.extint.any_pending()
-            || self.usart0.rx_irq_pending()
+            || self.usart0.irq_pending()
             || self.adc.pending_irq()
             || self.spi.pending_irq()
             || self.twi.pending_irq()
@@ -942,8 +944,9 @@ impl Atmega328pSystem {
                 .min(self.timer1.next_irq_event_in())
                 .min(self.timer2.next_irq_event_in())
         };
-        if self.timer_pins() {
-            timer_deadline = timer_deadline.min(self.pin_deadline(Clocks::active(self.power.prr)));
+        if self.timer_pins() || self.serial_pins() {
+            timer_deadline =
+                timer_deadline.min(self.pin_deadline(Clocks::active(self.stopped_modules())));
         }
         // No instruction window fits before this interrupt.
         if timer_deadline <= MAX_INSN_CYCLES {
@@ -1103,7 +1106,8 @@ impl Atmega328pSystem {
         };
         self.window_io_accesses += 1;
         self.cpu.pc += words as u32;
-        let i_before = self.cpu.flag(crate::cpu::state::SREG_I);
+        let i_before =
+            self.cpu.flag(crate::cpu::state::SREG_I) && !matches!(insn, DecodedInsn::Reti);
         let ExecResult { cycles, skip_next } =
             match Self::fast_execute(&mut self.cpu, &mut self.bus, &self.flash, insn) {
                 Ok(result) => result,
@@ -1158,17 +1162,17 @@ impl Atmega328pSystem {
         use IoRegister::*;
         self.flush_window_lag();
         let addr = io.addr;
-        if self.power.prr != 0 && self.power.frozen(addr) {
+        if self.power.prr != 0 && sleep::frozen(self.stopped_modules(), addr) {
             return self.window_budget();
         }
         let byte = self.bus.io_read(addr);
         match io.register {
             Gpio => match addr {
-                0x24 => self.gpio.portb.ddr = byte,
+                0x24 => self.gpio.portb.set_ddr(byte),
                 0x25 => self.gpio.portb.set_port(byte),
-                0x27 => self.gpio.portc.ddr = byte,
+                0x27 => self.gpio.portc.set_ddr(byte),
                 0x28 => self.gpio.portc.set_port(byte),
-                0x2a => self.gpio.portd.ddr = byte,
+                0x2a => self.gpio.portd.set_ddr(byte),
                 0x2b => self.gpio.portd.set_port(byte),
                 _ => unreachable!(),
             },
@@ -1193,6 +1197,9 @@ impl Atmega328pSystem {
             }
             Adc => {
                 self.adc.io_write(addr, byte);
+                if addr == 0x7e {
+                    self.refresh_digital_inputs();
+                }
             }
             Adcl => self.adc.arm_read_latch(snapshot),
             Adch => self.adc.release_read_latch(),
@@ -1202,8 +1209,16 @@ impl Atmega328pSystem {
             }
             ReadOnly | Slow => unreachable!(),
         }
+        if io.register == Gpio && self.spi.uses_pins() {
+            self.observe_serial();
+        }
 
         self.window_budget()
+    }
+
+    fn refresh_digital_inputs(&mut self) {
+        self.gpio.portc.set_didr(self.adc.didr0());
+        self.gpio.portd.set_didr(self.ac.didr1() << 6);
     }
 
     fn select_external_clock(&mut self, addr: u32, v: u8) {
@@ -1219,8 +1234,8 @@ impl Atmega328pSystem {
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
-        if self.power.prr != 0 || self.coupled() || self.timer_pins() {
-            self.advance_gated(n, Clocks::active(self.power.prr));
+        if self.power.prr != 0 || self.coupled() || self.timer_pins() || self.serial_pins() {
+            self.advance_gated(n, Clocks::active(self.stopped_modules()));
             return;
         }
         for _ in 0..n {
@@ -1230,7 +1245,9 @@ impl Atmega328pSystem {
             self.adc.tick();
             let adc_mv = self.adc.selected_channel_mv();
             self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
-            self.spi.tick();
+            if !self.spi.tick_idle() {
+                self.advance_spi(1, true);
+            }
             self.twi.tick(self.twi_bus.as_mut());
             self.eeprom.tick();
             self.usart0.tick();
@@ -1243,8 +1260,8 @@ impl Atmega328pSystem {
     /// Bulk-advance independent peripherals between CPU accesses.
     #[inline(always)]
     fn advance_peripherals(&mut self, n: u64) {
-        if self.power.prr != 0 || self.coupled() {
-            self.advance_gated(n, Clocks::active(self.power.prr));
+        if self.power.prr != 0 || self.coupled() || self.serial_pins() {
+            self.advance_gated(n, Clocks::active(self.stopped_modules()));
             return;
         }
         let control = self.timer0.tccrb | self.timer1.tccrb | self.timer2.tccrb;
@@ -1259,12 +1276,14 @@ impl Atmega328pSystem {
             self.timer1.prescaler_count = self.timer1.prescaler_count.wrapping_add(n as u32);
             self.timer2.prescaler_count = self.timer2.prescaler_count.wrapping_add(n as u32);
         } else if self.timer_pins() {
-            self.advance_gated(n, Clocks::active(self.power.prr));
+            self.advance_gated(n, Clocks::active(self.stopped_modules()));
             return;
         } else {
             self.advance_counters(n);
         }
-        if !self.adc.tick_idle() {
+        if self.adc.tick_idle() {
+            self.adc.idle(n);
+        } else {
             self.adc.advance(n);
         }
         if !self.ac.stable_low() {
@@ -1272,7 +1291,7 @@ impl Atmega328pSystem {
             self.ac.advance(n, self.adc.acme(), self.adc.aden(), adc_mv);
         }
         if !self.spi.tick_idle() {
-            self.spi.advance(n);
+            self.advance_spi(n, true);
         }
         if !self.twi.tick_idle() {
             self.twi.advance(n, self.twi_bus.as_mut());
@@ -1329,7 +1348,8 @@ impl Atmega328pSystem {
         if !self.cpu.flag(crate::cpu::state::SREG_I) || self.flash_controller.stalled() {
             return;
         }
-        let Some((best_vec, best_timer_irq)) = self.priority_irq(Clocks::active(self.power.prr))
+        let Some((best_vec, best_timer_irq)) =
+            self.priority_irq(Clocks::active(self.stopped_modules()))
         else {
             return;
         };
@@ -1352,7 +1372,8 @@ impl Atmega328pSystem {
                     17 => self.spi.clear_irq(),
                     21 => self.adc.clear_irq(),
                     23 => self.ac.clear_irq(),
-                    18 | 22 | 24 | 25 => {}
+                    18..=20 => self.usart0.enter_irq(best_vec),
+                    22 | 24 | 25 => {}
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -1369,6 +1390,9 @@ impl Atmega328pSystem {
     /// system cycle by `step_one` (timer/peripheral tick loop).
     #[inline(always)]
     fn observe_extint_pins(&mut self) {
+        if self.spi.uses_pins() {
+            self.observe_serial();
+        }
         let pinb = self.gpio.portb.read_pin();
         let pinc = self.gpio.portc.read_pin();
         let pind = self.gpio.portd.read_pin();
@@ -1558,7 +1582,7 @@ impl Atmega328pSystem {
     /// Sync bus I/O register writes back to GPIO/USART after execution.
     fn sync_bus_to_peripherals(&mut self, bulk: bool) {
         if self.power.prr != 0 {
-            self.bus.discard_frozen_accesses(&self.power);
+            self.bus.discard_frozen_accesses(self.stopped_modules());
         }
         let io = *self.bus.io_regs();
 
@@ -1573,15 +1597,15 @@ impl Atmega328pSystem {
         }
 
         // Only PORT writes can change the released-pin pull-up cache.
-        self.gpio.portb.ddr = io[0x04];
+        self.gpio.portb.set_ddr(io[0x04]);
         if self.bus.is_io_dirty(0x25) {
             self.gpio.portb.set_port(io[0x05]);
         }
-        self.gpio.portc.ddr = io[0x07];
+        self.gpio.portc.set_ddr(io[0x07]);
         if self.bus.is_io_dirty(0x28) {
             self.gpio.portc.set_port(io[0x08]);
         }
-        self.gpio.portd.ddr = io[0x0A];
+        self.gpio.portd.set_ddr(io[0x0A]);
         if self.bus.is_io_dirty(0x2B) {
             self.gpio.portd.set_port(io[0x0B]);
         }
@@ -1705,6 +1729,9 @@ impl Atmega328pSystem {
                 self.ac.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
+        if self.bus.is_io_dirty(0x7e) || self.bus.is_io_dirty(0x7f) {
+            self.refresh_digital_inputs();
+        }
 
         // SPI: drive the SPIF/WCOL clear sequence from register reads.
         // Reading SPSR (with SPIF/WCOL set) arms the clear; a subsequent SPDR
@@ -1725,6 +1752,7 @@ impl Atmega328pSystem {
         for addr in [0x4Cu32, 0x4D, 0x4E] {
             if self.bus.is_io_dirty(addr) {
                 self.spi.io_write(addr, io[(addr - 0x20) as usize]);
+                self.gpio.portb.connect(self.spi.pins());
             }
         }
 
@@ -1736,9 +1764,11 @@ impl Atmega328pSystem {
         }
         if self.bus.is_io_dirty(0x64) {
             self.power.prr = io[0x44] & 0xef;
+            self.adc.set_powered(self.power.prr & 1 == 0);
         }
         if self.bus.is_io_dirty(0x55) {
             self.power.write_bod(io[0x35], self.current_tick.0);
+            self.gpio.set_pull_ups_off(io[0x35] & 0x10 != 0);
         }
         if self.bus.is_io_dirty(0x55)
             && self
@@ -2683,13 +2713,13 @@ mod tests {
     fn ldi_and_out() {
         let mut sys = Atmega328pSystem::new();
         sys.load_flash(0, &0xEF0Fu16.to_le_bytes()); // LDI R16, 0xFF
-        sys.load_flash(2, &0xB904u16.to_le_bytes()); // OUT 0x04, R16 (DDRB)
+        sys.load_flash(2, &0xB90Au16.to_le_bytes()); // OUT 0x0A, R16 (DDRD)
 
         sys.step_one(); // LDI
         assert_eq!(sys.cpu.r[16], 0xFF);
 
-        sys.step_one(); // OUT DDRB, R16
-        assert_eq!(sys.gpio.portb.ddr, 0xFF);
+        sys.step_one(); // OUT DDRD, R16
+        assert_eq!(sys.gpio.portd.ddr, 0xFF);
     }
 
     #[test]
@@ -2720,6 +2750,7 @@ mod tests {
         for _ in 0..4 {
             sys.step_one();
         }
+        sys.usart0.advance(160);
 
         let tx = sys.usart0.drain_tx();
         assert_eq!(tx, b"H");
@@ -2729,7 +2760,8 @@ mod tests {
     fn sbi_pinb_toggles_only_target_bit() {
         let mut sys = Atmega328pSystem::new();
         // Set DDRB = 0xFF (all output), PORTB = 0xFF (all high)
-        // Then SBI PINB, 5 should toggle ONLY bit 5 → PORTB = 0xDF
+        // Then SBI PINB, 5 should toggle ONLY bit 5. PB6 and PB7 hold the
+        // crystal and read 0.
         //
         // LDI R16, 0xFF
         sys.load_flash(0, &0xEF0Fu16.to_le_bytes());
@@ -2749,10 +2781,9 @@ mod tests {
             sys.step_one();
         }
 
-        // PORTB should be 0xFF ^ 0x20 = 0xDF (only bit 5 toggled)
         assert_eq!(
             sys.gpio.portb.port(),
-            0xDF,
+            0x1F,
             "SBI PINB,5 should toggle only bit 5, got PORTB=0x{:02X}",
             sys.gpio.portb.port()
         );
@@ -2907,7 +2938,7 @@ mod tests {
         // Pre-load a completed result: enable + run a conversion directly.
         sys.adc.set_channel_raw(0, 0x2AA); // ADCL=0xAA, ADCH=0x02
         sys.adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
-        for _ in 0..(25 * 128 + 10) {
+        for _ in 0..(26 * 128) {
             sys.adc.tick();
         }
 
@@ -2941,7 +2972,7 @@ mod tests {
         // `result` holds A and no conversion is in progress.
         sys.adc.set_channel_raw(0, 0x100);
         sys.adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
-        for _ in 0..(25 * 128 + 10) {
+        for _ in 0..(26 * 128) {
             sys.adc.tick();
         }
         assert_eq!(sys.adc.observable_result(), 0x100, "A latched");
@@ -2952,10 +2983,8 @@ mod tests {
         // cycles remain (B completes inside the LDS ADCL ticks).
         sys.adc.set_channel_raw(0, 0x2FF);
         sys.adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
-        // Tick B down to exactly 2 remaining cycles deterministically. The second
-        // conversion is a normal one (25 ADC clocks were already spent on A), so
-        // B takes 13*128 cycles; tick (13*128 - 2), leaving 2 for the LDS step.
-        for _ in 0..(13 * 128 - 2) {
+        // B starts at the next rising edge of the ADC clock and takes 13 of them.
+        for _ in 0..(64 + 13 * 128 - 2) {
             assert!(!sys.adc.tick(), "B not done yet");
         }
         assert!(
@@ -3053,7 +3082,9 @@ mod tests {
         // poll until SPIF is set, then read SPDR. The injected MISO byte must
         // appear in the receive buffer.
         let mut sys = Atmega328pSystem::new();
-        sys.spi.set_miso(0x5A);
+        // MISO is not connected and reads high. SS is a pulled-up input.
+        let pins = 1 << 2 | 1 << 4;
+        sys.gpio.portb.set_host_input(pins, pins);
 
         let mut pc = 0usize;
         let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
@@ -3087,7 +3118,7 @@ mod tests {
         );
         assert_eq!(
             sys.spi.io_read_raw(0x4E),
-            Some(0x5A),
+            Some(0xFF),
             "received MISO byte readable via SPDR"
         );
     }
@@ -3185,9 +3216,10 @@ mod tests {
         // After a transfer, SPIF is cleared by reading SPSR then reading SPDR
         // across two instructions, mirroring hardware.
         let mut sys = Atmega328pSystem::new();
-        sys.spi.set_miso(0x11);
+        sys.gpio.portb.set_host_input(1 << 2, 1 << 2);
         sys.spi.io_write(0x4C, 0x50); // SPE|MSTR, /4
         sys.spi.io_write(0x4E, 0x00); // start transfer directly
+        sys.spi.answer(0x11);
         for _ in 0..(8 * 4 + 4) {
             sys.spi.tick();
         }
@@ -3233,9 +3265,10 @@ mod tests {
         // With the snapshot-based arming, SPIF read as clear → no clear armed →
         // the newly-set SPIF survives the subsequent SPDR access.
         let mut sys = Atmega328pSystem::new();
-        sys.spi.set_miso(0x11);
+        sys.gpio.portb.set_host_input(1 << 2, 1 << 2);
         sys.spi.io_write(0x4C, 0x50); // SPE|MSTR, /4 (32-cycle transfer)
         sys.spi.io_write(0x4E, 0x00); // start transfer directly
+        sys.spi.answer(0x11);
 
         // Advance until exactly 2 system clocks remain (LDS SPSR ticks twice).
         for _ in 0..(8 * 4 - 2) {
@@ -3286,7 +3319,7 @@ mod tests {
         // (vector 17, word addr 0x22) is entered when the transfer completes.
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x08FF;
-        sys.spi.set_miso(0x42);
+        sys.gpio.portb.set_host_input(1 << 2, 1 << 2);
 
         let mut pc = 0usize;
         let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
@@ -4511,9 +4544,7 @@ mod tests {
     }
 
     #[test]
-    fn wdt_timed_sequence_ignored_from_firmware() {
-        // Firmware that forgets the WDCE arm step must not be able to enable
-        // WDE — this is the canonical brick-resistance check.
+    fn firmware_sets_wde_freely_but_clears_it_by_the_timed_sequence() {
         let mut sys = Atmega328pSystem::new();
         fast_wdt_timeouts(&mut sys);
 
@@ -4522,18 +4553,17 @@ mod tests {
             sys.load_flash(*pc, &w.to_le_bytes());
             *pc += 2;
         };
-        // Direct write of WDE without WDCE arming.
-        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
-        let (w1, w2) = encode_sts(0x60, 16);
-        emit(&mut sys, &mut pc, w1);
-        emit(&mut sys, &mut pc, w2);
-
-        sys.step_one();
-        sys.step_one();
-        assert!(
-            !sys.wdt.is_armed(),
-            "WDE write without WDCE arming is ignored"
-        );
+        for value in [1 << 3, 0] {
+            emit(&mut sys, &mut pc, encode_ldi(16, value));
+            let (w1, w2) = encode_sts(0x60, 16);
+            emit(&mut sys, &mut pc, w1);
+            emit(&mut sys, &mut pc, w2);
+        }
+        for step in ["set", "clear without WDCE"] {
+            sys.step_one();
+            sys.step_one();
+            assert!(sys.wdt.is_armed(), "{step}");
+        }
     }
 
     /// WDR executed in the same step as a WDT tick that would have timed
@@ -4765,7 +4795,7 @@ mod sleep_tests;
 
 mod sleep;
 pub use sleep::SleepMode;
-pub(crate) use sleep::{Clocks, Power};
+pub(crate) use sleep::{Clocks, Power, frozen};
 
 #[cfg(test)]
 mod clock_tests;

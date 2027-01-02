@@ -365,6 +365,7 @@ fn eeprom_ready_deadline_matches_reference_without_toolchain() {
         sys.eeprom.io_write(0x40, 0x55);
         sys.eeprom.io_write(0x3f, 0x0c); // EERIE, EEMPE
         sys.eeprom.io_write(0x3f, 0x0a); // EERIE, EEPE
+        sys.eeprom.take_pending_cpu_stall_cycles();
     }
     let (result, _) = compare_varied_slices(a, b, &[7, 300, 16000, 3, 1000], |_, _, _| {});
     assert!(result.cpu.r[20] > 0);
@@ -1035,8 +1036,9 @@ proptest! {
         prop_assert_eq!(got, expected); prop_assert_eq!(format!("{adc:?}"), format!("{slow:?}"));
 
         let mut spi = AvrSpi::new(); spi.io_write(0x4c, 0x50 | (config & 0x03)); spi.io_write(0x4e, count as u8);
-        let mut slow = spi.clone(); let got = spi.advance(n);
-        let mut expected = false; for _ in 0..n { expected |= slow.tick(); }
+        let pins = mimop_atmega328p::gpio::GpioPort::default();
+        let mut slow = spi.clone(); let got = spi.advance(n, &pins, true);
+        let mut expected = false; for _ in 0..n { expected |= slow.advance(1, &pins, true); }
         prop_assert_eq!(got, expected); prop_assert_eq!(format!("{spi:?}"), format!("{slow:?}"));
 
         let mut twi = AvrTwi::new(); twi.io_write(0xbc, 0xa4 | (config & 0x01)); // TWINT + TWSTA + TWEN

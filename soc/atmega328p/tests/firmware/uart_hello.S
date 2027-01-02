@@ -2,6 +2,8 @@
 ; Target: ATmega328P
 ; Build: clang --target=avr -mmcu=atmega328p -nostdlib -o uart_hello.elf uart_hello.S
 
+#include "uart.inc"
+
 .section .text
 .global __start
 __start:
@@ -11,22 +13,22 @@ __start:
 
     ; Send 'H'
     ldi r16, 0x48
-    sts 0x00C6, r16     ; UDR0
+    uart_send r16     ; UDR0
     ; Send 'e'
     ldi r16, 0x65
-    sts 0x00C6, r16
+    uart_send r16
     ; Send 'l'
     ldi r16, 0x6C
-    sts 0x00C6, r16
+    uart_send r16
     ; Send 'l'
     ldi r16, 0x6C
-    sts 0x00C6, r16
+    uart_send r16
     ; Send 'o'
     ldi r16, 0x6F
-    sts 0x00C6, r16
+    uart_send r16
     ; Send '\n'
     ldi r16, 0x0A
-    sts 0x00C6, r16
+    uart_send r16
 
     ; Infinite loop
 done:

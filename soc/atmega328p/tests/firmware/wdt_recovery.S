@@ -23,13 +23,14 @@
 .equ MCUSR,  0x54
 .equ WDTCSR, 0x60
 .equ UCSR0B, 0xC1
-.equ UDR0,   0xC6
 .equ SPL,    0x5D
 .equ SPH,    0x5E
 
 .equ WDRF,   3
 .equ WDCE,   4
 .equ WDE,    3
+
+#include "uart.inc"
 
 .section .text
 .global __start
@@ -65,41 +66,41 @@ __start:
 
     ; -- Cold start path: send "BOOT\n" --
     ldi r16, 'B'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'O'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'O'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'T'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, '\n'
-    sts UDR0, r16
+    uart_send r16
     rjmp arm_wdt
 
 send_wdt_reboot:
     ; -- Recovery path: send "WDT REBOOT\n" --
     ldi r16, 'W'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'D'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'T'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, ' '
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'R'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'E'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'B'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'O'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'O'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, 'T'
-    sts UDR0, r16
+    uart_send r16
     ldi r16, '\n'
-    sts UDR0, r16
+    uart_send r16
 
 arm_wdt:
     ; --- Arm WDT in system-reset mode with the shortest prescaler ---

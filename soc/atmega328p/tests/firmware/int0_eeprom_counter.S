@@ -13,6 +13,8 @@
 ;   Vector 1 (INT0)      — byte addr 0x04
 ;   Vectors 2..25        — unused, RETI + NOP padding
 
+#include "uart.inc"
+
 .section .text
 .global __start
 
@@ -59,17 +61,17 @@ __start:
     swap r16
     andi r16, 0x0F
     rcall hex_to_ascii
-    sts 0x00C6, r16         ; UDR0
+    uart_send r16         ; UDR0
 
     ; Low nibble
     mov r16, r17
     andi r16, 0x0F
     rcall hex_to_ascii
-    sts 0x00C6, r16
+    uart_send r16
 
     ; Newline
     ldi r16, 0x0A
-    sts 0x00C6, r16
+    uart_send r16
 
     ; --- Configure INT0 falling edge ---
     ; EICRA (data 0x0069) ISC01:ISC00 = 10 (falling)

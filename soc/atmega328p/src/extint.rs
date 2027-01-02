@@ -88,6 +88,8 @@ pub struct AvrExtInt {
     eicra: u8,
     eimsk: u8,
     eifr: u8,
+    /// Low-level requests, which have no flag.
+    low: u8,
 
     // Pin change interrupts (PCINT0/1/2)
     pcicr: u8,
@@ -112,8 +114,12 @@ impl AvrExtInt {
     pub(crate) fn enabled(&self, int: u8) -> bool {
         self.eimsk & (1 << int) != 0
     }
+    /// Whether a change on a pin of this port can set a flag.
+    pub(crate) fn watches_port(&self, port: usize) -> bool {
+        self.pcicr >> port & 1 != 0
+    }
     pub(crate) fn any_pending(&self) -> bool {
-        (self.eifr & self.eimsk & 3) | (self.pcifr & self.pcicr & 7) != 0
+        ((self.eifr | self.low) & self.eimsk & 3) | (self.pcifr & self.pcicr & 7) != 0
     }
 
     pub fn reset(&mut self, pinb: u8, pinc: u8, pind: u8) {
@@ -130,7 +136,7 @@ impl AvrExtInt {
         }
         for (idx, bit) in [(0u8, 2u8), (1, 3)] {
             if matches!(self.isc_mode(idx), IscMode::LowLevel)
-                && (self.eifr & (1 << idx) != 0) != (pind & (1 << bit) == 0)
+                && (self.low & (1 << idx) != 0) != (pind & (1 << bit) == 0)
             {
                 return true;
             }
@@ -142,6 +148,7 @@ impl AvrExtInt {
             eicra: 0,
             eimsk: 0,
             eifr: 0,
+            low: 0,
             pcicr: 0,
             pcifr: 0,
             pcmsk0: 0,
@@ -216,15 +223,12 @@ impl AvrExtInt {
         self.prev_pins = Some(curr);
     }
 
-    /// Update the level-triggered INTF bits based on the current PIND value.
-    ///
-    /// INT0/INT1 in low-level mode keep the request asserted while the pin is
-    /// held low; releasing it high clears the request (the AVR datasheet states
-    /// the request is generated as long as the pin is held low). Edge modes
-    /// are left untouched.
+    /// A low-level interrupt requests for as long as its pin is low. INTFx stays
+    /// clear in this mode (section 13.2.3).
     fn update_level_flags(&mut self, pind: u8) {
         let levels = u8::from(self.eicra & 3 == 0) | (u8::from(self.eicra & 12 == 0) << 1);
-        self.eifr = (self.eifr & !levels) | ((!pind >> 2) & levels);
+        self.eifr &= !levels;
+        self.low = (!pind >> 2) & levels;
     }
 
     /// Trigger mode for INT0 (idx=0) or INT1 (idx=1).
@@ -235,12 +239,12 @@ impl AvrExtInt {
 
     /// Returns true if INTF0 && EIMSK.INT0 (i.e. a pending INT0 interrupt).
     pub fn int0_pending(&self) -> bool {
-        self.eifr & self.eimsk & 0b01 != 0
+        (self.eifr | self.low) & self.eimsk & 0b01 != 0
     }
 
     /// Returns true if INTF1 && EIMSK.INT1.
     pub fn int1_pending(&self) -> bool {
-        self.eifr & self.eimsk & 0b10 != 0
+        (self.eifr | self.low) & self.eimsk & 0b10 != 0
     }
 
     /// Returns true if PCIFx && PCICR.PCIEx for port x (0=B,1=C,2=D).
@@ -253,10 +257,6 @@ impl AvrExtInt {
     }
 
     /// Clear INTFx on ISR entry. `idx` is 0 (INT0) or 1 (INT1).
-    ///
-    /// In low-level mode INTFx is a soft mirror of the pin state, so simply
-    /// clearing the bit is harmless — the next `observe_ports` will set it
-    /// again on the next cycle if the pin is still held low.
     pub fn clear_intf(&mut self, idx: u8) {
         self.eifr &= !(1 << idx);
     }
@@ -644,7 +644,7 @@ mod observation_tests {
             let predicted = ext.observation_would_change(pins[0], pins[1], pins[2]);
             let mut after = ext.clone();
             after.observe_ports(pins[0], pins[1], pins[2]);
-            prop_assert_eq!(predicted, after.prev_pins != ext.prev_pins || after.eifr != ext.eifr || after.pcifr != ext.pcifr);
+            prop_assert_eq!(predicted, after.prev_pins != ext.prev_pins || (after.eifr, after.low) != (ext.eifr, ext.low) || after.pcifr != ext.pcifr);
         }
     }
 }

@@ -40,6 +40,12 @@ impl From<BusError> for ExecError {
     }
 }
 
+/// Registers in the SBI/CBI range where a written 1 acts on its bit: PINx toggles,
+/// and TIFRx, PCIFR and EIFR clear. SBI and CBI touch "the specified bit" only (§7).
+fn write_one_acts(addr: u32) -> bool {
+    matches!(addr, 0x23 | 0x26 | 0x29 | 0x35..=0x37 | 0x3b | 0x3c)
+}
+
 /// Execute a single decoded instruction.
 ///
 /// **Important**: The caller must advance `cpu.pc` by the instruction's word
@@ -696,37 +702,24 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
         }
 
         DecodedInsn::Sbi { a, b } => {
-            // AVR SBI is NOT a bus-level read-modify-write. The hardware
-            // performs an atomic bit-set on the I/O register. For PINx
-            // (write-1-to-toggle), only the target bit receives a '1' write.
-            //
-            // We implement this as: read current value, OR the bit, write back.
-            // For PINx, bus intercepts the write and uses the written value as
-            // the toggle mask. To make this work correctly, we write ONLY the
-            // target bit to PINx addresses, not `read | (1<<b)`.
             let addr = 0x20 + a as u32;
-            let is_pinx = addr == 0x23 || addr == 0x26 || addr == 0x29;
-            if is_pinx {
-                bus.write8(ctx, addr, 1 << b)?;
+            let others = if write_one_acts(addr) {
+                0
             } else {
-                let val = bus.read8(ctx, addr)?;
-                bus.write8(ctx, addr, val | (1 << b))?;
-            }
+                bus.read8(ctx, addr)?
+            };
+            bus.write8(ctx, addr, others | (1 << b))?;
             ok(2)
         }
 
         DecodedInsn::Cbi { a, b } => {
-            // CBI on PINx: writing 0 has no toggle effect (only 1s toggle).
-            // For normal registers: read-modify-write to clear the bit.
             let addr = 0x20 + a as u32;
-            let is_pinx = addr == 0x23 || addr == 0x26 || addr == 0x29;
-            if is_pinx {
-                // Writing 0 to PINx has no effect (only 1s toggle)
-                bus.write8(ctx, addr, 0)?;
+            let others = if write_one_acts(addr) {
+                0
             } else {
-                let val = bus.read8(ctx, addr)?;
-                bus.write8(ctx, addr, val & !(1 << b))?;
-            }
+                bus.read8(ctx, addr)?
+            };
+            bus.write8(ctx, addr, others & !(1 << b))?;
             ok(2)
         }
 

@@ -1,11 +1,12 @@
 # ADC entries are linear GPIO numbers. -1 denotes an internal or unavailable channel.
-# Pads 23 and 24 are the analog inputs of the 32-lead packages. They have no port.
+# Pads 23 and 24 are the analog inputs of the 32-lead packages, and pad 25 is the analog
+# reference. They have no port.
 [atmega328p]
 family = "AVR"
 ports = [0]
-adc = [8, 9, 10, 11, 12, 13, 23, 24]
+adc = [8, 9, 10, 11, 12, 13, 23, 24, 25]
 package = "PDIP28"
-bonded = [[0, 22]]
-packages = { TQFP32 = [[0, 24]], VQFN32 = [[0, 24]] }
+bonded = [[0, 22], [25, 25]]
+packages = { TQFP32 = [[0, 25]], VQFN32 = [[0, 25]] }
 starts = { PB = 0, PC = 8, PD = 15 }
-names = { ADC6 = 23, ADC7 = 24 }
+names = { ADC6 = 23, ADC7 = 24, AREF = 25 }

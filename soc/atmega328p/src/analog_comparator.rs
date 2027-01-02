@@ -246,6 +246,10 @@ impl AvrAnalogComparator {
         self.acsr &= !(1 << ACI);
     }
 
+    pub(crate) fn didr1(&self) -> u8 {
+        self.didr1
+    }
+
     /// Side-effect-free read of ACSR / DIDR1 (for the bus snapshot path).
     /// Caller supplies ACME/ADEN and the ADC-mux selected mV (when ACME routes
     /// it) to compute the live ACO bit. Returns None for unhandled addresses.

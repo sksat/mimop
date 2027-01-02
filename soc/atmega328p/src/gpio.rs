@@ -10,6 +10,17 @@
 //! - PINC=0x26, DDRC=0x27, PORTC=0x28
 //! - PIND=0x29, DDRD=0x2A, PORTD=0x2B
 
+/// What a peripheral does to the pins of a port (section 14.3). Pairs hold a mask and its levels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Pins {
+    /// Pins that leave DDR, and whether they are outputs.
+    pub(crate) direction: (u8, u8),
+    /// Pins that leave PORT. They need DDR or `direction` to drive.
+    pub(crate) output: (u8, u8),
+    /// What components and hosts outside the chip drive.
+    pub(crate) wires: (u8, u8),
+}
+
 /// A single GPIO port (8 pins).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GpioPort {
@@ -23,8 +34,17 @@ pub struct GpioPort {
     /// Host-driven inputs; released inputs sample the internal pull-up.
     host_drive: u8,
     effective_input: u8,
+    /// Compare outputs of the timers.
     pub(crate) override_mask: u8,
+    override_level: u8,
+    serial: Pins,
     driven: u8,
+    /// MCUCR.PUD switches all pull-ups off.
+    pull_ups_off: bool,
+    /// Pins that serve as clock or reset pins. Their DDR, PORT and PIN bits read 0 (section 14.3).
+    dedicated: u8,
+    /// PIN bits that read 0, because DIDR or the use of the pin disables the digital input.
+    input_off: u8,
 }
 
 impl Default for GpioPort {
@@ -37,7 +57,12 @@ impl Default for GpioPort {
             host_drive: u8::MAX,
             effective_input: 0,
             override_mask: 0,
+            override_level: 0,
+            serial: Pins::default(),
             driven: 0,
+            pull_ups_off: false,
+            dedicated: 0,
+            input_off: 0,
         }
     }
 }
@@ -47,6 +72,8 @@ impl GpioPort {
         *self = Self {
             pin_input: self.pin_input,
             host_drive: self.host_drive,
+            dedicated: self.dedicated,
+            input_off: self.dedicated,
             ..Self::default()
         };
         self.refresh_input();
@@ -54,14 +81,80 @@ impl GpioPort {
     /// Read PINx: for output pins returns the driven level, for input pins returns pin_input.
     ///
     /// Released input pins sample the PORT pull-up; a driven input overrides it.
+    #[inline(always)]
     pub fn read_pin(&self) -> u8 {
-        (self.driven & self.ddr) | (self.effective_input & !self.ddr)
+        self.level() & !self.input_off
+    }
+
+    /// The level of the pins, which the digital input does not limit.
+    #[inline(always)]
+    pub(crate) fn level(&self) -> u8 {
+        let outputs = self.outputs();
+        (self.driven & outputs) | (self.effective_input & !outputs)
+    }
+
+    /// The pins that the chip drives.
+    #[inline(always)]
+    pub(crate) fn outputs(&self) -> u8 {
+        let (mask, direction) = self.serial.direction;
+        self.ddr & !mask | direction
+    }
+
+    /// Of these pins, those that the chip or something outside pulls low.
+    pub(crate) fn driven_low(&self, pins: u8) -> u8 {
+        pins & !self.level() & (self.outputs() | self.host_drive | self.serial.wires.0)
+    }
+
+    pub(crate) fn serial(&self) -> Pins {
+        self.serial
+    }
+
+    /// Connect the serial interfaces to the pins.
+    #[inline]
+    pub(crate) fn connect(&mut self, pins: Pins) {
+        if self.serial != pins {
+            self.serial = pins;
+            self.refresh_output();
+            self.refresh_input();
+        }
+    }
+
+    fn refresh_output(&mut self) {
+        let (mask, level) = self.serial.output;
+        self.driven = (self.port & !(self.override_mask | mask) | self.override_level | level)
+            & !u8::from(self.clko);
     }
 
     fn refresh_input(&mut self) {
-        self.effective_input = ((self.pin_input & self.host_drive)
-            | (self.port & !self.host_drive))
-            & !u8::from(self.clko);
+        let (wires, level) = self.serial.wires;
+        let outside = (self.pin_input & self.host_drive) | (self.pull_ups() & !self.host_drive);
+        self.effective_input = (outside & !wires | level) & !u8::from(self.clko);
+    }
+
+    /// Pins whose pull-up is on while they are inputs.
+    pub(crate) fn pull_ups(&self) -> u8 {
+        if self.pull_ups_off { 0 } else { self.port }
+    }
+
+    pub(crate) fn set_pull_ups_off(&mut self, off: bool) {
+        self.pull_ups_off = off;
+        self.refresh_input();
+    }
+
+    pub(crate) fn set_dedicated(&mut self, pins: u8) {
+        self.dedicated = pins;
+        self.input_off |= pins;
+        self.set_ddr(self.ddr);
+        self.set_port(self.port);
+    }
+
+    /// Disable the digital inputs that a DIDR register selects.
+    pub(crate) fn set_didr(&mut self, pins: u8) {
+        self.input_off = pins | self.dedicated;
+    }
+
+    pub fn set_ddr(&mut self, value: u8) {
+        self.ddr = value & !self.dedicated;
     }
 
     pub fn port(&self) -> u8 {
@@ -74,12 +167,12 @@ impl GpioPort {
 
     pub(crate) fn override_port(&mut self, mask: u8, value: u8) {
         self.override_mask = mask;
-        self.driven = ((value & mask) | (self.port & !mask)) & !u8::from(self.clko);
+        self.override_level = value & mask;
+        self.refresh_output();
     }
     pub fn set_port(&mut self, value: u8) {
-        self.driven = ((self.driven & self.override_mask) | (value & !self.override_mask))
-            & !u8::from(self.clko);
-        self.port = value;
+        self.port = value & !self.dedicated;
+        self.refresh_output();
         self.refresh_input();
     }
 
@@ -114,6 +207,11 @@ impl AvrGpio {
         self.portc.reset();
         self.portd.reset();
     }
+    pub(crate) fn set_pull_ups_off(&mut self, off: bool) {
+        for port in [&mut self.portb, &mut self.portc, &mut self.portd] {
+            port.set_pull_ups_off(off);
+        }
+    }
     /// Handle I/O register read (data address 0x23-0x2B).
     pub fn io_read(&self, addr: u32) -> Option<u8> {
         match addr {
@@ -139,7 +237,7 @@ impl AvrGpio {
                 true
             }
             0x24 => {
-                self.portb.ddr = value;
+                self.portb.set_ddr(value);
                 true
             }
             0x25 => {
@@ -151,7 +249,7 @@ impl AvrGpio {
                 true
             }
             0x27 => {
-                self.portc.ddr = value;
+                self.portc.set_ddr(value);
                 true
             }
             0x28 => {
@@ -163,7 +261,7 @@ impl AvrGpio {
                 true
             }
             0x2A => {
-                self.portd.ddr = value;
+                self.portd.set_ddr(value);
                 true
             }
             0x2B => {
@@ -174,26 +272,29 @@ impl AvrGpio {
         }
     }
 
+    /// Pins that the chip or something outside pulls low.
+    pub(crate) fn driven_low(&self) -> u64 {
+        u64::from(self.portb.driven_low(0xff))
+            | u64::from(self.portc.driven_low(0x7f)) << 8
+            | u64::from(self.portd.driven_low(0xff)) << 15
+    }
+
     pub(crate) fn pads(&self) -> u64 {
-        self.portb.read_pin() as u64
-            | ((self.portc.read_pin() as u64 & 127) << 8)
-            | ((self.portd.read_pin() as u64) << 15)
+        self.portb.level() as u64
+            | ((self.portc.level() as u64 & 127) << 8)
+            | ((self.portd.level() as u64) << 15)
     }
     /// Compute GPIO output state as a linear bitmask (PB=0-7, PC=8-14, PD=15-22).
     /// Only output-enabled pins are reflected.
     pub fn output_bitmask(&self) -> u32 {
-        let pb = (self.portb.read_pin() & self.portb.ddr) as u32;
-        // PORTC has only 7 pins (PC0-PC6), mask off bit 7
-        let pc = ((self.portc.port() & self.portc.ddr & 0x7F) as u32) << 8;
-        let pd = ((self.portd.read_pin() & self.portd.ddr) as u32) << 15;
-        pb | pc | pd
+        self.pads() as u32 & self.output_enable_bitmask()
     }
 
     /// Compute GPIO output-enable bitmask (same linear mapping).
     pub fn output_enable_bitmask(&self) -> u32 {
-        let pb = u32::from(self.portb.ddr) | u32::from(self.portb.clko);
-        let pc = ((self.portc.ddr & 0x7F) as u32) << 8;
-        let pd = (self.portd.ddr as u32) << 15;
+        let pb = u32::from(self.portb.outputs()) | u32::from(self.portb.clko);
+        let pc = u32::from(self.portc.outputs() & 0x7f) << 8;
+        let pd = u32::from(self.portd.outputs()) << 15;
         pb | pc | pd
     }
 }
@@ -251,6 +352,27 @@ mod tests {
         assert_eq!(gpio.io_read(0x23), Some(0b100));
         gpio.io_write(0x23, 0b100);
         assert_eq!(gpio.io_read(0x23), Some(0));
+    }
+
+    #[test]
+    fn serial_pins_override_direction_level_and_host_input() {
+        let mut port = GpioPort::default();
+        port.set_host_input(0, 0);
+        port.set_ddr(0b0011);
+        port.set_port(0b0100);
+        port.connect(Pins {
+            direction: (0b1001, 0b1000),
+            output: (0b1010, 0b0010),
+            wires: (0b0101, 0b0001),
+        });
+        assert_eq!(port.outputs(), 0b1010);
+        // The wire wins over the pull-up of bit 2.
+        assert_eq!(port.read_pin(), 0b0011);
+        assert_eq!(port.driven_low(0xff), 0b1100);
+        port.connect(Pins::default());
+        assert_eq!(port.read_pin(), 0b0100);
+        // Bits 2 and 3 are inputs that nothing drives.
+        assert_eq!(port.driven_low(0xff), 0b0011);
     }
 
     #[test]
@@ -333,6 +455,24 @@ mod proptests {
 
 impl mimop::state::RestoreState for AvrGpio {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        for port in [&self.portb, &self.portc, &self.portd] {
+            let Pins {
+                direction,
+                output,
+                wires,
+            } = port.serial;
+            if [
+                direction,
+                output,
+                wires,
+                (port.override_mask, port.override_level),
+            ]
+            .iter()
+            .any(|(mask, level)| level & !mask != 0)
+            {
+                return Err(mimop::state::StateError::InvalidState("GPIO pins".into()));
+            }
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

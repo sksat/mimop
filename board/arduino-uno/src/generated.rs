@@ -53,6 +53,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("PD6", 21),
         ("D7", 22),
         ("PD7", 22),
+        ("AREF", 25),
     ],
     leds: [Some((5, false)), None, None, None],
     buttons: [None, None, None, None],

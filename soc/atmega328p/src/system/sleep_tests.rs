@@ -71,7 +71,7 @@ fn enabled_sources_and_startup() {
                 9 => {
                     s.spi.io_write(0x4c, 0xd0);
                     s.spi.io_write(0x4e, 0);
-                    s.spi.advance(40);
+                    s.advance_spi(40, true);
                     mode == 0
                 }
                 10 => {

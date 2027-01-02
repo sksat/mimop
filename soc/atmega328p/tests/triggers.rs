@@ -43,16 +43,16 @@ fn masked_flags_trigger_once() {
         }
         s.step_one();
         assert!(s.adc.is_converting(), "ADTS {i}");
-        s.run_until(Tick(11));
+        s.run_until(Tick(59));
         s.adc.set_channel_raw(0, 123);
-        s.run_until(Tick(12));
+        s.run_until(Tick(60));
         s.adc.set_channel_raw(0, 456);
-        s.run_until(Tick(57));
+        s.run_until(Tick(105));
         assert!(s.adc.is_converting(), "ADTS {i}");
-        s.run_until(Tick(58));
+        s.run_until(Tick(106));
         assert_eq!(s.adc.observable_result(), 123);
         s.adc.clear_irq();
-        s.run_until(Tick(130));
+        s.run_until(Tick(230));
         assert_eq!(s.adc.io_read_raw(0x7a), Some(0xa2));
     }
 }
@@ -67,9 +67,9 @@ fn switching_and_busy_edges() {
     s.timer1.tifr = 0;
     s.step_one();
     s.timer1.tifr = 4;
-    s.run_until(Tick(59));
+    s.run_until(Tick(107));
     assert!(!s.adc.is_converting());
-    s.run_until(Tick(125));
+    s.run_until(Tick(230));
     assert!(!s.adc.is_converting());
     s.adc.io_write(0x7b, 0);
     s.step_one();

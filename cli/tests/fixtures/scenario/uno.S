@@ -28,6 +28,10 @@ print:
     lpm r17, Z+
     tst r17
     breq done
+wait:
+    lds r16, 0x00c0
+    sbrs r16, 5
+    rjmp wait
     sts 0x00c6, r17
     rjmp print
 done:

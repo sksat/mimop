@@ -45,7 +45,7 @@ first = 16
 at = { x = 1.38, y = 3.82 }
 pitch = 2.54
 pins = [
-  "D13/SCK", "3V3", "AREF", "A0", "A1", "A2", "A3", { pin = "A4/SDA", color = "adc" },
+  "D13/SCK", "3V3", { pin = "AREF", color = "adc" }, "A0", "A1", "A2", "A3", { pin = "A4/SDA", color = "adc" },
   { pin = "A5/SCL", color = "adc" }, "A6", "A7", "5V", "RESET", "GND", "VIN",
 ]
 

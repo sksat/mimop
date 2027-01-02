@@ -537,6 +537,12 @@ impl AvrTwi {
                     self.schedule(Start);
                 }
                 self.twcr_ctrl &= !(1 << TWSTO);
+                if self.line.hosts.is_empty()
+                    && self.twcr_ctrl & (1 << TWSTA) != 0
+                    && self.enabled()
+                {
+                    self.master(Event::Start);
+                }
                 return;
             }
             Ack(_) => unreachable!(),
@@ -613,6 +619,14 @@ impl AvrTwi {
             self.status = TW_NO_INFO;
             self.twcr_ctrl &= !(1 << TWSTO);
         } else if !clear || self.is_busy() && !external {
+            // Setting TWSTA generates START on a free bus (section 22.9.2).
+            if !self.twint
+                && !self.is_busy()
+                && self.line.bus.owner().is_none()
+                && self.twcr_ctrl & (1 << TWSTA) != 0
+            {
+                self.master(Event::Start);
+            }
             return;
         } else {
             self.twint = false;

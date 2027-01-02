@@ -416,10 +416,10 @@ fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &Scratc
                 0xe108, 0x9300, 0xc1, // RXEN | TXEN
                 0x9100, 0xc0, 0xff07, 0xcffc, // poll RXC
                 0x9110, 0xc6, 0x9310, 0xc6, // UDR0 loopback
-                0x3614, 0xf7b1, // cpi r17,'d'; brne poll
-                // BREAK is a no-op. Fetch outside flash after the last frame.
+                0xe400, 0x9300, 0xc0, // clear TXC
+                0x3614, 0xf799, // cpi r17,'d'; brne poll
                 0x9100, 0xc0, 0xff06, 0xcffc, // poll TXC
-                0x940c, 0x4000,
+                0xe009, 0xbf03, 0x9588, // a reserved sleep mode halts
             ]
             .into_iter()
             .flat_map(u16::to_le_bytes)

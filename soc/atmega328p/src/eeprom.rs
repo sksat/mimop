@@ -58,6 +58,9 @@ const EECR_MASK: u8 = (1 << EERE) | (1 << EEPE) | (1 << EEMPE) | (1 << EERIE) | 
 /// 4-cycle arming window for EEMPE before it auto-clears.
 const EEMPE_WINDOW_CYCLES: u8 = 4;
 
+/// CPU stall when EEPE starts a write (section 8.6.3).
+const WRITE_STALL_CYCLES: u8 = 2;
+
 /// CPU stall imposed by an EEPROM read (system clocks).
 pub const READ_STALL_CYCLES: u8 = 4;
 
@@ -307,6 +310,8 @@ impl AvrEeprom {
                 self.eedr = value;
                 true
             }
+            // EEAR cannot change while a write is in progress (section 8.6.3).
+            0x41 | 0x42 if self.is_busy() => true,
             0x41 => {
                 self.eear = (self.eear & 0xFF00) | value as u16;
                 true
@@ -394,6 +399,7 @@ impl AvrEeprom {
                 },
             });
             new_eecr |= 1 << EEPE;
+            self.pending_cpu_stall = self.pending_cpu_stall.saturating_add(WRITE_STALL_CYCLES);
             // Once a write starts, EEMPE clears (the 4-cycle window
             // effectively ends because the operation has begun).
             new_eecr &= !(1 << EEMPE);
@@ -779,6 +785,7 @@ mod tests {
         ee.io_write(0x3F, 1 << EEMPE);
         ee.io_write(0x3F, 1 << EEPE);
         assert!(ee.is_busy());
+        ee.take_pending_cpu_stall_cycles();
         // Attempt to read during the write.
         ee.io_write(0x3F, (1 << EERE) | (1 << EEPE));
         assert_eq!(

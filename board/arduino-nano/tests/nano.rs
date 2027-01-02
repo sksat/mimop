@@ -48,7 +48,7 @@ fn arduino_sketch_reads_the_analog_only_pins() {
 #[test]
 fn board_pins_follow_the_nano_pinout() {
     let mut board = ArduinoNano::new();
-    assert_eq!(board.input_capabilities().adc_channels, 0xff);
+    assert_eq!(board.input_capabilities().adc_channels, 0x1ff);
     for (name, pad) in [("D13", 5), ("SDA", 12), ("A6", 23), ("ADC7", 24)] {
         assert_eq!(board.pin_by_name(name), Some(pad), "{name}");
     }

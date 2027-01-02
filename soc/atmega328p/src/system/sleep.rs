@@ -36,20 +36,6 @@ impl Power {
                 .is_none_or(|end| self.mode.is_some() && end > now && end - now <= 16384 + 960 + 4)
     }
 
-    #[cold]
-    pub(crate) fn frozen(&self, addr: u32) -> bool {
-        let mask = match addr {
-            0x35 | 0x44..=0x48 | 0x6e => TIMER0,
-            0x36 | 0x80..=0x8b | 0x6f => TIMER1,
-            0x37 | 0xb6 | 0xb0..=0xb4 | 0x70 => TIMER2,
-            0x78..=0x7e => ADC,
-            0xc0..=0xc6 => USART,
-            0x4c..=0x4e => SPI,
-            0xb8..=0xbd => TWI,
-            _ => 0,
-        };
-        self.prr & mask != 0
-    }
     pub(super) fn write_bod(&mut self, v: u8, now: u64) {
         if v & 0x60 == 0x60 {
             self.bod_change = now + 4;
@@ -59,7 +45,32 @@ impl Power {
         }
     }
 }
+#[cold]
+pub(crate) fn frozen(stopped: u8, addr: u32) -> bool {
+    let mask = match addr {
+        0x35 | 0x44..=0x48 | 0x6e => TIMER0,
+        0x36 | 0x80..=0x8b | 0x6f => TIMER1,
+        0x37 | 0xb6 | 0xb0..=0xb4 | 0x70 => TIMER2,
+        0x78..=0x7e => ADC,
+        0xc0..=0xc6 => USART,
+        0x4c..=0x4e => SPI,
+        0xb8..=0xbd => TWI,
+        _ => 0,
+    };
+    stopped & mask != 0
+}
+
 impl Atmega328pSystem {
+    /// Modules whose clock PRR stops. Timer2 keeps running from TOSC (section 10.11.3).
+    #[inline(always)]
+    pub(super) fn stopped_modules(&self) -> u8 {
+        let prr = self.power.prr;
+        if prr & TIMER2 != 0 && self.timer2.asynchronous() {
+            prr & !TIMER2
+        } else {
+            prr
+        }
+    }
     pub(super) fn mcucr(&self) -> u8 {
         let now = self.current_tick.0;
         self.flash_controller.mcucr(now)
@@ -159,8 +170,10 @@ impl Atmega328pSystem {
         if c.live(SPI) && self.spi.pending_irq() {
             return Some((17, None));
         }
-        if c.live(USART) && self.usart0.rx_irq_pending() {
-            return Some((18, None));
+        if c.live(USART)
+            && let Some(vector) = self.usart0.pending_vector()
+        {
+            return Some((vector, None));
         }
         if c.live(ADC) && self.adc.pending_irq() {
             return Some((21, None));
@@ -189,6 +202,25 @@ impl Atmega328pSystem {
             || self.timer1.tccrb & 6 == 6
             || self.timer2.asynchronous()
     }
+    /// Whether something has to see each edge of a transfer.
+    #[inline(always)]
+    pub(super) fn serial_pins(&self) -> bool {
+        !self.spi.tick_idle() && (self.pin_edges.is_some() || self.extint.watches_port(0))
+    }
+
+    /// Advance a transfer and put its lines on the pins.
+    #[inline(never)]
+    pub(super) fn advance_spi(&mut self, n: u64, live: bool) {
+        self.spi.advance(n, &self.gpio.portb, live);
+        self.gpio.portb.connect(self.spi.pins());
+    }
+
+    /// Show the serial interfaces a change of the pins.
+    pub(crate) fn observe_serial(&mut self) {
+        self.spi.observe_pins(&self.gpio);
+        self.gpio.portb.connect(self.spi.pins());
+    }
+
     pub(super) fn refresh_oc(&mut self) {
         let (m0, v0) = self.timer0.pins();
         let (m1, v1) = self.timer1.pins();
@@ -224,11 +256,14 @@ impl Atmega328pSystem {
         {
             d = d.min(self.timer2.next_pin_event());
         }
+        if self.serial_pins() {
+            d = d.min(self.spi.next_pin_event(c.live(SPI)));
+        }
         d
     }
     #[cold]
     pub(super) fn advance_gated(&mut self, mut n: u64, c: Clocks) {
-        if !self.timer_pins() {
+        if !self.timer_pins() && !self.serial_pins() {
             self.advance_domains(n, c);
             return;
         }
@@ -312,8 +347,8 @@ impl Atmega328pSystem {
         if c.live(TIMER2) {
             self.timer2.advance(n);
         }
-        if c.live(SPI) {
-            self.spi.advance(n);
+        if !self.spi.tick_idle() {
+            self.advance_spi(n, c.live(SPI));
         }
         if c.live(TWI) && (c.io || self.twi.external_transfer()) {
             self.twi.advance(n, self.twi_bus.as_mut());
@@ -363,7 +398,7 @@ impl Atmega328pSystem {
         self.power.bod_off = self.bod_level_mv().is_some()
             && !matches!(m, Idle | AdcNoiseReduction)
             && self.current_tick.0 <= self.power.bod_active;
-        let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
+        let c = Clocks::sleeping(self.stopped_modules(), m, self.timer2.asynchronous());
         if c.live(ADC) {
             self.adc.sleep_trigger();
         }
@@ -395,7 +430,7 @@ impl Atmega328pSystem {
 
     pub fn next_sleep_deadline(&self) -> Option<Tick> {
         let m = self.power.mode?;
-        let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
+        let c = Clocks::sleeping(self.stopped_modules(), m, self.timer2.asynchronous());
         let now = self.current_tick.0;
         if c.io && self.coupled() {
             return Some(Tick(now + 1));
@@ -414,7 +449,7 @@ impl Atmega328pSystem {
             .next_event_in()
             .min(self.eeprom.next_event_in())
             .min(self.flash_controller.next_event_in(now).max(1));
-        if self.timer_pins() {
+        if self.timer_pins() || self.serial_pins() {
             n = n.min(self.pin_deadline(c));
         }
         if c.live(TIMER0) {
@@ -451,7 +486,7 @@ impl Atmega328pSystem {
             return;
         }
         let m = self.power.mode.unwrap();
-        let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
+        let c = Clocks::sleeping(self.stopped_modules(), m, self.timer2.asynchronous());
         loop {
             self.extint.sample(
                 self.gpio.portb.read_pin(),

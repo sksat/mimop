@@ -4,6 +4,8 @@
 ; No interrupts used — pure polling.
 ; Expects external injection of bytes via push_uart_rx().
 
+#include "uart.inc"
+
 .section .text
 .global __start
 
@@ -22,7 +24,7 @@ poll_rxc:
     lds r17, 0x00C6     ; UDR0 → r17
 
     ; Echo: write received byte back to UDR0
-    sts 0x00C6, r17     ; UDR0 ← r17
+    uart_send r17     ; UDR0 ← r17
 
     ; Loop back to poll for more
     rjmp poll_rxc

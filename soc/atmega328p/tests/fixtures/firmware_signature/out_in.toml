@@ -3,18 +3,18 @@
 # Replaces `cpu_pbt::data_transfer::out_in_roundtrip`. The firmware
 # (tests/firmware/out_in.S) writes two representative bytes to two
 # lower-I/O registers via `OUT a, Rr`, then reads them back via
-# `IN Rd, a` into r20/r21, and re-reads PORTB into r22 to confirm
+# `IN Rd, a` into r20/r21, and re-reads PORTD into r22 to confirm
 # that IN itself does not perturb the output latch.
 #
 # What this composition verifies that single-instruction specs do not:
-#   * OUT → IN round-trip through real I/O register memory (PORTB,
-#     DDRB) — not just a generic data byte, but values flowing through
+#   * OUT → IN round-trip through real I/O register memory (PORTD,
+#     DDRD) — not just a generic data byte, but values flowing through
 #     two distinct lower-I/O addresses that share the bus fabric path.
-#   * IN-after-OUT ordering and back-to-back IN idempotence on PORTB.
+#   * IN-after-OUT ordering and back-to-back IN idempotence on PORTD.
 #
 # The proptest sampled `val in any::<u8>()` and `io_addr in 0..64`;
-# here we pin representative values (0x5A, 0xA5) at PORTB (0x05) and
-# DDRB (0x04). PORTB reads return the output latch (not pin state),
+# here we pin representative values (0x5A, 0xA5) at PORTD (0x0B) and
+# DDRD (0x0A). PORTD reads return the output latch (not pin state),
 # so OUT-then-IN is well-defined regardless of pin-driver setup.
 firmware = "out_in"
 board = "arduino-uno"
@@ -22,13 +22,13 @@ board = "arduino-uno"
 run_steps = 20
 
 [[assertion]]
-name = "IN PORTB reads back value written by OUT PORTB"
+name = "IN PORTD reads back value written by OUT PORTD"
 expr = "r20 == 0x5A"
 
 [[assertion]]
-name = "IN DDRB reads back value written by OUT DDRB"
+name = "IN DDRD reads back value written by OUT DDRD"
 expr = "r21 == 0xA5"
 
 [[assertion]]
-name = "PORTB latch is idempotent under repeated IN"
+name = "PORTD latch is idempotent under repeated IN"
 expr = "r22 == 0x5A"

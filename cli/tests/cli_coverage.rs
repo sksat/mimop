@@ -647,7 +647,7 @@ fn other_boards_export_observed_execution() {
                 "--board",
                 board,
                 "--timeout",
-                "500tick",
+                "20000tick",
                 "--coverage-json",
                 coverage.to_str().unwrap(),
                 "--profile-folded",

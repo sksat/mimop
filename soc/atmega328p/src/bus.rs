@@ -68,22 +68,23 @@ pub struct Atmega328pBus {
 
 impl Atmega328pBus {
     #[cold]
-    pub(crate) fn discard_frozen_accesses(&mut self, power: &crate::system::Power) {
+    pub(crate) fn discard_frozen_accesses(&mut self, stopped: u8) {
+        use crate::system::frozen;
         for (i, dirty) in self.io_dirty.iter_mut().enumerate() {
-            if *dirty && power.frozen(i as u32 + 0x20) {
+            if *dirty && frozen(stopped, i as u32 + 0x20) {
                 *dirty = false;
             }
         }
-        if power.frozen(0x84) {
+        if frozen(stopped, 0x84) {
             self.timer1_low_read = [false; 2];
         }
-        if power.frozen(0x78) {
+        if frozen(stopped, 0x78) {
             self.adc_result_read = [false; 2];
         }
-        if power.frozen(0xc6) {
+        if frozen(stopped, 0xc6) {
             self.udr0_was_read = false;
         }
-        if power.frozen(0x4d) {
+        if frozen(stopped, 0x4d) {
             self.spi_reg_read = [false; 2];
         }
     }
@@ -118,10 +119,13 @@ impl Atmega328pBus {
         &self.sram
     }
     pub fn new() -> Self {
+        let mut io_regs = [0; 224];
+        // OSCCAL takes the calibration byte of the signature row (section 9.12.1).
+        io_regs[0x66 - 0x20] = crate::flash_controller::OSCCAL_CALIBRATION;
         Self {
             reg_shadow: [0; 32],
             sram: [0; SRAM_SIZE],
-            io_regs: [0; 224],
+            io_regs,
             io_dirty: [false; 224],
             io_pre_snapshot: [0; 224],
             pinx_written: [0; 3],

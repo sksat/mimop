@@ -17,6 +17,8 @@
 ; No interrupts and no stack are used. SP is left at the reset default
 ; because we never push, call, or take an IRQ.
 
+#include "uart.inc"
+
 .section .text
 .global __start
 
@@ -72,30 +74,30 @@ wait_done:
     swap r17                ; swap nibbles
     andi r17, 0x0F
     rcall nibble_to_ascii
-    sts 0x00C6, r17         ; UDR0
+    uart_send r17         ; UDR0
 
     ; r17 = ADCH low nibble
     mov r17, r19
     andi r17, 0x0F
     rcall nibble_to_ascii
-    sts 0x00C6, r17
+    uart_send r17
 
     ; r17 = ADCL high nibble
     mov r17, r18
     swap r17
     andi r17, 0x0F
     rcall nibble_to_ascii
-    sts 0x00C6, r17
+    uart_send r17
 
     ; r17 = ADCL low nibble
     mov r17, r18
     andi r17, 0x0F
     rcall nibble_to_ascii
-    sts 0x00C6, r17
+    uart_send r17
 
     ; Newline
     ldi r17, 0x0A
-    sts 0x00C6, r17         ; UDR0
+    uart_send r17         ; UDR0
 
     ; --- Loop control -----------------------------------------------
     dec r24

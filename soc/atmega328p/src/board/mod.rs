@@ -28,7 +28,7 @@ pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
     const SIGNALS: &'static [(&'static str, u8)] = &[];
-    const SCHEMA_VERSION: u32 = 9;
+    const SCHEMA_VERSION: u32 = 10;
     const VARIANT: mimop::errata::ChipVariant = DEFAULT_VARIANT;
     fn connect(_board: &mut Board<Self>) {}
 }
@@ -43,6 +43,9 @@ impl Wiring for TestWiring {
 #[cfg(test)]
 type ArduinoUno = Board<TestWiring>;
 
+/// The AREF pin in the list of analog inputs, after ADC0-ADC7.
+const AREF_CHANNEL: u8 = 8;
+
 /// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
 /// (D13 LED on PB5).
 pub struct Board<W> {
@@ -50,7 +53,7 @@ pub struct Board<W> {
     config: Option<std::sync::Arc<mimop::definition::BoardConfig>>,
     system: Atmega328pSystem,
     host_drive: mimop::board_io::GpioDrive,
-    host_adc: [Option<u32>; 8],
+    host_adc: [Option<u32>; AREF_CHANNEL as usize + 1],
     firmware_fingerprint: Option<[u8; 32]>,
     mmio_policy: MmioPolicy,
 }
@@ -96,7 +99,7 @@ impl<W: Wiring> Board<W> {
             config: None,
             system: Atmega328pSystem::with_resolved(resolved)?,
             host_drive: mimop::board_io::GpioDrive::default(),
-            host_adc: [None; 8],
+            host_adc: Default::default(),
             firmware_fingerprint: None,
             mmio_policy: MmioPolicy::Strict,
         };
@@ -194,12 +197,13 @@ impl<W: Wiring> Board<W> {
     }
 
     /// ADC6 and ADC7 have pins on the 32-lead packages only.
-    fn adc_channels(&self) -> u8 {
-        if self.system.variant().package.ends_with("32") {
-            0xff
-        } else {
-            0x3f
-        }
+    fn adc_channels(&self) -> u32 {
+        (1 << AREF_CHANNEL)
+            | if self.system.variant().package.ends_with("32") {
+                0xff
+            } else {
+                0x3f
+            }
     }
 
     /// Read-only access to the underlying SoC system.
@@ -230,7 +234,7 @@ impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
 impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.fresh_system();
-        self.host_adc = [None; 8];
+        self.host_adc = Default::default();
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
         self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
@@ -306,7 +310,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         if data.first() == Some(&b':') {
             self.fresh_system();
-            self.host_adc = [None; 8];
+            self.host_adc = Default::default();
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
             self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
@@ -515,6 +519,7 @@ mod tests {
         for _ in 0..4 {
             sys.step_one();
         }
+        sys.soc_mut().usart0.advance(160);
 
         let tx = sys.drain_uart_tx(0);
         assert_eq!(tx, b"A");
@@ -680,12 +685,16 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             gpio_drive_mask: (1u64 << 23) - 1,
             gpio_drive_upper: 0,
             buttons: self.config.iter().flat_map(|c| c.button_names()).collect(),
-            adc_channels: self.adc_channels().into(),
+            adc_channels: self.adc_channels(),
             paced_uart_ports: 1,
             ethernet: false,
             usb: false,
             can: 0,
-            supplies: Vec::new(),
+            supplies: vec![mimop::board_io::Supply {
+                name: "AREF".into(),
+                channel: AREF_CHANNEL,
+                divider: 1,
+            }],
             reset: true,
         }
     }
@@ -736,7 +745,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         channel: u8,
         volts: f64,
     ) -> Result<(), mimop::board_io::InputError> {
-        if channel > 7
+        if channel > AREF_CHANNEL
             || self.adc_channels() >> channel & 1 == 0
             || !volts.is_finite()
             || volts < 0.0
@@ -747,7 +756,17 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             )));
         }
         let mv = (volts * 1000.0 + 0.5) as u32;
-        self.system.adc.set_channel_input_mv(channel as usize, mv);
+        if channel == AREF_CHANNEL {
+            if mv > 5000 {
+                return Err(mimop::board_io::InputError::InvalidArgument(format!(
+                    "AREF voltage {volts}: the supply of the chip, 5 V, is the limit"
+                )));
+            }
+            // Zero takes the source off the pin.
+            self.system.adc.set_aref_mv((mv > 0).then_some(mv));
+        } else {
+            self.system.adc.set_channel_input_mv(channel as usize, mv);
+        }
         self.host_adc[channel as usize] = Some(mv);
         Ok(())
     }
@@ -976,13 +995,35 @@ mod board_io_detail_tests {
     }
 
     #[test]
+    fn aref_takes_a_voltage_up_to_the_supply() {
+        let mut board = ArduinoUno::new();
+        let caps = board.input_capabilities();
+        let aref = caps.supply("aref").expect("the pin is an input").channel;
+        board.set_adc_voltage(0, 1.0).unwrap();
+        board.set_adc_voltage(aref, 4.0).unwrap();
+        assert!(board.set_adc_voltage(aref, 5.1).is_err());
+        let convert = |board: &mut ArduinoUno| {
+            let adc = &mut board.soc_mut().adc;
+            adc.io_write(0x7A, 0xc0);
+            adc.advance(51);
+            adc.observable_result()
+        };
+        assert_eq!(convert(&mut board), 256);
+        let mut fork = board.fork().unwrap();
+        assert_eq!(fork.host_adc_millivolts(aref), Some(4000));
+        assert_eq!(convert(&mut fork), 256);
+        board.set_adc_voltage(aref, 0.0).unwrap();
+        assert_eq!(convert(&mut board), 1023, "nothing holds the pin");
+    }
+
+    #[test]
     fn adc_channels_accept_voltage_and_reject_invalid_values() {
         let mut board = ArduinoUno::new();
-        assert_eq!(board.input_capabilities().adc_channels, 0b11_1111);
+        assert_eq!(board.input_capabilities().adc_channels, 0b1_0011_1111);
         board.set_adc_voltage(0, 1.1).unwrap();
         board.soc_mut().adc.io_write(0x7C, 0xC0);
         board.soc_mut().adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
-        for _ in 0..(25 * 128) {
+        for _ in 0..(26 * 128) {
             board.soc_mut().adc.tick();
         }
         assert_eq!(board.soc().adc.observable_result(), 1023);

@@ -112,6 +112,11 @@ pub struct AvrWatchdog {
     /// System-clock countdown until the current period times out. 0 means the
     /// WDT is disabled (no countdown).
     countdown: u32,
+    /// System clocks since the counter was last cleared. Each WDP setting taps
+    /// the same counter, so a change keeps the time that has passed.
+    elapsed: u64,
+    /// The WDTON fuse is programmed.
+    always_on: bool,
     /// Per-WDP-index timeout table, in system clocks. Tests can override.
     timeout_cycles: [u32; 16],
     clock: u32,
@@ -158,6 +163,7 @@ impl AvrWatchdog {
             self.wdce_remaining -= quiet.min(u64::from(self.wdce_remaining)) as u32;
             if self.is_armed() && self.countdown != 0 {
                 self.countdown -= quiet as u32;
+                self.elapsed += quiet;
             }
             n -= quiet;
             if n > 0 {
@@ -174,6 +180,8 @@ impl AvrWatchdog {
             mcusr: 1 << MCUSR_PORF,
             wdce_remaining: 0,
             countdown: 0,
+            elapsed: 0,
+            always_on: false,
             timeout_cycles: WDT_TIMEOUT_CYCLES,
             clock: 16_000_000,
             pending_reset: false,
@@ -216,16 +224,26 @@ impl AvrWatchdog {
             mcusr,
             timeout_cycles: self.timeout_cycles,
             clock: self.clock,
+            always_on: self.always_on,
             ..Self::new()
         };
-        if mcusr & (1 << MCUSR_WDRF) != 0 {
+        if mcusr & (1 << MCUSR_WDRF) != 0 || self.always_on {
             self.wdtcsr = 1 << WDE;
-            self.countdown = self.current_period();
+            self.rearm();
         }
     }
 
     /// Force a specific reset-cause bit set. Used by the system layer to
     /// record power-on / external / brown-out resets when they are modeled.
+    /// Apply the WDTON fuse, which locks WDE to 1 and WDIE to 0 (section 11.8.2).
+    pub(crate) fn set_always_on(&mut self, on: bool) {
+        self.always_on = on;
+        if on && !self.reset_mode() {
+            self.wdtcsr = self.wdtcsr & !(1 << WDIE) | 1 << WDE;
+            self.rearm();
+        }
+    }
+
     pub fn set_mcusr_bit(&mut self, bit: u8) {
         self.mcusr |= 1 << bit;
     }
@@ -312,7 +330,7 @@ impl AvrWatchdog {
     /// `pending_reset` first; clearing it here matches hardware semantics.
     pub fn wdr_reset(&mut self) {
         if self.is_armed() {
-            self.countdown = self.current_period();
+            self.rearm();
         }
         self.pending_reset = false;
     }
@@ -328,12 +346,19 @@ impl AvrWatchdog {
     pub(crate) fn retime(&mut self, old: u32, hz: u32) {
         self.clock = hz;
         self.countdown = crate::system::clock::rescale(self.countdown.into(), old, hz) as u32;
+        self.elapsed = crate::system::clock::rescale(self.elapsed, old, hz);
     }
 
-    /// Re-arm the countdown using the configured prescaler. Called when WDIE
-    /// or WDE transitions to set, and after every timeout (for interrupt mode).
+    /// Clear the counter.
     fn rearm(&mut self) {
+        self.elapsed = 0;
         self.countdown = self.current_period();
+    }
+
+    /// Start the next period without clearing the counter.
+    fn next_tap(&mut self) {
+        let period = u64::from(self.current_period().max(1));
+        self.countdown = (period - self.elapsed % period) as u32;
     }
 
     /// Advance the watchdog by one system clock.
@@ -349,40 +374,21 @@ impl AvrWatchdog {
             return false;
         }
         self.countdown -= 1;
+        self.elapsed += 1;
         if self.countdown > 0 {
             return false;
         }
         // Timeout reached.
         let in_interrupt = self.wdtcsr & (1 << WDIE) != 0;
         let in_reset = self.wdtcsr & (1 << WDE) != 0;
-        match (in_interrupt, in_reset) {
-            (true, false) => {
-                // Interrupt mode: set WDIF and re-arm.
-                self.wdtcsr |= 1 << WDIF;
-                self.rearm();
-                true
-            }
-            (false, true) => {
-                self.pending_reset = true;
-                // Hardware behavior: WDT continues running after the reset
-                // request is latched; for the emulator we leave the countdown
-                // at 0 so subsequent ticks do nothing until reset clears the
-                // peripheral.
-                true
-            }
-            (true, true) => {
-                // Interrupt-then-reset: first timeout fires the interrupt and
-                // re-arms; if WDIE is *not* re-set before the next timeout,
-                // the follow-up timeout enters the (WDIE=0, WDE=1) path above
-                // and requests a reset. Hardware does NOT auto-clear WDIE on
-                // timeout itself — it does so on ISR *entry*. We mirror that
-                // by leaving WDIE alone here.
-                self.wdtcsr |= 1 << WDIF;
-                self.rearm();
-                true
-            }
-            (false, false) => false, // unreachable thanks to is_armed()
+        // An interrupt that still waits since the previous time-out resets the chip.
+        if in_reset && (!in_interrupt || self.wdtcsr & (1 << WDIF) != 0) {
+            self.pending_reset = true;
+        } else {
+            self.wdtcsr |= 1 << WDIF;
+            self.next_tap();
         }
+        true
     }
 
     /// Read-only I/O register read (no side effects).
@@ -416,97 +422,34 @@ impl AvrWatchdog {
         }
     }
 
-    /// Apply a write to WDTCSR honoring the WDCE timed sequence.
+    /// Clearing WDE or changing WDP takes the timed sequence; setting WDE does
+    /// not (section 11.9.2). WDRF and WDTON keep WDE at 1.
     fn write_wdtcsr(&mut self, value: u8) {
-        let wdce_in_value = value & (1 << WDCE) != 0;
-        let wde_in_value = value & (1 << WDE) != 0;
-        let wdp_in_value = value & (0x07 | (1 << WDP3));
-        let wdp_current = self.wdtcsr & (0x07 | (1 << WDP3));
-        let wde_current = self.wdtcsr & (1 << WDE);
-
-        // Bits that always update without a timed sequence:
-        // - WDIF (bit 7): write-1-to-clear; write-0 preserves it.
-        // - WDIE (bit 6): direct read/write.
-        let mut new = self.wdtcsr;
-        // WDIF: write-1-to-clear, write-0 preserve.
-        if value & (1 << WDIF) != 0 {
-            new &= !(1 << WDIF);
-        }
-        // WDIE: directly updated.
-        let new_wdie = value & (1 << WDIE) != 0;
-        let prev_wdie = self.wdtcsr & (1 << WDIE) != 0;
-        new = (new & !(1 << WDIE)) | (if new_wdie { 1 << WDIE } else { 0 });
-
-        // Arming WDIE while disarmed (WDE was 0) starts a fresh countdown.
-        let was_disarmed = self.wdtcsr & ((1 << WDIE) | (1 << WDE)) == 0;
-        if new_wdie && !prev_wdie && was_disarmed {
-            // We need to commit the new WDIE first so is_armed() sees it.
-            self.wdtcsr = new;
-            self.rearm();
-            new = self.wdtcsr;
-        }
-
-        // WDCE / WDE / WDP — gated by the timed sequence.
-        let timed_open = self.wdce_remaining > 0;
-        // Case 1: armed write (WDCE=1, WDE=1). Opens the 4-cycle window.
-        // The WDP bits in this write are *not* committed (datasheet: this
-        // write sets WDCE and WDE simultaneously; WDP is updated by the
-        // *follow-up* write within the window).
-        if wdce_in_value && wde_in_value {
+        const WDP: u8 = 1 << WDP3 | 7;
+        let old = self.wdtcsr;
+        let mut new = old & !(value & 1 << WDIF) & !(1 << WDIE) | value & (1 << WDIE | 1 << WDE);
+        if value & (1 << WDCE | 1 << WDE) == 1 << WDCE | 1 << WDE {
             self.wdce_remaining = WDCE_WINDOW_CYCLES;
-            // WDE stays set (it's the same value being written).
-            new = (new & !(1 << WDE)) | (1 << WDE);
-            // WDP is not changed here.
-            new = (new & !(0x07 | (1 << WDP3))) | wdp_current;
-            // The WDCE bit itself is tracked via `wdce_remaining`, not in
-            // wdtcsr storage — `wdtcsr()` reflects it during reads.
-            // Was the WDT previously disarmed? Then arming WDE re-arms the
-            // countdown.
-            if wde_current == 0 {
-                self.wdtcsr = new;
-                self.rearm();
-                new = self.wdtcsr;
-            }
-            self.wdtcsr = new;
-            return;
-        }
-        // Case 2: WDCE was open → commit WDE/WDP changes, close the window.
-        if timed_open {
-            let prev_wde_bit = self.wdtcsr & (1 << WDE) != 0;
-            new = (new & !((1 << WDE) | 0x07 | (1 << WDP3)))
-                | (if wde_in_value { 1 << WDE } else { 0 })
-                | wdp_in_value;
+        } else if self.wdce_remaining > 0 {
             self.wdce_remaining = 0;
-            // If WDE transitioned 0→1 (and WDIE was not previously set),
-            // re-arm the countdown.
-            let new_wde_bit = new & (1 << WDE) != 0;
-            if new_wde_bit && !prev_wde_bit {
-                self.wdtcsr = new;
-                self.rearm();
-                new = self.wdtcsr;
-            } else if !new_wde_bit && !new_wdie {
-                // WDT fully disabled.
-                self.countdown = 0;
-            } else if new_wde_bit && wdp_in_value != wdp_current {
-                // Prescaler changed while reset enabled — re-arm to the new
-                // period (datasheet: changing WDP within the timed window
-                // restarts the counter for the new period).
-                self.wdtcsr = new;
-                self.rearm();
-                new = self.wdtcsr;
-            }
-            self.wdtcsr = new;
-            return;
+            new = new & !(1 << WDE | WDP) | value & (1 << WDE | WDP);
         }
-        // Case 3: outside the timed window without the arming pattern.
-        // WDE and WDP are not modified. WDIF/WDIE updates already applied.
-        new = (new & !((1 << WDE) | 0x07 | (1 << WDP3))) | wde_current | wdp_current;
-        // If WDIE was cleared while WDE is still set, the WDT remains armed
-        // in pure reset mode; no countdown reset needed (only the mode changes).
-        if !new_wdie && wde_current == 0 {
-            self.countdown = 0;
+        if self.mcusr & (1 << MCUSR_WDRF) != 0 || self.always_on {
+            new |= 1 << WDE;
         }
+        if self.always_on {
+            new &= !(1 << WDIE);
+        }
+
+        let was_armed = self.is_armed();
         self.wdtcsr = new;
+        if !self.is_armed() {
+            self.countdown = 0;
+        } else if !was_armed {
+            self.rearm();
+        } else if (old ^ new) & WDP != 0 {
+            self.next_tap();
+        }
     }
 }
 
@@ -634,12 +577,76 @@ mod tests {
     }
 
     #[test]
-    fn timed_sequence_required_for_wde_set() {
+    fn only_clearing_wde_requires_the_timed_sequence() {
         let mut w = fast_wdt();
-        // Try to set WDE without the timed sequence.
         w.io_write(0x60, 1 << WDE);
-        assert!(w.wdtcsr() & (1 << WDE) == 0, "WDE write ignored");
+        assert!(w.reset_mode());
+        w.io_write(0x60, 0);
+        assert!(w.reset_mode());
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.io_write(0x60, 0);
         assert!(!w.is_armed());
+    }
+
+    /// Table 11-2: the sequence of avr-libc selects 8 s from the first period on.
+    #[test]
+    fn a_new_prescaler_applies_to_the_running_period() {
+        let mut w = AvrWatchdog::new();
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.advance(1);
+        w.io_write(0x60, 1 << WDIE | 1 << WDP3 | 1);
+        assert_eq!(w.next_event_in(), 8_000_000 * 16 - 1);
+    }
+
+    /// "a change in the WDP bits can result in a time-out when switching to a
+    /// shorter time-out period" (section 11.8.2).
+    #[test]
+    fn a_shorter_period_ends_at_the_next_tap() {
+        let mut w = AvrWatchdog::new();
+        w.set_timeout_cycles(0, 16);
+        w.set_timeout_cycles(1, 32);
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.io_write(0x60, 1 << WDE | 1);
+        w.advance(20);
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.io_write(0x60, 1 << WDE);
+        assert_eq!(w.next_event_in(), 12);
+    }
+
+    /// "If the interrupt is not executed before the next time-out, a System
+    /// Reset will be applied." (section 11.9.2)
+    #[test]
+    fn a_pending_interrupt_turns_the_next_timeout_into_a_reset() {
+        let mut w = fast_wdt();
+        w.set_timeout_cycles(0, 16);
+        w.io_write(0x60, 1 << WDIE | 1 << WDE);
+        w.advance(16);
+        assert!(w.pending_irq() && !w.reset_pending());
+        w.advance(15);
+        assert!(!w.reset_pending());
+        w.advance(1);
+        assert!(w.take_pending_reset());
+    }
+
+    #[test]
+    fn wdrf_and_wdton_hold_wde() {
+        let mut w = fast_wdt();
+        w.reset(MCUSR_WDRF);
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.io_write(0x60, 0);
+        assert!(w.reset_mode(), "WDRF is set");
+        w.io_write(0x54, 0);
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.io_write(0x60, 0);
+        assert!(!w.is_armed());
+
+        w.set_always_on(true);
+        w.io_write(0x60, 1 << WDCE | 1 << WDE);
+        w.io_write(0x60, 1 << WDIE | 5);
+        assert!(w.reset_mode());
+        assert_eq!(w.wdp(), 5);
+        w.reset(MCUSR_EXTRF);
+        assert!(w.reset_mode());
     }
 
     #[test]
@@ -773,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn changing_prescaler_in_window_rearms_countdown() {
+    fn changing_prescaler_in_window_keeps_the_counter() {
         let mut w = fast_wdt();
         w.set_timeout_cycles(0, 16);
         w.set_timeout_cycles(5, 80);
@@ -787,11 +794,7 @@ mod tests {
         w.io_write(0x60, (1 << WDCE) | (1 << WDE));
         w.io_write(0x60, (1 << WDE) | 0x05);
         assert_eq!(w.wdp(), 5);
-        assert_eq!(
-            w.countdown(),
-            80,
-            "prescaler change inside window re-arms full period"
-        );
+        assert_eq!(w.countdown(), 72, "the new setting taps the same counter");
     }
 
     #[test]

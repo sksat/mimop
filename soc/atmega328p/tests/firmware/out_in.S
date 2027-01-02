@@ -6,18 +6,18 @@
 ; then reads them back via IN, exercising both the OUT→IN
 ; round-trip and the IN-after-OUT ordering on the bus fabric.
 ;
-; Round-trip target: PORTB (I/O 0x05). Reading PORTB returns
+; Round-trip target: PORTD (I/O 0x0B). Reading PORTD returns
 ; the output latch (not pin levels), so OUT then IN must yield
 ; the value just written.
 ;
 ; To also cross the lower-I/O / extended-I/O boundary in a
-; second pair, we use DDRB (I/O 0x04) — same property: OUT
+; second pair, we use DDRD (I/O 0x0A) — same property: OUT
 ; writes the data direction register, IN reads it back.
 ;
 ; Final state:
-;   r20 = 0x5A   ; IN PORTB read-back of 0x5A
-;   r21 = 0xA5   ; IN DDRB  read-back of 0xA5
-;   r22 = 0x5A   ; IN PORTB second read confirms latching
+;   r20 = 0x5A   ; IN PORTD read-back of 0x5A
+;   r21 = 0xA5   ; IN DDRD  read-back of 0xA5
+;   r22 = 0x5A   ; IN PORTD second read confirms latching
 
 .section .text
 .global __start
@@ -28,22 +28,22 @@ __start:
     ldi  r16, 0x08
     out  0x3E, r16
 
-    ; OUT PORTB, 0x5A
+    ; OUT PORTD, 0x5A
     ldi  r16, 0x5A
-    out  0x05, r16
+    out  0x0B, r16
 
-    ; OUT DDRB, 0xA5
+    ; OUT DDRD, 0xA5
     ldi  r17, 0xA5
-    out  0x04, r17
+    out  0x0A, r17
 
-    ; IN r20, PORTB  -> should read 0x5A back
-    in   r20, 0x05
+    ; IN r20, PORTD  -> should read 0x5A back
+    in   r20, 0x0B
 
-    ; IN r21, DDRB   -> should read 0xA5 back
-    in   r21, 0x04
+    ; IN r21, DDRD   -> should read 0xA5 back
+    in   r21, 0x0A
 
-    ; IN r22, PORTB  -> still 0x5A (latch unaffected by IN)
-    in   r22, 0x05
+    ; IN r22, PORTD  -> still 0x5A (latch unaffected by IN)
+    in   r22, 0x0B
 
 end:
     rjmp end

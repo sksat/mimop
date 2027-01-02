@@ -25,6 +25,8 @@ enum Operation {
 }
 
 pub const NRWW: u32 = 0x3800;
+/// The calibration byte of the RC oscillator in the signature row.
+pub(crate) const OSCCAL_CALIBRATION: u8 = 0x80;
 fn page(z: u16) -> usize {
     usize::from(z & 0x7f80)
 }
@@ -252,7 +254,7 @@ impl AvrFlashController {
             return if signature {
                 match z {
                     0 => Ok(0x1e),
-                    1 => Ok(0x80),
+                    1 => Ok(OSCCAL_CALIBRATION),
                     2 => Ok(0x95),
                     4 => Ok(0x0f),
                     _ => Err("reserved signature address"),
@@ -324,7 +326,8 @@ impl AvrFlashController {
                 ));
                 return Ok(());
             }
-            _ => return Err("reserved SPMCSR command"),
+            // Any other combination has no effect (section 27.9.1).
+            _ => {}
         }
         self.arm(self.command & SPMIE, now);
         Ok(())

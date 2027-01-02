@@ -129,6 +129,7 @@ fn peripheral_program() -> Atmega328pSystem {
     system.eeprom.io_write(0x40, 0x5a);
     system.eeprom.io_write(0x3f, 0x04); // EEMPE
     system.eeprom.io_write(0x3f, 0x02); // EEPE
+    system.eeprom.take_pending_cpu_stall_cycles();
     system.adc.set_channel_raw(0, 0x123);
     system.adc.io_write(0x7a, 0xc7); // ADEN + ADSC + prescaler 128
     system.wdt.set_timeout_cycles(0, 300);

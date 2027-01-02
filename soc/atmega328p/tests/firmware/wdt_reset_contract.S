@@ -3,7 +3,8 @@
 .equ MCUSR, 0x54
 .equ WDTCSR, 0x60
 .equ UCSR0B, 0xC1
-.equ UDR0, 0xC6
+
+#include "uart.inc"
 
 .section .text
 .global __start
@@ -82,7 +83,7 @@ cold_boot:
     ldi r16, 0x08
     sts UCSR0B, r16            ; USART TX enable
     ldi r16, 'C'
-    sts UDR0, r16
+    uart_send r16
 
     wdr
     ldi r16, 0x18             ; WDCE | WDE timed sequence
@@ -96,13 +97,13 @@ watchdog_boot:
     ldi r16, 0x08
     sts UCSR0B, r16            ; TXEN only after the full snapshot
     ldi r16, 'R'
-    sts UDR0, r16
+    uart_send r16
     ldi r30, 0x00
     ldi r31, 0x02
     ldi r18, 18
 report:
     ld r16, Z+
-    sts UDR0, r16
+    uart_send r16
     dec r18
     brne report
 

@@ -253,7 +253,7 @@ fn uart_hello_outputs_text() {
     sys.load_elf(elf).unwrap();
 
     // Run enough steps for TXEN + all character writes
-    for _ in 0..100 {
+    for _ in 0..1000 {
         if sys.step_one().is_none() {
             break;
         }
@@ -274,7 +274,7 @@ fn uart_hello_halts_in_loop() {
     sys.load_elf(elf).unwrap();
 
     // Run until it enters infinite loop
-    for _ in 0..200 {
+    for _ in 0..3000 {
         sys.step_one();
     }
 
@@ -434,7 +434,7 @@ fn uart_echo_single_byte() {
     sys.push_uart_rx(b'A');
 
     // Run enough steps for the firmware to poll RXC0, read UDR0, write UDR0
-    for _ in 0..50 {
+    for _ in 0..1500 {
         if sys.step_one().is_none() {
             break;
         }
@@ -930,7 +930,7 @@ fn bit_ops_combined() {
 
     // 4 LDI + 2 OUT + 2 SBI + LDI + BST + LDI + BLD + CBI ≈ 13
     // instructions. SBI/CBI are 2 cycles. ~25 cycles total.
-    for _ in 0..100 {
+    for _ in 0..1000 {
         sys.step_one();
     }
 
@@ -978,7 +978,7 @@ fn pair_arith_adiw_sbiw_x_stride() {
 
     // Setup + 3×(LDI + ST + ADIW) + SBIW + LD ≈ 18 instructions /
     // ~30 cycles. Use 100 step headroom.
-    for _ in 0..100 {
+    for _ in 0..1000 {
         sys.step_one();
     }
 
@@ -1365,7 +1365,7 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
         // Hold high (no edge yet) — give the extint controller a chance to
         // observe the high level.
         sys.gpio.portd.set_pin_input(1 << 2);
-        for _ in 0..100 {
+        for _ in 0..1000 {
             if sys.step_one().is_none() {
                 break;
             }
@@ -1410,12 +1410,12 @@ fn watchdog_firmware_observes_reset_io_and_retained_sram() {
         let mut sys = Atmega328pSystem::new();
         sys.load_elf(elf).unwrap();
         for i in 0..16 {
-            sys.wdt.set_timeout_cycles(i, 2000);
+            sys.wdt.set_timeout_cycles(i, 20_000);
         }
         if batched {
-            sys.run_until(mimop::time::Tick(1_061_398));
+            sys.run_until(mimop::time::Tick(1_400_000));
         } else {
-            while sys.current_tick.0 < 1_061_398 {
+            while sys.current_tick.0 < 1_400_000 {
                 assert!(sys.step_one().is_some());
             }
         }
@@ -1443,11 +1443,11 @@ fn watchdog_firmware_observes_reset_io_and_retained_sram() {
 fn wdt_recovery_reset_loop_emits_boot_then_reboots() {
     let elf = require_elf!(WDT_RECOVERY_ELF);
     let mut sys = Atmega328pSystem::new();
-    // Tiny WDT timeouts: every prescaler bucket maps to 200 cycles. This is
+    // Tiny WDT timeouts: every prescaler bucket maps to 20_000 cycles. This is
     // long enough for the firmware to finish its TX writes before the dog
     // bites, and short enough to fit several reset cycles into the budget.
     for i in 0..16 {
-        sys.wdt.set_timeout_cycles(i, 200);
+        sys.wdt.set_timeout_cycles(i, 20_000);
     }
     sys.load_elf(elf).expect("ELF load failed");
 

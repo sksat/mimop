@@ -112,12 +112,22 @@ impl Atmega328pSystem {
         self.retime(old);
         self.power.paused = reset;
         self.gpio.portb.clko = self.clock_output();
-        self.gpio.portb.set_port(self.gpio.portb.port());
+        self.gpio.portb.set_dedicated(match f.low & 15 {
+            0 => 1 << 6,
+            2 | 3 => 0,
+            _ => 3 << 6,
+        });
+        // PORTC has seven pins, and PC6 is RESET unless RSTDISBL is programmed.
+        self.gpio
+            .portc
+            .set_dedicated(1 << 7 | (f.high & 1 << 7) >> 1);
+        self.wdt.set_always_on(f.high & 1 << 4 == 0);
     }
     fn retime(&mut self, old: u32) {
         let hz = self.sys_clk_hz();
         self.usart0.set_clock(hz);
         self.twi.set_clock(hz);
+        self.spi.set_clock(hz);
         self.timer2.set_clock(hz);
         if old != hz {
             self.wdt.retime(old, hz);
@@ -154,6 +164,9 @@ impl Atmega328pSystem {
         self.flash_controller
             .advance(self.current_tick.0, &mut self.flash);
         self.twi.advance(n, self.twi_bus.as_mut());
+        if !self.spi.tick_idle() {
+            self.advance_spi(n, false);
+        }
     }
 }
 

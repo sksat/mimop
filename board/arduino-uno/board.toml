@@ -59,7 +59,7 @@ side = "right"
 unnumbered = true
 at = { x = 50.8, y = 18.796 }
 pitch = 2.54
-pins = ["SCL", "SDA", "AREF", "GND", "D13/SCK", "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8"]
+pins = ["SCL", "SDA", { pin = "AREF", color = "adc" }, "GND", "D13/SCK", "D12/MISO", "D11/MOSI", "D10/SS", "D9", "D8"]
 
 [[connectors]]
 id = "IOL"

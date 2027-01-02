@@ -13,6 +13,8 @@
 //!   ADC clock = F_CPU / prescaler. Prescaler = 2^ADPS, with ADPS=0/1 → divisor 2.
 //!   A normal conversion takes 13 ADC clocks; the first conversion after ADEN is
 //!   set takes 25 ADC clocks (extended sample for the analog circuitry warm-up).
+//!   The input is sampled 1.5 ADC clocks (13.5 after ADEN) into the conversion, and
+//!   the channel and the reference are locked from its start to its end.
 //!   Setting ADSC starts a conversion. On completion: result is latched into
 //!   ADCL/ADCH, ADIF is set, and ADSC is auto-cleared. If ADIE is set, the ADC
 //!   conversion-complete interrupt (ADC_vect) fires.
@@ -51,6 +53,13 @@ const ADC_PRESCALER: [u32; 8] = [2, 2, 4, 8, 16, 32, 64, 128];
 const NORMAL_CONVERSION_ADC_CLOCKS: u32 = 13;
 /// Cycles for the first conversion after the ADC is enabled (in ADC clocks).
 const FIRST_CONVERSION_ADC_CLOCKS: u32 = 25;
+/// Every conversion ends 11.5 ADC clocks after sample and hold (table 24-1).
+const HALF_CLOCKS_AFTER_SAMPLE: u32 = 23;
+
+/// AVCC of the Arduino boards, which the REFS bits connect to the ADC and to the AREF pin.
+const AVCC_MV: u32 = 5000;
+/// The output of the temperature sensor at 25 °C (table 24-2).
+const TEMPERATURE_MV: u32 = 314;
 
 /// ATmega328P ADC peripheral.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -79,11 +88,13 @@ pub struct AvrAdc {
     /// only exercise the AC's ACME path may use `inject_channel_mv` to set the
     /// mV without forcing a particular reference voltage.
     channel_inputs_mv: [u32; 8],
-    /// Channels whose `channel_inputs` code is derived from
-    /// `channel_inputs_mv` and the ADMUX reference (host voltage input).
-    /// The code is recomputed when the voltage or REFS changes, so the
-    /// conversion path keeps reading a precomputed raw code.
+    /// Channels that convert `channel_inputs_mv` instead of a raw code.
     voltage_channels: u8,
+    /// The voltage that an external source holds the AREF pin at.
+    aref_mv: Option<u32>,
+    warned_reference: bool,
+    /// The REFS and MUX bits of the conversion in progress.
+    locked: u8,
     /// System-clock countdown until the in-progress conversion completes.
     /// 0 means no conversion in progress.
     convert_countdown: u32,
@@ -91,6 +102,12 @@ pub struct AvrAdc {
     first_done: bool,
     trigger_high: bool,
     sample_at: u32,
+    /// The countdown at which the conversion takes over REFS and MUX.
+    lock_at: u32,
+    /// The prescaler counter, which runs while ADEN is set.
+    prescaler_count: u32,
+    /// PRADC stops the module.
+    stopped: bool,
     held: Option<u16>,
     /// Atomic-read lock: high byte of `result` latched when ADCL was read,
     /// preventing ADCH update until ADCH is read.
@@ -111,9 +128,10 @@ impl AvrAdc {
             warned_disconnect: self.warned_disconnect,
             channel_inputs_mv: self.channel_inputs_mv,
             voltage_channels: self.voltage_channels,
+            aref_mv: self.aref_mv,
+            warned_reference: self.warned_reference,
             ..Self::new()
         };
-        self.refresh_voltage_codes();
     }
     /// Include sample-and-hold so bulk advances cannot skip it.
     pub fn next_event_in(&self) -> u64 {
@@ -124,7 +142,7 @@ impl AvrAdc {
         }
         // aborts on the next tick
         else {
-            u64::from(self.convert_countdown - self.sample_at)
+            u64::from(self.convert_countdown - self.sample_at.max(self.lock_at))
         }
     }
     /// True when clocking cannot change this peripheral.
@@ -135,15 +153,18 @@ impl AvrAdc {
     /// First completion that could raise an interrupt. Both window and slow-path accesses
     /// bring the ADC up to the access cycle before observing masked completions.
     pub fn next_irq_event_in(&self) -> u64 {
-        if self.adcsra & (1 << ADIE) != 0 {
-            self.next_event_in()
-        } else {
+        if self.adcsra & (1 << ADIE) == 0 || self.convert_countdown == 0 {
             u64::MAX
+        } else if self.adcsra & (1 << ADEN) == 0 {
+            1
+        } else {
+            u64::from(self.convert_countdown)
         }
     }
 
     /// Advance exactly `n` clocks, OR-ing completion events.
     pub fn advance(&mut self, mut n: u64) -> bool {
+        self.idle(n);
         if n < self.next_event_in() && self.convert_countdown != 0 {
             self.convert_countdown -= n as u32;
             return false;
@@ -157,7 +178,7 @@ impl AvrAdc {
             self.convert_countdown -= quiet as u32;
             n -= quiet;
             if n > 0 {
-                event |= self.tick();
+                event |= self.tick_conversion();
                 n -= 1;
             }
         }
@@ -177,10 +198,16 @@ impl AvrAdc {
             channel_inputs: [0; 8],
             channel_inputs_mv: [0; 8],
             voltage_channels: 0,
+            aref_mv: None,
+            warned_reference: false,
+            locked: 0,
             convert_countdown: 0,
             first_done: false,
             trigger_high: false,
             sample_at: 0,
+            lock_at: 0,
+            prescaler_count: 0,
+            stopped: false,
             held: None,
             read_high_latch: None,
         }
@@ -224,29 +251,45 @@ impl AvrAdc {
     }
 
     /// Drive a channel with a voltage (mV) whose conversion follows the
-    /// firmware-selected reference: internal 1.1 V when REFS = 0b11,
-    /// otherwise 5 V (AVcc; AREF is modelled as 5 V). Channels >= 8 are
-    /// ignored.
+    /// reference that the firmware selects. Channels >= 8 are ignored.
     pub fn set_channel_input_mv(&mut self, channel: usize, mv: u32) {
         if channel < 8 {
             self.channel_inputs_mv[channel] = mv;
             self.voltage_channels |= 1 << channel;
-            self.refresh_voltage_codes();
         }
     }
 
-    fn refresh_voltage_codes(&mut self) {
-        let reference: u64 = if self.admux & 0xC0 == 0xC0 {
-            1100
-        } else {
-            5000
-        };
-        for ch in 0..8 {
-            if self.voltage_channels & (1 << ch) != 0 {
-                self.channel_inputs[ch] =
-                    (u64::from(self.channel_inputs_mv[ch]) * 1024 / reference).min(1023) as u16;
-            }
+    /// Count clocks while no conversion runs.
+    #[inline(always)]
+    /// The prescaler runs while the ADC is enabled.
+    pub(crate) fn idle(&mut self, n: u64) {
+        if self.adcsra & (1 << ADEN) != 0 {
+            self.prescaler_count = self.prescaler_count.wrapping_add(n as u32);
         }
+    }
+
+    pub(crate) fn set_powered(&mut self, on: bool) {
+        self.stopped = !on;
+    }
+
+    pub(crate) fn didr0(&self) -> u8 {
+        self.didr0
+    }
+
+    /// Connects a voltage source to the AREF pin.
+    pub fn set_aref_mv(&mut self, mv: Option<u32>) {
+        self.aref_mv = mv;
+    }
+
+    /// VREF, which is the voltage of the AREF pin (section 24.5.2).
+    fn reference_mv(&self, refs: u8) -> u32 {
+        // A source on the pin overrides the switch to AVCC and the reference amplifier.
+        self.aref_mv.unwrap_or(match refs >> 6 {
+            // Only the capacitor of the board is left on the pin.
+            0 => 0,
+            3 => crate::analog_comparator::BANDGAP_MV,
+            _ => AVCC_MV,
+        })
     }
 
     /// The input that conversions use while the ADC is enabled.
@@ -275,7 +318,7 @@ impl AvrAdc {
     /// Whether ADCSRB.ACME (bit 6) is set. Consumed by the Analog Comparator to
     /// decide whether its negative input comes from the ADC mux instead of AIN1.
     pub fn acme(&self) -> bool {
-        self.adcsrb & (1 << 6) != 0
+        self.adcsrb & (1 << 6) != 0 && !self.stopped
     }
 
     /// Whether ADCSRA.ADEN (bit 7) is set. Consumed by the Analog Comparator:
@@ -292,21 +335,46 @@ impl AvrAdc {
     }
 
     /// Compute the raw 10-bit sample for the selected source.
-    fn sample(&self) -> u16 {
+    fn sample(&mut self) -> u16 {
         if self.disconnected {
             return 0;
         }
-        let mux = self.admux & MUX_MASK;
+        let reference = self.reference_mv(self.locked);
+        self.warn_reference(reference);
+        let code = |mv: u32| match reference {
+            0 if mv == 0 => 0,
+            0 => 1023,
+            reference => (u64::from(mv) * 1024 / u64::from(reference)).min(1023) as u16,
+        };
+        let mux = self.locked & MUX_MASK;
         match mux {
+            0..=7 if self.voltage_channels >> mux & 1 != 0 => {
+                code(self.channel_inputs_mv[mux as usize])
+            }
             0..=7 => self.channel_inputs[mux as usize],
-            // 0b1000: temperature sensor (~25°C → ~0.314V at 1.1V ref ≈ 292)
-            0b1000 => 292,
-            // 0b1110: 1.1V bandgap. With AVcc(5V) ref → 1.1/5*1024 ≈ 225
-            0b1110 => 225,
-            // 0b1111: GND (0V)
-            0b1111 => 0,
+            0b1000 => code(TEMPERATURE_MV),
+            0b1110 => code(crate::analog_comparator::BANDGAP_MV),
+            // GND and the reserved selections.
             _ => 0,
         }
+    }
+
+    fn warn_reference(&mut self, reference: u32) {
+        if self.warned_reference {
+            return;
+        }
+        if reference == 0 {
+            eprintln!(
+                "warning: the ADC uses the AREF pin (REFS = 0), but no voltage is connected to it. Every input above 0 V converts to 1023"
+            );
+        } else if self.aref_mv.is_some() && self.locked >> 6 != 0 {
+            eprintln!(
+                "warning: ADMUX connects an internal reference to the AREF pin, which has an external voltage. This can damage the chip"
+            );
+        } else {
+            return;
+        }
+        self.warned_reference = true;
     }
 
     /// Current ADC clock prescaler divisor.
@@ -322,7 +390,7 @@ impl AvrAdc {
     pub(crate) fn sleep_trigger(&mut self) {
         if self.aden() && !self.is_converting() {
             self.adcsra |= 1 << ADSC;
-            self.start_conversion();
+            self.start_conversion(self.until_adc_clock());
         }
     }
 
@@ -335,26 +403,56 @@ impl AvrAdc {
     }
     pub(crate) fn observe_trigger(&mut self, high: bool) {
         if high && !self.trigger_high && !self.is_converting() {
-            let half = self.prescaler() / 2;
             self.adcsra |= 1 << ADSC;
-            self.convert_countdown = 3 + 27 * half;
-            self.sample_at = 23 * half;
+            // The trigger resets the prescaler after three clocks of synchronization.
+            self.prescaler_count = 3u32.wrapping_neg();
+            self.start_conversion(3 + self.prescaler() / 2);
         }
         self.trigger_high = high;
     }
 
-    fn start_conversion(&mut self) {
+    /// System clocks until the following rising edge of the ADC clock.
+    fn until_adc_clock(&self) -> u32 {
+        let period = self.prescaler();
+        let phase = self.prescaler_count % period;
+        let rise = period / 2;
+        if phase < rise {
+            rise - phase
+        } else {
+            period + rise - phase
+        }
+    }
+
+    /// Start a conversion after `delay` system clocks (section 24.4).
+    fn start_conversion(&mut self, delay: u32) {
         let adc_clocks = if self.first_done {
             NORMAL_CONVERSION_ADC_CLOCKS
         } else {
             FIRST_CONVERSION_ADC_CLOCKS
         };
-        self.convert_countdown = adc_clocks * self.prescaler();
+        let period = self.prescaler();
+        self.convert_countdown = delay + adc_clocks * period;
+        self.sample_at = HALF_CLOCKS_AFTER_SAMPLE * (period / 2);
+        // The first conversion initializes the analog circuitry before it selects the input.
+        self.lock_at = NORMAL_CONVERSION_ADC_CLOCKS * period;
+        if self.convert_countdown == self.lock_at {
+            self.lock_inputs();
+        }
+    }
+
+    fn lock_inputs(&mut self) {
+        self.locked = self.admux;
+        self.lock_at = 0;
     }
 
     /// Advance the ADC by one system clock cycle.
     /// Returns true if a conversion completed on this tick.
     pub fn tick(&mut self) -> bool {
+        self.idle(1);
+        self.tick_conversion()
+    }
+
+    fn tick_conversion(&mut self) -> bool {
         if self.adcsra & (1 << ADEN) == 0 {
             // ADC disabled: abort any in-progress conversion.
             self.convert_countdown = 0;
@@ -364,12 +462,20 @@ impl AvrAdc {
             return false;
         }
         self.convert_countdown -= 1;
+        if self.convert_countdown == self.lock_at {
+            self.lock_inputs();
+        }
         if self.convert_countdown == self.sample_at && self.sample_at != 0 {
             self.held = Some(self.sample());
             self.sample_at = 0;
         }
         if self.convert_countdown == 0 {
-            self.result = self.held.take().unwrap_or_else(|| self.sample());
+            // A conversion that ends between the reads of ADCL and ADCH is lost (section 24.2).
+            if let Some(held) = self.held.take()
+                && self.read_high_latch.is_none()
+            {
+                self.result = held;
+            }
             self.first_done = true;
             self.adcsra |= 1 << ADIF; // set interrupt flag
             self.adcsra &= !(1 << ADSC); // auto-clear start bit
@@ -377,7 +483,7 @@ impl AvrAdc {
             // completion of one conversion immediately starts the next.
             if self.adcsra & (1 << ADATE) != 0 && (self.adcsrb & ADTS_MASK) == ADTS_FREE_RUNNING {
                 self.adcsra |= 1 << ADSC;
-                self.start_conversion();
+                self.start_conversion(0);
             }
             true
         } else {
@@ -445,6 +551,7 @@ impl AvrAdc {
         // break a multi-step ADCL/ADCH atomic sequence.
         if self.read_high_latch.is_none() {
             self.read_high_latch = Some(value);
+            self.result = value;
         }
     }
 
@@ -517,6 +624,7 @@ impl AvrAdc {
                 if !aden_now {
                     self.convert_countdown = 0;
                     self.sample_at = 0;
+                    self.lock_at = 0;
                     self.held = None;
                     self.first_done = false;
                     return true;
@@ -524,10 +632,11 @@ impl AvrAdc {
                 // Re-enabling after disable: next conversion is an extended one.
                 if aden_now && !aden_before {
                     self.first_done = false;
+                    self.prescaler_count = 0;
                 }
                 // Start a conversion if ADSC is set and none is in progress.
                 if new & (1 << ADSC) != 0 && !was_converting {
-                    self.start_conversion();
+                    self.start_conversion(self.until_adc_clock());
                 }
                 true
             }
@@ -543,17 +652,14 @@ impl AvrAdc {
                         self.warned_disconnect = true;
                     }
                 }
-                self.adcsrb = value;
+                self.adcsrb = value & 0x47;
                 if self.source() == 0 {
                     self.trigger_high = false;
                 }
                 true
             }
             0x7C => {
-                self.admux = value;
-                if self.voltage_channels != 0 {
-                    self.refresh_voltage_codes();
-                }
+                self.admux = value & 0xef;
                 true
             }
             0x7E => {
@@ -567,7 +673,9 @@ impl AvrAdc {
 
 impl mimop::state::RestoreState for AvrAdc {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        if self.sample_at != 0 && self.sample_at >= self.convert_countdown {
+        if self.sample_at.max(self.lock_at) != 0
+            && self.sample_at.max(self.lock_at) >= self.convert_countdown
+        {
             return Err(mimop::state::StateError::InvalidState(
                 "ADC sample time".into(),
             ));
@@ -677,7 +785,7 @@ mod tests {
         adc.set_channel_raw(0, 0x2AB);
         adc.io_write(0x7C, 0x00); // MUX = ADC0, ADLAR = 0 (right)
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(adc.io_read(0x78), Some(0xAB), "ADCL");
         assert_eq!(adc.io_read(0x79), Some(0x02), "ADCH");
     }
@@ -691,7 +799,7 @@ mod tests {
         adc.set_channel_raw(0, 0x2AB);
         adc.io_write(0x7C, 1 << ADLAR); // ADLAR=1, MUX=ADC0
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(adc.io_read(0x78), Some(0xC0), "ADCL left-adjusted");
         assert_eq!(adc.io_read(0x79), Some(0xAA), "ADCH left-adjusted");
     }
@@ -704,7 +812,7 @@ mod tests {
         // Directly check via a conversion.
         adc.io_write(0x7C, 0x03); // MUX = ADC3
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         // 512 = 0x200 → ADCL=0x00, ADCH=0x02
         assert_eq!(adc.io_read(0x78), Some(0x00));
         assert_eq!(adc.io_read(0x79), Some(0x02));
@@ -716,23 +824,23 @@ mod tests {
         adc.set_channel_input_mv(0, 1100);
         adc.io_write(0x7C, 0x40);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(adc.observable_result(), 225);
         adc.io_write(0x7C, 0xC0);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 13 * 128 + 10);
+        run_until_done(&mut adc, 14 * 128);
         assert_eq!(adc.observable_result(), 1023);
     }
 
     #[test]
     fn first_conversion_takes_25_adc_clocks() {
-        // First conversion: 25 ADC clocks * prescaler.
+        // The prescaler starts with ADEN, and the conversion at the next rising edge of its output.
         let mut adc = enabled_adc(2); // /4
         adc.set_channel_raw(0, 100);
         adc.io_write(0x7C, 0x00);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2);
         let cycles = run_until_done(&mut adc, 1000);
-        assert_eq!(cycles, 25 * 4, "first conversion = 25 ADC clocks * /4");
+        assert_eq!(cycles, 2 + 25 * 4);
     }
 
     #[test]
@@ -745,7 +853,7 @@ mod tests {
 
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2);
         let cycles = run_until_done(&mut adc, 1000);
-        assert_eq!(cycles, 13 * 4, "subsequent conversion = 13 ADC clocks * /4");
+        assert_eq!(cycles, 4 + 13 * 4, "started just after an edge");
     }
 
     #[test]
@@ -767,7 +875,7 @@ mod tests {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
         assert!(adc.io_read(0x7A).unwrap() & (1 << ADSC) != 0, "ADSC set");
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(
             adc.io_read(0x7A).unwrap() & (1 << ADSC),
             0,
@@ -780,7 +888,7 @@ mod tests {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
         assert_eq!(adc.io_read(0x7A).unwrap() & (1 << ADIF), 0, "ADIF clear");
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert!(adc.io_read(0x7A).unwrap() & (1 << ADIF) != 0, "ADIF set");
     }
 
@@ -788,7 +896,7 @@ mod tests {
     fn adif_write_1_to_clear() {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert!(adc.io_read(0x7A).unwrap() & (1 << ADIF) != 0);
         // Write 1 to ADIF to clear it (keep ADEN, drop ADSC).
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADIF) | 7);
@@ -803,7 +911,7 @@ mod tests {
     fn adif_not_cleared_by_write_0() {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert!(adc.io_read(0x7A).unwrap() & (1 << ADIF) != 0);
         // Write without ADIF bit: should NOT clear it.
         adc.io_write(0x7A, (1 << ADEN) | 7);
@@ -818,7 +926,7 @@ mod tests {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | (1 << ADIE) | 7);
         assert!(!adc.pending_irq(), "no IRQ before completion");
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert!(adc.pending_irq(), "IRQ pending after completion");
         adc.clear_irq();
         assert!(!adc.pending_irq(), "IRQ cleared");
@@ -828,19 +936,19 @@ mod tests {
     fn interrupt_not_pending_without_adie() {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7); // ADIE not set
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert!(!adc.pending_irq(), "no IRQ without ADIE");
     }
 
     #[test]
     fn atomic_read_locks_adch_until_read() {
-        // Read ADCL latches the high byte. Even if a new conversion completes
-        // before ADCH is read, ADCH reflects the latched sample.
+        // A conversion that completes between the reads of ADCL and ADCH is lost
+        // (section 24.2).
         let mut adc = enabled_adc(7);
         adc.set_channel_raw(0, 0x100); // 256 → ADCH=0x01, ADCL=0x00
         adc.io_write(0x7C, 0x00);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
 
         let low = adc.io_read(0x78).unwrap();
         assert_eq!(low, 0x00, "ADCL of 0x100");
@@ -848,15 +956,15 @@ mod tests {
         // A new conversion with a different sample completes before ADCH read.
         adc.set_channel_raw(0, 0x2FF); // 767
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
 
-        // ADCH should still reflect the latched 0x100 sample, not the new one.
         let high = adc.io_read(0x79).unwrap();
         assert_eq!(high, 0x01, "ADCH stays latched to first sample (0x100)");
 
-        // After releasing, a fresh ADCL read sees the new live result.
-        let low2 = adc.io_read(0x78).unwrap();
-        assert_eq!(low2, 0xFF, "ADCL now reflects new sample 0x2FF");
+        assert_eq!(adc.observable_result(), 0x100);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
+        run_until_done(&mut adc, 26 * 128);
+        assert_eq!(adc.io_read(0x78), Some(0xFF));
     }
 
     #[test]
@@ -886,7 +994,7 @@ mod tests {
         assert!(adc.is_converting(), "conversion still running");
 
         // The conversion must still complete and auto-clear ADSC.
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(
             adc.io_read(0x7A).unwrap() & (1 << ADSC),
             0,
@@ -908,7 +1016,7 @@ mod tests {
         adc.io_write(0x7A, (1 << ADEN) | 2); // ADSC=0 mid-conversion
         // Remaining 60 cycles should complete the original conversion.
         let remaining = run_until_done(&mut adc, 200);
-        assert_eq!(remaining, 60, "conversion completes at original deadline");
+        assert_eq!(remaining, 62, "conversion completes at original deadline");
     }
 
     #[test]
@@ -916,7 +1024,7 @@ mod tests {
         let mut adc = enabled_adc(7);
         adc.io_write(0x7C, 0x0F); // MUX = 0b1111 → GND
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(adc.io_read(0x78), Some(0x00));
         assert_eq!(adc.io_read(0x79), Some(0x00));
     }
@@ -929,12 +1037,12 @@ mod tests {
         // Convert ADC2.
         adc.io_write(0x7C, 0x02);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(adc.result, 500);
         // Switch to ADC5 and convert again.
         adc.io_write(0x7C, 0x05);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-        run_until_done(&mut adc, 25 * 128 + 10);
+        run_until_done(&mut adc, 26 * 128);
         assert_eq!(adc.result, 800);
     }
 
@@ -980,10 +1088,7 @@ mod tests {
         // ADEN | ADATE | ADSC | ADPS=2
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
 
-        // First conversion: 25 ADC clocks * /4 = 100 cycles.
-        // Then each subsequent free-running conversion: 13 * 4 = 52 cycles.
-        // Run 100 + 52 * 3 = 256 cycles, expect 4 completions total.
-        let completions = tick_and_count(&mut adc, 100 + 52 * 3);
+        let completions = tick_and_count(&mut adc, 2 + 100 + 52 * 3);
         assert_eq!(completions, 4, "free-running yields 4 conversions");
         // ADSC stays set (held high) while a conversion is in progress.
         assert!(
@@ -1003,7 +1108,7 @@ mod tests {
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
 
         // Drive first conversion to completion.
-        run_until_done(&mut adc, 25 * 4 + 10);
+        run_until_done(&mut adc, 26 * 4);
         assert!(adc.io_read(0x7A).unwrap() & (1 << ADIF) != 0);
         // Firmware clears ADIF (write-1-to-clear), preserves ADATE/ADEN/ADPS.
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADIF) | 2);
@@ -1031,7 +1136,7 @@ mod tests {
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
 
         // Complete one conversion.
-        run_until_done(&mut adc, 25 * 4 + 10);
+        run_until_done(&mut adc, 26 * 4);
         // Clear ADATE (and ADIF write-1-to-clear) but keep ADEN.
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADIF) | 2);
         // The auto-started follow-up conversion is in progress; let it finish.
@@ -1057,7 +1162,7 @@ mod tests {
         adc.io_write(0x7B, 0x01); // ADTS = 1 (Analog Comparator) — unmodeled
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
 
-        run_until_done(&mut adc, 25 * 4 + 10);
+        run_until_done(&mut adc, 26 * 4);
         // No follow-up: ADSC stays cleared and no more completions occur.
         let extra = tick_and_count(&mut adc, 1000);
         assert_eq!(extra, 0, "ADTS != 0 must not auto-trigger");
@@ -1073,7 +1178,7 @@ mod tests {
         adc.io_write(0x7C, 0x00);
         adc.io_write(0x7B, 0x00);
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2); // no ADATE
-        run_until_done(&mut adc, 25 * 4 + 10);
+        run_until_done(&mut adc, 26 * 4);
         let extra = tick_and_count(&mut adc, 1000);
         assert_eq!(extra, 0, "no auto-trigger without ADATE");
     }
@@ -1099,7 +1204,7 @@ mod tests {
             adc.set_channel_raw(0, code);
             adc.io_write(0x7C, 0x00); // MUX=ADC0, ADLAR=0
             adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | adps);
-            run_until_done(&mut adc, 25 * 128 + 10);
+            run_until_done(&mut adc, 26 * 128);
             let low = adc.io_read(0x78).unwrap() as u16;
             let high = adc.io_read(0x79).unwrap() as u16;
             prop_assert_eq!((high << 8) | low, code);
@@ -1112,21 +1217,98 @@ mod tests {
             adc.set_channel_raw(0, code);
             adc.io_write(0x7C, 1 << ADLAR);
             adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
-            run_until_done(&mut adc, 25 * 128 + 10);
+            run_until_done(&mut adc, 26 * 128);
             let low = adc.io_read(0x78).unwrap() as u16; // bits[1:0] << 6
             let high = adc.io_read(0x79).unwrap() as u16; // bits[9:2]
             let reconstructed = (high << 2) | (low >> 6);
             prop_assert_eq!(reconstructed, code);
         }
 
-        /// First conversion always takes 25*prescaler cycles; the prescaler
-        /// divisor matches the ADPS table.
+        /// The first conversion starts half an ADC clock after ADEN and takes 25 of them.
         #[test]
         fn prop_first_conversion_timing(adps in 0u8..8) {
             let mut adc = enabled_adc(adps);
             adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | adps);
-            let cycles = run_until_done(&mut adc, 25 * 128 + 10);
-            prop_assert_eq!(cycles, 25 * ADC_PRESCALER[adps as usize]);
+            let cycles = run_until_done(&mut adc, 26 * 128);
+            let period = ADC_PRESCALER[adps as usize];
+            prop_assert_eq!(cycles, period / 2 + 25 * period);
         }
+    }
+
+    /// Runs one conversion with prescaler 2 and returns its result.
+    fn convert(adc: &mut AvrAdc, admux: u8) -> u16 {
+        adc.io_write(0x7c, admux);
+        adc.io_write(0x7a, 0xc0);
+        assert!(adc.advance(52));
+        adc.observable_result()
+    }
+
+    #[test]
+    fn a_source_on_aref_is_the_reference() {
+        let mut adc = AvrAdc::new();
+        adc.set_channel_input_mv(0, 1000);
+        adc.set_aref_mv(Some(2000));
+        for refs in [0, 0x40, 0xc0] {
+            // The switch to AVCC or the amplifier cannot move the pin against the source.
+            assert_eq!(convert(&mut adc, refs), 512);
+            assert_eq!(convert(&mut adc, refs | 0b1110), 563);
+        }
+        adc.reset();
+        assert_eq!(convert(&mut adc, 0), 512, "a reset does not disconnect it");
+        adc.set_aref_mv(None);
+        assert_eq!(convert(&mut adc, 0x40), 204);
+        assert_eq!(convert(&mut adc, 0xc0), 930);
+        // Nothing holds AREF.
+        assert_eq!(convert(&mut adc, 0), 1023);
+        assert_eq!(convert(&mut adc, 0b1111), 0);
+    }
+
+    #[test]
+    fn internal_inputs_follow_the_reference() {
+        let mut adc = AvrAdc::new();
+        for (admux, code) in [
+            (0xc8, 292), // 25 °C against 1.1 V
+            (0x48, 64),
+            (0xce, 1023),
+            (0x4e, 225),
+        ] {
+            assert_eq!(convert(&mut adc, admux), code, "{admux:#x}");
+        }
+    }
+
+    #[test]
+    fn the_input_is_held_before_the_conversion_ends() {
+        // Section 24.4: 13.5 ADC clocks into the first conversion, and 1.5 into the next.
+        for (first, sample) in [(true, 1 + 27), (false, 1 + 3)] {
+            let mut adc = AvrAdc::new();
+            adc.set_channel_input_mv(0, 1000);
+            if !first {
+                convert(&mut adc, 0x40);
+            }
+            adc.io_write(0x7c, 0x40);
+            adc.io_write(0x7a, 0xc0);
+            adc.advance(sample - 1);
+            adc.set_channel_input_mv(0, 2000);
+            adc.advance(1);
+            adc.set_channel_input_mv(0, 3000);
+            adc.advance(50);
+            assert_eq!(adc.observable_result(), 409, "first: {first}");
+        }
+    }
+
+    #[test]
+    fn a_conversion_keeps_its_channel_and_reference() {
+        let mut adc = AvrAdc::new();
+        adc.set_channel_input_mv(0, 1000);
+        adc.set_channel_input_mv(1, 500);
+        // Free running with prescaler 2: 25 clocks, then 13.
+        adc.io_write(0x7c, 0x40);
+        adc.io_write(0x7a, 0xe0);
+        adc.advance(26);
+        adc.io_write(0x7c, 0xc1);
+        adc.advance(25);
+        assert_eq!(adc.observable_result(), 204, "the old selection");
+        adc.advance(26);
+        assert_eq!(adc.observable_result(), 465, "channel 1 against 1.1 V");
     }
 }

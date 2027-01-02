@@ -26,22 +26,21 @@ const RXB80: u8 = 1; // Receive Data Bit 8 (9-bit mode)
 const UCSZ02: u8 = 2; // Character Size bit 2
 const TXEN0: u8 = 3; // Transmitter Enable
 const RXEN0: u8 = 4; // Receiver Enable
+const UDRIE0: u8 = 5; // Data Register Empty Interrupt Enable
+const TXCIE0: u8 = 6; // TX Complete Interrupt Enable
 const RXCIE0: u8 = 7; // RX Complete Interrupt Enable
+/// The three flags of UCSR0A sit at the same bits as their enables in UCSR0B.
+const IRQ_MASK: u8 = 1 << RXCIE0 | 1 << TXCIE0 | 1 << UDRIE0;
 
 /// USART0 RX interrupt vector (0-indexed).
 pub const USART_RX_VECT: u32 = 18;
+pub const USART_UDRE_VECT: u32 = 19;
+pub const USART_TX_VECT: u32 = 20;
 
-/// Number of unread frames the receive buffer can hold before a data overrun.
-///
-/// The ATmega328P receiver has a two-level FIFO (datasheet §24.8): at most two
-/// completed frames can wait in the buffer to be read out of UDR0. The receive
-/// shift register is *not* an additional readable slot — it only assembles the
-/// frame currently on the wire. DOR0 is set when a new frame is fully received
-/// (the shift register would move into the buffer) while two unread frames are
-/// already buffered; that third frame is then lost. We model this as a
-/// fixed-capacity buffer of 2 frames: a frame completing when 2 are pending sets
-/// DOR0 and is discarded.
-const RX_FIFO_CAPACITY: usize = 2;
+/// Frames that wait for a read of UDR0: two in the buffer and one in the shift
+/// register. The start bit of a further frame sets DOR0 (section 20.11.2).
+/// mimop then loses this new frame, as the datasheet does not say which one is lost.
+const RX_CAPACITY: usize = 3;
 
 /// Maximum number of frames that may be in flight on the virtual RX wire.
 ///
@@ -143,12 +142,23 @@ pub struct AvrUsart {
     /// Mirrors `pl011::Uart::rx_baud_override`.
     rx_baud_override: Option<u32>,
     clock: u32,
+    /// The transmit buffer behind UDR0.
+    tx_waiting: Option<(u8, bool)>,
+    tx_shift: Option<TxFrame>,
 }
 
 /// A frame in flight on the RX wire, delivered after `cycles_left` system clocks.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
     frame: RxFrame,
+    cycles_left: u64,
+    /// It started while no space was left for it.
+    lost: bool,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct TxFrame {
+    data: (u8, bool),
     cycles_left: u64,
 }
 
@@ -169,6 +179,8 @@ impl Default for AvrUsart {
             ubrr0_programmed: false,
             rx_baud_override: None,
             clock: SYS_CLK_HZ as u32,
+            tx_waiting: None,
+            tx_shift: None,
         }
     }
 }
@@ -184,10 +196,13 @@ impl AvrUsart {
         self.ucsr0c & (1 << 5) != 0
     }
     pub(crate) fn valid_saved_state(&self) -> bool {
-        self.rx_buffer.len() <= RX_FIFO_CAPACITY
+        self.rx_buffer.len() <= RX_CAPACITY
             && self.rx_pending.len() <= RX_PENDING_CAP
             && self.tx_buffer.len() == self.tx_bit9_buffer.len()
             && self.rx_pending.iter().all(|f| f.cycles_left > 0)
+            && self.tx_shift.is_none_or(|f| f.cycles_left > 0)
+            && (self.tx_waiting.is_none() || self.tx_shift.is_some())
+            && self.tx_waiting.is_none() == (self.ucsr0a & (1 << UDRE0) != 0)
             && self.rx_baud_override.is_none_or(|baud| baud > 0)
     }
     pub(crate) fn set_clock(&mut self, hz: u32) {
@@ -210,24 +225,33 @@ impl AvrUsart {
     /// A queued receive frame commits when its front countdown reaches zero.
     /// TX is immediate in this model and has no timed state.
     pub fn next_event_in(&self) -> u64 {
+        self.next_rx_in().min(self.next_tx_in())
+    }
+    fn next_rx_in(&self) -> u64 {
         self.rx_pending
             .front()
             .map_or(u64::MAX, |frame| frame.cycles_left.max(1))
     }
+    fn next_tx_in(&self) -> u64 {
+        self.tx_shift.map_or(u64::MAX, |frame| frame.cycles_left)
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
-        self.rx_pending.is_empty()
+        self.rx_pending.is_empty() && self.tx_shift.is_none()
     }
 
-    /// Only RXCIE makes a timed receive event visible to interrupt dispatch.
+    /// Only an enabled interrupt makes the end of a frame visible to its dispatch.
     /// Window and slow-path accesses catch the USART up to the access cycle,
     /// so masked frame completions are visible before the FIFO is observed.
     pub fn next_irq_event_in(&self) -> u64 {
+        let mut next = u64::MAX;
         if self.ucsr0b & (1 << RXCIE0) != 0 {
-            self.next_event_in()
-        } else {
-            u64::MAX
+            next = self.next_rx_in();
         }
+        if self.ucsr0b & (1 << TXCIE0 | 1 << UDRIE0) != 0 {
+            next = next.min(self.next_tx_in());
+        }
+        next
     }
 
     /// Advance exactly `n` clocks, OR-ing completion events.
@@ -241,7 +265,12 @@ impl AvrUsart {
         let mut event = false;
         while n > 0 && !self.tick_idle() {
             let quiet = n.min(self.next_event_in() - 1);
-            self.rx_pending.front_mut().unwrap().cycles_left -= quiet;
+            if let Some(frame) = self.rx_pending.front_mut() {
+                frame.cycles_left -= quiet;
+            }
+            if let Some(frame) = &mut self.tx_shift {
+                frame.cycles_left -= quiet;
+            }
             n -= quiet;
             if n > 0 {
                 // tick also clocks the next queued frame on the delivery cycle;
@@ -322,7 +351,11 @@ impl AvrUsart {
         self.rx_pending.push_back(PendingRx {
             frame,
             cycles_left: self.rx_frame_cycles(),
+            lost: false,
         });
+        if self.rx_pending.len() == 1 {
+            self.begin_rx();
+        }
         RxEnqueue::Accepted
     }
 
@@ -374,42 +407,50 @@ impl AvrUsart {
         self.rx_pending.len()
     }
 
-    /// Commit a frame to the RX FIFO, applying overrun and MPCM0 semantics.
-    ///
-    /// Returns `true` if the frame was enqueued into the receive FIFO, and
-    /// `false` when it was dropped — either because RXEN0 is clear, MPCM0
-    /// filtered it out, or the FIFO was full (overrun, DOR0 set). Callers
-    /// (most notably [`tick`](AvrUsart::tick)) use this to distinguish a
-    /// genuine "frame received" event from a drop, so a false return must
-    /// not be conflated with a successful receive.
-    ///
-    /// MPCM0 (Multi-Processor Communication Mode) requires 9-bit data and
-    /// silently drops frames whose 9th bit is 0 ("data"); only frames with
-    /// `bit9=true` ("address") are committed. Datasheet §24.9: when MPCM0=1
-    /// frames received that do not contain address information will be ignored
-    /// and not put into the receive buffer. This emulation enforces the filter
-    /// only when 9-bit mode is selected — using MPCM0 outside 9-bit mode is
-    /// not a valid hardware configuration and falls back to plain reception
-    /// for backward compatibility with existing tests.
-    fn commit_rx(&mut self, frame: RxFrame) -> bool {
+    /// Receive a frame that has passed the receive shift register.
+    fn commit_rx(&mut self, mut frame: RxFrame) -> bool {
         if self.ucsr0b & (1 << RXEN0) == 0 {
             return false;
         }
-        if self.mpcm0() && self.is_9bit_mode() && !frame.bit9 {
-            // MPCM0 address filter: data frame is silently dropped (no RXC0,
-            // no DOR0, not buffered).
+        // The ninth bit or, with up to eight data bits, the first stop bit
+        // marks an address (section 20.9).
+        let address = if self.is_9bit_mode() {
+            frame.bit9
+        } else {
+            !frame.frame_error
+        };
+        if self.mpcm0() && !address {
             return false;
         }
-        if self.rx_buffer.len() >= RX_FIFO_CAPACITY {
-            // Receive buffer full: new frame is lost, data overrun.
+        if self.rx_buffer.len() >= RX_CAPACITY {
             self.ucsr0a |= 1 << DOR0;
             return false;
         }
+        frame.byte &= self.data_mask();
         self.rx_buffer.push_back(frame);
         self.ucsr0a |= 1 << RXC0;
         // The status bits visible at UDR0 belong to the frame at the front.
         self.refresh_rx_status();
         true
+    }
+
+    /// The start bit of the first frame on the wire has arrived.
+    fn begin_rx(&mut self) {
+        let full = self.rx_buffer.len() >= RX_CAPACITY;
+        if let Some(pending) = self.rx_pending.front_mut()
+            && full
+        {
+            pending.lost = true;
+            self.ucsr0a |= 1 << DOR0;
+        }
+    }
+
+    /// Characters of five to seven bits leave the upper bits of UDR0 at 0.
+    fn data_mask(&self) -> u8 {
+        match (self.ucsr0c >> 1) & 3 {
+            _ if self.ucsr0b & (1 << UCSZ02) != 0 => 0xff,
+            bits => 0xff >> (3 - bits),
+        }
     }
 
     /// Number of system clock cycles for one complete UART frame at the current
@@ -519,12 +560,60 @@ impl AvrUsart {
                 front.cycles_left -= 1;
                 break;
             }
-            let frame = self.rx_pending.pop_front().unwrap().frame;
-            if self.commit_rx(frame) {
+            let PendingRx { frame, lost, .. } = self.rx_pending.pop_front().unwrap();
+            if !lost && self.commit_rx(frame) {
+                committed = true;
+            }
+            self.begin_rx();
+        }
+        if let Some(frame) = &mut self.tx_shift {
+            frame.cycles_left -= 1;
+            if frame.cycles_left == 0 {
+                let (byte, bit9) = frame.data;
+                self.tx_buffer.push(byte);
+                self.tx_bit9_buffer.push(bit9);
+                self.tx_shift = None;
+                if let Some(data) = self.tx_waiting.take() {
+                    self.ucsr0a |= 1 << UDRE0;
+                    self.start_tx(data);
+                } else {
+                    self.ucsr0a |= 1 << TXC0;
+                }
                 committed = true;
             }
         }
         committed
+    }
+
+    fn start_tx(&mut self, data: (u8, bool)) {
+        self.tx_shift = Some(TxFrame {
+            data,
+            cycles_left: self.frame_cycles(),
+        });
+    }
+
+    #[inline(always)]
+    pub fn irq_pending(&self) -> bool {
+        self.ucsr0a & self.ucsr0b & IRQ_MASK != 0
+    }
+    /// The enabled interrupt with the lowest vector.
+    pub fn pending_vector(&self) -> Option<u32> {
+        let pending = self.ucsr0a & self.ucsr0b;
+        if pending & (1 << RXC0) != 0 {
+            Some(USART_RX_VECT)
+        } else if pending & (1 << UDRE0) != 0 {
+            Some(USART_UDRE_VECT)
+        } else if pending & (1 << TXC0) != 0 {
+            Some(USART_TX_VECT)
+        } else {
+            None
+        }
+    }
+    /// Executing the transmit complete interrupt clears its flag (section 20.7.3).
+    pub fn enter_irq(&mut self, vector: u32) {
+        if vector == USART_TX_VECT {
+            self.ucsr0a &= !(1 << TXC0);
+        }
     }
 
     /// Consume the front of the RX buffer (called when firmware reads UDR0).
@@ -533,10 +622,9 @@ impl AvrUsart {
         if let Some(frame) = self.rx_buffer.pop_front() {
             self.rx_data = frame;
         }
+        self.ucsr0a &= !(1 << DOR0);
         if self.rx_buffer.is_empty() {
             self.ucsr0a &= !(1 << RXC0);
-            // Reading the last byte also clears DOR0 (overrun condition resolved).
-            self.ucsr0a &= !(1 << DOR0);
         }
         self.refresh_rx_status();
     }
@@ -650,10 +738,14 @@ impl AvrUsart {
                 let txen = self.ucsr0b & (1 << TXEN0) != 0;
                 if txen {
                     let bit9 = self.is_9bit_mode() && (self.ucsr0b & (1 << TXB80) != 0);
-                    self.tx_buffer.push(value);
-                    self.tx_bit9_buffer.push(bit9);
-                    // Set TXC0 (transmit complete) and UDRE0 (buffer ready)
-                    self.ucsr0a |= (1 << TXC0) | (1 << UDRE0);
+                    let value = value & self.data_mask();
+                    if self.tx_shift.is_none() {
+                        self.start_tx((value, bit9));
+                    } else if self.ucsr0a & (1 << UDRE0) != 0 {
+                        self.tx_waiting = Some((value, bit9));
+                        self.ucsr0a &= !(1 << UDRE0);
+                    }
+                    // A write while the buffer is full is ignored (section 20.11.1).
                 }
                 true
             }
@@ -742,14 +834,89 @@ mod tests {
         assert!(usart.ucsr0a & (1 << UDRE0) != 0);
     }
 
+    fn send(usart: &mut AvrUsart, byte: u8) {
+        assert!(usart.ucsr0a & (1 << UDRE0) != 0);
+        usart.io_write(0xC6, byte);
+    }
+    fn finish_tx(usart: &mut AvrUsart) {
+        while usart.tx_shift.is_some() {
+            usart.tick();
+        }
+    }
+
     #[test]
     fn tx_write_when_enabled() {
         let mut usart = AvrUsart::new();
         usart.io_write(0xC1, 0x08); // TXEN0
-        usart.io_write(0xC6, b'H');
-        usart.io_write(0xC6, b'i');
-        let tx = usart.drain_tx();
-        assert_eq!(tx, b"Hi");
+        send(&mut usart, b'H');
+        send(&mut usart, b'i');
+        assert!(usart.drain_tx().is_empty());
+        finish_tx(&mut usart);
+        assert_eq!(usart.drain_tx(), b"Hi");
+    }
+
+    /// Sections 20.6.3 and 20.11.1 of the datasheet.
+    #[test]
+    fn transmission_follows_the_buffer_and_the_shift_register() {
+        let mut usart = AvrUsart::new();
+        usart.io_write(0xC4, 103); // 9600 baud at 16 MHz
+        usart.io_write(0xC1, 1 << TXEN0);
+        let frame = 16 * 104 * 10;
+        let flags = |usart: &AvrUsart| usart.ucsr0a & (1 << UDRE0 | 1 << TXC0);
+
+        send(&mut usart, b'a');
+        assert_eq!(flags(&usart), 1 << UDRE0, "moved to the shift register");
+        send(&mut usart, b'b');
+        assert_eq!(flags(&usart), 0);
+        usart.io_write(0xC6, b'x');
+
+        usart.advance(frame - 1);
+        assert_eq!((usart.drain_tx(), flags(&usart)), (vec![], 0));
+        usart.advance(1);
+        assert_eq!(
+            (usart.drain_tx(), flags(&usart)),
+            (b"a".to_vec(), 1 << UDRE0)
+        );
+        usart.advance(frame - 1);
+        assert_eq!(flags(&usart), 1 << UDRE0);
+        usart.advance(1);
+        assert_eq!(
+            (usart.drain_tx(), flags(&usart)),
+            (b"b".to_vec(), 1 << UDRE0 | 1 << TXC0)
+        );
+    }
+
+    /// Section 20.6.5: pending frames finish after TXEN is cleared.
+    #[test]
+    fn a_disabled_transmitter_finishes_its_frames() {
+        let mut usart = AvrUsart::new();
+        usart.io_write(0xC1, 1 << TXEN0);
+        send(&mut usart, b'a');
+        send(&mut usart, b'b');
+        usart.io_write(0xC1, 0);
+        usart.io_write(0xC6, b'c');
+        finish_tx(&mut usart);
+        assert_eq!(usart.drain_tx(), b"ab");
+    }
+
+    #[test]
+    fn transmit_interrupts_follow_their_flags() {
+        let mut usart = AvrUsart::new();
+        usart.io_write(0xC1, 1 << TXEN0 | 1 << TXCIE0);
+        assert_eq!(usart.pending_vector(), None);
+        assert_eq!(usart.next_irq_event_in(), u64::MAX);
+        send(&mut usart, b'a');
+        let frame = usart.frame_cycles();
+        assert_eq!(usart.next_irq_event_in(), frame);
+        usart.advance(frame);
+        assert_eq!(usart.pending_vector(), Some(USART_TX_VECT));
+        usart.io_write(0xC1, 1 << TXEN0 | 1 << TXCIE0 | 1 << UDRIE0);
+        assert_eq!(usart.pending_vector(), Some(USART_UDRE_VECT));
+        usart.enter_irq(USART_UDRE_VECT);
+        assert_eq!(usart.pending_vector(), Some(USART_UDRE_VECT));
+        usart.io_write(0xC1, 1 << TXEN0 | 1 << TXCIE0);
+        usart.enter_irq(USART_TX_VECT);
+        assert!(!usart.irq_pending());
     }
 
     #[test]
@@ -764,6 +931,7 @@ mod tests {
         let mut usart = AvrUsart::new();
         usart.io_write(0xC1, 0x08); // TXEN0
         usart.io_write(0xC6, b'A');
+        finish_tx(&mut usart);
         assert!(usart.ucsr0a & (1 << TXC0) != 0);
         usart.io_write(0xC0, 1 << TXC0);
         assert!(usart.ucsr0a & (1 << TXC0) == 0);
@@ -897,40 +1065,33 @@ mod tests {
             usart.inject_rx(b);
         }
         assert!(usart.ucsr0a & (1 << DOR0) != 0, "DOR0 should be set");
-        // Only RX_FIFO_CAPACITY bytes are retained, in order; the rest are dropped.
+        // Only RX_CAPACITY bytes are retained, in order; the rest are dropped.
         let mut out = Vec::new();
         while usart.ucsr0a & (1 << RXC0) != 0 {
             out.push(usart.io_read(0xC6).unwrap());
             usart.consume_rx();
         }
-        let expected: Vec<u8> = b"1234".iter().take(RX_FIFO_CAPACITY).copied().collect();
+        let expected: Vec<u8> = b"1234".iter().take(RX_CAPACITY).copied().collect();
         assert_eq!(out, expected);
     }
 
     #[test]
-    fn two_unread_bytes_then_third_overruns() {
-        // ATmega328P has a two-level receive FIFO (datasheet §24.8): with two
-        // bytes unread in UDR0, a third completed frame finds the buffer full,
-        // so it is lost and DOR0 is set. Only the first two bytes are readable.
+    fn three_unread_bytes_then_fourth_overruns() {
+        // The buffer holds two characters and the shift register a third, which
+        // the next start bit overwrites (section 20.7.4).
         let mut usart = rx_enabled();
         usart.inject_rx(b'1');
         usart.inject_rx(b'2');
-        assert_eq!(
-            usart.ucsr0a & (1 << DOR0),
-            0,
-            "no overrun with two buffered"
-        );
-        usart.inject_rx(b'3'); // third frame: buffer full, lost
-        assert!(
-            usart.ucsr0a & (1 << DOR0) != 0,
-            "DOR0 should set when a third frame completes with two unread"
-        );
+        usart.inject_rx(b'3');
+        assert_eq!(usart.ucsr0a & (1 << DOR0), 0, "no overrun with three");
+        usart.inject_rx(b'4');
+        assert!(usart.ucsr0a & (1 << DOR0) != 0, "the fourth is lost");
         let mut out = Vec::new();
         while usart.ucsr0a & (1 << RXC0) != 0 {
             out.push(usart.io_read(0xC6).unwrap());
             usart.consume_rx();
         }
-        assert_eq!(out, b"12", "only two bytes readable; third is lost");
+        assert_eq!(out, b"123");
     }
 
     #[test]
@@ -955,7 +1116,7 @@ mod tests {
     fn no_overrun_after_reading() {
         let mut usart = rx_enabled();
         // Fill the buffer exactly to capacity.
-        for b in 0..RX_FIFO_CAPACITY as u8 {
+        for b in 0..RX_CAPACITY as u8 {
             usart.inject_rx(b'0' + b);
         }
         // Make room by reading one, then inject one more: no overrun.
@@ -1287,6 +1448,7 @@ mod tests {
         // Frame 2: TXB8=0, byte=0x5A.
         usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02));
         usart.io_write(0xC6, 0x5A);
+        finish_tx(&mut usart);
         let frames = usart.drain_tx_9bit();
         assert_eq!(frames, vec![(0xA5, true), (0x5A, false)]);
     }
@@ -1301,6 +1463,7 @@ mod tests {
         usart.io_write(0xC1, (1 << TXEN0) | (1 << TXB80));
         assert!(!usart.is_9bit_mode(), "fixture should remain in 8-bit mode");
         usart.io_write(0xC6, 0xAA);
+        finish_tx(&mut usart);
         let frames = usart.drain_tx_9bit();
         assert_eq!(
             frames,
@@ -1320,6 +1483,7 @@ mod tests {
         usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02) | (1 << TXB80));
         usart.io_write(0xC2, 0x06);
         usart.io_write(0xC6, 0x22);
+        finish_tx(&mut usart);
         let frames = usart.drain_tx_9bit();
         assert_eq!(frames, vec![(0x11, false), (0x22, true)]);
     }
@@ -1332,6 +1496,7 @@ mod tests {
         usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02) | (1 << TXB80));
         usart.io_write(0xC2, 0x06);
         usart.io_write(0xC6, b'Q');
+        finish_tx(&mut usart);
         let bytes = usart.drain_tx();
         assert_eq!(bytes, b"Q");
         assert!(usart.drain_tx_9bit().is_empty());
@@ -1432,7 +1597,7 @@ mod tests {
         usart.io_write(0xC4, 0);
         usart.io_write(0xC5, 0);
         // Fill the FIFO synchronously to capacity.
-        for &b in b"12" {
+        for &b in b"012" {
             usart.inject_rx(b);
         }
         // Queue one more frame in flight; it must be dropped on commit (DOR0).
@@ -1482,14 +1647,14 @@ mod tests {
             for &b in &bytes {
                 usart.inject_rx(b);
             }
-            let expected: Vec<u8> = bytes.iter().take(RX_FIFO_CAPACITY).copied().collect();
+            let expected: Vec<u8> = bytes.iter().take(RX_CAPACITY).copied().collect();
             let mut out = Vec::new();
             while usart.ucsr0a & (1 << RXC0) != 0 {
                 out.push(usart.io_read(0xC6).unwrap());
                 usart.consume_rx();
             }
             prop_assert_eq!(out, expected);
-            if bytes.len() > RX_FIFO_CAPACITY {
+            if bytes.len() > RX_CAPACITY {
                 // Overrun occurred, but DOR0 is cleared once the buffer drains.
                 prop_assert_eq!(usart.ucsr0a & (1 << DOR0), 0);
             }

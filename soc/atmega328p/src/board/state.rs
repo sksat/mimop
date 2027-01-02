@@ -1,4 +1,4 @@
-//! Version 9 Arduino UNO board state.
+//! Version 10 Arduino UNO board state.
 #[cfg(test)]
 use super::ArduinoUno;
 use super::{Board, Wiring};
@@ -9,14 +9,14 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArduinoUnoState {
     soc: Atmega328pState,
     host_drive_mask: u64,
     host_drive_level: u64,
-    host_adc: [Option<u32>; 8],
+    host_adc: [Option<u32>; 9],
 }
 
 impl<W: Wiring> SaveState for Board<W> {
@@ -111,7 +111,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 9);
+        assert_eq!(SCHEMA_VERSION, 10);
         let bytes = ArduinoUno::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)

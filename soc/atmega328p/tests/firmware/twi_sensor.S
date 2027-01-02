@@ -24,6 +24,8 @@
 ;   TWINT|TWEA|TWEN               = 0xC4   (recv with ACK)
 ;   TWINT|TWSTO|TWEN              = 0x94   (STOP)
 
+#include "uart.inc"
+
 .section .text
 .global __start
 
@@ -135,30 +137,30 @@ wait_byte2:
     swap r18                    ; high → low nibble
     andi r18, 0x0F
     rcall to_hex
-    sts 0x00C6, r18             ; UDR0
+    uart_send r18             ; UDR0
 
     ; r24 low nibble
     mov r18, r24
     andi r18, 0x0F
     rcall to_hex
-    sts 0x00C6, r18
+    uart_send r18
 
     ; r25 high nibble
     mov r18, r25
     swap r18
     andi r18, 0x0F
     rcall to_hex
-    sts 0x00C6, r18
+    uart_send r18
 
     ; r25 low nibble
     mov r18, r25
     andi r18, 0x0F
     rcall to_hex
-    sts 0x00C6, r18
+    uart_send r18
 
     ; newline
     ldi r18, 0x0A
-    sts 0x00C6, r18
+    uart_send r18
 
 done:
     rjmp done

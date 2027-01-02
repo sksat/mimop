@@ -193,6 +193,9 @@ pub const AVR_OUT: InstructionSpec<AvrTestState> = InstructionSpec {
 ///   bit must be set, distinguishing "actually wrote" from "no write".
 ///   io_regs (= io_window) at index `a` must be unchanged.
 ///
+/// - **Flag registers** (TIFRx, PCIFR, EIFR): the write carries only the
+///   specified bit, because a 1 clears a flag.
+///
 /// - **Other addresses**: io_regs[a] = pre_byte op mask (set or clear).
 ///
 /// In both regimes, every other I/O byte must be unchanged.
@@ -238,11 +241,12 @@ fn check_cbi_sbi_result(
             )));
         }
     } else {
-        let expected = if is_set {
-            pre_byte | mask
+        let others = if matches!(a, 0x15..=0x17 | 0x1b | 0x1c) {
+            0
         } else {
             pre_byte & !mask
         };
+        let expected = if is_set { others | mask } else { others };
         if post.io_window[a] != expected {
             return Err(PropFailure::new_owned(format!(
                 "{} A={:#04X}, b={}: pre.io={:#04X}, expected post.io={:#04X}, got {:#04X}",

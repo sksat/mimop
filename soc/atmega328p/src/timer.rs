@@ -292,7 +292,7 @@ impl Timer8 {
         }
         match (base, addr) {
             (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xB0) => {
-                self.tccra = value;
+                self.tccra = value & 0xf3;
                 self.wave.configure(self.mode(), self.tccra, 0);
                 true
             }
@@ -322,7 +322,7 @@ impl Timer8 {
                 true
             }
             (TimerBase::Timer0, 0x6E) | (TimerBase::Timer2, 0x70) => {
-                self.timsk = value;
+                self.timsk = value & 7;
                 true
             }
             _ => false,
@@ -631,12 +631,12 @@ impl Timer16 {
     pub fn io_write(&mut self, addr: u32, value: u8) -> bool {
         match addr {
             0x80 => {
-                self.tccra = value;
+                self.tccra = value & 0xf3;
                 self.wave.configure(self.mode(), self.tccra, 0);
                 true
             }
             0x81 => {
-                self.tccrb = value;
+                self.tccrb = value & 0xdf;
                 self.wave.configure(self.mode(), self.tccra, 0);
                 true
             }
@@ -655,7 +655,10 @@ impl Timer16 {
                 true
             }
             0x86 => {
-                self.icr = (self.temp as u16) << 8 | value as u16;
+                // Writable only while ICR1 is TOP (section 16.6).
+                if matches!(self.mode().0, 8 | 10 | 12 | 14) {
+                    self.icr = (self.temp as u16) << 8 | value as u16;
+                }
                 true
             }
             0x87 => {
@@ -685,7 +688,7 @@ impl Timer16 {
                 true
             }
             0x6F => {
-                self.timsk = value;
+                self.timsk = value & 0x27;
                 true
             }
             _ => false,
