@@ -4,7 +4,6 @@
 //! pico-sdk's `_entry_point` re-enters through the boot ROM vector table.
 
 use mimop_rp2350::image_def::XIP_BASE;
-use mimop_rp2350::leniency::Leniency;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 fn minimal_elf(image: &[u8], paddr: u32, e_entry: u32) -> Vec<u8> {
@@ -63,10 +62,6 @@ fn image_def_entry_point_overrides_direct_elf_and_e_entry() {
     let elf = minimal_elf(&image_with_entry_point(), XIP_BASE, 0xDEAD_BEE1);
     let mut sys = Rp2350System::new();
     let result = sys.load_elf(&elf).expect("ELF load");
-    assert!(
-        sys.leniencies()
-            .contains(&Leniency::RomLookupIgnoresSecurity)
-    );
     assert_eq!(result.entry_point, 0x1000_0456);
     assert_eq!(result.initial_sp, 0x2008_2000);
     assert_eq!(result.vtor, XIP_BASE);
@@ -97,10 +92,6 @@ fn bare_metal_elf_keeps_direct_elf_rule() {
     let elf = minimal_elf(&xip, XIP_BASE, 0x1000_012B);
     let mut sys = Rp2350System::new();
     let result = sys.load_elf(&elf).expect("ELF load");
-    assert!(
-        !sys.leniencies()
-            .contains(&Leniency::RomLookupIgnoresSecurity)
-    );
     assert_eq!(result.entry_point, 0x1000_012A);
     assert_eq!(result.initial_sp, 0x2008_1234);
     assert_eq!(result.vtor, XIP_BASE);

@@ -2,8 +2,7 @@ use mimop::bus::MockBus;
 
 use mimop_rp2350::bootrom::{BootMode, BootRom};
 use mimop_rp2350::cpu::CpuState;
-use mimop_rp2350::cpu::ExecMode;
-use mimop_rp2350::cpu::execute::{CpuError, execute_one};
+use mimop_rp2350::cpu::execute::execute_one;
 
 #[test]
 fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
@@ -13,7 +12,6 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
         bus.load(base + offset, &hw.to_le_bytes());
     }
     let mut state = CpuState::default();
-    state.coproc.enable_security();
     state.reg.set_pc(base);
     state.reg.set_sp_main(base + 0x80);
     state.reg.r[0] = 0x2000_0120;
@@ -29,10 +27,11 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
     assert_eq!(state.reg.pc(), base + 0x40);
     state.reg.set_pc(base + 8);
     state.reg.r[1] = base + 0x40;
-    assert!(matches!(
-        execute_one(&mut state, &mut bus, &()),
-        Err(CpuError::NonSecureExecution { target }) if target == base + 0x40
-    ));
+    let mut caller = state.clone();
+    execute_one(&mut caller, &mut bus, &()).unwrap();
+    assert!(caller.is_non_secure());
+    assert_eq!(caller.reg.pc(), base + 0x40);
+    assert_eq!(caller.reg.sp_main(), 0x2000_0120);
 
     bus.load(base + 10, &0x478cu16.to_le_bytes());
     state.reg.set_pc(base + 10);
@@ -42,44 +41,14 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
     assert_eq!(state.reg.lr(), base + 13);
     state.reg.set_pc(base + 10);
     state.reg.r[1] = base + 0x40;
-    assert!(matches!(
-        execute_one(&mut state, &mut bus, &()),
-        Err(CpuError::NonSecureExecution { target }) if target == base + 0x40
-    ));
+    let mut caller = state.clone();
+    execute_one(&mut caller, &mut bus, &()).unwrap();
+    assert!(caller.is_non_secure());
+    assert_eq!(caller.reg.pc(), base + 0x40);
+    assert_eq!(caller.reg.sp_main(), 0x2000_0120);
 }
 use mimop_rp2350::errata::ErrataConfig;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
-
-#[test]
-fn non_secure_exc_return_and_fnc_return_halt_explicitly() {
-    for (target, handler) in [
-        (0xFFFF_FFB9, true),
-        (0xFFFF_FFA9, true),
-        (0xFEFF_FFFE, false),
-        (0xFEFF_FFFF, false),
-    ] {
-        let mut sys = Rp2350System::new();
-        sys.bus
-            .sram_mut()
-            .load(0x2000_0100, &0x4700u16.to_le_bytes());
-        let CpuCore::Arm(state) = &mut sys.core0 else {
-            unreachable!()
-        };
-        state.coproc.enable_security();
-        state.reg.set_pc(0x2000_0100);
-        state.reg.set_sp_main(0x2008_0000);
-        state.reg.r[0] = target;
-        if handler {
-            state.reg.set_mode(ExecMode::Handler);
-        }
-        assert!(!sys.step_one(), "target {target:#x}");
-        assert!(
-            sys.halt_reason().unwrap().contains("Non-secure execution"),
-            "target {target:#x}: {:?}",
-            sys.halt_reason()
-        );
-    }
-}
 
 fn pc(core: &CpuCore) -> u32 {
     match core {
@@ -141,13 +110,29 @@ fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::Range
         core1_waiting,
         "A{version} core1 did not wait in RCP salt loop"
     );
-    sys.run_until(mimop::time::Tick(4_000_000));
-    assert_eq!(
-        sys.halt_reason(),
-        Some("USB BOOTSEL boot (nsboot) is not modelled"),
-        "A{version} pc0={:#x}",
-        pc(&sys.core0)
-    );
+    assert_waits_for_usb_host(&mut sys, &format!("A{version}"));
+}
+
+/// The USB boot loader runs in the Non-secure state and sleeps until a host
+/// resets the bus.
+fn assert_waits_for_usb_host(sys: &mut Rp2350System, what: &str) {
+    const SIE_CTRL: u32 = 0x5011_004c;
+    const PULLUP_EN: u32 = 1 << 16;
+    let end = sys.current_tick.0 + 5_000_000;
+    while sys.current_tick.0 < end {
+        sys.run_until(mimop::time::Tick(sys.current_tick.0 + 100_000));
+        let pc = pc(&sys.core0);
+        assert_eq!(sys.halt_reason(), None, "{what} pc={pc:#x}");
+        let sie = mimop_rp2350::sysctrl::read(&sys.periph, SIE_CTRL, sys.current_tick.0);
+        if sie.is_some_and(|sie| sie & PULLUP_EN != 0) && sys.is_wfe_sleeping(0) {
+            assert!(
+                mimop_rp2350::security::is_nsboot_target(pc),
+                "{what} pc={pc:#x}"
+            );
+            return;
+        }
+    }
+    panic!("{what} pc={:#x}", pc(&sys.core0));
 }
 
 #[test]
@@ -290,7 +275,7 @@ fn real_rom_reaches_flash_boot() {
 }
 
 #[test]
-fn real_rom_bootsel_halts_explicitly() {
+fn real_rom_bootsel_waits_for_a_usb_host() {
     let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
@@ -331,17 +316,7 @@ fn real_rom_bootsel_halts_explicitly() {
         let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
         sys.set_bootsel(true);
-        for _ in 0..2_000_000 {
-            if !sys.step_one() {
-                break;
-            }
-        }
-        assert_eq!(
-            sys.halt_reason(),
-            Some("USB BOOTSEL boot (nsboot) is not modelled"),
-            "A{version} pc0={:#x}",
-            pc(&sys.core0)
-        );
+        assert_waits_for_usb_host(&mut sys, stepping);
     }
 }
 
@@ -489,8 +464,8 @@ fn rom_flash_watchdog_and_debug_reset_restore_secure_rom_cores() {
             assert_eq!(state.reg.sp_main(), rom.initial_sp_word() & !3);
             assert!(state.coproc.security.is_some());
         }
-        assert!(sys.scs0.sau.is_some());
-        assert!(sys.scs1.sau.is_some());
+        assert!(sys.scs0.security_enabled());
+        assert!(sys.scs1.security_enabled());
         assert_eq!(sys.scs0.ns_mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
         assert_eq!(sys.scs1.ns_mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
         assert!(sys.core1_is_running());
@@ -524,7 +499,7 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
             .write(0x14, 0x6b, sys.bus.xip_mut().as_mut_slice());
         sys.bus.xip_mut().load(0x1000_0100, &[0x42]);
         for scs in [&mut sys.scs0, &mut sys.scs1] {
-            scs.sau.as_mut().unwrap().write(0xdd0, 1);
+            scs.security.as_mut().unwrap().sau.write(0xdd0, 1);
             scs.ns_mpu.write(mimop_rp2350::mpu::reg::CTRL, 1);
         }
         for mpu in [&mut sys.mpu0, &mut sys.mpu1] {
@@ -551,7 +526,7 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
             );
             for _ in 0..4 {
                 assert!(sys.step_one(), "{:?}", sys.halt_reason());
-                if sys.scs0.sau.as_ref().unwrap().read(0xdd0) == 0 {
+                if sys.scs0.security.as_ref().unwrap().sau.read(0xdd0) == 0 {
                     break;
                 }
             }
@@ -566,7 +541,7 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
             assert!(state.coproc.security.is_some());
         }
         for scs in [&sys.scs0, &sys.scs1] {
-            assert_eq!(scs.sau.as_ref().unwrap().read(0xdd0), 0);
+            assert_eq!(scs.security.as_ref().unwrap().sau.read(0xdd0), 0);
             assert_eq!(scs.ns_mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
         }
         for mpu in [&sys.mpu0, &sys.mpu1] {
@@ -653,10 +628,6 @@ fn rom_flash_leniencies_follow_actual_trng_use() {
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut sys = system_with_rom(rom);
-    assert!(
-        !sys.leniencies()
-            .contains(&mimop_rp2350::leniency::Leniency::RomLookupIgnoresSecurity)
-    );
     assert!(
         !sys.leniencies()
             .contains(&mimop_rp2350::leniency::Leniency::DeterministicTrng)
@@ -823,17 +794,7 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
             .unwrap();
         let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
-        for _ in 0..5_000_000 {
-            if !sys.step_one() {
-                break;
-            }
-        }
-        assert_eq!(
-            sys.halt_reason(),
-            Some("USB BOOTSEL boot (nsboot) is not modelled"),
-            "{stepping:?} pc={:#x}",
-            pc(&sys.core0)
-        );
+        assert_waits_for_usb_host(&mut sys, stepping);
     }
 }
 

@@ -3,7 +3,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Leniency {
-    RomLookupIgnoresSecurity,
     UartFallbackClock,
     HostDrainBypassedWire,
     ResetsAccessUngated,
@@ -12,8 +11,6 @@ pub enum Leniency {
     PowmanTiming,
     AdcFixedClock,
     CoreSightDreq,
-    AccessctrlEnforcement,
-    SauAccessEnforcement,
     XipCacheUnmodelled,
     DeterministicTrng,
     DeepSleepAsSleep,
@@ -27,9 +24,6 @@ pub enum Leniency {
 impl Leniency {
     pub fn description(self) -> &'static str {
         match self {
-            Self::RomLookupIgnoresSecurity => {
-                "Secure image runs without TrustZone: TT reports Non-secure, so ROM lookups use NONSEC flags and resolve Secure-only entries"
-            }
             Self::UartFallbackClock => "UART uses 48 MHz fallback while clk_peri is unavailable",
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
@@ -48,10 +42,6 @@ impl Leniency {
             Self::CoreSightDreq => {
                 "DREQ 53 waits for externally supplied TPIU samples. Internal trace generation is unsupported"
             }
-            Self::AccessctrlEnforcement => {
-                "ACCESSCTRL enforcement is incomplete on Arm and DMA, PIO links and PIO GPIO inputs"
-            }
-            Self::SauAccessEnforcement => "SAU attribution is not enforced on memory accesses",
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
             Self::FirmwareTrace => {
@@ -86,7 +76,6 @@ impl LeniencyBits {
     }
     pub fn list(self) -> Vec<Leniency> {
         [
-            Leniency::RomLookupIgnoresSecurity,
             Leniency::UartFallbackClock,
             Leniency::HostDrainBypassedWire,
             Leniency::ResetsAccessUngated,
@@ -95,8 +84,6 @@ impl LeniencyBits {
             Leniency::PowmanTiming,
             Leniency::AdcFixedClock,
             Leniency::CoreSightDreq,
-            Leniency::AccessctrlEnforcement,
-            Leniency::SauAccessEnforcement,
             Leniency::XipCacheUnmodelled,
             Leniency::DeterministicTrng,
             Leniency::DeepSleepAsSleep,

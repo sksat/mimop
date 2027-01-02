@@ -488,6 +488,8 @@ fn rcp_fault_nmi_survives_a_later_core1_launch() {
 #[test]
 fn bootrom_style_rcp_panic_nmi_handler_stalls() {
     let (mut sys, _) = boot_nmi(&CDP_PANIC, &CDP_PANIC);
+    load(&mut sys, NMI1, &CDP_PANIC);
+    sys.scs1.write(0xD88, 0xC000);
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert_eq!(sys.scs0.vectactive(), 2);
     assert_eq!(
@@ -496,9 +498,67 @@ fn bootrom_style_rcp_panic_nmi_handler_stalls() {
     );
     assert!(!sys.step_one());
     let reason = sys.halt_reason().unwrap();
-    assert!(reason.starts_with("core0 RCP port stalled"), "{reason}");
+    assert!(reason.starts_with("core1 RCP port stalled"), "{reason}");
     assert!(reason.contains("in exception 2"), "{reason}");
     assert_eq!(core0(&mut sys).reg.pc(), NMI0);
+}
+
+/// §3.6.3: the stalled core retires nothing more. The other one runs on.
+#[test]
+fn stalled_port_holds_only_its_own_core() {
+    let (mut sys, _) = boot_nmi(&CDP_PANIC, &CDP_PANIC);
+    // adds r0, #1 ; b .-2
+    load(&mut sys, NMI1, &[0x3001, 0xE7FD]);
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    let count = core1(&mut sys).reg.r[0];
+    let mut batched = sys.fork().unwrap();
+    for _ in 0..100 {
+        assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    }
+    batched.run_until(sys.current_tick());
+    for sys in [&mut sys, &mut batched] {
+        assert_eq!(core0(sys).reg.pc(), NMI0);
+        assert!(core1(sys).reg.r[0] >= count + 30);
+    }
+    assert_eq!(core1(&mut sys).reg, core1(&mut batched).reg);
+}
+
+/// §3.6.3: the processors leave the stall when the watchdog resets them.
+#[test]
+fn watchdog_resets_stalled_cores() {
+    use mimop_rp_common::write_kind::WriteKind::{Normal, Set};
+    let (mut sys, _) = boot_nmi(&CDP_PANIC, &CDP_PANIC);
+    load(&mut sys, NMI1, &CDP_PANIC);
+    sys.scs1.write(0xD88, 0xC000);
+    let now = sys.current_tick();
+    for (address, value, kind) in [
+        (0x400d_8004, 10, Normal),
+        (0x4010_8034, 12, Normal),
+        (0x4010_8030, 1, Set),
+        (0x400d_8000, 1 << 30, Set),
+        (0x4001_8008, 0x01ff_ffff, Normal),
+        // The boot vector of the watchdog scratch registers, datasheet §5.2.4.
+        (0x400d_801c, 0xb007_c0d3, Normal),
+        (0x400d_8020, (CORE1_BASE | 1) ^ 0x4ff8_3f2d, Normal),
+        (0x400d_8024, STACK_TOP, Normal),
+        (0x400d_8028, CORE1_BASE | 1, Normal),
+    ] {
+        assert!(mimop_rp2350::sysctrl::write(
+            &mut sys.periph,
+            address,
+            value,
+            kind,
+            now.0
+        ));
+    }
+    for _ in 0..20 {
+        assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    }
+    assert!(sys.rcp.fault.is_some());
+    sys.run_until(now + mimop::time::TickDelta(3_000));
+    assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.rcp.fault, None);
+    assert_eq!(core0(&mut sys).reg.pc(), CORE1_BASE);
 }
 
 #[test]

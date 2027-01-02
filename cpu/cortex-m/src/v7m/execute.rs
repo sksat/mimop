@@ -10,6 +10,7 @@ use super::fetch_policy::{DirectFetch, FetchPolicy};
 use super::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 use super::profile::SecurityState;
 use super::profile::V7mProfile;
+use super::security::{self, SecureFaultCause};
 #[cfg(test)]
 use super::softfp;
 use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
@@ -17,10 +18,17 @@ use super::{FpExtension, MainlineArch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError<P: V7mProfile> {
-    /// VLSTM encountered a pending lazy save. Exception 7 is unavailable.
-    SecureFaultLSERR,
-    NonSecureExecution {
-        target: u32,
+    /// An instruction broke a rule of the Security Extension.
+    SecureFault(SecureFaultCause),
+    /// The floating-point registers belong to another context, whose deferred
+    /// save must happen first. With the Security Extension that may need the
+    /// other security state, so the system layer does it and runs the
+    /// instruction again.
+    FpOwnership,
+    /// MSR SP_NS with a value below the Non-secure stack limit (UFSR_NS.STKOF).
+    NonSecureStackLimit {
+        sp: u32,
+        limit: u32,
     },
     /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
     /// `Unmapped` at an address with no bus slave is a precise BusFault
@@ -651,6 +659,7 @@ fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 /// `0b01` is privileged-only (Handler mode or `CONTROL.nPRIV == 0`),
 /// anything else denies. A bus without the SCS (bare `MockBus`) reads as
 /// "FPU disabled".
+#[inline(always)]
 pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &CpuState<P>,
     bus: &mut B,
@@ -664,8 +673,8 @@ pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 }
 
 /// CONTROL.FPCA (bit 2): an FP context is active.
-pub(crate) const CONTROL_FPCA: u8 = 0x04;
-pub(crate) const CONTROL_SFPA: u8 = 8;
+pub const CONTROL_FPCA: u8 = 0x04;
+pub const CONTROL_SFPA: u8 = 8;
 
 pub(crate) const fn fp_context_mask<P: V7mProfile>() -> u8 {
     CONTROL_FPCA | if P::SECURE { CONTROL_SFPA } else { 0 }
@@ -673,6 +682,10 @@ pub(crate) const fn fp_context_mask<P: V7mProfile>() -> u8 {
 /// FPCCR / FPCAR / FPDSCR (SCB), read over the bus like CPACR and CCR.
 pub(crate) const FPCCR_ADDR: u32 = 0xE000_EF34;
 const FPCAR_ADDR: u32 = 0xE000_EF38;
+/// FPCCR of the Non-secure state, as Secure code sees it.
+const FPCCR_NS_ADDR: u32 = 0xE002_EF34;
+/// Non-secure Access Control Register; bit 10 opens the FPU.
+const NSACR_ADDR: u32 = 0xE000_ED8C;
 const FPDSCR_ADDR: u32 = 0xE000_EF3C;
 
 /// ARMv8-M `ExecuteFPCheck` for an FP instruction that passed the CPACR
@@ -704,6 +717,9 @@ pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 ) -> Result<(), CpuError<P>> {
     let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
     if fpccr & fpccr::LSPACT != 0 {
+        if state.coproc.enabled() {
+            return Err(CpuError::FpOwnership);
+        }
         preserve_fp_state(state, bus, ctx, fpccr)?;
     }
     let active = fp_context_mask::<P>();
@@ -760,8 +776,23 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     }
     // A failed write leaves FPCCR unchanged; a bus without the SCS (bare
     // `MockBus`) never gets here (it reads LSPACT = 0).
-    let _ = bus.write32(ctx, FPCCR_ADDR, fpccr_value & !fpccr::LSPACT);
+    let _ = write_fpccr(bus, ctx, fpccr_value & !fpccr::LSPACT);
     Ok(())
+}
+
+/// Write FPCCR on behalf of the hardware, also in unprivileged code.
+fn write_fpccr<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    value: u32,
+) -> Result<(), BusError> {
+    let mode = bus.set_access_mode(CpuAccessMode::LazyFp {
+        privileged: true,
+        negative_priority: true,
+    });
+    let result = bus.write32(ctx, FPCCR_ADDR, value);
+    bus.set_access_mode(mode);
+    result
 }
 
 /// The stores of [`preserve_fp_state`]: S0-S15 and FPSCR at `fpcar`,
@@ -797,20 +828,34 @@ fn secure_fp_transfer<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     rn: u8,
     load: bool,
 ) -> Result<bool, CpuError<P>> {
+    if state.is_non_secure() {
+        return Err(CpuError::UndefinedInstruction {
+            halfword: if load { 0xEC30 } else { 0xEC20 } | u16::from(rn),
+        });
+    }
     if state.control() & CONTROL_SFPA == 0 {
         return Ok(true);
     }
     if !fpu_enabled(state, bus, ctx) {
         return Err(CpuError::NoCoprocessor);
     }
-    let flags = bus.read_sysreg32(ctx, FPCCR_ADDR)?;
+    let mut flags = bus.read_sysreg32(ctx, FPCCR_ADDR)?;
+    if state.coproc.enabled() && flags & fpccr::S == 0 {
+        // VLSTM looks at the owner of the registers, VLLDM at Secure state.
+        let owner = if load {
+            0
+        } else {
+            bus.read_sysreg32(ctx, FPCCR_NS_ADDR)?
+        };
+        flags = flags & !fpccr::LSPACT | owner & fpccr::LSPACT;
+    }
     let addr = state.read_reg(rn);
     let callee = flags & fpccr::TS != 0;
     if flags & fpccr::LSPACT != 0 {
         if !load {
-            return Err(CpuError::SecureFaultLSERR);
+            return Err(CpuError::SecureFault(SecureFaultCause::LazyState));
         }
-        bus.write32(ctx, FPCCR_ADDR, flags & !fpccr::LSPACT)?;
+        write_fpccr(bus, ctx, flags & !fpccr::LSPACT)?;
     } else if !addr.is_multiple_of(8) {
         return Err(BusError::Alignment {
             address: addr,
@@ -1005,11 +1050,11 @@ pub(crate) fn eval_condition<P: V7mProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
 fn read_special_reg<P: V7mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     // DDI0403E B5.2.2 / ARMv8-M MRS: stack pointers, stack limits and the
     // mask registers read as zero from unprivileged Thread mode.
-    if matches!(sysm & 0x7f, 8..=19) && !super::coproc_access::is_privileged(state) {
-        return 0;
+    if sysm >= 0x80 && state.coproc.enabled() {
+        return security::read_ns_register(state, sysm);
     }
-    if state.coproc.enabled() && sysm >= 0x80 {
-        return state.coproc.read_ns_sysreg(sysm);
+    if matches!(sysm, 8..=19) && !super::coproc_access::is_privileged(state) {
+        return 0;
     }
     // EPSR reads as zero in every view (DDI0403E B5.2.2, DDI0553B.n C2.4.121).
     let apsr_bits = state.apsr.to_xpsr_bits();
@@ -1040,7 +1085,7 @@ fn read_special_reg<P: V7mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         17 | 18 => state.basepri as u32,
         19 => u32::from(state.faultmask), // FAULTMASK
         20 => {
-            if P::ARCH.is_v7() {
+            if P::ARCH.is_v7() || state.is_non_secure() {
                 (state.control() & 0x07) as u32
             } else {
                 state.control() as u32
@@ -1058,12 +1103,16 @@ fn read_special_reg<P: V7mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
 /// value is non-zero and numerically lower than the current value, or the
 /// current value is zero). The SoC's implemented priority width determines
 /// the RES0 bits of BASEPRI.
-fn write_special_reg<P: V7mProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
+///
+/// `may_set_fpca` is false when NSACR keeps Non-secure code from the FPU.
+fn write_special_reg<P: V7mProfile>(
+    state: &mut CpuState<P>,
+    sysm: u8,
+    mask: u8,
+    value: u32,
+    may_set_fpca: bool,
+) {
     if sysm > 3 && !(sysm == 20 && P::SECURE) && !super::coproc_access::is_privileged(state) {
-        return;
-    }
-    if state.coproc.enabled() && sysm >= 0x80 {
-        state.coproc.write_ns_sysreg(sysm, value);
         return;
     }
     match sysm {
@@ -1121,7 +1170,11 @@ fn write_special_reg<P: V7mProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8,
             } else {
                 7
             };
-            if P::SECURE {
+            if state.is_non_secure() {
+                if !may_set_fpca {
+                    mask &= !CONTROL_FPCA;
+                }
+            } else if P::SECURE {
                 mask |= CONTROL_SFPA;
             }
             let control = (state.control() & !mask) | (value as u8 & mask);
@@ -1321,10 +1374,12 @@ fn classify_high_interworking_target<P: V7mProfile>(
     value: u32,
     allow_exc_return: bool,
 ) -> Result<u32, CpuError<P>> {
-    if value & !1 == 0xFEFF_FFFE && state.coproc.enabled() {
-        return Err(CpuError::NonSecureExecution { target: value & !1 });
-    }
-    if allow_exc_return && state.mode() == ExecMode::Handler && exc_return::is_exc_return(value) {
+    if allow_exc_return
+        && (state.coproc.enabled()
+            && (security::is_fnc_return(value)
+                || state.mode() == ExecMode::Handler && value >= 0xFF00_0000)
+            || state.mode() == ExecMode::Handler && exc_return::is_exc_return(value))
+    {
         return Ok(value);
     }
     if value & 1 == 0 {
@@ -1338,7 +1393,7 @@ fn classify_high_interworking_target<P: V7mProfile>(
 /// (ARMv8-M CPS / MSR pseudocode): setting FAULTMASK is ignored while the
 /// HardFault (3) or NMI (2) handler runs. When FAULTMASK is already set the
 /// write is a no-op either way, so only the active exception matters.
-fn faultmask_settable<P: V7mProfile>(state: &CpuState<P>) -> bool {
+pub(super) fn faultmask_settable<P: V7mProfile>(state: &CpuState<P>) -> bool {
     !(state.mode() == ExecMode::Handler && matches!(state.exception_number, 2 | 3))
 }
 
@@ -1508,13 +1563,10 @@ pub struct FusedOutcome(u16);
 impl FusedOutcome {
     const FAULT: Self = Self(0x100);
 
-    pub fn exit_mask(mode: ExecMode) -> u16 {
-        let mut flags = InsnFlags::EXIT | InsnFlags::MEM;
-        if mode == ExecMode::Handler {
-            flags |= InsnFlags::MAY_WRITE_PC;
-        }
-        Self::FAULT.0 | u16::from(flags)
-    }
+    /// Outcomes that may end a quiet loop. A branch can go to EXC_RETURN in
+    /// Handler mode, and to FNC_RETURN in both modes.
+    pub const EXIT_MASK: u16 =
+        Self::FAULT.0 | (InsnFlags::EXIT | InsnFlags::MEM | InsnFlags::MAY_WRITE_PC) as u16;
 
     #[inline(always)]
     pub fn intersects(self, mask: u16) -> bool {
@@ -2452,7 +2504,7 @@ pub(crate) fn execute_hot_body<const FUSED: bool, Ctx, B: BusAccessor<Ctx>, P: V
             Ok(false)
         }
         DecodedInsn::Bxns { .. } | DecodedInsn::Blxns { .. } | DecodedInsn::Sg => {
-            execute_security(state, insn)
+            security::execute_transition(state, bus, ctx, insn)
         }
 
         // --- Thumb-32 data processing: plain binary immediate ---
@@ -2839,7 +2891,14 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 
         DecodedInsn::Msr { rn, sysm, mask } => {
             let value = state.read_reg(rn);
-            write_special_reg(state, sysm, mask, value);
+            if state.coproc.enabled() && sysm >= 0x80 {
+                security::write_ns_register(state, sysm, value)?;
+                bus.security_changed(ctx);
+                return Ok(true);
+            }
+            let may_set_fpca = !state.is_non_secure()
+                || bus.read_sysreg32(ctx, NSACR_ADDR).unwrap_or(0) & 1 << 10 != 0;
+            write_special_reg(state, sysm, mask, value, may_set_fpca);
             Ok(true)
         }
 
@@ -3345,84 +3404,12 @@ fn execute_data_proc<P: V7mProfile>(
     }
 }
 
-/// Security Extension branches are rare (the RP2350 boot ROM and NS
-/// calls); keeping them out of `execute_hot_body` keeps that match, which
-/// the fused quiet loops inline, the size it was before these instructions
-/// were decoded (dual-core `b .` loops measured +4.5 host instructions per
-/// emulated instruction with the arms inline).
-#[cold]
-#[inline(never)]
-fn execute_security<P: V7mProfile>(
-    state: &mut CpuState<P>,
-    insn: &DecodedInsn,
-) -> Result<bool, CpuError<P>> {
-    let rm = match *insn {
-        DecodedInsn::Bxns { rm } | DecodedInsn::Blxns { rm } => rm,
-        _ => return Ok(true),
-    };
-    if !state.coproc.enabled() {
-        let addr = state.read_reg(rm);
-        if matches!(insn, DecodedInsn::Bxns { .. }) {
-            bx_write_pc(state, addr)?;
-        } else {
-            if addr & 1 == 0 {
-                return Err(CpuError::InvalidState { target: addr });
-            }
-            let next = state.pc().wrapping_add(2) | 1;
-            state.set_lr(next);
-            state.set_pc(addr & !1);
-        }
-        return Ok(false);
-    }
-    let addr = state.read_reg(rm);
-    if addr & !1 == 0xFEFF_FFFE {
-        return Err(CpuError::NonSecureExecution { target: addr & !1 });
-    }
-    if addr & 1 == 0 {
-        return Err(CpuError::NonSecureExecution { target: addr & !1 });
-    }
-    if matches!(insn, DecodedInsn::Blxns { .. }) {
-        let next = state.pc().wrapping_add(2) | 1;
-        state.set_lr(next);
-    }
-    state.set_pc(addr & !1);
-    Ok(false)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::v7m::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-    struct InterworkingProfile;
-
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    struct InterworkingSecurity(bool);
-
-    impl super::SecurityState for InterworkingSecurity {
-        fn enabled(&self) -> bool {
-            self.0
-        }
-    }
-
-    impl super::V7mProfile for InterworkingProfile {
-        const ARCH: super::MainlineArch = super::MainlineArch::V8MMainline;
-        const FPU: crate::v7m::FpExtension = crate::v7m::FpExtension::FPv5Sp;
-        type CoprocState = InterworkingSecurity;
-        type CoprocFaultKind = crate::v7m::cortex_m33::CortexM33CoprocFault;
-        type Ports<'a> = ();
-
-        fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(
-            _state: &mut super::CpuState<Self>,
-            _bus: &mut B,
-            _ctx: &Ctx,
-            _ports: &mut Self::Ports<'_>,
-            _insn: &DecodedInsn,
-        ) -> Result<bool, super::CpuError<Self>> {
-            Err(super::CpuError::NoCoprocessor)
-        }
-    }
+    use crate::v7m::security::test_profile::SecurityProfile;
 
     #[test]
     fn interworking_targets_preserve_branch_and_fault_semantics() {
@@ -3447,8 +3434,8 @@ mod tests {
                         0xfeff_fffe,
                         0xfeff_ffff,
                     ] {
-                        let mut state = super::CpuState::<InterworkingProfile> {
-                            coproc: InterworkingSecurity(security),
+                        let mut state = super::CpuState::<SecurityProfile> {
+                            coproc: security.then(Default::default),
                             ..Default::default()
                         };
                         state.set_pc(BUS_BASE);
@@ -3473,11 +3460,10 @@ mod tests {
                             bus.load(BUS_BASE + 0x200, &value.to_le_bytes());
                         }
                         let result = super::execute_one(&mut state, &mut bus, &());
-                        let fnc_fault = security && value & !1 == 0xfeff_fffe;
-                        let exc_return = handler && super::exc_return::is_exc_return(value);
-                        let expected_error = if fnc_fault {
-                            Some(CpuError::NonSecureExecution { target: value & !1 })
-                        } else if value & 1 == 0 && (name == "blx" || !exc_return) {
+                        let fnc_return = security && value & !1 == 0xfeff_fffe;
+                        let exc_return =
+                            fnc_return || handler && super::exc_return::is_exc_return(value);
+                        let expected_error = if value & 1 == 0 && (name == "blx" || !exc_return) {
                             Some(CpuError::InvalidState { target: value })
                         } else {
                             None

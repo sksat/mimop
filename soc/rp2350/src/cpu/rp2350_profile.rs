@@ -4,6 +4,7 @@ use super::rcp;
 use super::v7m::decode::DecodedInsn;
 use super::v7m::execute::CpuError;
 use super::v7m::profile::{SecurityState, V7mProfile};
+use super::v7m::security::SecurityBank;
 use super::v7m::state::CpuState;
 use super::v7m::{FpExtension, MainlineArch};
 use mimop::bus::BusAccessor;
@@ -11,40 +12,37 @@ use mimop::bus::BusAccessor;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rp2350M33;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rp2350CoprocState {
     /// Double-precision coprocessor instances of this core (DCP is per
-    /// core, not shared): `[0]` = Secure instance, reached through CP4 (the
-    /// emulator runs everything as Secure, so CP4 always selects it);
-    /// `[1]` = Non-secure instance, reached through CP5. See `cpu::dcp`.
+    /// core, not shared): Secure, then Non-secure. CP4 selects the one of
+    /// the current state, CP5 always the Non-secure one. See `cpu::dcp`.
     pub dcp: [dcp::DcpState; 2],
-    pub security: Option<Box<SecurityExtState>>,
+    /// The registers of the other security state. `None` only in the
+    /// checkpoint of a dual-core quantum, which leaves them in the core.
+    pub security: Option<Box<SecurityBank>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub struct SecurityExtState {
-    ns_sysreg: [u32; 32],
-}
-
-impl Rp2350CoprocState {
-    pub fn enable_security(&mut self) {
-        self.security = Some(Box::default());
+impl Default for Rp2350CoprocState {
+    fn default() -> Self {
+        Self {
+            dcp: Default::default(),
+            security: Some(Box::default()),
+        }
     }
 }
 
 impl SecurityState for Rp2350CoprocState {
+    #[inline(always)]
+    fn bank(&self) -> Option<&SecurityBank> {
+        self.security.as_deref()
+    }
+    fn bank_mut(&mut self) -> Option<&mut SecurityBank> {
+        self.security.as_deref_mut()
+    }
+    #[inline(always)]
     fn enabled(&self) -> bool {
         self.security.is_some()
-    }
-    fn read_ns_sysreg(&self, sysm: u8) -> u32 {
-        self.security
-            .as_ref()
-            .map_or(0, |security| security.ns_sysreg[(sysm & 0x1f) as usize])
-    }
-    fn write_ns_sysreg(&mut self, sysm: u8, value: u32) {
-        if let Some(security) = &mut self.security {
-            security.ns_sysreg[(sysm & 0x1f) as usize] = value;
-        }
     }
 }
 
@@ -71,17 +69,12 @@ mod security_layout_tests {
     use super::*;
 
     #[test]
-    fn direct_elf_core_has_no_security_register_bank() {
-        let mut state = Rp2350CoprocState::default();
+    fn every_core_has_the_security_register_bank() {
+        let state = Rp2350CoprocState::default();
         assert_eq!(
             std::mem::size_of::<Rp2350CoprocState>(),
             std::mem::size_of::<[dcp::DcpState; 2]>() + std::mem::size_of::<usize>()
         );
-        assert!(!state.enabled());
-        assert!(state.security.is_none());
-        state.enable_security();
-        state.write_ns_sysreg(3, 0x1234_5678);
         assert!(state.enabled());
-        assert_eq!(state.read_ns_sysreg(3), 0x1234_5678);
     }
 }

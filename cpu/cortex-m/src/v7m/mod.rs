@@ -26,6 +26,7 @@ pub mod fp_regs;
 pub mod fused;
 pub mod pmsav7;
 pub mod profile;
+pub mod security;
 pub mod softfp;
 pub mod softfp64;
 pub mod state;

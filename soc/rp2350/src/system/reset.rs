@@ -328,15 +328,9 @@ impl Rp2350System {
         let p = &mut self.periph;
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
-            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-                core.coproc.enable_security();
-            }
             self.nvic0 = Nvic::new();
             self.mpu0 = Mpu::new();
             self.scs0 = Scs::new();
-            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-                self.scs0.sau = Some(crate::security::Sau::default());
-            }
             self.wfe_sleeping[0] = false;
             self.wfi_sleeping[0] = false;
             self.halted = false;
@@ -401,15 +395,9 @@ impl Rp2350System {
         }
         if proc1 && let CpuCore::Arm(core) = &mut self.core1 {
             *core = CpuState::default();
-            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-                core.coproc.enable_security();
-            }
             self.nvic1 = Nvic::new();
             self.mpu1 = Mpu::new();
             self.scs1 = Scs::new();
-            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-                self.scs1.sau = Some(crate::security::Sau::default());
-            }
             self.core1_running = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
             if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
                 core.reg.set_pc(rom.reset_pc());

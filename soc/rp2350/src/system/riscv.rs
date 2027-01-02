@@ -2,7 +2,7 @@
 mod bus;
 use super::*;
 use bus::HartBus;
-pub(super) use bus::permission_register;
+pub(super) use bus::{always_secure, permission_register};
 use mimop_riscv::DecodeCache;
 use mimop_riscv::hazard3::{Hart, Hazard3Config, PollRead, Priv, SleepMode, StepOutcome};
 use object::LittleEndian;
@@ -411,4 +411,38 @@ fn narrow_hart_store() {
     assert_eq!(bus.read32(&(), a).unwrap(), 0x3c3c_3c3c);
     bus.write16(&(), a + 0x4002, 0xf00d).unwrap();
     assert_eq!(bus.read32(&(), a).unwrap(), 0xf00d_0000);
+}
+
+// §10.6.2. User mode is Non-secure, and FORCE_CORE_NS makes core 1 Non-secure.
+#[test]
+fn non_secure_harts_stay_out_of_secure_blocks() {
+    const ACCESSCTRL: u32 = 0x4006_0000;
+    const NSP: u32 = 0xacce_00fe;
+    let mut sys = Rp2350System::new();
+    sys.core0 = core(0, &sys.errata);
+    sys.core1 = core(1, &sys.errata);
+    let mut effects = BusEffects::default();
+    let (_, mut bus) = sys.hart_bus(0, &mut effects);
+    for (offset, value) in [(4, 0xacce_0002), (0xa0, NSP)] {
+        bus.write32(&(), ACCESSCTRL + offset, value).unwrap();
+    }
+    for (hart, user) in [(0, false), (0, true), (1, false)] {
+        let mut effects = BusEffects::default();
+        let (_, mut bus) = sys.hart_bus(hart, &mut effects);
+        bus.data = if user { Priv::User } else { Priv::Machine };
+        let secure = hart == 0 && !user;
+        for address in [0x400e_0000, 0x4015_8000, 0x400b_0024] {
+            assert_eq!(bus.read32(&(), address).is_ok(), secure, "{address:#x}");
+        }
+        // UART0, which NSP opens to privileged code.
+        assert_eq!(bus.read32(&(), 0x4007_0018).is_ok(), !user);
+        // SPI0
+        let write = bus.write32(&(), ACCESSCTRL + 0x90, NSP);
+        assert_eq!(write.is_ok(), !user);
+        let open = bus.read32(&(), ACCESSCTRL + 0x90).unwrap() == NSP & 0xff;
+        assert_eq!(open, secure);
+        if secure {
+            bus.write32(&(), ACCESSCTRL + 0x90, 0xacce_00fc).unwrap();
+        }
+    }
 }

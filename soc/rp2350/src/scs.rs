@@ -49,6 +49,26 @@
 //! See DESIGN.md §6.1 / §10.9 for the MVP scope. RomFlash adds per-core
 //! SAU storage and the Non-secure MPU setup needed by the ROM preamble.
 
+mod banked;
+pub(crate) use banked::*;
+
+/// See [`Scs::may_be_pending`]. Not a part of the state of the core, so it is
+/// neither saved nor shown.
+#[derive(Clone, Copy)]
+struct Unchecked(bool);
+
+impl Default for Unchecked {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+impl std::fmt::Debug for Unchecked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Scs {
@@ -56,10 +76,13 @@ pub struct Scs {
     cycles: u32,
     cycle_epoch: u32,
     pub(crate) itm: crate::itm::Itm,
-    /// Secure attribution registers are visible only for RomFlash cores.
-    #[serde(default)]
-    pub sau: Option<crate::security::Sau>,
+    /// The Security Extension, which only RomFlash cores have.
+    pub security: Option<Box<ScsSecurity>>,
+    /// The MPU of the security state the core is not in.
     pub ns_mpu: crate::mpu::Mpu,
+    /// See [`Self::may_be_pending`].
+    #[serde(skip)]
+    unchecked: Unchecked,
     vtor: u32,
     aircr_prigroup: u8,
     scr: u32,
@@ -151,11 +174,8 @@ pub const OFFSET_FPDSCR: u32 = 0xF3C;
 /// HFRDY / MMRDY / BFRDY / MONRDY / SPLIMVIOL / UFRDY bits a lazy entry
 /// captures from the interrupted context (ARMv8-M `UpdateFPCCR`) for the
 /// permission and fault-escalation decisions of `PreserveFPState`.
-/// MONRDY is always captured as 0 (no DebugMonitor model).
-///
-/// RAZ/WI:
-/// - S, SFRDY, CLRONRETS, CLRONRET, LSPENS. Ownership is implicitly
-///   Secure. The S bit reads zero even with an active Secure context.
+/// S names the state that owns the saved registers, and SFRDY, CLRONRET,
+/// CLRONRETS and LSPENS act as `cpu::v7m::security` describes.
 pub use crate::cpu::v7m::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 /// ICSR (0xE000_ED04) status fields. VECTACTIVE and RETTOBASE come from
@@ -200,6 +220,8 @@ pub mod cfsr {
     pub const STKOF: u32 = 1 << 20;
     pub const UNALIGNED: u32 = 1 << 24;
     pub const DIVBYZERO: u32 = 1 << 25;
+    /// The BusFault status byte, which both security states share.
+    pub const BFSR: u32 = 0xff00;
     /// Every architecturally defined CFSR bit (the W1C set). Reserved bits
     /// are RAZ/WI.
     pub const DEFINED: u32 = IACCVIOL
@@ -225,9 +247,7 @@ pub mod cfsr {
 }
 
 /// RP2350 datasheet, SCR (0xE000_ED10), reset per core (§3.7.5).
-/// Only the Secure view exists because all execution is Secure. SLEEPDEEPS
-/// is therefore stored without effect. SCR_NS remains RAZ/WI like the
-/// other Non-secure SCB aliases.
+/// SLEEPDEEPS keeps Non-secure code from SLEEPDEEP.
 pub mod scr {
     pub const SLEEPONEXIT: u32 = 1 << 1;
     pub const SLEEPDEEP: u32 = 1 << 2;
@@ -267,13 +287,13 @@ pub mod hfsr {
     pub const DEFINED: u32 = VECTTBL | FORCED | DEBUGEVT;
 }
 
-/// SHCSR bit definitions (ARMv8-M ARM SHCSR; no Security Extension is
-/// modelled, so the SecureFault / HARDFAULTPENDED bits are RAZ/WI).
+/// SHCSR bit definitions (ARMv8-M ARM SHCSR).
 pub mod shcsr {
     pub const MEMFAULTACT: u32 = 1 << 0;
     pub const BUSFAULTACT: u32 = 1 << 1;
     pub const HARDFAULTACT: u32 = 1 << 2;
     pub const USGFAULTACT: u32 = 1 << 3;
+    pub const SECUREFAULTACT: u32 = 1 << 4;
     pub const NMIACT: u32 = 1 << 5;
     pub const SVCALLACT: u32 = 1 << 7;
     pub const MONITORACT: u32 = 1 << 8;
@@ -286,6 +306,9 @@ pub mod shcsr {
     pub const MEMFAULTENA: u32 = 1 << 16;
     pub const BUSFAULTENA: u32 = 1 << 17;
     pub const USGFAULTENA: u32 = 1 << 18;
+    pub const SECUREFAULTENA: u32 = 1 << 19;
+    pub const SECUREFAULTPENDED: u32 = 1 << 20;
+    pub const HARDFAULTPENDED: u32 = 1 << 21;
 }
 
 /// SHCSR bits software can write: the enable and pended bits. The `*ACT`
@@ -308,12 +331,12 @@ const SHPR1_MASK: u32 = 0x00F0_F0F0;
 const SHPR2_MASK: u32 = 0xF000_0000;
 const SHPR3_MASK: u32 = 0xF0F0_00F0;
 const OFFSET_CPACR: u32 = 0xD88;
+const OFFSET_NSACR: u32 = 0xD8C;
 
 // CPACR coprocessor access-control fields implemented on RP2350.
 // ARMv8-M ARM (D1.2.x CPACR): CPn = bits [2n+1:2n]. RP2350 attaches CP0
 // (GPIOC, [1:0]), CP4/CP5 (DCP, [11:8]), CP7 (RCP, [15:14]) and the FPU
-// CP10/CP11 ([23:20]); the other fields are RAZ/WI. (Secure-state shadow
-// CPACR_S / NSACR gating is out of scope; see KNOWN LIMITATIONS.)
+// CP10/CP11 ([23:20]); the other fields are RAZ/WI.
 const CPACR_IMPLEMENTED_MASK: u32 = 0x00F0_CF03;
 
 // ICSR bit fields (ARMv8-M ARM B3.2.4)
@@ -339,8 +362,18 @@ const AIRCR_PRIGROUP_MASK: u32 = 0x7 << 8;
 
 impl Default for Scs {
     fn default() -> Self {
+        let mut scs = Self::one_state();
+        scs.enable_security();
+        scs
+    }
+}
+
+impl Scs {
+    /// The registers of one security state.
+    fn one_state() -> Self {
         Self {
-            sau: None,
+            security: None,
+            unchecked: Unchecked::default(),
             ns_mpu: crate::mpu::Mpu::new(),
             dwt_ctrl: 0,
             cycles: 0,
@@ -439,22 +472,7 @@ impl Scs {
     /// Full SHCSR read value: the stored enable / pended bits plus the
     /// `*ACT` bits derived from the active-exception stack.
     pub fn shcsr(&self) -> u32 {
-        let mut v = self.shcsr;
-        for &n in &self.active {
-            v |= match n {
-                2 => shcsr::NMIACT,
-                3 => shcsr::HARDFAULTACT,
-                4 => shcsr::MEMFAULTACT,
-                5 => shcsr::BUSFAULTACT,
-                6 => shcsr::USGFAULTACT,
-                11 => shcsr::SVCALLACT,
-                12 => shcsr::MONITORACT,
-                14 => shcsr::PENDSVACT,
-                15 => shcsr::SYSTICKACT,
-                _ => 0,
-            };
-        }
-        v
+        self.shcsr | self.active_bits(false)
     }
 
     /// True when the given SHCSR enable/pended bit is set (software-owned
@@ -467,6 +485,7 @@ impl Scs {
     /// pended state of the exception it takes).
     pub fn set_shcsr_bit(&mut self, bit: u32, value: bool) {
         let bit = bit & SHCSR_WRITABLE;
+        self.unchecked = Unchecked(true);
         if value {
             self.shcsr |= bit;
         } else {
@@ -540,12 +559,12 @@ impl Scs {
 
     /// Top of the active stack (ICSR.VECTACTIVE); 0 in Thread mode.
     pub fn vectactive(&self) -> u16 {
-        self.active.last().copied().unwrap_or(0)
+        self.active.last().copied().unwrap_or(0) & !NON_SECURE_EXCEPTION
     }
 
     /// True while NMI (exception 2) is active on this core.
     pub fn nmi_active(&self) -> bool {
-        self.active.contains(&2)
+        self.active.contains(&2) || self.active.contains(&(2 | NON_SECURE_EXCEPTION))
     }
 
     pub fn push_active(&mut self, exception_number: u16) {
@@ -611,17 +630,33 @@ impl Scs {
     /// True when any system exception has pending state: NMI, PendSV,
     /// SysTick or an SHCSR *PENDED bit. Cheap pre-check for the per-tick
     /// arbitration (enable bits are not consulted).
-    #[inline]
+    #[inline(always)]
     pub fn any_system_exception_pending(&self) -> bool {
-        self.nmi_pending
-            || self.pendsv_set
-            || self.pendst_set
-            || self.shcsr
-                & (shcsr::USGFAULTPENDED
-                    | shcsr::MEMFAULTPENDED
-                    | shcsr::BUSFAULTPENDED
-                    | shcsr::SVCALLPENDED)
-                != 0
+        self.pending_in_state() | self.security.as_ref().is_some_and(|s| s.any_pending())
+    }
+
+    /// Whether a system exception can be pending or has become pending since
+    /// [`Self::note_nothing_pending`]. Evaluated after every instruction, so
+    /// it is one flag that everything that can pend an exception sets.
+    #[inline(always)]
+    pub(crate) fn may_be_pending(&self) -> bool {
+        debug_assert!(
+            self.unchecked.0 || !self.any_system_exception_pending() && !self.has_pend_edge()
+        );
+        self.unchecked.0
+    }
+
+    /// To be called when no exception is pending and no edge is left.
+    pub(crate) fn note_nothing_pending(&mut self) {
+        self.unchecked = Unchecked(false);
+    }
+
+    fn pending_in_state(&self) -> bool {
+        const PENDED: u32 = shcsr::USGFAULTPENDED
+            | shcsr::MEMFAULTPENDED
+            | shcsr::BUSFAULTPENDED
+            | shcsr::SVCALLPENDED;
+        self.nmi_pending | self.pendsv_set | self.pendst_set | (self.shcsr & PENDED != 0)
     }
 
     /// Whether NMI, PendSV or SysTick became pending since the last
@@ -633,8 +668,9 @@ impl Scs {
     /// counted, because a missed event leaves firmware asleep while an extra
     /// one only repeats its wait loop. SHCSR-pended SVCall and faults are
     /// not. Neither choice is confirmed on silicon.
+    #[inline(always)]
     pub fn has_pend_edge(&self) -> bool {
-        self.pend_edge
+        self.pend_edge | self.security.as_ref().is_some_and(|s| s.ns.pend_edge)
     }
 
     pub fn take_pend_edge(&mut self) -> bool {
@@ -648,20 +684,23 @@ impl Scs {
 
     /// Pend / unpend NMI (RCP fault, NMI_MASK routing, exception entry).
     pub fn set_nmi_pending(&mut self, value: bool) {
-        self.pend_edge |= value && !self.nmi_pending && !self.active.contains(&2);
+        self.pend_edge |= value && !self.nmi_pending && !self.nmi_active();
         self.nmi_pending = value;
+        self.unchecked = Unchecked(true);
     }
 
     /// Pend / unpend PendSV (exception entry clears it).
     pub fn set_pendsv(&mut self, value: bool) {
         self.pend_edge |= value && !self.pendsv_set && !self.active.contains(&14);
         self.pendsv_set = value;
+        self.unchecked = Unchecked(true);
     }
 
     /// Pend / unpend SysTick (exception entry clears it).
     pub fn set_pendst(&mut self, value: bool) {
         self.pend_edge |= value && !self.pendst_set && !self.active.contains(&15);
         self.pendst_set = value;
+        self.unchecked = Unchecked(true);
     }
 
     /// Group (preemption) priority of `priority` under AIRCR.PRIGROUP
@@ -742,11 +781,17 @@ impl Scs {
 
     /// Read SCS register at `offset` (relative to 0xE000E000).
     pub fn read(&self, offset: u32) -> u32 {
-        if let Some(sau) = &self.sau
-            && (0xDD0..=0xDE8).contains(&offset)
-        {
-            return sau.read(offset);
+        if let Some(security) = &self.security {
+            if (0xDD0..=0xDE8).contains(&offset) {
+                return security.sau.read(offset);
+            }
+            return self.secure_read(security, offset, self.common_read(offset));
         }
+        self.common_read(offset)
+    }
+
+    /// The bits of a register that exist without the Security Extension.
+    fn common_read(&self, offset: u32) -> u32 {
         match offset {
             0xdfc => u32::from(self.itm.trace) << 24,
             // INTLINESNUM counts 32-IRQ groups minus one.
@@ -798,11 +843,12 @@ impl Scs {
     /// Always returns `true` — anything in the SCS window is silently
     /// accepted by the MVP, even if it's not modelled.
     pub fn write(&mut self, offset: u32, value: u32) -> bool {
-        if let Some(sau) = &mut self.sau
-            && (0xDD0..=0xDE8).contains(&offset)
-        {
-            sau.write(offset, value);
-            return true;
+        if let Some(security) = &mut self.security {
+            if (0xDD0..=0xDE8).contains(&offset) {
+                security.sau.write(offset, value);
+                return true;
+            }
+            Self::secure_write(security, offset, value);
         }
         match offset {
             OFFSET_ICSR => {
@@ -846,7 +892,10 @@ impl Scs {
             OFFSET_SHPR2 => self.shpr2 = value & SHPR2_MASK,
             OFFSET_SHPR3 => self.shpr3 = value & SHPR3_MASK,
             // Enable / pended bits only; *ACT bits are derived (WI here).
-            OFFSET_SHCSR => self.shcsr = value & SHCSR_WRITABLE,
+            OFFSET_SHCSR => {
+                self.shcsr = value & SHCSR_WRITABLE;
+                self.unchecked = Unchecked(true);
+            }
             // Fault status registers: write-one-to-clear.
             OFFSET_CFSR => self.cfsr &= !(value & cfsr::DEFINED),
             OFFSET_HFSR => self.hfsr &= !(value & hfsr::DEFINED),
@@ -862,6 +911,9 @@ impl Scs {
             // implements (CP0/4/5/7/10/11) so firmware can enable them and
             // read the bits back. Unassigned fields are RAZ/WI.
             OFFSET_CPACR => self.cpacr = value & CPACR_IMPLEMENTED_MASK,
+            OFFSET_FPCCR if self.security.is_some() => {
+                self.fpccr = value & (fpccr::WRITABLE | fpccr::SECURITY);
+            }
             OFFSET_FPCCR => self.fpccr = value & (fpccr::WRITABLE | fpccr::TS),
             OFFSET_FPCAR => self.fpcar = value & FPCAR_MASK,
             OFFSET_FPDSCR => self.fpdscr = value & FPDSCR_MASK,
@@ -993,9 +1045,8 @@ mod tests {
         scs.write(OFFSET_SHPR1, 0xFFFF_FFFF);
         scs.write(OFFSET_SHPR2, 0xFFFF_FFFF);
         scs.write(OFFSET_SHPR3, 0xFFFF_FFFF);
-        // SHPR1: MemManage/BusFault/UsageFault upper nibbles; SecureFault
-        // byte RAZ (no Security Extension modelled).
-        assert_eq!(scs.read(OFFSET_SHPR1), 0x00F0_F0F0);
+        // SHPR1: SecureFault, UsageFault, BusFault, MemManage.
+        assert_eq!(scs.read(OFFSET_SHPR1), 0xF0F0_F0F0);
         // SHPR2: only SVCall [31:24].
         assert_eq!(scs.read(OFFSET_SHPR2), 0xF000_0000);
         // SHPR3: DebugMonitor [7:0], PendSV [23:16], SysTick [31:24].
@@ -1105,7 +1156,13 @@ mod tests {
     fn shcsr_enable_and_pended_bits_are_writable_act_bits_are_not() {
         let mut scs = Scs::new();
         scs.write(OFFSET_SHCSR, 0xFFFF_FFFF);
-        assert_eq!(scs.read(OFFSET_SHCSR), SHCSR_WRITABLE);
+        assert_eq!(
+            scs.read(OFFSET_SHCSR),
+            SHCSR_WRITABLE
+                | shcsr::SECUREFAULTENA
+                | shcsr::SECUREFAULTPENDED
+                | shcsr::HARDFAULTPENDED
+        );
         assert!(scs.shcsr_bit(shcsr::USGFAULTENA));
         assert!(scs.shcsr_bit(shcsr::SVCALLPENDED));
         scs.write(OFFSET_SHCSR, shcsr::USGFAULTENA);
@@ -1181,9 +1238,9 @@ mod tests {
     #[test]
     fn fp_context_registers_reset_values() {
         let scs = Scs::new();
-        // ASPEN = LSPEN = 1 (ARMv8-M FPCCR reset); LSPACT etc. 0.
-        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_0000);
-        assert_eq!(scs.fpccr(), fpccr::ASPEN | fpccr::LSPEN);
+        // ASPEN = LSPEN = S = 1; LSPACT etc. 0.
+        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_0004);
+        assert_eq!(scs.fpccr(), fpccr::ASPEN | fpccr::LSPEN | fpccr::S);
         assert_eq!(scs.read(OFFSET_FPDSCR), 0);
         assert_eq!(scs.read(OFFSET_FPCAR), 0);
     }
@@ -1199,10 +1256,9 @@ mod tests {
         assert_eq!(scs.read(OFFSET_FPCCR), fpccr::LSPEN);
         // The lazy-save state (LSPACT and the USER / THREAD / *RDY /
         // SPLIMVIOL capture bits) is software R/W, as on silicon (an RTOS
-        // may save / restore it); SFRDY and the other Security Extension
-        // bits (S, CLRONRETS, CLRONRET, LSPENS) are RAZ/WI.
+        // may save / restore it).
         scs.write(OFFSET_FPCCR, 0xFFFF_FFFF);
-        assert_eq!(scs.read(OFFSET_FPCCR), 0xC400_077B);
+        assert_eq!(scs.read(OFFSET_FPCCR), 0xFC00_07FF);
         for bit in [
             fpccr::LSPACT,
             fpccr::USER,
@@ -1213,11 +1269,6 @@ mod tests {
             fpccr::MONRDY,
             fpccr::SPLIMVIOL,
             fpccr::UFRDY,
-        ] {
-            scs.write(OFFSET_FPCCR, bit);
-            assert_eq!(scs.read(OFFSET_FPCCR), bit, "{bit:#x} must be R/W");
-        }
-        for bit in [
             fpccr::S,
             fpccr::SFRDY,
             fpccr::CLRONRETS,
@@ -1225,7 +1276,7 @@ mod tests {
             fpccr::LSPENS,
         ] {
             scs.write(OFFSET_FPCCR, bit);
-            assert_eq!(scs.read(OFFSET_FPCCR), 0, "{bit:#x} must be RAZ/WI");
+            assert_eq!(scs.read(OFFSET_FPCCR), bit, "{bit:#x} must be R/W");
         }
     }
 

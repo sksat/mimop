@@ -47,6 +47,7 @@ impl Rp2350System {
             riscv::permission_register(address)
         };
         if permission.is_some_and(|off| access.read(off) & required != required)
+            || level < 2 && riscv::always_secure(address)
             || (0x4006_0000..0x4006_8000).contains(&address)
                 && write.is_some()
                 && access.read(0) & 4 != 0
@@ -550,6 +551,23 @@ mod tests {
             .write(0x1c, 0xacce_00bf, WriteKind::Normal);
         beat(&mut sys, RAM, RAM + 4, 2);
         assert_ne!(sys.dma.read_reg(12) & (1 << 30), 0);
+    }
+
+    // §10.6.2.3 and §10.9.3. No ACCESSCTRL register opens these blocks.
+    #[test]
+    fn always_secure_blocks_need_a_secure_channel() {
+        for address in [0x400e_0000, 0x4015_8000] {
+            for (level, error) in [(0, true), (1, true), (2, false), (3, false)] {
+                let mut s = System::new();
+                s.dma.write_reg(0x480, level, WriteKind::Normal);
+                beat(&mut s, address, RAM, 2);
+                assert_eq!(
+                    s.dma.read_reg(12) & (1 << 30) != 0,
+                    error,
+                    "{address:#x} at level {level}"
+                );
+            }
+        }
     }
 }
 

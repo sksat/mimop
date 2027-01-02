@@ -27,7 +27,92 @@ fn function_access(pin: u32, func: u32) -> Option<u32> {
     })
 }
 
+/// Registers that hold four bits for each of eight pins: INTR, INTE, INTF and INTS.
+fn interrupt_pins(offset: u32) -> Option<u32> {
+    match offset {
+        0x230..0x320 => Some((offset - 0x230) / 4 % 6 * 8),
+        _ => None,
+    }
+}
+
 impl Peripherals {
+    /// §10.6.2.1: the bits of an IO or pad control register that belong to pins granted to
+    /// Non-secure code. Registers that do not belong to a pin are open.
+    pub(crate) fn gpio_register_mask(&self, address: u32) -> u32 {
+        let granted = self.gpio_ns_mask();
+        let offset = address & 0xffc;
+        let pin = |pin: u32| {
+            if (granted >> pin) & 1 != 0 {
+                u32::MAX
+            } else {
+                0
+            }
+        };
+        let interrupts = |first: u32| {
+            let pins = (granted >> first) as u32;
+            (0..8).fold(0, |mask, i| mask | (((pins >> i) & 1) * 0xf) << (4 * i))
+        };
+        match address & !0x3fff {
+            0x4002_8000 => match offset {
+                0..0x180 => pin(offset / 8),
+                0x200..0x230 => (granted >> ((offset & 4) * 8)) as u32,
+                _ => interrupt_pins(offset).map_or(u32::MAX, interrupts),
+            },
+            0x4003_0000 => match offset {
+                0..0x40 => pin(56 + offset / 8),
+                0x200..0x218 => (granted >> 56) as u32,
+                0x218..0x240 => interrupts(56),
+                _ => u32::MAX,
+            },
+            0x4003_8000 if (4..=0xc0).contains(&offset) => pin(self.ns_pad_bit(offset / 4 - 1)),
+            0x4004_0000 => match offset / 4 {
+                1 => pin(58),
+                n @ 2..=5 => pin(58 + n),
+                6 => pin(59),
+                _ => u32::MAX,
+            },
+            _ => u32::MAX,
+        }
+    }
+
+    fn ns_pad_bit(&self, pin: u32) -> u32 {
+        // D.1.1 lists physical GPIO indices in descending order.
+        if self.e3 {
+            pin + match pin {
+                0..=7 => 8,
+                8..=15 => 9,
+                16..=18 => 12,
+                19..=25 => 14,
+                26..=29 => 18,
+                _ => 0,
+            }
+        } else {
+            pin
+        }
+    }
+
+    /// The write that leaves the bits outside `mask` as they are.
+    pub(super) fn restrict_gpio_write(
+        &self,
+        address: u32,
+        mask: u32,
+        value: u32,
+        kind: WriteKind,
+    ) -> (u32, WriteKind) {
+        let offset = address & 0xfff;
+        let bank0 = self.io_bank0.contains(address);
+        let edges = if bank0 { 0x230..0x248 } else { 0x218..0x21c };
+        if kind != WriteKind::Normal || edges.contains(&offset) {
+            return (value & mask, kind);
+        }
+        let old = if bank0 {
+            self.io_bank0.read(address)
+        } else {
+            self.sysctrl.io_qspi.pins.bank.read(offset)
+        };
+        (old & !mask | value & mask, kind)
+    }
+
     pub(crate) fn filter_function(&self, pin: u32, value: u32) -> u32 {
         if self.gpio_ns_mask() & (1 << pin) != 0
             && let Some(off) = function_access(pin, value & 31)

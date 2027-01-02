@@ -1067,3 +1067,72 @@ jalr a0",
         "{reason}"
     );
 }
+
+// §3.1.1. User mode reaches the Non-secure SIO: its own spinlocks and the GPIOs that
+// ACCESSCTRL gives it, but not the platform timer. TMDS belongs to one bank at a time.
+#[test]
+fn user_mode_uses_the_nonsecure_sio() {
+    let Some(mut s) = load(
+        RAM,
+        "
+ la t0,handler
+ csrw mtvec,t0
+ li t0,0x40060000
+ li t1,2
+ sw t1,12(t0)
+ li s0,0xd0000000
+ lw a0,0x100(s0)
+ li t1,3
+ sw t1,0x18(s0)
+ li t1,1<<28
+ sw t1,0x1c0(s0)
+ sw zero,0x1c4(s0)
+ lw a1,0x1cc(s0)
+ li t1,1<<5
+ sw t1,0x190(s0)
+ li t0,0x3fffffff
+ csrw pmpaddr0,t0
+ li t0,31
+ csrw pmpcfg0,t0
+ li t1,0xacce00ff
+ li t0,0x40060000
+ sw t1,0x1c(t0)
+ sw t1,0x20(t0)
+ sw t1,0x24(t0)
+ sw t1,0x28(t0)
+ la t0,user
+ csrw mepc,t0
+ csrw mstatus,zero
+ mret
+user:
+ lw a2,0x104(s0)
+ lw a3,0x5c(s0)
+ lw a4,0x10(s0)
+ sw zero,0x1c4(s0)
+ lw a5,0x1cc(s0)
+ lw a6,0x1b0(s0)
+ li t0,0xd0020000
+ lw t1,0x5c(t0)
+handler:
+ csrr a7,mcause
+ lw s1,0x5c(s0)
+ j .",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(200));
+    assert!(!s.is_halted(), "{:?}", s.halt_reason());
+    for (name, value) in [
+        ("a0", 1),
+        ("a1", 0x1004_0100),
+        ("a2", 2),
+        ("a3", 2),
+        ("a4", 2),
+        ("a5", 0x3fff_ffff),
+        ("a6", 0),
+        ("a7", 5),
+        ("s1", 1),
+    ] {
+        reg(&s, name, value);
+    }
+}

@@ -13,7 +13,7 @@
 //! state set up directly; layer 2 runs the `fp_lazy.s` firmware.
 
 use mimop_rp2350::cpu::CpuState;
-use mimop_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr};
+use mimop_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr, hfsr};
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
@@ -207,7 +207,7 @@ fn lazy_save_bus_error_with_hfrdy_clear_locks_up() {
 #[test]
 fn fpccr_lspen_round_trips_through_the_reset_value() {
     let sys = Rp2350System::new();
-    assert_eq!(sys.scs0.read(OFFSET_FPCCR), fpccr::ASPEN | fpccr::LSPEN);
+    assert_eq!(sys.scs0.read(OFFSET_FPCCR), fpccr::RESET | fpccr::S);
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn ts_includes_callee_registers_and_clears_the_bank() {
             ],
             SFPA | FPCA,
         );
-        sys.scs0.write(OFFSET_FPCCR, fpccr::TS | lazy);
+        sys.scs0.write(OFFSET_FPCCR, fpccr::S | fpccr::TS | lazy);
         state_mut(&mut sys).reg.r[0] = AREA;
         let saved = state(&sys).reg.s;
         step(&mut sys);
@@ -277,7 +277,7 @@ fn ts_includes_callee_registers_and_clears_the_bank() {
 fn ts_exception_frame_includes_s16_to_s31() {
     for lazy in [0, fpccr::LSPEN] {
         let mut sys = setup(&[0xdf00], SFPA | FPCA);
-        sys.scs0.write(OFFSET_FPCCR, fpccr::TS | lazy);
+        sys.scs0.write(OFFSET_FPCCR, fpccr::S | fpccr::TS | lazy);
         sys.bus
             .sram_mut()
             .load(handler(11), &[0xb0, 0xee, 0x60, 0x0a, 0x70, 0x47]);
@@ -319,7 +319,7 @@ fn secure_transfer_checks_in_order() {
             assert_ne!(mem(&sys, STACK_TOP - 4) & (1 << 20), 0);
         }
         let mut sys = transfer(insn, SFPA, 0x30000000);
-        sys.scs0.write(OFFSET_FPCCR, 0);
+        sys.scs0.write(OFFSET_FPCCR, fpccr::S);
         step(&mut sys);
         assert_eq!(state(&sys).reg.exception_number, 5);
         assert_eq!(mem(&sys, STACK_TOP - 8), CODE_BASE);
@@ -341,6 +341,7 @@ fn lazy_save_and_unaligned_cancel() {
     assert_eq!(
         sys.scs0.fpccr(),
         fpccr::RESET
+            | fpccr::S
             | fpccr::LSPACT
             | fpccr::USER
             | fpccr::THREAD
@@ -362,7 +363,7 @@ fn eager_round_trip_without_aspen() {
         &[VLSTM_R0.0, VLSTM_R0.1, VLLDM_R0.0, VLLDM_R0.1],
         SFPA | FPCA,
     );
-    sys.scs0.write(OFFSET_FPCCR, 0);
+    sys.scs0.write(OFFSET_FPCCR, fpccr::S);
     state_mut(&mut sys).reg.r[0] = AREA;
     let saved = state(&sys).reg.s;
     step(&mut sys);
@@ -383,8 +384,12 @@ fn eager_round_trip_without_aspen() {
 fn vlstm_conflict_stops_before_alignment() {
     let mut sys = transfer(VLSTM_R0, SFPA, 3);
     sys.scs0.activate_lazy_fp(AREA, 0);
-    assert!(!sys.step_one());
-    assert!(sys.halt_reason().unwrap().contains("LSERR"));
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    // The save that is still due ranks above the alignment: LSERR, which
+    // escalates because SecureFault is disabled.
+    assert_eq!(state(&sys).reg.exception_number, 3);
+    assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
+    assert_eq!(sys.scs0.read(0xDE4), 0x80);
     assert_eq!(sys.scs0.cfsr(), 0);
 }
 
@@ -394,7 +399,7 @@ fn late_frame_fault_keeps_the_instruction_restartable() {
         let addr = 0x2008_2000 - 0x80;
         let mut sys = transfer(insn, SFPA | FPCA, addr);
         sys.set_fault_policy(mimop_rp2350::system::FaultPolicy::HaltBeforeDelivery);
-        sys.scs0.write(OFFSET_FPCCR, fpccr::TS);
+        sys.scs0.write(OFFSET_FPCCR, fpccr::S | fpccr::TS);
         let saved = state(&sys).reg.s;
         assert!(!sys.step_one());
         assert_eq!(state(&sys).reg.pc(), CODE_BASE);
@@ -444,7 +449,7 @@ fn asm_firmware_lazy_fp_context_preservation() {
     let thread_s = |off: u32| (0..16).map(|i| rec(off + 4 * i)).collect::<Vec<_>>();
     let fp_init: Vec<u32> = (0..16).map(|i| 0x4000_0000 + i).collect();
     assert_eq!(rec(0x7C), 0x600D_600D, "all scenarios ran");
-    let lazy = fpccr::ASPEN | fpccr::LSPEN | fpccr::LSPACT;
+    let lazy = fpccr::S | fpccr::ASPEN | fpccr::LSPEN | fpccr::LSPACT;
     let thread_capture = fpccr::THREAD | fpccr::HFRDY | fpccr::BFRDY | fpccr::UFRDY;
 
     assert_eq!(thread_s(0x240), fp_init, "CMSE caller registers");

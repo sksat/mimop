@@ -180,7 +180,8 @@ fn asm_firmware_f2_fault_scenarios() {
     assert_eq!(mem(&sys, CHK + 24), 0, "SP unchanged by the faulting PUSH");
 
     // --- S9: stacking bus error on SVC → derived BusFault STKERR (no
-    //     BFARVALID), MSP = the allocated frame, nothing stored; SVCall
+    //     BFARVALID), MSP = the allocated frame, the words up to the end of
+    //     SRAM stored; SVCall
     //     stays pending and is taken once the handler recovers.
     let r = record(&sys, 8);
     assert_eq!(r.tag, 5, "{r:x?}");
@@ -193,7 +194,7 @@ fn asm_firmware_f2_fault_scenarios() {
         FAULTS_ENA | shcsr::BUSFAULTACT | shcsr::SVCALLPENDED,
         "SVCall pending"
     );
-    assert_eq!(mem(&sys, CHK + 28), 0x5E5E_0009, "no frame word written");
+    assert_eq!(mem(&sys, CHK + 28), SRAM_END + 16, "stacked R0");
     let r = record(&sys, 9);
     assert_eq!(r.tag, 11, "{r:x?}");
     assert_eq!(r.pc, at("s9_resume"), "pended SVCall taken after recovery");
@@ -352,7 +353,7 @@ fn halt_before_delivery_covers_the_f2_causes() {
     assert!(
         sys.halt_reason()
             .unwrap()
-            .contains("exception_return bus error"),
+            .contains("UNSTKERR: return 0xfffffff9"),
         "{:?}",
         sys.halt_reason()
     );
@@ -383,24 +384,20 @@ fn deliver_unstacking_fault_on_the_full_system() {
 }
 
 #[test]
-fn hardfault_whose_stacking_fails_locks_up() {
+fn hardfault_whose_stacking_fails_still_starts() {
     // mov sp, r0 (unmapped) ; udf #0 → HardFault (UsageFault and
-    // BusFault disabled) → its frame cannot be stacked → lockup.
+    // BusFault disabled). The fault of its stacking is a HardFault too, so
+    // one handler starts for both (DerivedLateArrival).
     let mut sys = boot(&[0x4685, 0xDE00]);
     arm_mut(&mut sys).reg.r[0] = 0x3000_0100;
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
-    assert!(!sys.step_one());
-    assert!(!sys.event_register(0));
-    let lockup = sys.lockup().expect("lockup");
-    assert!(
-        matches!(lockup.cause, FaultCause::StackingBus { exception: 3, .. }),
-        "{lockup}"
-    );
-    assert_eq!(lockup.pc, CODE + 2);
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(arm(&sys).reg.pc(), stub(3));
+    assert_eq!(sys.scs0.active_stack(), &[3]);
+    assert_eq!(sys.scs0.read(0xD24) & shcsr::HARDFAULTPENDED, 0);
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR | cfsr::STKERR);
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
-    assert_eq!(arm(&sys).reg.sp_main(), 0x3000_0100, "nothing committed");
-    assert!(sys.halt_reason().unwrap().contains("STKERR"));
+    assert_eq!(arm(&sys).reg.sp_main(), 0x3000_0100 - 32, "frame allocated");
 }
 
 #[test]
@@ -457,22 +454,23 @@ fn irq_entry_stacking_failure_is_derived_or_halts_before_delivery() {
 }
 
 #[test]
-fn stack_in_space_silicon_answers_halts_instead_of_stkerr_or_unstkerr() {
-    // The stack in the XIP window (a bus slave exists on RP2350, but the
-    // emulator's exception bus view cannot write it): an emulator gap, not a
-    // firmware BusFault — same attribution as a data access there.
+fn stack_in_flash_drops_the_frame_without_a_fault() {
+    // RP2350 Table 449, WRITABLE_M0: a write to read-only XIP memory becomes a read.
     let mut sys = boot(&[B_DOT]);
     sys.scs0.write(0xD24, FAULTS_ENA);
     sys.nvic0.write_reg(0x100, 1);
     sys.nvic0.set_pending(0);
     arm_mut(&mut sys).reg.set_sp_main(0x1000_0100);
-    sys.step_one();
-    assert!(sys.is_halted());
-    assert_eq!(sys.scs0.cfsr(), 0, "no STKERR latched");
-    assert!(sys.scs0.active_stack().is_empty());
-    assert!(sys.nvic0.is_pending(0));
-    assert_eq!(arm(&sys).reg.sp_main(), 0x1000_0100);
+    let flash = sys.bus.xip().read32(0x1000_00e0);
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.cfsr(), 0);
+    assert_eq!(sys.scs0.active_stack(), &[16]);
+    assert_eq!(arm(&sys).reg.sp_main(), 0x1000_0100 - 32);
+    assert_eq!(sys.bus.xip().read32(0x1000_00e0), flash);
+}
 
+#[test]
+fn unstacking_from_an_unmodelled_block_halts_instead_of_unstkerr() {
     let mut sys = boot(&[0x4770]); // bx lr (Handler mode, SVCall active)
     sys.scs0.write(0xD24, FAULTS_ENA);
     sys.scs0.push_active(11);
@@ -481,16 +479,15 @@ fn stack_in_space_silicon_answers_halts_instead_of_stkerr_or_unstkerr() {
         s.reg.set_mode(mimop_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
         s.reg.set_lr(EXC_RETURN_THREAD_MSP);
-        s.reg.set_sp_main(0x1070_0000); // XIP beyond the flash image
+        s.reg.set_sp_main(0x4011_0000);
     }
     assert!(!sys.step_one());
     assert!(
         sys.halt_reason()
             .unwrap()
-            .contains("exception_return bus error"),
+            .contains("UNSTKERR: return 0xfffffff9"),
         "{:?}",
         sys.halt_reason()
     );
     assert_eq!(sys.scs0.cfsr(), 0, "no UNSTKERR latched");
-    assert_eq!(sys.scs0.active_stack(), &[11]);
 }

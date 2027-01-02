@@ -32,6 +32,11 @@ pub enum BusError {
     PrivilegeViolation {
         address: u32,
     },
+    /// Refused because Non-secure code addressed Secure memory. Never produced by
+    /// a bus slave; an Arm core reports it as a SecureFault.
+    SecurityViolation {
+        address: u32,
+    },
     /// Answered with a bus error: access control in front of a slave, or a slave
     /// that is in reset or has no clock. An Arm core reports it as a precise
     /// BusFault.
@@ -86,6 +91,40 @@ pub trait BusAccessor<Ctx> {
         _privileged: bool,
     ) -> Option<u32> {
         None
+    }
+    /// Whether the instruction at `address` is in Non-secure memory. Called only
+    /// by SG in Non-secure state.
+    fn is_non_secure_instruction(&self, _ctx: &Ctx, _address: u32) -> bool {
+        false
+    }
+    /// The Security Extension's rules for an access by the core, which come
+    /// before those of its MPU. `Ok(false)` means that the MPU of the current
+    /// state does not apply.
+    fn check_security(
+        &self,
+        _ctx: &Ctx,
+        _address: u32,
+        _bytes: u32,
+        _fetch: bool,
+    ) -> Result<bool, BusError> {
+        Ok(true)
+    }
+    /// The access control of the bus fabric, which comes after the MPU.
+    fn check_fabric(
+        &self,
+        _ctx: &Ctx,
+        _address: u32,
+        _privileged: bool,
+        _write: bool,
+    ) -> Result<(), BusError> {
+        Ok(())
+    }
+    /// The core entered a security state, or changed registers of the state it
+    /// is not in.
+    fn security_changed(&mut self, _ctx: &Ctx) {}
+    /// Whether the core is in Non-secure state. Called only by TT.
+    fn is_non_secure(&self, _ctx: &Ctx) -> bool {
+        false
     }
     /// Sample only on dispatch so untimed cores need no clock in the instruction loop.
     fn coprocessor_tick(&self) -> Option<u64> {

@@ -8,8 +8,7 @@
 //! - CONTROL with nPRIV / SPSEL / FPCA / SFPA
 //! - reserved FPSCR slot for the future Cortex-M33 FPU
 //!
-//! Secure-state shadow registers (PSP_S/PSP_NS, MSPLIM, …) belong to
-//! TrustZone-M and are intentionally **out of scope** here.
+//! The registers are those of the current security state.
 //!
 //! Each core carries registers for its selected architecture.
 

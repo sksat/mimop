@@ -305,10 +305,10 @@ impl Rp2350System {
         };
         let privileged = crate::cpu::coproc::is_privileged(state);
         let negative = mpu_negative_priority(mpu, state, scs);
+        let restriction = restriction(privileged, scs, &self.periph);
         let irq_mask = crate::sysexc::icsr_mask_of(state);
         let expected = QuietExpected {
             mode: state.mode(),
-            exit_mask: FusedOutcome::exit_mask(state.mode()),
             privileged,
             negative,
             irq_mask,
@@ -332,7 +332,10 @@ impl Rp2350System {
             },
             effects: &mut effects,
         };
-        let mut bus = MpuCheckedBus::new(bus, mpu, privileged, negative);
+        let mut bus = MpuCheckedBus::from_policies(
+            bus,
+            MpuPolicy::new(mpu, privileged, negative, restriction),
+        );
         let mut ports = CoprocPorts {
             rcp: Some(RcpPort {
                 rcp: &mut self.rcp,
@@ -693,9 +696,10 @@ mod tests {
 
     #[test]
     fn rollback_keeps_boxed_cpu_extensions() {
-        let mut cpu = CpuState::default();
-        cpu.coproc.enable_security();
-        cpu.observe = Some(Box::default());
+        let cpu = CpuState {
+            observe: Some(Box::default()),
+            ..Default::default()
+        };
         let mut core = CpuCore::Arm(cpu);
         let saved = checkpoint(&mut core);
         assert!(saved.observe.is_none() && saved.coproc.security.is_none());

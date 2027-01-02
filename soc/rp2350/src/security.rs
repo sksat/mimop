@@ -1,4 +1,9 @@
-//! RP2350 IDAU and the Secure SAU subset used by the mask ROM.
+//! RP2350 IDAU and SAU: which addresses are Secure, Non-secure callable or
+//! Non-secure.
+
+use mimop_cortex_m::v7m::security::SecureFaultCause;
+
+const SFARVALID: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Attribute {
@@ -25,6 +30,8 @@ pub struct Sau {
     rlar: [u32; 8],
     sfsr: u8,
     sfar: u32,
+    /// See [`Self::has_non_secure_code`].
+    non_secure_code: bool,
 }
 
 impl Sau {
@@ -51,16 +58,89 @@ impl Sau {
             0xDE8 => self.sfar = value,
             _ => {}
         }
+        self.non_secure_code = self.finds_non_secure_code();
     }
 
+    /// Record a SecureFault in SFSR and SFAR.
+    pub(crate) fn latch(&mut self, cause: SecureFaultCause) {
+        self.sfsr |= cause.sfsr();
+        if let Some(address) = cause.address() {
+            self.sfar = address;
+            self.sfsr |= SFARVALID;
+        }
+    }
+
+    /// Whether code can run in Non-secure memory: the SAU is on with a
+    /// Non-secure region outside the boot ROM, or off with ALLNS.
+    #[inline(always)]
+    pub(crate) fn has_non_secure_code(&self) -> bool {
+        self.non_secure_code
+    }
+
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.rnr < 8 && self.non_secure_code == self.finds_non_secure_code()
+    }
+
+    fn finds_non_secure_code(&self) -> bool {
+        if self.ctrl & 1 == 0 {
+            return self.ctrl & 2 != 0;
+        }
+        (0..8).any(|i| self.rlar[i] & 3 == 1 && (self.rlar[i] & !31) >= 0x1000_0000)
+    }
+
+    /// Whether code of the given state cannot run at `address`. An SG in
+    /// Non-secure callable memory is an exception to this.
+    pub(crate) fn refuses_fetch(&self, address: u32, non_secure: bool) -> bool {
+        (self.attribute_for(address, true, non_secure).attribute == Attribute::NonSecure)
+            != non_secure
+    }
+
+    /// Attribute of a data access, as Secure code sees it.
     pub fn attribute(&self, address: u32) -> Attribution {
-        let (ida, iregion, irvalid) = idau(address);
-        // Armv8-M SecurityCheck(): an IDAU-Exempt address takes the current
-        // security state and reports no region. Execution is always Secure
-        // here; pico-sdk relies on this (`tt` of address 0 reports S = 1).
-        if ida == Attribute::Exempt {
+        self.attribute_for(address, false, false)
+    }
+
+    /// Armv8-M SecurityCheck for an access by the core in the given state.
+    pub fn attribute_for(&self, address: u32, fetch: bool, non_secure: bool) -> Attribution {
+        if fetch && address >> 28 == 0xF {
             return Attribution {
                 attribute: Attribute::Secure,
+                iregion: 0,
+                irvalid: false,
+                sregion: 0,
+                srvalid: false,
+            };
+        }
+        let (ida, iregion, irvalid) = if fetch {
+            idau_fetch(address)
+        } else {
+            idau(address)
+        };
+        // The architecture exempts the PPB and fixes the instruction side of
+        // the system space whatever the SAU says.
+        let system = address >> 28 == 0xE;
+        let exempt = if fetch {
+            system
+        } else {
+            matches!(
+                address,
+                0xE000_0000..=0xE000_3FFF
+                    | 0xE000_5000..=0xE000_5FFF
+                    | 0xE000_E000..=0xE000_EFFF
+                    | 0xE002_E000..=0xE002_EFFF
+                    | 0xE004_0000..=0xE004_1FFF
+                    | 0xE00F_F000..=0xE00F_FFFF
+            )
+        };
+        // An Exempt address takes the current security state and reports no
+        // region; pico-sdk relies on it (`tt` of address 0 reports S = 1).
+        if ida == Attribute::Exempt || exempt {
+            return Attribution {
+                attribute: if non_secure {
+                    Attribute::NonSecure
+                } else {
+                    Attribute::Secure
+                },
                 iregion: 0,
                 irvalid: false,
                 sregion: 0,
@@ -111,6 +191,15 @@ impl Sau {
             sregion,
             srvalid,
         }
+    }
+}
+
+/// The instruction side of the IDAU.
+fn idau_fetch(address: u32) -> (Attribute, u8, bool) {
+    if is_nsboot_target(address) {
+        (Attribute::NonSecure, 1, true)
+    } else {
+        idau(address)
     }
 }
 

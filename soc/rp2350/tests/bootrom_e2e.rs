@@ -66,17 +66,13 @@ fn lookup_sr_returns_a_thumb_pointer_into_rom() {
 }
 
 #[test]
-fn lookup_sr_matches_nonsec_request_instead_of_faulting() {
-    // TT never reports S=1 in this emulator, so the SDK asks with NONSEC.
-    // Silicon has no 'SR' in its NONSEC table; the HLE table advertises both.
-    let found = run_lookup(0x5253, 0x10, false);
-    assert_eq!(found, bootrom::STATE_RESET_ADDR);
-}
-
-#[test]
 fn lookup_returns_null_for_unknown_code_and_wrong_flags() {
     assert_eq!(run_lookup(0x9999, 4, false), 0);
     assert_eq!(run_lookup(0x5253, bootrom::RT_FLAG_DATA, false), 0);
+    assert_eq!(
+        run_lookup(0x5253, bootrom::RT_FLAG_FUNC_ARM_NONSEC, false),
+        0
+    );
     assert_eq!(run_lookup(0, 4, false), 0, "terminator must never match");
 }
 
@@ -91,7 +87,7 @@ fn lookup_entry_returns_the_value_field_address() {
 fn unsupported_get_sys_info_flags_halt_with_function_name() {
     let addr = run_lookup(
         u16::from_le_bytes(*b"GS"),
-        bootrom::RT_FLAG_FUNC_ARM_NONSEC,
+        bootrom::RT_FLAG_FUNC_ARM_SEC,
         false,
     );
     assert_ne!(addr, 0);

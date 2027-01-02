@@ -251,7 +251,7 @@ impl Qmi {
         self.allowed_for(address, self.nonsecure)
     }
 
-    fn allowed_for(&self, address: u32, nonsecure: bool) -> bool {
+    pub(crate) fn allowed_for(&self, address: u32, nonsecure: bool) -> bool {
         match address >> 26 {
             5 => self.xip_ctrl & (16 << u32::from(nonsecure)) == 0,
             6 => !nonsecure || self.xip_ctrl & 256 != 0,

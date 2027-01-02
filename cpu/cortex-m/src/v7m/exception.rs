@@ -52,7 +52,7 @@
 //!   raises NOCP when the returned-to context has no FP access) and
 //!   before eager FP stacking (`PushStack`'s `CheckCPEnabled`).
 //! - PSP-driven Thread mode swap on entry
-//! - TrustZone secure / non-secure stacking and FNC_RETURN handling
+//! - Security states, which `super::security` adds for the cores that have them
 //! - Tail-chaining and late arrival optimisations
 
 use super::exc_return::EXC_RETURN_FTYPE_BIT;

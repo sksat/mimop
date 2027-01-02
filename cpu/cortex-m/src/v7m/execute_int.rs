@@ -298,6 +298,11 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
             alt,
             unpriv,
         } => {
+            if alt && state.is_non_secure() {
+                return Err(CpuError::UndefinedInstruction {
+                    halfword: 0xE840 | u16::from(rn),
+                });
+            }
             let address = state.read_reg(rn);
             let resp = bus
                 .tt_attribution(
@@ -374,10 +379,9 @@ fn shifted<P: V7mProfile>(state: &CpuState<P>, rn: u8, shift_type: ShiftType, am
 ///   reports R = RW = 0. Execute-never is not a TT permission;
 /// * S, SREGION, SRVALID, IREGION, IRVALID, NSR, NSRW = 0.
 ///
-/// TTA/TTAT are architecturally UNDEFINED without the Security Extension
-/// (and Secure-only with it). This emulator models neither SAU nor
-/// security states, so A is accepted and
-/// only affects the privilege gate above (never halts).
+/// This is the answer of a core without the Security Extension. TTA/TTAT are
+/// architecturally UNDEFINED there. A is accepted and only affects the
+/// privilege gate above (never halts).
 fn tt_response<P: V7mProfile>(state: &CpuState<P>, address: u32, alt: bool, unpriv: bool) -> u32 {
     const R: u32 = 1 << 18;
     const RW: u32 = 1 << 19;

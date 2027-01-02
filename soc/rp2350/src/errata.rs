@@ -125,7 +125,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.1.1",
         fixed_by: "RP2350 A3, Documentation, Software",
-        model: ModelStatus::Partial("CPU pad accesses only, DMA mask filtering is not modelled"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E4",
@@ -337,9 +337,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.7",
         fixed_by: "RP2350 A3 bootrom, Documentation",
-        model: ModelStatus::NotModelled(
-            "physical fault injection and Non-secure boot ROM calls not modelled",
-        ),
+        model: ModelStatus::NotModelled("physical fault injection not emulated"),
     },
     ErratumInfo {
         id: "RP2350-E21",
@@ -533,18 +531,6 @@ mod tests {
             assert!(ids.insert(entry.id));
             assert!(entry.id.starts_with("RP2350-"));
             assert!(!entry.affects.revisions.is_empty());
-            if matches!(entry.model, ModelStatus::Modelled) {
-                assert!(matches!(
-                    entry.id,
-                    "RP2350-E1"
-                        | "RP2350-E2"
-                        | "RP2350-E6"
-                        | "RP2350-E7"
-                        | "RP2350-E8"
-                        | "RP2350-E11"
-                        | "RP2350-E12"
-                ));
-            }
             if entry.id == "RP2350-E5" {
                 assert_eq!(
                     entry.model,

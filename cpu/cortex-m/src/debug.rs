@@ -287,8 +287,9 @@ pub trait DapTarget: Sized {
     fn csw(&self, _ap: u8, csw: u32) -> u32 {
         csw
     }
-    /// Whether the access port may issue a transfer with the attributes in `csw`.
-    fn permits(&self, _ap: u8, _csw: u32, _addr: u32) -> bool {
+    /// Whether the access port may issue a transfer with the attributes in `csw`. The
+    /// transfer itself follows.
+    fn permits(&mut self, _ap: u8, _csw: u32, _addr: u32) -> bool {
         true
     }
     fn read(&mut self, ap: u8, addr: u32, data: &mut [u8]) -> bool {

@@ -51,6 +51,9 @@ pub mod dhcsr {
 pub mod dcrsr {
     pub const REGSEL_FP_MASK: u32 = 0x7f;
     pub const SPECIAL: u16 = 0x14;
+    /// The same registers of one security state (Armv8-M).
+    pub const SPECIAL_S: u16 = 0x22;
+    pub const SPECIAL_NS: u16 = 0x23;
     pub const REGWNR: u32 = 1 << 16;
     /// REGSEL field: bits `[4:0]` on cores without FP (5 bits, max 31).
     /// FP register transfers extend this to bits `[6:0]`.

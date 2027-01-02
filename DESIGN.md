@@ -144,7 +144,7 @@ RP2040 ROM のソース (raspberrypi/pico-bootrom-rp2040) は大部分が BSD-3-
 
 RP2350 の RomFlash は、利用者が渡す 32 KiB の公式 A2/A3/A4 mask ROM を両 core の reset vector から実行し、QMI と SPI NOR flash を通じて pico-sdk の unsigned Secure Arm と RISC-V の IMAGE_DEF image を起動する。既定の DirectElf は従来の HLE ROM と ELF からの直接起動を保つ。ROM のソース (`raspberrypi/pico-bootrom-rp2350` と `armulet`・`sweet-b`) は BSD-3-Clause で、image は repository と状態ファイルに含めない。`scripts/fetch-rp2350-bootrom.sh` は release の `bootrom-combined.bin` を取得し、A2 `196c503fbb17b2ad21a1f496574786af698f9376af9a5f79e5e75293c9e12191`、A3 `da42e8038df6c4b10c5b399283ff378212eefa9fdaa71238c8692c60ee5e148c`、A4 `c5f9c48c6539f043c423344a53ceaea3774dd1e4c337af49da741a5d259c84bc` の SHA-256 で検証する。ROM の version byte は選択した `--revision` と一致しなければならない。
 
-RomFlash に限り、core ごとの SAU、RP2350 の固定 IDAU map、Secure MPU を参照する TT と Secure 状態での SG・BXNS・BLXNS を扱う。IDAU-Exempt address の TT は現在の Secure 状態を返し、pico-sdk の `pico_processor_state_is_nonsecure()` の判定を通す。Non-secure 状態への遷移 (BXNS/BLXNS、EXC_RETURN、FNC_RETURN) は理由を示して停止する。DirectElf の TT の結果は変えない。SAU によるアクセス制限は未実装。
+Arm core は core ごとの SAU、RP2350 の固定 IDAU map、両状態の MPU で属性と権限を決める ([RP2350 の Non-secure 実行](#rp2350-の-non-secure-実行))。IDAU-Exempt address の TT は現在の Secure 状態を返し、pico-sdk の `pico_processor_state_is_nonsecure()` の判定を通す。
 
 RP2350 の ACCESSCTRL、POWMAN、TRNG、SHA-256、OTP、ROSC、glitch detector は DirectElf と RomFlash の両方で同じ MMIO と reset domain を使う。前者は署名なしの image への引き渡し直後を初期状態とする。ROSC は起動済み (CTRL が `0xaa0`、STATUS が `0x80011000`、§7.4.1・§8.3) で、STATUS の CLR alias (`0x400eb01c`) で BADWRITE を消せる。POWMAN (§6.4) は実 ROM の引き渡し時と同じ STATE=0、BOOTDIS=0 とし、ほかは reset 値とする。ACCESSCTRL (§10.6) は LOCK=4 などの reset 値を保つ。Hazard3 はバスアクセスの権限を判定し、Arm と DMA は USBCTRL と XIP で判定する。OTP (§13) は未書き込み、glitch detector (§10.9) は無効、TRNG と SHA-256 (§12.12・§12.13) は reset 状態から始める。
 
@@ -4846,21 +4846,25 @@ F1・F4 と G0・L4・H7 で異なるアドレス照合、バイト制御、割�
 共通化する。調停は上位ビットから比較し、同じバイトを送った場合も接続先には
 一度だけ渡す。クロック伸長中の転送と未取得の応答も保存する。
 
-## RP2350 の Non-secure 実行（設計案）
+## RP2350 の Non-secure 実行
 
-コアごとに現在のセキュリティ状態と S/NS の MSP、PSP、各リミット、CONTROL、
-割り込みマスクを保存する。SysTick、MPU、VTOR も分け、外部 IRQ の宛先は
-NVIC_ITNS で選ぶ。GDB の secext と MEM-AP の DSCSR は同じバンクを参照する。
+Security Extension は起動方法によらず常に働く。SAU が無効の間はすべてのアドレスが Secure なので、TrustZone を使わない firmware の動作は変わらない。
 
-命令フェッチとデータ転送は SAU と IDAU で属性を決め、該当 MPU と
-ACCESSCTRL を通す。NS からの入口は NSC 内の SG に限る。BXNS、BLXNS、
-FNC_RETURN と例外の入退場では遷移先とスタックフレームを検証してから状態を
-切り替える。不正な遷移は SecureFault に送る。EXC_RETURN の復元時には
-退避元のバンクと遅延 FP 保存の所有者を照合し、未保存の値を NS に渡さない。
+現在の状態のレジスタは従来どおり `CpuState` と SCS に置き、もう一方の状態の分 (MSP、PSP、各リミット、CONTROL、割り込みマスク、SysTick、MPU、VTOR、CCR など) は控えの組に置く。状態が変わるときに両者を入れ替えるため、命令の実行と SCS の読み書きは状態を調べずに済む。外部 IRQ の宛先は NVIC_ITNS で選び、DSCSR は SCS の転送で見える組を選ぶ。
 
-Secure 専用の従来経路はブロック入口で選ぶ。属性変更や状態遷移でブロックを
-終了し、デコード済み命令の再利用時も実行権限を確認する。保存状態には
-両バンク、例外の復帰情報、遅延保存中の FP 状態を含める。
+命令フェッチとデータ転送は、SAU と IDAU で属性を決め、該当する MPU、ACCESSCTRL の順に検査する。Non-secure からの入口は NSC 領域の SG に限る。BXNS、BLXNS、FNC_RETURN、例外の入退場は、遷移先とスタックフレームを検証してから状態を切り替え、不正な遷移を SecureFault にする。未保存の FP の値は Non-secure に渡さず、退避は値を持つ側の状態で行う。
+
+基本ブロックの実行は、制限がない状態と、いまの状態で許される範囲とを入口で選ぶ。属性の変更と状態遷移はブロックを終える。
+
+SIO は転送の属性で Secure と Non-secure の組を選ぶ。IO、割り込み、pad のレジスタは、Non-secure の転送に対して GPIO_NSMASK にないピンの bit を 0 と読ませ、書き込みを無視する。この制限はコア、hart、DMA、デバッガに共通である。
+
+検証には次の 3 つを使う。
+
+* `soc/rp2350/tests/trustzone.rs`: `trustzone.s` が状態間の呼び出し、両状態の例外、スタックの封印、遅延 FP 退避、各 SecureFault を Armv8-M Arm ARM の擬似コードと比べる。1 命令ずつの実行、まとめた実行、途中で保存と復元をした実行が一致することも確かめる。
+* `soc/rp2350/tests/usb_boot.rs`: 実物の boot ROM が Non-secure で動かす nsboot に、UF2 の複写と PICOBOOT の命令を USB で送る。
+* GDB と LLDB で両状態のレジスタ、breakpoint、状態をまたぐ backtrace を確かめた。
+
+SG の命令フェッチに対する Secure MPU の検査では、優先度が負の例外の中でも HFNMIENA を見ない。
 
 ## ボード定義
 

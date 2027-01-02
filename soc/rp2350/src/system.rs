@@ -5,6 +5,7 @@
 
 mod block_bus;
 mod dual_quantum;
+mod frame_bus;
 pub(crate) mod gate;
 mod gpio_access;
 mod observe;
@@ -58,15 +59,16 @@ use crate::hstx::{
 };
 use crate::image_def;
 use crate::leniency::Leniency;
-use crate::mpu::{Mpu, MpuCheckedBus};
+use crate::mpu::{Mpu, MpuCheckedBus, MpuPolicy, Restriction};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
 use crate::sio::{SIO_IRQ_FIFO, Sio, SioWriteEffect};
 use crate::sysctrl::{self, SysCtrl};
-use crate::sysexc::Lockup;
+use crate::sysexc::{Lockup, security::SecureCore};
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
+use frame_bus::FrameBus;
 
 #[path = "system/apb.rs"]
 mod apb;
@@ -90,7 +92,6 @@ struct PollFfBackoff {
 
 struct QuietExpected {
     mode: crate::cpu::ExecMode,
-    exit_mask: u16,
     privileged: bool,
     negative: bool,
     irq_mask: crate::nvic::IrqMask,
@@ -131,15 +132,13 @@ where
     // `read_sysreg32` (pinned by the encoding-sweep unit test), and a checked
     // fetch outside the window (e.g. executable MMIO) returns MEM, so the
     // MMIO / MPU-register test is needed only for MEM instructions.
-    if result.intersects(expected.exit_mask) {
+    if result.intersects(FusedOutcome::EXIT_MASK) {
         let must_exit = if result.is_fault() {
             true
         } else {
             let flags = result.flags();
             flags.has(InsnFlags::EXIT)
-                || (flags.has(InsnFlags::MAY_WRITE_PC)
-                    && state.mode() == crate::cpu::ExecMode::Handler
-                    && crate::cpu::exception::is_exc_return(state.pc()))
+                || (flags.has(InsnFlags::MAY_WRITE_PC) && state.pc() >= 0xF000_0000)
                 || (flags.has(InsnFlags::MEM)
                     && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written_for(ctx)))
         };
@@ -1920,27 +1919,6 @@ impl Peripherals {
         self.sio.gpio.set_input(input as u32);
         self.sio.gpio_hi.set_input((input >> 32) as u32 & 0xffff);
     }
-    fn ns_pad_hidden(&self, address: u32) -> bool {
-        let addr = address & !0x3003;
-        if !(0x40038004..=0x400380c0).contains(&addr) {
-            return false;
-        }
-        let pin = (addr - 0x40038004) / 4;
-        // D.1.1 lists physical GPIO indices in descending order.
-        let bit = if self.e3 {
-            pin + match pin {
-                0..=7 => 8,
-                8..=15 => 9,
-                16..=18 => 12,
-                19..=25 => 14,
-                26..=29 => 18,
-                _ => 0,
-            }
-        } else {
-            pin
-        };
-        self.gpio_ns_mask() & (1u64 << bit) == 0
-    }
     fn gpio_ns_mask(&self) -> u64 {
         let access = &self.sysctrl.rom.accessctrl;
         banks(access.read(0xc), access.read(0x10))
@@ -3253,7 +3231,7 @@ impl Rp2350System {
     fn sync_systick(&mut self) {
         let ticks = &self.periph.sysctrl.ticks;
         for (core, scs) in [&mut self.scs0, &mut self.scs1].into_iter().enumerate() {
-            scs.systick.set_generator(ticks.generator(core));
+            scs.for_each_systick(|systick| systick.set_generator(ticks.generator(core)));
         }
         self.periph.sysctrl.rom.systick_synced();
     }
@@ -3399,8 +3377,8 @@ impl Rp2350System {
         let n = end - now;
         self.scs0.defer_cycles(n);
         self.scs1.defer_cycles(n);
-        self.scs0.systick.defer(now, n);
-        self.scs1.systick.defer(now, n);
+        self.scs0.for_each_systick(|systick| systick.defer(now, n));
+        self.scs1.for_each_systick(|systick| systick.defer(now, n));
         let p = &mut self.periph;
         let span = p.sysctrl.sys_clock.span(now, n);
         p.timer0.defer(now, n, true, true);
@@ -3616,10 +3594,6 @@ impl Rp2350System {
                 .sysctrl
                 .bootram
                 .write(0, 0x4770, WriteKind::Normal); // bx lr
-            self.periph
-                .sysctrl
-                .leniency
-                .record(Leniency::RomLookupIgnoresSecurity);
             result.entry_point = target.pc;
             result.initial_sp = target.sp;
             result.vtor = target.vtor;
@@ -3668,6 +3642,10 @@ impl Rp2350System {
             .syscfg
             .inputs
             .edge(self.current_tick.0, lo | previous, lo | now);
+    }
+
+    pub fn bootsel(&self) -> bool {
+        self.periph.sysctrl.rom.bootsel
     }
 
     /// Set the external BOOTSEL button before stepping the ROM.
@@ -3755,14 +3733,12 @@ impl Rp2350System {
         ] {
             if let CpuCore::Arm(state) = core {
                 *state = CpuState::default();
-                state.coproc.enable_security();
                 state.reg.set_sp_main(rom.initial_sp_word() & !3);
                 state.reg.set_pc(rom.reset_pc());
             }
             *nvic = Nvic::new();
             *mpu = Mpu::new();
             *scs = Scs::new();
-            scs.sau = Some(crate::security::Sau::default());
         }
         self.core1_running = true;
         self.wfe_sleeping = [false; 2];
@@ -3800,14 +3776,12 @@ impl Rp2350System {
                 let observe = state.observe.take();
                 *state = CpuState::default();
                 state.observe = observe;
-                state.coproc.enable_security();
                 state.reg.set_sp_main(rom.initial_sp_word() & !3);
                 state.reg.set_pc(rom.reset_pc());
             }
             self.nvic1 = Nvic::new();
             self.mpu1 = Mpu::new();
             self.scs1 = Scs::new();
-            self.scs1.sau = Some(crate::security::Sau::default());
             self.global_monitor.take_event(1);
             self.wfe_sleeping[1] = false;
             self.wfi_sleeping[1] = false;
@@ -4281,11 +4255,11 @@ impl Rp2350System {
         // SysTick: one compare per core per tick; the
         // counter itself is evaluated lazily (`crate::systick`).
         let now = self.current_tick.0;
-        if now >= self.scs0.systick.next_fire() {
-            self.scs0.systick_advance(now);
+        if now >= self.scs0.next_systick() {
+            self.scs0.systicks_advance(now);
         }
-        if self.core1_running && now >= self.scs1.systick.next_fire() {
-            self.scs1.systick_advance(now);
+        if self.core1_running && now >= self.scs1.next_systick() {
+            self.scs1.systicks_advance(now);
         }
 
         self.irq_lines = [0; 2];
@@ -4680,6 +4654,7 @@ impl Rp2350System {
         // carries no spills).
         let privileged = crate::cpu::coproc::is_privileged(state);
         let negative = mpu_negative_priority(mpu, state, scs);
+        let restriction = restriction(privileged, scs, periph);
         let result = {
             let sys_bus = SystemBus {
                 bus,
@@ -4702,7 +4677,10 @@ impl Rp2350System {
                     core_id: core_id as usize,
                 }),
             };
-            let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
+            let mut cpu_bus = MpuCheckedBus::from_policies(
+                sys_bus,
+                MpuPolicy::new(mpu, privileged, negative, restriction),
+            );
             execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
         };
         self.finish_core_step(core_id, result, effects, pc_before, it_before)
@@ -4744,6 +4722,7 @@ impl Rp2350System {
         };
         let privileged = crate::cpu::coproc::is_privileged(state);
         let negative = mpu_negative_priority(mpu, state, scs);
+        let restriction = restriction(privileged, scs, periph);
         let sys_bus = SystemBus {
             bus,
             periph,
@@ -4775,7 +4754,10 @@ impl Rp2350System {
                 exclusive_write_success: false,
             },
         );
-        let mut cpu_bus = MpuCheckedBus::new(wrapper, mpu, privileged, negative);
+        let mut cpu_bus = MpuCheckedBus::from_policies(
+            wrapper,
+            MpuPolicy::new(mpu, privileged, negative, restriction),
+        );
         execute_one_cached(state, &mut cpu_bus, &(), &mut ports, &mut self.decode_cache)
     }
 
@@ -4869,7 +4851,7 @@ impl Rp2350System {
         };
         self.gpio_dirty = effects.gpio_dirty;
         self.batch_break = effects.mmio_accessed || result.is_err();
-        let (deferred, fifo_drained) = (effects.deferred, effects.fifo_drained);
+        let (mut deferred, fifo_drained) = (effects.deferred, effects.fifo_drained);
 
         match result {
             Ok(()) => {
@@ -4945,149 +4927,16 @@ impl Rp2350System {
             }
         }
 
-        // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
-        // EXC_RETURN value writes the sentinel into PC; system layer
-        // recognises and performs the unstacking. Exception return only
-        // performs memory reads (stack frame) — it never re-enters
-        // NVIC/SCS routing, so a `SimpleBusOnly` view suffices.
-        // Only Handler mode branches verbatim to an EXC_RETURN value
-        // (`bx_write_pc`); in Thread mode it is an ordinary branch.
-        if state.mode() == crate::cpu::ExecMode::Handler
-            && (crate::cpu::exception::is_exc_return(state.pc())
-                || (state.coproc.security.is_some() && state.pc() & 0xFFFF_FFE0 == 0xFFFF_FFA0))
+        if let CpuCore::Arm(state) = (if core_id == 0 {
+            &self.core0
+        } else {
+            &self.core1
+        }) && (state.pc() >= 0xF000_0000
+            || matches!(deferred, Some(Deferred::SecurityState { .. })))
         {
-            if state.coproc.security.is_some() && state.pc() & (1 << 6) == 0 {
-                self.halted = true;
-                self.halt_reason = Some("Non-secure execution is not modelled (RomFlash)".into());
+            self.handle_deferred_side_effects(core_id, deferred.take(), false);
+            if !self.finish_return_with_security(core_id, pc_before) {
                 return false;
-            }
-            self.batch_break = true;
-            let exc_return = state.pc();
-            let (nvic, scs, mpu) = if core_id == 0 {
-                (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
-            } else {
-                (&mut self.nvic1, &mut self.scs1, &mut self.mpu1)
-            };
-            // Re-borrow `state` against the new core handle (the previous
-            // borrow scope ended when we exited the per-core borrow block).
-            let core = if core_id == 0 {
-                &mut self.core0
-            } else {
-                &mut self.core1
-            };
-            let CpuCore::Arm(state) = core else {
-                unreachable!("checked above");
-            };
-            // FAULTMASK is cleared on return from every exception except
-            // NMI (ARMv8-M ExceptionReturn); `exception_return` clears it
-            // unconditionally, so restore it for an NMI return.
-            let faultmask_before = state.faultmask;
-            let returning_from_nmi = scs.vectactive() == crate::sysexc::Exception::Nmi.number();
-            // Unstacking is checked with the privilege of the context
-            // returned to, at the priority after deactivation (ARMv8-M
-            // ExceptionReturn deactivates before PopStack).
-            let return_privileged =
-                exc_return & 0x08 == 0 || state.control() & crate::cpu::coproc::CONTROL_NPRIV == 0;
-            let return_negative =
-                mpu.enabled() && crate::sysexc::priority_after_return_is_negative(state, scs, nvic);
-            // Bus is shared between cores — `core_id` only selects which
-            // NVIC / active-exception stack to update on the return.
-            let mut bus_for_return = MpuCheckedBus::new(
-                SimpleBusOnly {
-                    bus: &mut self.bus,
-                    monitor: &mut self.global_monitor,
-                    wfe_sleeping: &mut self.wfe_sleeping,
-                    core_id,
-                },
-                mpu,
-                return_privileged,
-                return_negative,
-            );
-            match crate::cpu::exception::exception_return(
-                state,
-                &mut bus_for_return,
-                &(),
-                scs,
-                exc_return,
-                true,
-            ) {
-                Ok(true) => {
-                    self.global_monitor.signal_event(core_id);
-                    if returning_from_nmi {
-                        state.faultmask = faultmask_before;
-                    }
-                    if let Some(exception_number) = scs.pop_active()
-                        && exception_number >= 16
-                    {
-                        let irq = (exception_number - 16) as u8;
-                        nvic.clear_active(irq);
-                    }
-                    // The WFI sleep, not WFE: the event that this return
-                    // registers must not end it at once.
-                    if scs.scr() & crate::scs::scr::SLEEPONEXIT != 0
-                        && state.mode() == crate::cpu::ExecMode::Thread
-                        && scs.active_stack().is_empty()
-                        && !crate::sysexc::has_wfi_wake_event(state, scs, nvic)
-                    {
-                        self.wfi_sleeping[core_id as usize] = true;
-                        if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
-                            self.periph.sysctrl.clocks.set_restart(core_id as usize, 5);
-                            self.batch_break = true;
-                        }
-                        if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
-                            Self::record_deep_sleep(
-                                &mut self.periph.sysctrl.leniency,
-                                Some((state, scs, nvic)),
-                            );
-                        }
-                    }
-                }
-                Ok(false) => {
-                    // Pattern matched is_exc_return but exception_return
-                    // disagreed — should not happen, but be safe.
-                }
-                Err(e) => {
-                    // Nothing was unstacked (atomic exception return). A
-                    // bus error the emulator cannot attribute to the
-                    // firmware (an address silicon answers) halts like the
-                    // pre-F2 behaviour instead of becoming UNSTKERR.
-                    if self.fault_policy == FaultPolicy::HaltBeforeDelivery
-                        || !crate::sysexc::bus_error_is_architectural(&e)
-                    {
-                        self.halted = true;
-                        self.halt_reason =
-                            Some(format!("core{core_id} exception_return bus error: {e:?}"));
-                        return false;
-                    }
-                    // UNSTKERR: tail-chain into BusFault / HardFault /
-                    // MemManage. Only vector reads happen here (they
-                    // bypass the MPU), but stay behind the policy layer.
-                    let mut bus = MpuCheckedBus::new(
-                        SimpleBusOnly {
-                            bus: &mut self.bus,
-                            monitor: &mut self.global_monitor,
-                            wfe_sleeping: &mut self.wfe_sleeping,
-                            core_id,
-                        },
-                        mpu,
-                        return_privileged,
-                        return_negative,
-                    );
-                    if let Err(lockup) = crate::sysexc::deliver_unstacking_fault(
-                        core_id,
-                        state,
-                        &mut bus,
-                        &(),
-                        nvic,
-                        scs,
-                        exc_return,
-                        e,
-                    ) {
-                        self.enter_lockup(lockup);
-                        return false;
-                    }
-                    self.global_monitor.signal_event(core_id);
-                }
             }
         }
 
@@ -5095,6 +4944,115 @@ impl Rp2350System {
             self.handle_deferred_side_effects(core_id, deferred, fifo_drained);
         }
 
+        true
+    }
+
+    /// SCR.SLEEPONEXIT: the WFI sleep that an exception return starts.
+    fn sleep_on_exit(&mut self, core_id: u32) {
+        let (core, nvic, scs) = if core_id == 0 {
+            (&self.core0, &self.nvic0, &self.scs0)
+        } else {
+            (&self.core1, &self.nvic1, &self.scs1)
+        };
+        let CpuCore::Arm(state) = core else {
+            unreachable!("checked by the caller")
+        };
+        if crate::sysexc::has_wfi_wake_event(state, scs, nvic) {
+            return;
+        }
+        self.wfi_sleeping[core_id as usize] = true;
+        if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
+            self.periph.sysctrl.clocks.set_restart(core_id as usize, 5);
+            self.batch_break = true;
+        }
+        if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
+            Self::record_deep_sleep(&mut self.periph.sysctrl.leniency, Some((state, scs, nvic)));
+        }
+    }
+
+    /// Run an exception operation of a core that has the Security Extension.
+    /// `None` means that the core locked up.
+    fn with_secure_core<T>(
+        &mut self,
+        core_id: u32,
+        operation: impl FnOnce(&mut SecureCore<'_, FrameBus<'_>>) -> Result<T, Lockup>,
+    ) -> Option<T> {
+        let (core, nvic, scs, mpu) = if core_id == 0 {
+            (
+                &mut self.core0,
+                &mut self.nvic0,
+                &mut self.scs0,
+                &mut self.mpu0,
+            )
+        } else {
+            (
+                &mut self.core1,
+                &mut self.nvic1,
+                &mut self.scs1,
+                &mut self.mpu1,
+            )
+        };
+        let CpuCore::Arm(state) = core else {
+            unreachable!("only an Arm core has the Security Extension");
+        };
+        let mut bus = FrameBus {
+            bus: &mut self.bus,
+            periph: &mut self.periph,
+            tick: self.current_tick,
+            monitor: &mut self.global_monitor,
+            wfe_sleeping: &mut self.wfe_sleeping,
+            core_id,
+        };
+        let result = operation(&mut SecureCore {
+            core: core_id,
+            state,
+            scs,
+            nvic,
+            mpu,
+            bus: &mut bus,
+            halt_on_fault: self.fault_policy == FaultPolicy::HaltBeforeDelivery,
+            stop: None,
+        });
+        match result {
+            Ok(value) => Some(value),
+            Err(lockup) => {
+                self.enter_lockup(lockup);
+                None
+            }
+        }
+    }
+
+    /// Complete a branch to EXC_RETURN or FNC_RETURN. False on lockup.
+    #[cold]
+    #[inline(never)]
+    fn finish_return_with_security(&mut self, core_id: u32, pc_before: u32) -> bool {
+        use crate::sysexc::security::Return;
+        let core = if core_id == 0 {
+            &self.core0
+        } else {
+            &self.core1
+        };
+        let CpuCore::Arm(state) = core else {
+            unreachable!("checked by the caller")
+        };
+        let pc = state.pc();
+        if mimop_cortex_m::v7m::security::is_fnc_return(pc) {
+            self.batch_break = true;
+            return self
+                .with_secure_core(core_id, |core| core.function_return(pc_before))
+                .is_some();
+        }
+        if state.mode() != crate::cpu::ExecMode::Handler || pc < 0xFF00_0000 {
+            return true;
+        }
+        self.batch_break = true;
+        let Some(outcome) = self.with_secure_core(core_id, |core| core.exception_return(pc)) else {
+            return false;
+        };
+        self.global_monitor.signal_event(core_id);
+        if let Return::Unstacked { sleep: true } = outcome {
+            self.sleep_on_exit(core_id);
+        }
         true
     }
 
@@ -5174,6 +5132,25 @@ impl Rp2350System {
             self.halt_reason = Some(format!("stale XIP read at {a:#010x}"));
             return false;
         }
+        if let crate::cpu::execute::CpuError::FpOwnership = e {
+            self.handle_deferred_side_effects(core_id, deferred, fifo_drained);
+            self.batch_break = true;
+            use crate::sysexc::security::Preserve;
+            return match self.with_secure_core(core_id, |core| core.preserve_fp_state()) {
+                // The handler of the failed save is due.
+                Some(Preserve::Terminated) => true,
+                Some(Preserve::Done) => {
+                    let running = if core_id == 0 {
+                        self.step_core::<0>()
+                    } else {
+                        self.step_core::<1>()
+                    };
+                    self.batch_break = true;
+                    running
+                }
+                None => false,
+            };
+        }
         let mut e = e;
         let mut deferred = deferred;
         let mut fifo_drained = fifo_drained;
@@ -5219,7 +5196,17 @@ impl Rp2350System {
             return false;
         }
         let cause = match self.fault_policy {
-            FaultPolicy::Deliver => crate::sysexc::classify(&e),
+            FaultPolicy::Deliver => {
+                let (core, scs) = if core_id == 0 {
+                    (&self.core0, &self.scs0)
+                } else {
+                    (&self.core1, &self.scs1)
+                };
+                let CpuCore::Arm(state) = core else {
+                    unreachable!("checked above")
+                };
+                crate::sysexc::classify_for(&e, state, scs)
+            }
             FaultPolicy::HaltBeforeDelivery => {
                 if matches!(e, crate::cpu::execute::CpuError::SvcCall { .. }) {
                     let core = if core_id == 0 {
@@ -5245,20 +5232,6 @@ impl Rp2350System {
             return self.deliver_rcp_fault(core_id, pc_before, kind);
         }
         let Some(cause) = cause else {
-            if let crate::cpu::execute::CpuError::NonSecureExecution { target } = e {
-                self.halted = true;
-                self.halt_reason = Some(
-                    if crate::security::is_nsboot_target(target)
-                        && matches!(self.boot_mode, bootrom::BootMode::RomFlash(_))
-                    {
-                        "USB BOOTSEL boot (nsboot) is not modelled"
-                    } else {
-                        "Non-secure execution is not modelled (RomFlash)"
-                    }
-                    .into(),
-                );
-                return false;
-            }
             if matches!(e, crate::cpu::execute::CpuError::Breakpoint { .. })
                 && let Some((code, name)) = crate::bootrom::unimplemented_function_at(pc_before)
             {
@@ -5279,16 +5252,6 @@ impl Rp2350System {
             self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}{context}"));
             return false;
         };
-        // A failed lazy FP save escalates against the FPCCR capture and may
-        // let the FP instruction continue.
-        if matches!(
-            cause,
-            crate::sysexc::FaultCause::LazyFpNoCp
-                | crate::sysexc::FaultCause::LazyFpBus { .. }
-                | crate::sysexc::FaultCause::LazyFpMem { .. }
-        ) {
-            return self.deliver_lazy_fp_fault(core_id, cause);
-        }
         // Architectural fault: the faulting instruction did not retire (SVC
         // did — PC already points past it). Deliver through the common
         // system-exception entry path.
@@ -5315,6 +5278,11 @@ impl Rp2350System {
                 self.signal_event(target);
             } else if let Deferred::ReservationLost { core } = deferred {
                 self.wfe_sleeping[core as usize] = false;
+            } else if let Deferred::SecurityState { reservation_lost } = deferred {
+                if let Some(core) = reservation_lost {
+                    self.wfe_sleeping[core as usize] = false;
+                }
+                self.follow_security_state(core_id);
             }
         }
         // Inter-core FIFO drain side-effect: when this core popped a value
@@ -5329,6 +5297,98 @@ impl Rp2350System {
         }
     }
 
+    /// A register of the System Control Space as a debugger reads it, in the
+    /// bank of one security state.
+    fn peek_scs(&self, core: usize, non_secure: bool, offset: u32) -> u32 {
+        let (scs, nvic, mpu, cpu) = if core == 0 {
+            (&self.scs0, &self.nvic0, &self.mpu0, &self.core0)
+        } else {
+            (&self.scs1, &self.nvic1, &self.mpu1, &self.core1)
+        };
+        if SCS_MPU.contains(&offset) {
+            let mpu = if non_secure == scs.non_secure() {
+                mpu
+            } else {
+                &scs.ns_mpu
+            };
+            return mpu.read(offset - SCS_MPU.start);
+        }
+        let status = match cpu {
+            CpuCore::Arm(cpu) if offset == SCS_ICSR => {
+                crate::sysexc::icsr_status(scs, nvic, crate::sysexc::icsr_mask_of(cpu))
+            }
+            _ => 0,
+        };
+        let word = if non_secure {
+            nvic.ns_read_reg(offset)
+        } else {
+            nvic.read_reg(offset)
+        };
+        status
+            | word.unwrap_or_else(|| match offset {
+                SCS_ITNS0 | SCS_ITNS1 if !non_secure => nvic.itns(usize::from(offset == SCS_ITNS1)),
+                crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => {
+                    scs.bank(non_secure).read(offset)
+                }
+                _ if non_secure => scs.ns_read(offset),
+                _ => scs.read(offset),
+            })
+    }
+
+    /// The write that belongs to [`Self::peek_scs`].
+    fn poke_scs(&mut self, core: usize, non_secure: bool, offset: u32, value: u32) {
+        let now = self.current_tick.0;
+        let (scs, nvic, mpu) = if core == 0 {
+            (&mut self.scs0, &mut self.nvic0, &mut self.mpu0)
+        } else {
+            (&mut self.scs1, &mut self.nvic1, &mut self.mpu1)
+        };
+        if SCS_MPU.contains(&offset) {
+            let mpu = if non_secure == scs.non_secure() {
+                mpu
+            } else {
+                &mut scs.ns_mpu
+            };
+            return mpu.write(offset - SCS_MPU.start, value);
+        }
+        let mut local = CoreBusBinding {
+            arm_privileged: Some(true),
+            nvic,
+            scs,
+            irq_mask: Default::default(),
+            core_id: core as u32,
+        };
+        if non_secure {
+            return local.write_scs_ns(offset, value, now);
+        }
+        match offset {
+            crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => {
+                local.scs.systick_write(offset, value, now);
+            }
+            SCS_ITNS0 | SCS_ITNS1 => {
+                local.nvic.set_itns(usize::from(offset == SCS_ITNS1), value);
+            }
+            _ => {
+                if !local.nvic.write_reg(offset, value) {
+                    local.scs.write(offset, value);
+                }
+            }
+        }
+    }
+
+    /// Bring the registers outside the CPU to the bank it uses now.
+    #[cold]
+    fn follow_security_state(&mut self, core_id: u32) {
+        let (core, scs, mpu) = if core_id == 0 {
+            (&self.core0, &mut self.scs0, &mut self.mpu0)
+        } else {
+            (&self.core1, &mut self.scs1, &mut self.mpu1)
+        };
+        if let CpuCore::Arm(state) = core {
+            scs.follow_security_state(state.security_context(), mpu);
+        }
+    }
+
     /// Fault-status context appended to a cpu-error halt raised while a
     /// fault handler runs (e.g. pico-sdk's default `isr_hardfault` is
     /// `bkpt #0`), so the original CFSR / HFSR stay visible in the halt
@@ -5336,7 +5396,7 @@ impl Rp2350System {
     fn fault_context_suffix(&self, core_id: u32) -> String {
         let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
         let active = scs.vectactive();
-        if !(2..=6).contains(&active) {
+        if !(2..=7).contains(&active) {
             return String::new();
         }
         format!(
@@ -5720,10 +5780,6 @@ impl Rp2350System {
     /// Arbitrate pending IRQs on the given core; if one can preempt, take
     /// exception entry.
     ///
-    /// Exception entry's bus accesses (8-word frame push + vector fetch)
-    /// target memory regions only, so a `SimpleBusOnly` view is sufficient
-    /// and avoids the double-borrow against the per-core NVIC / SCS.
-    ///
     /// Without an event (ARMv8-M B2.1.1 RNNDK), WFE needs exception
     /// entry to resume. WFI can wake before dispatch despite PRIMASK.
     fn check_pending_irqs<const CORE: u32>(&mut self) {
@@ -5736,10 +5792,10 @@ impl Rp2350System {
         } else {
             &mut self.core1
         };
-        let CpuCore::Arm(state) = core else {
+        if !matches!(core, CpuCore::Arm(_)) {
             self.check_riscv_interrupt(core_id);
             return;
-        };
+        }
         let (nvic, scs) = if core_id == 0 {
             (&mut self.nvic0, &mut self.scs0)
         } else {
@@ -5760,23 +5816,33 @@ impl Rp2350System {
         if nmi_line && !scs.nmi_pending() && !scs.nmi_active() {
             scs.set_nmi_pending(true);
         }
-        // SCR.SEVONPEND: the event stays local to this core. The latches are
-        // consumed with the bit clear too, so an old edge cannot fire once
-        // software sets it.
-        if nvic.has_pend_edge() || scs.has_pend_edge() {
-            nvic.take_pend_edge();
-            scs.take_pend_edge();
-            if scs.scr() & crate::scs::scr::SEVONPEND != 0 {
-                self.global_monitor.signal_event(core_id);
-                self.wfe_sleeping[core_id as usize] = false;
+        if scs.may_be_pending() | nvic.has_pend_edge() | nvic.any_pending_enabled() {
+            self.take_pending_exception(core_id);
+        }
+    }
+
+    /// The rest of [`Self::check_pending_irqs`]: wake-up and exception entry.
+    #[inline(never)]
+    fn take_pending_exception(&mut self, core_id: u32) {
+        let (core, nvic, scs) = if core_id == 0 {
+            (&self.core0, &mut self.nvic0, &mut self.scs0)
+        } else {
+            (&self.core1, &mut self.nvic1, &mut self.scs1)
+        };
+        let CpuCore::Arm(state) = core else {
+            unreachable!("checked by the caller")
+        };
+        if (nvic.has_pend_edge() || scs.has_pend_edge())
+            && scs.take_pend_event(nvic.take_pend_edges())
+        {
+            self.global_monitor.signal_event(core_id);
+            self.wfe_sleeping[core_id as usize] = false;
+        }
+        if !scs.any_system_exception_pending() {
+            scs.note_nothing_pending();
+            if !nvic.any_pending_enabled() {
+                return;
             }
-        }
-        if !nvic.any_pending() && !scs.any_system_exception_pending() {
-            return;
-        }
-        // After its edge, a disabled pending IRQ affects only ICSR.
-        if !nvic.any_pending_enabled() && !scs.any_system_exception_pending() {
-            return;
         }
         if self.wfi_sleeping[core_id as usize]
             && crate::sysexc::has_wfi_wake_event(state, scs, nvic)
@@ -5785,46 +5851,15 @@ impl Rp2350System {
         }
         let clocks = &self.periph.sysctrl.clocks;
         if clocks.cpu_until > self.current_tick.0
-            && clocks.waits_apb(CORE as usize, self.current_tick.0)
+            && clocks.waits_apb(core_id as usize, self.current_tick.0)
         {
             return;
         }
-        // Dispatch arbitration (mask-respecting) over IRQs and the
-        // SHCSR-pended system exceptions (`crate::sysexc`).
-        let Some(exc) = crate::sysexc::highest_pending(state, scs, nvic) else {
-            return;
-        };
-        let mpu = if core_id == 0 {
-            &mut self.mpu0
-        } else {
-            &mut self.mpu1
-        };
-        let mut bus_for_entry = entry_bus(
-            &mut self.bus,
-            &mut self.global_monitor,
-            &mut self.wfe_sleeping,
-            core_id,
-            mpu,
-            state,
-            scs,
-        );
-        let take = match self.fault_policy {
-            FaultPolicy::Deliver => crate::sysexc::take_exception,
-            FaultPolicy::HaltBeforeDelivery => {
-                crate::sysexc::take_exception_halting_on_stacking_fault
-            }
-        };
-        let result = take(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
-        match result {
-            Ok(_) => {
-                self.global_monitor.signal_event(core_id);
-                // An exception that is taken always ends WFE and WFI sleep.
-                self.wfe_sleeping[core_id as usize] = false;
-                self.wfi_sleeping[core_id as usize] = false;
-                // Profile: one full exception-entry stack frame committed.
-                self.profile.inc_irq_entries();
-            }
-            Err(lockup) => self.enter_lockup(lockup),
+        if self.with_secure_core(core_id, |core| core.take_pending()) == Some(true) {
+            self.global_monitor.signal_event(core_id);
+            self.wfe_sleeping[core_id as usize] = false;
+            self.wfi_sleeping[core_id as usize] = false;
+            self.profile.inc_irq_entries();
         }
     }
 
@@ -5833,8 +5868,8 @@ impl Rp2350System {
     /// [`crate::cpu::rcp::Rcp::fault`] and pends NMI on *both* cores (the
     /// two RCP instances are linked). The NMI is taken by the normal
     /// arbitration at the end of the tick. An RCP instruction after the
-    /// fault ([`RcpFaultKind::PortStalled`]) stalls the coprocessor port
-    /// forever — reported as a halt.
+    /// fault ([`RcpFaultKind::PortStalled`]) holds its core until a warm
+    /// reset. The system halts once nothing is left that can reset it.
     ///
     /// [`RcpFaultKind::PortStalled`]: crate::cpu::rcp::RcpFaultKind::PortStalled
     fn deliver_rcp_fault(
@@ -5845,6 +5880,12 @@ impl Rp2350System {
     ) -> bool {
         use crate::cpu::rcp::RcpFaultKind;
         if kind == RcpFaultKind::PortStalled {
+            self.rcp.until[core_id as usize] = crate::cpu::rcp::STALLED;
+            let stalled = |core: usize| self.rcp.until[core] == crate::cpu::rcp::STALLED;
+            let code_runs = !stalled(0) || self.core1_running && !stalled(1);
+            if code_runs || self.periph.sysctrl.watchdog.watchdog_deadline() != u64::MAX {
+                return true;
+            }
             let first = self
                 .rcp
                 .fault
@@ -5866,95 +5907,11 @@ impl Rp2350System {
     /// Deliver a synchronous fault raised by `core_id`'s last instruction.
     /// Returns `false` (system halted) on lockup.
     fn deliver_sync_fault(&mut self, core_id: u32, cause: crate::sysexc::FaultCause) -> bool {
-        let (core, nvic, scs, mpu) = if core_id == 0 {
-            (
-                &mut self.core0,
-                &mut self.nvic0,
-                &mut self.scs0,
-                &mut self.mpu0,
-            )
-        } else {
-            (
-                &mut self.core1,
-                &mut self.nvic1,
-                &mut self.scs1,
-                &mut self.mpu1,
-            )
-        };
-        let CpuCore::Arm(state) = core else {
-            unreachable!("faults are only raised by an ARM core");
-        };
-        let mut bus = entry_bus(
-            &mut self.bus,
-            &mut self.global_monitor,
-            &mut self.wfe_sleeping,
-            core_id,
-            mpu,
-            state,
-            scs,
-        );
-        match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
-            Ok(_) => {
-                self.global_monitor.signal_event(core_id);
-                true
-            }
-            Err(lockup) => {
-                self.enter_lockup(lockup);
-                false
-            }
+        let delivered = self.with_secure_core(core_id, |core| core.deliver_sync_fault(cause));
+        if delivered.is_some() {
+            self.global_monitor.signal_event(core_id);
         }
-    }
-
-    /// Deliver a fault raised by `core_id`'s lazy FP state save
-    /// (`PreserveFPState`). The FP instruction that triggered it did not
-    /// retire: either the fault preempts (pended, taken by this tick's
-    /// arbitration; HardFault entered at once) and the instruction retries
-    /// the save after the handler, or the fault waits pended with
-    /// FPCCR.LSPACT cleared and the instruction runs on the next step
-    /// without the save. Returns `false` (system halted) on lockup.
-    fn deliver_lazy_fp_fault(&mut self, core_id: u32, cause: crate::sysexc::FaultCause) -> bool {
-        let (core, nvic, scs, mpu) = if core_id == 0 {
-            (
-                &mut self.core0,
-                &mut self.nvic0,
-                &mut self.scs0,
-                &mut self.mpu0,
-            )
-        } else {
-            (
-                &mut self.core1,
-                &mut self.nvic1,
-                &mut self.scs1,
-                &mut self.mpu1,
-            )
-        };
-        let CpuCore::Arm(state) = core else {
-            unreachable!("faults are only raised by an ARM core");
-        };
-        let mut bus = entry_bus(
-            &mut self.bus,
-            &mut self.global_monitor,
-            &mut self.wfe_sleeping,
-            core_id,
-            mpu,
-            state,
-            scs,
-        );
-        // Terminated also covers faults merely pended for end-of-tick arbitration.
-        let active = scs.vectactive();
-        match crate::sysexc::deliver_lazy_fp_fault(core_id, state, &mut bus, &(), nvic, scs, cause)
-        {
-            Ok(_) => {
-                if scs.vectactive() != active {
-                    self.global_monitor.signal_event(core_id);
-                }
-                true
-            }
-            Err(lockup) => {
-                self.enter_lockup(lockup);
-                false
-            }
-        }
+        delivered.is_some()
     }
 
     /// Halt the system because a core locked up. The reason string carries
@@ -6413,6 +6370,11 @@ fn poll_fast_forward(
     if end.0 - h.0 < POLL_FF_MIN_TICKS || cpu_bus.inner().dma.has_active_channels() {
         return None;
     }
+    // The proof applies no rule outside the MPU. The read is checked below.
+    let bus = cpu_bus.inner();
+    if restriction(privileged, bus.local.scs, bus.periph) == Restriction::All {
+        return None;
+    }
     if state.pc() == backoff.pc && backoff.skip > 0 {
         backoff.skip -= 1;
         return None;
@@ -6466,6 +6428,9 @@ fn poll_fast_forward(
         }));
     }
     backoff.pc = u32::MAX;
+    if !cpu_bus.allows(&(), lap.addr, lap.width, crate::mpu::Access::Read) {
+        return None;
+    }
     debug_assert!(!cpu_bus.inner().effects.gpio_dirty);
     debug_assert_eq!(*next_pio, pio_next_due(cpu_bus.inner().periph));
 
@@ -6581,10 +6546,10 @@ impl Rp2350System {
             debug_assert!(state.epsr_t);
             let privileged = crate::cpu::coproc::is_privileged(state);
             let negative = mpu_negative_priority(mpu, state, scs);
+            let restriction = restriction(privileged, scs, &self.periph);
             let irq_mask = crate::sysexc::icsr_mask_of(state);
             let expected = QuietExpected {
                 mode: state.mode(),
-                exit_mask: FusedOutcome::exit_mask(state.mode()),
                 privileged,
                 negative,
                 irq_mask,
@@ -6611,7 +6576,10 @@ impl Rp2350System {
                     core_id,
                 }),
             };
-            let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
+            let mut cpu_bus = MpuCheckedBus::from_policies(
+                sys_bus,
+                MpuPolicy::new(mpu, privileged, negative, restriction),
+            );
             let mut tick = self.current_tick;
             let mut fused_ticks = 0u64;
             let mut slow = None;
@@ -6870,6 +6838,10 @@ impl Rp2350System {
                 mpu_negative_priority(&self.mpu0, states[0], &self.scs0),
                 mpu_negative_priority(&self.mpu1, states[1], &self.scs1),
             ];
+            let restrictions = [
+                restriction(privileged[0], &self.scs0, &self.periph),
+                restriction(privileged[1], &self.scs1, &self.periph),
+            ];
             let irq_masks = states.each_ref().map(|s| crate::sysexc::icsr_mask_of(s));
             let identities = [
                 (
@@ -6887,7 +6859,6 @@ impl Rp2350System {
             ];
             let expected = std::array::from_fn::<_, 2, _>(|core| QuietExpected {
                 mode: states[core].mode(),
-                exit_mask: FusedOutcome::exit_mask(states[core].mode()),
                 privileged: privileged[core],
                 negative: negative[core],
                 irq_mask: irq_masks[core],
@@ -6921,8 +6892,8 @@ impl Rp2350System {
             let mut cpu_bus = MpuCheckedBus::from_policies(
                 sys_bus,
                 [
-                    crate::mpu::MpuPolicy::new(&mut self.mpu0, privileged[0], negative[0]),
-                    crate::mpu::MpuPolicy::new(&mut self.mpu1, privileged[1], negative[1]),
+                    MpuPolicy::new(&mut self.mpu0, privileged[0], negative[0], restrictions[0]),
+                    MpuPolicy::new(&mut self.mpu1, privileged[1], negative[1], restrictions[1]),
                 ],
             );
             let mut ports = CoprocPorts {
@@ -7444,9 +7415,9 @@ impl Rp2350System {
             let wire = self.periph.uart1.next_wire_due();
             due = due.min(self.periph.sysctrl.sys_clock.tick(wire));
         }
-        due = due.min(self.scs0.systick.running_due(off & gate::REF_TICKS != 0));
+        due = due.min(self.scs0.systick_due(off & gate::REF_TICKS != 0));
         if core1 {
-            due = due.min(self.scs1.systick.running_due(off & gate::REF_TICKS != 0));
+            due = due.min(self.scs1.systick_due(off & gate::REF_TICKS != 0));
         }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
@@ -7945,93 +7916,16 @@ fn mpu_negative_priority(mpu: &Mpu, state: &crate::cpu::CpuState, scs: &Scs) -> 
     mpu.enabled() && crate::sysexc::execution_priority_is_negative(state, scs)
 }
 
-/// The MPU-checked bus an exception entry runs against: stacking is
-/// checked with the interrupted context's privilege and execution
-/// priority (vector reads bypass the MPU, see `crate::sysexc`).
-fn entry_bus<'a>(
-    bus: &'a mut SimpleBus,
-    monitor: &'a mut GlobalMonitor,
-    wfe_sleeping: &'a mut [bool; 2],
-    core_id: u32,
-    mpu: &'a mut Mpu,
-    state: &crate::cpu::CpuState,
-    scs: &Scs,
-) -> MpuCheckedBus<'a, SimpleBusOnly<'a>> {
-    let privileged = crate::cpu::coproc::is_privileged(state);
-    let negative = mpu_negative_priority(mpu, state, scs);
-    MpuCheckedBus::new(
-        SimpleBusOnly {
-            bus,
-            monitor,
-            wfe_sleeping,
-            core_id,
-        },
-        mpu,
-        privileged,
-        negative,
-    )
-}
-
-/// Minimal CPU bus view used by exception entry / return — only routes
-/// to `SimpleBus` memory regions. Sufficient because the basic 8-word
-/// frame push and the vector-table fetch never touch peripheral MMIO
-/// (the vector table lives in flash / SRAM, and the stack in SRAM).
-///
-/// Stacking pushes are still core writes, so they are reported to the
-/// global exclusive monitor like any other store by `core_id`.
-struct SimpleBusOnly<'a> {
-    bus: &'a mut SimpleBus,
-    monitor: &'a mut GlobalMonitor,
-    wfe_sleeping: &'a mut [bool; 2],
-    core_id: u32,
-}
-
-impl SimpleBusOnly<'_> {
-    fn observe_write(&mut self, addr: u32, len: u32) {
-        if self
-            .monitor
-            .observe_write(Master::Core(self.core_id), addr, len)
-            != 0
-        {
-            let peer = 1 - self.core_id as usize;
-            self.wfe_sleeping[peer] = false;
-        }
-    }
-}
-
-impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
-    fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
-        self.bus.read8(ctx, address)
-    }
-    fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
-        self.bus.read16(ctx, address)
-    }
-    fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
-        self.bus.read32(ctx, address)
-    }
-    fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
-        self.bus.write8(ctx, address, value)?;
-        self.observe_write(address, 1);
-        Ok(())
-    }
-    fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
-        self.bus.write16(ctx, address, value)?;
-        self.observe_write(address, 2);
-        Ok(())
-    }
-    fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
-        self.bus.write32(ctx, address, value)?;
-        self.observe_write(address, 4);
-        Ok(())
-    }
-    fn probe(
-        &self,
-        ctx: &(),
-        address: u32,
-        width: AccessWidth,
-        kind: BusAccessKind,
-    ) -> Result<(), BusError> {
-        BusAccessor::<()>::probe(&*self.bus, ctx, address, width, kind)
+/// Which accesses of the core more than its MPU can refuse.
+#[inline(always)]
+fn restriction(privileged: bool, scs: &Scs, periph: &Peripherals) -> Restriction {
+    let access = &periph.sysctrl.rom.accessctrl;
+    if scs.restricts_accesses() || !access.memories_open() {
+        Restriction::All
+    } else if privileged && access.open() {
+        Restriction::None
+    } else {
+        Restriction::Peripherals
     }
 }
 
@@ -8070,6 +7964,94 @@ struct CpuBus<'a, L, const WATCH: bool> {
     local: L,
     /// Side effects of this instruction's bus accesses, behind one `&mut`.
     effects: &'a mut BusEffects,
+}
+
+/// The Non-secure alias of the System Control Space.
+const SCS_NS_ALIAS: std::ops::Range<u32> = 0xE002_E000..0xE002_F000;
+const SCS_ICSR: u32 = 0xD04;
+const SCS_MPU: std::ops::Range<u32> = 0xD90..0xDC9;
+const SCS_ITNS0: u32 = 0x380;
+const SCS_ITNS1: u32 = 0x384;
+const SCS_STIR: u32 = 0xF00;
+const SCS_CCR: u32 = 0xD14;
+const CCR_USERSETMPEND: u32 = 1 << 1;
+
+impl CoreBusBinding<'_> {
+    /// Read the Non-secure view of the System Control Space: what Non-secure
+    /// code finds at its own address and Secure code at the alias.
+    #[cold]
+    fn read_scs_ns(&mut self, offset: u32, now: u64) -> u32 {
+        match offset & !3 {
+            offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => {
+                self.scs.ns_systick_read(offset, now)
+            }
+            SCS_ICSR => {
+                self.scs.ns_read(SCS_ICSR)
+                    | crate::sysexc::icsr_status(self.scs, self.nvic, self.irq_mask)
+            }
+            offset if SCS_MPU.contains(&offset) => self.scs.ns_mpu.read(offset - SCS_MPU.start),
+            offset => self
+                .nvic
+                .ns_read_reg(offset)
+                .unwrap_or_else(|| self.scs.ns_read(offset)),
+        }
+    }
+
+    #[cold]
+    fn write_scs_ns(&mut self, offset: u32, value: u32, now: u64) {
+        match offset & !3 {
+            offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => {
+                self.scs.ns_systick_write(offset, value, now);
+            }
+            offset if SCS_MPU.contains(&offset) => {
+                self.scs.ns_mpu.write(offset - SCS_MPU.start, value);
+            }
+            SCS_STIR => {
+                let irq = (value & 0x1ff) as u8;
+                if value & 0x100 == 0 && self.nvic.targets_non_secure(irq) {
+                    self.nvic.set_pending(irq);
+                }
+            }
+            offset => {
+                if !self.nvic.ns_write_reg(offset, value) {
+                    self.scs.ns_write(offset, value);
+                }
+            }
+        }
+    }
+
+    /// Whether unprivileged code of the current state can use an address of
+    /// the Private Peripheral Bus.
+    fn unprivileged_ppb(&self, address: u32) -> bool {
+        let non_secure = self.scs.non_secure();
+        let pends = |ccr: u32| ccr & CCR_USERSETMPEND != 0;
+        match address & !3 {
+            // The ITM ignores the writes it does not allow.
+            0xE000_0000..=0xE000_0FFF => true,
+            0xE000_EF00 if non_secure => pends(self.scs.ns_read(SCS_CCR)),
+            0xE000_EF00 => pends(self.scs.read(SCS_CCR)),
+            0xE002_EF00 if !non_secure => pends(self.scs.ns_read(SCS_CCR)),
+            _ => false,
+        }
+    }
+}
+
+/// Whether the access of a processor reaches the bus fabric with the
+/// Non-secure attribute (§10.6).
+fn fabric_non_secure(
+    periph: &Peripherals,
+    effects: &BusEffects,
+    local: &CoreBusBinding<'_>,
+    address: u32,
+) -> bool {
+    effects.nonsecure
+        || local.arm_privileged.is_some()
+            && (periph
+                .sysctrl
+                .rom
+                .accessctrl
+                .forces_non_secure(local.core_id)
+                || local.scs.addresses_non_secure(address))
 }
 
 /// The core-local portion of a shared bus view.
@@ -8123,6 +8105,8 @@ struct BusEffects {
     /// The access carries the Non-secure attribute. The bus sets it for DMA and RISC-V; see
     /// [`CpuBus::otp_access`] for the Arm cores.
     nonsecure: bool,
+    /// The access comes from the debug port of a core.
+    debugger: bool,
     /// GPIO output / FUNCSEL may have changed (seeded from, and written
     /// back to, `Rp2350System::gpio_dirty`).
     gpio_dirty: bool,
@@ -8145,10 +8129,27 @@ struct BusEffects {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Deferred {
-    FifoPush { target: u32 },
-    NsPush { target: u32 },
-    ReservationLost { core: u32 },
+    FifoPush {
+        target: u32,
+    },
+    NsPush {
+        target: u32,
+    },
+    ReservationLost {
+        core: u32,
+    },
     RomAction,
+    /// The core changed its security state or a register of the other state.
+    SecurityState {
+        reservation_lost: Option<LostBy>,
+    },
+}
+
+/// The core that lost a reservation. An enum keeps [`Deferred`] small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LostBy {
+    Core0,
+    Core1,
 }
 const _: () =
     assert!(std::mem::size_of::<Option<Deferred>>() == std::mem::size_of::<Option<u32>>());
@@ -8242,9 +8243,13 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         self.effects.mmio_accessed |= !self.periph.window_local_read(&region, self.tick);
         match region {
             MmioRegion::Sio { offset } => {
-                let ns = offset >= 0x20000;
+                // §3.1.1: the attribute of the access selects the bank, and
+                // Secure code reaches the other one at the alias.
+                let alias = offset >= 0x20000;
+                let from_ns = fabric_non_secure(self.periph, self.effects, local, address);
+                let ns = alias || from_ns;
                 let offset = offset & 0xfff;
-                if !self.periph.sio.permits(local.core_id, offset, ns) {
+                if alias && from_ns || !self.periph.sio.permits(local.core_id, offset, ns) {
                     return None;
                 }
                 if matches!(offset, 4 | 8) {
@@ -8299,6 +8304,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             }
             // SysTick: reads advance the counter to the current tick and
             // SYST_CSR clears COUNTFLAG.
+            MmioRegion::Scs { offset } if local.scs.non_secure() => {
+                Some(local.read_scs_ns(offset, self.tick.0))
+            }
             MmioRegion::Scs {
                 offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
             } => Some(local.scs.systick_read(offset & !3, self.tick.0)),
@@ -8309,6 +8317,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 local.scs.read(0xD04)
                     | crate::sysexc::icsr_status(local.scs, local.nvic, local.irq_mask),
             ),
+            MmioRegion::Scs {
+                offset: offset @ (SCS_ITNS0 | SCS_ITNS1),
+            } => Some(local.nvic.itns(usize::from(offset == SCS_ITNS1))),
             MmioRegion::Scs { offset } => Some(
                 // NVIC registers take precedence; anything they don't
                 // recognise falls through to the SCB / debug stub set
@@ -8322,17 +8333,17 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             MmioRegion::Ppb if address == 0xe0001000 => Some(local.scs.dwt_control()),
             MmioRegion::Ppb if address == 0xe0001004 => Some(local.scs.cycles(self.tick.0)),
             MmioRegion::Ppb if address < 0xe0001000 => Some(local.scs.itm.read(address & 4095)),
+            MmioRegion::Ppb if SCS_NS_ALIAS.contains(&address) && address != 0xe002_e004 => {
+                Some(if local.scs.non_secure() {
+                    0
+                } else {
+                    local.read_scs_ns(address & 0xfff, self.tick.0)
+                })
+            }
             MmioRegion::Ppb if address == 0xe002_e004 => {
                 Some(local.scs.read(crate::scs::OFFSET_ICTR))
             }
-            MmioRegion::Ppb => {
-                if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
-                {
-                    Some(local.scs.ns_mpu.read(address - 0xe002_ed90))
-                } else {
-                    Some(0)
-                }
-            }
+            MmioRegion::Ppb => Some(0),
             _ if self.periph.sysctrl.clocks.blocked(address) => None,
             MmioRegion::Adc { .. } | MmioRegion::HstxCtrl { .. }
                 if stalls_apb(
@@ -8371,12 +8382,11 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 Some(self.periph.read_timer(index, offset, self.tick))
             }
             MmioRegion::Dma { offset, .. } => {
-                let level = self
-                    .periph
-                    .sysctrl
-                    .rom
-                    .accessctrl
-                    .dma_cpu_level(local.core_id, local.arm_privileged)?;
+                let level = self.periph.sysctrl.rom.accessctrl.dma_cpu_level(
+                    local.core_id,
+                    local.arm_privileged.unwrap_or(true),
+                    fabric_non_secure(self.periph, self.effects, local, address),
+                )?;
                 self.dma
                     .register_allowed(offset, level, false)
                     .then(|| self.dma.register_read(offset, level))
@@ -8418,7 +8428,8 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     }
                 }
                 if self.periph.io_bank0.contains(addr) {
-                    return Some(self.periph.read_io(addr));
+                    let mask = self.gpio_restriction(ctx, addr).unwrap_or(u32::MAX);
+                    return Some(self.periph.read_io(addr) & mask);
                 }
                 self.check_peripheral_access(ctx, addr, false).ok()?;
                 if stalls_apb(
@@ -8430,13 +8441,8 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 ) {
                     return None;
                 }
-                if addr & !0x3fff == 0x40038000
-                    && self.local.core(ctx).core_id == 1
-                    && self.local.core(ctx).arm_privileged.is_some()
-                    && self.periph.sysctrl.rom.accessctrl.read(4) & 2 != 0
-                    && self.periph.ns_pad_hidden(addr)
-                {
-                    return Some(0);
+                if let Some(mask) = self.gpio_restriction(ctx, addr) {
+                    return sysctrl::read_mut(self.periph, addr, self.tick.0).map(|v| v & mask);
                 }
                 if addr & !0xffff == 0x4013_0000 {
                     return self.read_otp(ctx, addr, 3).ok();
@@ -8465,9 +8471,11 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
-                let ns = offset >= 0x20000;
+                let alias = offset >= 0x20000;
+                let from_ns = fabric_non_secure(self.periph, self.effects, local, address);
+                let ns = alias || from_ns;
                 let offset = offset & 0xfff;
-                if !self.periph.sio.permits(local.core_id, offset, ns) {
+                if alias && from_ns || !self.periph.sio.permits(local.core_id, offset, ns) {
                     return false;
                 }
                 let value = if ns && (0x10..=0x4c).contains(&offset) {
@@ -8514,10 +8522,26 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 }
                 true
             }
+            MmioRegion::Scs { offset } if local.scs.non_secure() => {
+                local.write_scs_ns(offset, value, self.tick.0);
+                true
+            }
             MmioRegion::Scs {
                 offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
             } => {
                 local.scs.systick_write(offset & !3, value, self.tick.0);
+                true
+            }
+            MmioRegion::Scs {
+                offset: offset @ (SCS_ITNS0 | SCS_ITNS1),
+            } => {
+                local.nvic.set_itns(usize::from(offset == SCS_ITNS1), value);
+                true
+            }
+            MmioRegion::Scs { offset: SCS_STIR } => {
+                if value & 0x100 == 0 {
+                    local.nvic.set_pending(value as u8);
+                }
                 true
             }
             MmioRegion::Scs { offset } => {
@@ -8544,16 +8568,18 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 true
             }
             MmioRegion::Ppb => {
-                if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
-                {
-                    local.scs.ns_mpu.write(address - 0xe002_ed90, value);
+                if SCS_NS_ALIAS.contains(&address) {
+                    if !local.scs.non_secure() {
+                        local.write_scs_ns(address & 0xfff, value, self.tick.0);
+                    }
                 } else if matches!(address, 0xe0001000 | 0xe0001004) {
                     if address == 0xe0001000 && value & 0xff_ffff & !0x800001 != 0 {
                         self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
                     }
                     local.scs.write_trace(address, value, self.tick.0);
                 } else if address < 0xe0001000 {
-                    if !local.scs.itm.write(address & 4095, value, 4) {
+                    let privileged = local.arm_privileged.unwrap_or(true);
+                    if !local.scs.itm.write(address & 4095, value, 4, privileged) {
                         self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
                     }
                 } else if matches!(address,0xe0001000..=0xe0002fff|0xe0040000..=0xe0042fff) {
@@ -8619,13 +8645,11 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 true
             }
             MmioRegion::Dma { offset, write_kind } => {
-                let Some(level) = self
-                    .periph
-                    .sysctrl
-                    .rom
-                    .accessctrl
-                    .dma_cpu_level(local.core_id, local.arm_privileged)
-                else {
+                let Some(level) = self.periph.sysctrl.rom.accessctrl.dma_cpu_level(
+                    local.core_id,
+                    local.arm_privileged.unwrap_or(true),
+                    fabric_non_secure(self.periph, self.effects, local, address),
+                ) else {
                     return false;
                 };
                 if !self.dma.register_allowed(offset, level, true) {
@@ -8742,6 +8766,13 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                         return true;
                     }
                 }
+                let (value, write_kind) = match self.gpio_restriction(ctx, addr) {
+                    None | Some(u32::MAX) => (value, write_kind),
+                    Some(0) => return true,
+                    Some(mask) => self
+                        .periph
+                        .restrict_gpio_write(addr, mask, value, write_kind),
+                };
                 let pins = &self.periph.sysctrl.io_qspi.pins;
                 let off = addr & 0xfff;
                 let needs_flash = match addr & !0xfff {
@@ -8780,14 +8811,6 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 {
                     return false;
                 }
-                if addr & !0x3fff == 0x40038000
-                    && self.local.core(ctx).core_id == 1
-                    && self.local.core(ctx).arm_privileged.is_some()
-                    && self.periph.sysctrl.rom.accessctrl.read(4) & 2 != 0
-                    && self.periph.ns_pad_hidden(addr)
-                {
-                    return true;
-                }
                 if addr & !0xffff == 0x4013_0000 {
                     // §13.3.1. Programming goes through the SBPI bridge.
                     return false;
@@ -8802,7 +8825,17 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     self.periph.refresh_irq_poll();
                     return accepted;
                 }
-                let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
+                let handled = if addr & !0xfff == sysctrl::ACCESSCTRL {
+                    let non_secure = self.non_secure_access(ctx, address);
+                    let writer = if self.effects.debugger {
+                        sysctrl::Writer::debugger(non_secure)
+                    } else {
+                        sysctrl::Writer::core(self.local.core(ctx).core_id, non_secure)
+                    };
+                    sysctrl::write_accessctrl(self.periph, writer, addr, value, write_kind)
+                } else {
+                    sysctrl::write(self.periph, addr, value, write_kind, self.tick.0)
+                };
                 if addr & !0xfff == 0x40060000
                     && let Some(q) = &mut self.periph.qmi
                 {
@@ -8859,13 +8892,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             0x5010_0000..=0x5010_0fff => merge(self.periph.sysctrl.usb.word(word).unwrap()),
             0x400e_0000..=0x400e_03ff => merge(self.periph.sysctrl.bootram.read(word & 0xfff)),
             0xe0000000..=0xe000007c if address == word => {
-                if !self
-                    .local
-                    .core_mut(ctx)
-                    .scs
-                    .itm
-                    .write(word & 127, value, width)
-                {
+                let local = self.local.core_mut(ctx);
+                let privileged = local.arm_privileged.unwrap_or(true);
+                if !local.scs.itm.write(word & 127, value, width, privileged) {
                     self.periph.sysctrl.leniency.record(Leniency::FirmwareTrace);
                 }
                 self.effects.mmio_accessed = true;
@@ -8873,6 +8902,15 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             }
             // PPB set/clear and W1C writes must leave unrelated bits inactive.
             0xe000_e100..=0xe000_e2ff | 0xe000_ed28..=0xe000_ed2f => value << shift,
+            0xe002_e100..=0xe002_e2ff | 0xe002_ed28..=0xe002_ed2f => value << shift,
+            0xe002_e000..=0xe002_efff => {
+                let now = self.tick.0;
+                merge(self.local.core_mut(ctx).read_scs_ns(word & 0xfff, now))
+            }
+            0xe000_e000..=0xe000_efff if self.local.core(ctx).scs.non_secure() => {
+                let now = self.tick.0;
+                merge(self.local.core_mut(ctx).read_scs_ns(word & 0xfff, now))
+            }
             0xe000_e000..=0xe000_efff => {
                 let local = self.local.core_mut(ctx);
                 let off = word & 0xfff;
@@ -8970,6 +9008,23 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             })
     }
 
+    /// The bits of a GPIO control register that this access can use, if it is Non-secure.
+    fn gpio_restriction<Ctx>(&self, ctx: &Ctx, address: u32) -> Option<u32>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        ((0x4002_8000..0x4004_4000).contains(&address) && self.non_secure_access(ctx, address))
+            .then(|| self.periph.gpio_register_mask(address))
+    }
+
+    fn non_secure_access<Ctx>(&self, ctx: &Ctx, address: u32) -> bool
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        fabric_non_secure(self.periph, self.effects, self.local.core(ctx), address)
+    }
+
+    /// Whether the access is a Non-secure one.
     fn xip_permission<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<bool, BusError>
     where
         L: CoreBusStorage<'a, Ctx>,
@@ -8979,11 +9034,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             return Ok(false);
         };
         let access = &self.periph.sysctrl.rom.accessctrl;
-        let ns = local.core_id == 1 && access.read(4) & 2 != 0;
-        let required = (1 << (4 + local.core_id))
-            | ((if privileged { 8 } else { 12 }) >> if ns { 2 } else { 0 });
+        let ns = self.non_secure_access(ctx, address);
         if let Some(off @ (0x18 | 0xe0 | 0xe4 | 0xe8)) = riscv::permission_register(address)
-            && access.read(off) & required != required
+            && !access.core_allowed(off, local.core_id, privileged, ns)
         {
             return Err(BusError::Refused { address });
         }
@@ -9041,10 +9094,10 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
             let local = self.local.core(ctx);
             let rom = &self.periph.sysctrl.rom;
             if let Some(privileged) = local.arm_privileged {
-                let ns = local.core_id == 1 && rom.accessctrl.read(4) & 2 != 0;
-                let required = 1 << (4 + local.core_id)
-                    | ((if privileged { 8 } else { 12 }) >> if ns { 2 } else { 0 });
-                if rom.accessctrl.read(0xb0) & required != required
+                let ns = self.non_secure_access(ctx, address);
+                if !rom
+                    .accessctrl
+                    .core_allowed(0xb0, local.core_id, privileged, ns)
                     || ns && !rom.powman.ns_allowed(address, write)
                 {
                     return Err(BusError::Refused { address });
@@ -9053,13 +9106,14 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         }
         if sysctrl::usb_address(address) {
             let local = self.local.core(ctx);
+            // §10.6.3: USBCTRL gates both the register bank and DPRAM.
             if let Some(privileged) = local.arm_privileged
-                && !self
-                    .periph
-                    .sysctrl
-                    .rom
-                    .accessctrl
-                    .usb_arm_allowed(local.core_id, privileged)
+                && !self.periph.sysctrl.rom.accessctrl.core_allowed(
+                    0x48,
+                    local.core_id,
+                    privileged,
+                    self.non_secure_access(ctx, address),
+                )
             {
                 return Err(BusError::Refused { address });
             }
@@ -9094,12 +9148,9 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        let local = self.local.core(ctx);
+        const OTP: u32 = 0x4012_0000;
+        self.effects.nonsecure |= self.non_secure_access(ctx, OTP);
         let s = &self.periph.sysctrl;
-        // §10.6.2. FORCE_CORE_NS turns core 1 into a Non-secure master.
-        self.effects.nonsecure |= local.core_id == 1
-            && local.arm_privileged.is_some()
-            && s.rom.accessctrl.read(4) & 2 != 0;
         sysctrl::OtpAccess {
             now: s.sys_clock.time(self.tick.0),
             nonsecure: self.effects.nonsecure,
@@ -9426,21 +9477,131 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
         ctx: &Ctx,
         address: u32,
         alt: bool,
-        _unpriv: bool,
+        unpriv: bool,
         _privileged: bool,
     ) -> Option<u32> {
         let scs = &self.local.core(ctx).scs;
-        scs.sau.as_ref().map(|sau| {
-            let mut response = crate::security::tt_security(sau.attribute(address));
-            if alt {
-                response &= !0xff80_0000;
-                if let Some(region) = scs.ns_mpu.tt_region(address) {
-                    response |= (1 << 16) | u32::from(region);
-                }
-            }
+        let security = scs.security.as_ref()?;
+        if security.context.non_secure {
+            return None;
+        }
+        let response = crate::security::tt_security(security.sau.attribute(address));
+        Some(if alt {
+            let privileged = !unpriv && security.context.other_privileged;
+            response & !0xff80_0000 | scs.ns_mpu.tt(address, privileged)
+        } else {
             response
         })
     }
+
+    #[cold]
+    fn is_non_secure_instruction(&self, ctx: &Ctx, address: u32) -> bool {
+        self.local
+            .core(ctx)
+            .scs
+            .security
+            .as_ref()
+            .is_some_and(|s| !s.sau.refuses_fetch(address, true))
+    }
+
+    fn is_non_secure(&self, ctx: &Ctx) -> bool {
+        self.local.core(ctx).scs.non_secure()
+    }
+
+    #[cold]
+    fn security_changed(&mut self, _ctx: &Ctx) {
+        self.effects.mmio_accessed = true;
+        let reservation_lost = match self.effects.deferred {
+            Some(Deferred::ReservationLost { core: 0 }) => Some(LostBy::Core0),
+            Some(Deferred::ReservationLost { .. }) => Some(LostBy::Core1),
+            Some(Deferred::SecurityState { reservation_lost }) => reservation_lost,
+            _ => None,
+        };
+        self.effects.deferred = Some(Deferred::SecurityState { reservation_lost });
+    }
+
+    fn check_security(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        bytes: u32,
+        fetch: bool,
+    ) -> Result<bool, BusError> {
+        use crate::security::Attribute;
+        let Some(security) = &self.local.core(ctx).scs.security else {
+            return Ok(true);
+        };
+        let (sau, non_secure) = (&security.sau, security.context.non_secure);
+        let violation = BusError::SecurityViolation { address };
+        if !fetch {
+            let secure =
+                |address| sau.attribute_for(address, false, true).attribute != Attribute::NonSecure;
+            return if non_secure
+                && (secure(address) || bytes > 1 && secure(address.wrapping_add(bytes - 1)))
+            {
+                Err(violation)
+            } else {
+                Ok(true)
+            };
+        }
+        if !sau.refuses_fetch(address, non_secure) {
+            return Ok(true);
+        }
+        let callable = sau.attribute_for(address, true, non_secure).attribute == Attribute::Nsc;
+        if !non_secure || !callable {
+            return Err(violation);
+        }
+        // SG is the one instruction that Non-secure code can fetch here:
+        // two equal halfwords, either of which can be the one fetched.
+        let is_sg = |address| self.bus.read16_memory(address) == Some(0xE97F);
+        if !is_sg(address) || !is_sg(address.wrapping_add(2)) && !is_sg(address.wrapping_sub(2)) {
+            return Err(violation);
+        }
+        let scs = &self.local.core(ctx).scs;
+        if scs
+            .ns_mpu
+            .allows_fetch(address, security.context.other_privileged)
+        {
+            Ok(false)
+        } else {
+            Err(BusError::AccessViolation { address })
+        }
+    }
+
+    fn check_fabric(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        privileged: bool,
+        write: bool,
+    ) -> Result<(), BusError> {
+        let local = self.local.core(ctx);
+        if (0xE000_0000..0xE010_0000).contains(&address) {
+            return if privileged || local.unprivileged_ppb(address) {
+                Ok(())
+            } else {
+                Err(BusError::PrivilegeViolation { address })
+            };
+        }
+        let access = &self.periph.sysctrl.rom.accessctrl;
+        let ns = self.non_secure_access(ctx, address);
+        if riscv::permission_register(address)
+            .is_some_and(|off| !access.core_allowed(off, local.core_id, privileged, ns))
+            || write && !privileged && address & 0xffff_8000 == 0x4006_0000
+            || ns && riscv::always_secure(address)
+            || ns
+                && address >> 28 == 1
+                && self
+                    .periph
+                    .qmi
+                    .as_ref()
+                    .is_some_and(|q| !q.allowed_for(address, true))
+        {
+            return Err(BusError::Refused { address });
+        }
+        Ok(())
+    }
+
     fn coprocessor_tick(&self) -> Option<u64> {
         Some(self.tick.0)
     }
@@ -9626,15 +9787,16 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, const WATCH: bool> BusAccessor<Ctx>
     }
     #[inline(always)]
     fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        let scs = &self.local.core(ctx).scs;
         match address {
-            0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C => {
-                let offset = address - 0xE000_E000;
-                let local = self.local.core_mut(ctx);
-                Ok(local
-                    .nvic
-                    .read_reg(offset)
-                    .unwrap_or_else(|| local.scs.read(offset)))
+            0xE000_ED88 => Ok(scs.effective_cpacr()),
+            0xE000_ED8C => Ok(scs.nsacr()),
+            0xE000_EF34 => Ok(scs.effective_fpccr()),
+            0xE000_ED14 | 0xE000_EF38 | 0xE000_EF3C if scs.non_secure() => {
+                Ok(scs.ns_read(address & 0xFFF))
             }
+            0xE000_ED14 | 0xE000_EF38 | 0xE000_EF3C => Ok(scs.read(address & 0xFFF)),
+            0xE002_EF34 => Ok(scs.ns_read(address & 0xFFF)),
             _ => self.read32(ctx, address),
         }
     }
@@ -10146,7 +10308,7 @@ mod tests {
             };
             scs.write(0xd14, 1 << (core + 3));
             scs.write(0xd88, 0x00f0_0000);
-            scs.write(0xf34, crate::scs::fpccr::ASPEN);
+            scs.write(0xf34, crate::scs::fpccr::S | crate::scs::fpccr::ASPEN);
             scs.write(0xf38, 0x2000_0200 + core * 0x100);
             scs.write(0xf3c, 0x0240_0000);
         }
@@ -10194,10 +10356,17 @@ mod tests {
                                 0xE000_EF38,
                                 0xE000_EF3C,
                             ] {
-                                assert_eq!(
-                                    checked.read_sysreg32(&(), address),
-                                    checked.read32(&(), address)
-                                );
+                                let internal = checked.read_sysreg32(&(), address);
+                                let external = checked.read32(&(), address);
+                                if mode == mimop::bus::CpuAccessMode::Unprivileged {
+                                    assert!(internal.is_ok());
+                                    assert_eq!(
+                                        external,
+                                        Err(BusError::PrivilegeViolation { address })
+                                    );
+                                    continue;
+                                }
+                                assert_eq!(internal, external);
                                 assert!(checked.inner().effects.mmio_accessed);
                                 checked.inner_mut().effects.mmio_accessed = false;
                                 assert!(checked.read_sysreg32(&(), address).is_ok());
@@ -13081,9 +13250,7 @@ mod tests {
     ///
     /// End-to-end version: install a handler that *itself* raises FAULTMASK
     /// via `CPSID f`, then runs `BX LR`. After the exception return the
-    /// auto-clear in [`crate::cpu::exception::exception_return`] must observe
-    /// FAULTMASK back at false. (See also the focused unit test
-    /// `return_auto_clears_faultmask` in `cpu::exception::tests`.)
+    /// auto-clear must observe FAULTMASK back at false.
     #[test]
     fn faultmask_auto_clears_on_exception_return() {
         let mut sys = Rp2350System::new();
@@ -15690,8 +15857,10 @@ mod tests {
     #[test]
     fn lazy_fp_fault_sets_wfe_event_register_only_on_entry() {
         use crate::scs::fpccr;
+        use crate::sysexc::security::Preserve;
         for (ready, enabled) in [(true, true), (true, false), (false, true)] {
             let mut sys = f3_boot();
+            sys.scs0.write(0xd88, 0);
             if enabled {
                 sys.scs0.write(0xd24, 1 << 18);
             }
@@ -15699,21 +15868,26 @@ mod tests {
                 0x2000_1000,
                 fpccr::HFRDY | if ready { fpccr::UFRDY } else { 0 },
             );
-            assert!(sys.deliver_lazy_fp_fault(0, crate::sysexc::FaultCause::LazyFpNoCp));
+            let outcome = sys.with_secure_core(0, |core| core.preserve_fp_state());
+            assert!(!sys.event_register(0) && !sys.event_register(1));
+            sys.check_pending_irqs::<0>();
+            let expected = match (ready, enabled) {
+                (false, _) => 3,
+                (true, true) => 6,
+                (true, false) => 0,
+            };
+            // A disabled fault is pended and the FP instruction goes on.
+            let after = if expected == 0 {
+                Preserve::Done
+            } else {
+                Preserve::Terminated
+            };
+            assert_eq!(outcome, Some(after));
+            assert_eq!(sys.scs0.vectactive(), expected);
             assert_eq!(
                 [sys.event_register(0), sys.event_register(1)],
-                [!ready, false]
+                [expected != 0, false]
             );
-            if ready {
-                sys.check_pending_irqs::<0>();
-                assert_eq!(sys.scs0.vectactive(), if enabled { 6 } else { 0 });
-                assert_eq!(
-                    [sys.event_register(0), sys.event_register(1)],
-                    [enabled, false]
-                );
-            } else {
-                assert_eq!(sys.scs0.vectactive(), 3);
-            }
         }
     }
 
@@ -17979,8 +18153,8 @@ impl Rp2350System {
                 || !state.periph.sysctrl.rom.rom_boot
                 || !matches!(state.core0, CpuCore::Arm(_))
                 || !matches!(state.core1, CpuCore::Arm(_))
-                || state.scs0.sau.is_none()
-                || state.scs1.sau.is_none()
+                || !state.scs0.security_enabled()
+                || !state.scs1.security_enabled()
                 || rom.version() != crate::errata::Stepping::from(state.variant).bootrom_version()
             {
                 return Err(StateError::InvalidState(
@@ -18000,8 +18174,8 @@ impl Rp2350System {
         } else {
             if state.periph.qmi.is_none()
                 || state.periph.sysctrl.rom.rom_boot
-                || state.scs0.sau.is_some()
-                || state.scs1.sau.is_some()
+                || !state.scs0.security_enabled()
+                || !state.scs1.security_enabled()
             {
                 return Err(StateError::InvalidState(
                     "RP2350 DirectElf state components".into(),
@@ -18132,6 +18306,14 @@ impl Rp2350System {
         mimop::state::RestoreState::validate_restored(&system.mpu1)?;
         mimop::state::RestoreState::validate_restored(&system.scs0.ns_mpu)?;
         mimop::state::RestoreState::validate_restored(&system.scs1.ns_mpu)?;
+        for (core, scs) in [(&system.core0, &system.scs0), (&system.core1, &system.scs1)] {
+            if let (CpuCore::Arm(state), Some(security)) = (core, &scs.security)
+                && (!security.sau.valid_saved_state()
+                    || security.context != state.security_context())
+            {
+                return Err(StateError::InvalidState("RP2350 security state".into()));
+            }
+        }
         mimop::state::RestoreState::validate_restored(&system.dma)?;
         mimop::state::RestoreState::rebuild_caches(&mut system.periph);
         mimop::state::RestoreState::rebuild_caches(&mut system.mpu0);

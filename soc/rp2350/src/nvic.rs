@@ -138,6 +138,10 @@ pub struct Nvic {
     pending: [u32; 2],
     /// See [`Self::has_pend_edge`].
     pend_edge: bool,
+    /// The same for the IRQs that target Non-secure state.
+    ns_pend_edge: bool,
+    /// NVIC_ITNS: the IRQs that target Non-secure state.
+    itns: [u32; 2],
     active: [u32; 2],
     /// Per-IRQ raw byte (only the upper nibble is meaningful).
     #[serde(with = "mimop::state::array")]
@@ -150,6 +154,8 @@ impl Default for Nvic {
             enabled: [0; 2],
             pending: [0; 2],
             pend_edge: false,
+            ns_pend_edge: false,
+            itns: [0; 2],
             active: [0; 2],
             priority: [0; NUM_IRQS],
         }
@@ -185,7 +191,9 @@ impl Nvic {
     /// Active IRQs are left out of the edge: SCR.SEVONPEND watches the
     /// change from inactive to pending.
     fn pend_bits(&mut self, word: usize, bits: u32) {
-        self.pend_edge |= bits & !(self.pending[word] | self.active[word]) != 0;
+        let edges = bits & !(self.pending[word] | self.active[word]);
+        self.pend_edge |= edges & !self.itns[word] != 0;
+        self.ns_pend_edge |= edges & self.itns[word] != 0;
         self.pending[word] |= bits;
     }
 
@@ -194,11 +202,43 @@ impl Nvic {
     /// words, because ICPR and the re-pend of a still asserted level fall in
     /// one tick and form a new edge.
     pub fn has_pend_edge(&self) -> bool {
-        self.pend_edge
+        self.pend_edge | self.ns_pend_edge
     }
 
     pub fn take_pend_edge(&mut self) -> bool {
-        std::mem::take(&mut self.pend_edge)
+        self.take_pend_edges() != [false; 2]
+    }
+
+    /// The edges of the IRQs that target Secure and Non-secure state.
+    pub(crate) fn take_pend_edges(&mut self) -> [bool; 2] {
+        [
+            std::mem::take(&mut self.pend_edge),
+            std::mem::take(&mut self.ns_pend_edge),
+        ]
+    }
+
+    /// Whether NVIC_ITNS routes the IRQ to Non-secure state.
+    pub(crate) fn targets_non_secure(&self, irq: u8) -> bool {
+        (irq as usize) < NUM_IRQS && self.itns[irq_word(irq)] & irq_bit(irq) != 0
+    }
+
+    pub(crate) fn itns(&self, word: usize) -> u32 {
+        self.itns[word]
+    }
+
+    pub(crate) fn set_itns(&mut self, word: usize, value: u32) {
+        self.itns[word] = value & word_mask(word);
+    }
+
+    /// Call `visit` with every IRQ that is pending and enabled.
+    pub(crate) fn for_each_pending_enabled(&self, mut visit: impl FnMut(u8)) {
+        for word in 0..2 {
+            let mut bits = self.pending[word] & self.enabled[word] & word_mask(word);
+            while bits != 0 {
+                visit((word * 32) as u8 + bits.trailing_zeros() as u8);
+                bits &= bits - 1;
+            }
+        }
     }
 
     pub fn clear_pending(&mut self, irq: u8) {
@@ -255,9 +295,8 @@ impl Nvic {
     /// Lowest numeric priority among active IRQs (= highest priority).
     /// Returns [`THREAD_EXECUTION_PRIORITY`] when no IRQ is active.
     ///
-    /// Only covers external IRQs and ignores AIRCR.PRIGROUP; the
-    /// system-exception arbiter uses `crate::sysexc::execution_priority`
-    /// (active stack incl. NMI / HardFault / ..., group priorities).
+    /// Only covers external IRQs and ignores AIRCR.PRIGROUP; the arbiter in
+    /// `crate::sysexc` works with the whole active stack.
     pub fn execution_priority(&self) -> u16 {
         let mut min_prio: u16 = THREAD_EXECUTION_PRIORITY;
         let mut any = false;
@@ -299,8 +338,7 @@ impl Nvic {
 
     /// Highest-priority pending & enabled, non-active IRQ whose priority
     /// level is strictly below `threshold` (an already-boosted execution
-    /// priority, e.g. from [`crate::sysexc::execution_priority`], which
-    /// also applies AIRCR.PRIGROUP). Ties go to the lower IRQ number.
+    /// priority). Ties go to the lower IRQ number.
     pub fn highest_pending_irq_below(&self, threshold: i16) -> Option<(u8, u8)> {
         let mut best: Option<(u8, u8)> = None;
         for word_idx in 0..2 {
@@ -329,26 +367,6 @@ impl Nvic {
                     }
                 }
                 bits &= !(1u32 << lane);
-            }
-        }
-        best
-    }
-
-    /// Highest-priority pending & enabled IRQ regardless of execution
-    /// priority, masks and active state (ICSR.VECTPENDING source). Ties go
-    /// to the lower IRQ number. Returns `Some((irq, prio_level))`.
-    pub fn highest_pending_enabled_irq(&self) -> Option<(u8, u8)> {
-        let mut best: Option<(u8, u8)> = None;
-        for word_idx in 0..2 {
-            let mut bits = self.pending[word_idx] & self.enabled[word_idx] & word_mask(word_idx);
-            while bits != 0 {
-                let lane = bits.trailing_zeros() as u8;
-                let irq = (word_idx as u8) * 32 + lane;
-                let prio = self.irq_priority(irq);
-                if best.is_none_or(|(_, p)| prio < p) {
-                    best = Some((irq, prio));
-                }
-                bits &= bits - 1;
             }
         }
         best
@@ -422,6 +440,38 @@ impl Nvic {
             }
             _ => false,
         }
+    }
+
+    /// The bits of a register at `offset` that belong to IRQs of Non-secure
+    /// state.
+    fn ns_lanes(&self, offset: u32) -> u32 {
+        if offset < 0x400 {
+            return self.itns[(offset >> 2 & 1) as usize];
+        }
+        let base = (offset - 0x400) as u8;
+        (0..4)
+            .filter(|lane| self.targets_non_secure(base + lane))
+            .fold(0, |mask, lane| mask | 0xFF << (lane * 8))
+    }
+
+    /// The Non-secure view of a register: the IRQs of Secure state are
+    /// RAZ/WI.
+    pub(crate) fn ns_read_reg(&self, offset: u32) -> Option<u32> {
+        self.read_reg(offset)
+            .map(|value| value & self.ns_lanes(offset))
+    }
+
+    pub(crate) fn ns_write_reg(&mut self, offset: u32, value: u32) -> bool {
+        if self.read_reg(offset).is_none() {
+            return false;
+        }
+        let lanes = self.ns_lanes(offset);
+        let keep = if offset < 0x400 {
+            0
+        } else {
+            self.read_reg(offset).unwrap_or(0) & !lanes
+        };
+        self.write_reg(offset, value & lanes | keep)
     }
 
     fn read_ipr_word(&self, offset: u32) -> u32 {

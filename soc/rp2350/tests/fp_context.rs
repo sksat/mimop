@@ -110,7 +110,7 @@ fn active_context_keeps_its_fpscr() {
 #[test]
 fn aspen_clear_neither_sets_fpca_nor_loads_fpdscr() {
     let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], DIRTY_FPSCR, 0);
-    sys.scs0.write(OFFSET_FPCCR, fpccr::LSPEN);
+    sys.scs0.write(OFFSET_FPCCR, fpccr::S | fpccr::LSPEN);
     sys.scs0.write(OFFSET_FPDSCR, AHP | DN | FZ | RZ);
     step(&mut sys);
     let st = state(&sys);
@@ -124,7 +124,7 @@ fn lspen_does_not_affect_context_creation() {
     // LSPEN only selects lazy vs eager stacking: ASPEN alone decides
     // context creation.
     let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], DIRTY_FPSCR, 0);
-    sys.scs0.write(OFFSET_FPCCR, fpccr::ASPEN);
+    sys.scs0.write(OFFSET_FPCCR, fpccr::S | fpccr::ASPEN);
     sys.scs0.write(OFFSET_FPDSCR, DN);
     step(&mut sys);
     assert_eq!(state(&sys).reg.fpscr, DN);
@@ -233,9 +233,9 @@ fn asm_firmware_fp_context_creation() {
     assert_eq!(rec(0x60), 0x600D_600D, "all scenarios ran");
 
     // R: reset values and masks through the CPU bus.
-    assert_eq!(rec(0x00), 0xC000_0000, "FPCCR reset: ASPEN | LSPEN");
+    assert_eq!(rec(0x00), 0xC000_0004, "FPCCR reset: ASPEN | LSPEN | S");
     assert_eq!(rec(0x04), 0, "FPDSCR reset");
-    assert_eq!(rec(0x08), 0xC400_077B, "FPCCR: lazy state and TS R/W");
+    assert_eq!(rec(0x08), 0xFC00_07FF, "FPCCR: every bit R/W");
     assert_eq!(rec(0x0C), 0x07C0_0000, "FPDSCR: AHP/DN/FZ/RMode");
     assert_eq!(rec(0x10), 0xFFFF_FFF8, "FPCAR: [2:0] RES0");
 

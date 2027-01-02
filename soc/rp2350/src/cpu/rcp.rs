@@ -30,8 +30,7 @@
 //! 2. Validation + listing ([`RcpOp::decode`]): any encoding that is not
 //!    one of the listed instructions (with the listed opc2 / CRn / CRm /
 //!    parity) is an RCP fault ([`RcpFaultKind::InvalidInstruction`]).
-//!    Every access is Secure (no TrustZone is modelled), so the Non-secure
-//!    "coprocessor error → UNDEFINSTR" path never applies.
+//!    Non-secure code takes another path ([`execute_non_secure`]).
 //! 3. Salt gate: with the executing core's salt invalid only
 //!    `rcp_canary_status` and the salt writes run; everything else is
 //!    [`RcpFaultKind::SaltUninitialized`].
@@ -74,14 +73,14 @@
 //! handler then runs (stacked PC = the faulting RCP instruction). Any RCP
 //! instruction executed after that — including the faulting one when the
 //! handler returns, and the bootrom-style `rcp_panic` NMI handler — stalls
-//! the port: [`RcpFaultKind::PortStalled`], which the system reports as a
-//! "RCP port stalled" halt (the stall is uninterruptible on silicon).
+//! the port ([`RcpFaultKind::PortStalled`]). The core stays at that
+//! instruction until a warm reset while the rest of the chip runs on. Once
+//! both cores stall and no watchdog runs, the system reports a "RCP port
+//! stalled" halt.
 //! Under `FaultPolicy::HaltBeforeDelivery` every RCP fault halts as before.
 //!
-//! # Known limitations
+//! # Modelling choice
 //!
-//! * No Non-secure behaviour (masking,
-//!   no-op writes, UNDEFINSTR on invalid encodings).
 //! * A salt write executed on core 1 is treated as an RCP fault
 //!   ([`RcpFaultKind::SaltWriteFromCore1`]) — the datasheet only says core
 //!   0's port writes the salts; HIL-unverified.
@@ -133,9 +132,11 @@ pub enum RcpFaultKind {
     CountMismatch,
     /// Any RCP instruction after an RCP fault was latched ([`Rcp::fault`]):
     /// the coprocessor port stalls until a warm reset (datasheet §3.6.3).
-    /// The emulator reports it as a halt, never as another fault.
     PortStalled,
 }
+
+/// [`Rcp::until`] of a core whose port has stalled.
+pub const STALLED: u64 = u64::MAX;
 
 /// One core's RCP instance.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -385,6 +386,22 @@ pub fn execute(
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
     execute_on(port, port.core_id, None, request)
+}
+
+/// Execute in Non-secure state (datasheet §3.6.3.2): no instruction changes
+/// the RCP or raises an RCP fault, reads give zero, and nothing is delayed.
+/// `None` is a coprocessor error, for which the core raises UNDEFINSTR.
+///
+/// The datasheet does not say what `rcp_panic` does here. It gets the error,
+/// so that the code after it does not run.
+pub fn execute_non_secure(request: &CoprocRequest) -> Option<CoprocResponse> {
+    match RcpOp::decode(request)? {
+        RcpOp::Panic => None,
+        RcpOp::CanaryStatus | RcpOp::CanaryGet { .. } | RcpOp::RandomByte => {
+            Some(CoprocResponse::Word(0))
+        }
+        _ => Some(CoprocResponse::Done),
+    }
 }
 
 /// Execute using the core selected by the bus context.

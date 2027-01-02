@@ -24,11 +24,7 @@ fn firmware() -> Option<&'static SdkElfs> {
 fn assert_leniencies(sys: &Rp2350System) {
     assert_eq!(
         sys.leniencies(),
-        vec![
-            Leniency::RomLookupIgnoresSecurity,
-            Leniency::ResetsAccessUngated,
-            Leniency::PllInstantLock,
-        ]
+        vec![Leniency::ResetsAccessUngated, Leniency::PllInstantLock,]
     );
 }
 
@@ -396,11 +392,7 @@ fn sdk_hello_timer_full() {
     assert!(in_exit, "PC {pc:#x} is outside _exit/__breakpoint");
     assert_eq!(
         sys.leniencies(),
-        vec![
-            Leniency::RomLookupIgnoresSecurity,
-            Leniency::ResetsAccessUngated,
-            Leniency::PllInstantLock,
-        ]
+        vec![Leniency::ResetsAccessUngated, Leniency::PllInstantLock,]
     );
     eprintln!(
         "sdk_hello_timer_full: {:.3}s; UART={text:?}; line ticks={times:?}; PC={pc:#x}",

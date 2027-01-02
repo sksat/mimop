@@ -193,6 +193,7 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
         self.check(addr, width_bytes(width).into(), kind, true)?;
         self.inner.probe_unaligned(ctx, addr, width, kind)
     }
+    #[inline(always)]
     fn probe_words(
         &self,
         ctx: &(),
@@ -201,6 +202,9 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
         self.check(addr, 4 * u64::from(count), kind, true)?;
+        if self.sram.direct_words && addr.is_multiple_of(4) {
+            return Ok(());
+        }
         self.inner.probe_words(ctx, addr, count, kind)
     }
 

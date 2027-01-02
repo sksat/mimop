@@ -464,6 +464,10 @@ pub(crate) fn sp_checked_in_body(insn: &DecodedInsn) -> bool {
         insn,
         DecodedInsn::Push { .. }
             | DecodedInsn::Pop { .. }
+            // A security state change selects the SP of the other bank.
+            | DecodedInsn::Bxns { .. }
+            | DecodedInsn::Blxns { .. }
+            | DecodedInsn::Sg
             | DecodedInsn::LdmW {
                 rn: 13,
                 wback: true,
@@ -543,9 +547,6 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
         | DecodedInsn::BranchUncond { .. }
         | DecodedInsn::Bx { .. }
         | DecodedInsn::Blx { .. }
-        | DecodedInsn::Bxns { .. }
-        | DecodedInsn::Blxns { .. }
-        | DecodedInsn::Sg
         | DecodedInsn::Bl { .. }
         | DecodedInsn::BranchCondWide { .. }
         | DecodedInsn::BranchUncondWide { .. }
@@ -656,6 +657,9 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
         | DecodedInsn::Fp64(_) => InstructionClass::Mem,
         DecodedInsn::Svc { .. }
         | DecodedInsn::Bkpt { .. }
+        | DecodedInsn::Bxns { .. }
+        | DecodedInsn::Blxns { .. }
+        | DecodedInsn::Sg
         | DecodedInsn::Wfe
         | DecodedInsn::Wfi
         | DecodedInsn::Sev

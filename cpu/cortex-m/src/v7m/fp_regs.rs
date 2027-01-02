@@ -26,6 +26,8 @@ pub mod fpccr {
     /// (`Scs::activate_lazy_fp`).
     pub const LAZY_STATE: u32 =
         LSPACT | USER | THREAD | HFRDY | MMRDY | BFRDY | MONRDY | SPLIMVIOL | UFRDY;
+    /// The bits that exist only with the Security Extension.
+    pub const SECURITY: u32 = S | SFRDY | TS | CLRONRETS | CLRONRET | LSPENS;
     /// Bits software can write and read back in this model.
     pub const WRITABLE: u32 = ASPEN | LSPEN | LAZY_STATE;
 }

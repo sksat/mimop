@@ -15,7 +15,7 @@ use mimop_rp_common::dma::DmaControllerN;
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::multicore::Core1BootProtocol;
 
-pub const RP2350_STATE_SCHEMA_VERSION: u32 = 38;
+pub const RP2350_STATE_SCHEMA_VERSION: u32 = 39;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2350State {
@@ -176,12 +176,6 @@ mod tests {
         direct.periph.qmi = None;
         assert!(matches!(
             Rp2350System::from_state(direct),
-            Err(StateError::InvalidState(_))
-        ));
-        let mut direct_sau = Rp2350System::new().to_state().unwrap();
-        direct_sau.scs0.sau = Some(crate::security::Sau::default());
-        assert!(matches!(
-            Rp2350System::from_state(direct_sau),
             Err(StateError::InvalidState(_))
         ));
 

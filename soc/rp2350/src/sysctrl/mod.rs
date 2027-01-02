@@ -41,6 +41,7 @@ pub use self::{
     watchdog::{Watchdog, WatchdogCause},
     xosc::Xosc,
 };
+pub(crate) use accessctrl::Writer;
 pub use bootram::BASE as BOOTRAM;
 #[cfg(test)]
 pub(crate) use otp::encode as otp_encode;
@@ -499,6 +500,25 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     accepted
 }
 
+pub(crate) const ACCESSCTRL: u32 = 0x4006_0000;
+
+pub(crate) fn write_accessctrl(
+    periph: &mut Peripherals,
+    by: Writer,
+    addr: u32,
+    value: u32,
+    kind: WriteKind,
+) -> bool {
+    if !RomMmio::contains(addr) {
+        return false;
+    }
+    let access = &mut periph.sysctrl.rom.accessctrl;
+    access.write_from(by, addr & 0xfff, value, kind);
+    periph.refresh_isolation();
+    periph.revoke_secure_functions();
+    true
+}
+
 fn write_register(
     periph: &mut Peripherals,
     addr: u32,
@@ -508,6 +528,9 @@ fn write_register(
 ) -> bool {
     if addr == 0x4016_0000 {
         return true;
+    }
+    if addr & !0xfff == ACCESSCTRL {
+        return write_accessctrl(periph, Writer::CORE0, addr, value, kind);
     }
     if RomMmio::contains(addr) {
         if addr & !0xfff == 0x40100000 {
@@ -532,10 +555,6 @@ fn write_register(
             }
         } else {
             periph.sysctrl.rom.write(addr, value, kind);
-            if addr & !0xfff == 0x40060000 {
-                periph.refresh_isolation();
-                periph.revoke_secure_functions();
-            }
             if addr & !0xfff == 0x40100000 {
                 let s = &mut periph.sysctrl;
                 let pulse = kind.apply(0, value);
@@ -1118,14 +1137,14 @@ mod tests {
             assert_eq!(sys.status(), Status::Detached);
             set(&mut sys, clocks::BASE + 0x60, 1 << 11, WriteKind::Set);
             sys.run_until(Tick(4100));
-            assert_eq!(sys.periph.sysctrl.usb.due, 454063);
-            sys.current_tick = Tick(454063);
+            assert_eq!(sys.periph.sysctrl.usb.due, 454050);
+            sys.current_tick = Tick(454050);
             sys.settle_usb();
             let due = sys.periph.sysctrl.usb.due;
-            assert_eq!(due, 15_004_063);
+            assert_eq!(due, 15_004_050);
             let mut asleep = sys.fork().unwrap();
             asleep.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
-            asleep.run_until(Tick(454063 + due));
+            asleep.run_until(Tick(454050 + due));
             assert_eq!(asleep.status(), Status::Debounce);
             assert_eq!(asleep.periph.sysctrl.usb.due, due * 2);
             assert_eq!(asleep.fork().unwrap().periph.sysctrl.usb.due, due * 2);

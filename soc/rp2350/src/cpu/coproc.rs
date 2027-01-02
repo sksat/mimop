@@ -157,8 +157,8 @@ impl From<gpioc::GpiocFault> for CoprocFault {
 ///   RCP (bare CPU harness, no `Rp2350System`) CP7 keeps the silent
 ///   stub, since there is no RCP state to act on.
 /// * CP4 / CP5 — DCP ([`super::dcp`]) on the executing core's
-///   `state.coproc.dcp[0]` (CP4: the instance of the current security state, always
-///   Secure here) / `state.coproc.dcp[1]` (CP5: the Non-secure instance).
+///   `state.coproc.dcp`: CP4 is the instance of the current security state,
+///   CP5 the Non-secure one, which only Secure code can name.
 /// * everything else — silent stub.
 pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
     coproc: u8,
@@ -170,12 +170,15 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<CoprocResponse, CoprocFault> {
     match coproc {
         0 => Ok(gpioc::execute(bus, ctx, &request)?),
+        5 if state.is_non_secure() => Err(CoprocFault::Undefined),
         4 | 5 => {
-            dcp::execute(&mut state.coproc.dcp[coproc as usize - 4], &request).map_err(
-                |f| match f {
-                    dcp::DcpFault::Undefined => CoprocFault::Undefined,
-                },
-            )
+            let instance = usize::from(coproc == 5 || state.is_non_secure());
+            dcp::execute(&mut state.coproc.dcp[instance], &request).map_err(|f| match f {
+                dcp::DcpFault::Undefined => CoprocFault::Undefined,
+            })
+        }
+        7 if state.is_non_secure() => {
+            rcp::execute_non_secure(&request).ok_or(CoprocFault::Undefined)
         }
         7 => match ports.rcp.as_mut() {
             Some(port) => rcp::execute_on(

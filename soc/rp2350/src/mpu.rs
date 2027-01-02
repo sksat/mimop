@@ -4,10 +4,8 @@
 //! # Scope
 //!
 //! The RP2350 M33 implements TrustZone with a Secure and a Non-secure MPU
-//! bank of 8 regions each (`MPU_TYPE.DREGION = 8`, `SEPARATE = 0`). The
-//! each core has a single operational bank — the Secure bank. RomFlash
-//! enables Secure SAU/IDAU attribution for TT, while execution remains
-//! Secure. The ROM preamble also programs the Non-secure bank for TTA queries.
+//! bank of 8 regions each (`MPU_TYPE.DREGION = 8`, `SEPARATE = 0`). An
+//! access is checked by the bank of the state it is made in.
 //! Registers at `0xE000_ED90..0xE000_EDC8`:
 //! `MPU_TYPE` (RO, DREGION = 8), `MPU_CTRL` (ENABLE / HFNMIENA /
 //! PRIVDEFENA), `MPU_RNR`, `MPU_RBAR` / `MPU_RLAR` and their aliases
@@ -183,6 +181,24 @@ impl Mpu {
             }
         }
         found
+    }
+
+    /// Whether an instruction can be fetched at `address`.
+    pub(crate) fn allows_fetch(&self, address: u32, privileged: bool) -> bool {
+        if self.enabled() {
+            self.permits(address, Access::Execute, privileged, false)
+        } else {
+            !is_execute_never(address)
+        }
+    }
+
+    /// The MPU part of a TT response.
+    pub fn tt(&self, address: u32, privileged: bool) -> u32 {
+        let region = match self.tt_region(address) {
+            Some(region) => 1 << 16 | u32::from(region),
+            None => 0,
+        };
+        region | self.tt_permissions(address, privileged)
     }
 
     pub fn tt_permissions(&self, address: u32, privileged: bool) -> u32 {
@@ -399,6 +415,19 @@ impl Mpu {
     }
 }
 
+/// Which accesses rules outside the MPU can refuse:
+/// [`BusAccessor::check_security`] and [`BusAccessor::check_fabric`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restriction {
+    None,
+    /// Only those above the memories. Ordinary unprivileged code.
+    Peripherals,
+    All,
+}
+
+/// Start of the peripherals in the address map.
+const PERIPHERALS: u32 = 0x4000_0000;
+
 /// Core-local MPU state. The dual-core quiet loop keeps one per core for
 /// the whole window, so selecting a core needs no per-tick rebinding.
 pub struct MpuPolicy<'m> {
@@ -409,17 +438,24 @@ pub struct MpuPolicy<'m> {
     /// so the MPU is off unless `CTRL.HFNMIENA = 1`.
     negative_priority: bool,
     mode: CpuAccessMode,
-    /// Copy of `MPU_CTRL.ENABLE` (refreshed on MPU register writes) for
-    /// the MPU-off fast path.
+    restriction: Restriction,
+    /// Whether any access can be refused, for the fast path (refreshed when
+    /// the MPU registers or `mode` change).
     enabled: bool,
     regs_written: bool,
 }
 
 impl<'m> MpuPolicy<'m> {
-    pub fn new(mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
-        let enabled = mpu.enabled();
+    pub fn new(
+        mpu: &'m mut Mpu,
+        privileged: bool,
+        negative_priority: bool,
+        restriction: Restriction,
+    ) -> Self {
+        let enabled = restriction != Restriction::None || mpu.enabled();
         Self {
             mpu,
+            restriction,
             privileged,
             negative_priority,
             mode: CpuAccessMode::Current,
@@ -446,7 +482,7 @@ impl<'m> MpuPolicyStorage<'m, ()> for MpuPolicy<'m> {
         self
     }
     fn set_mode_all(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
-        std::mem::replace(&mut self.mode, mode)
+        self.set_mode(mode)
     }
 }
 
@@ -463,8 +499,8 @@ impl<'m, const CORE: usize> MpuPolicyStorage<'m, crate::system::CoreCtx<CORE>>
         // Access-mode overrides are restored within one instruction.
         let previous = self[0].mode;
         debug_assert_eq!(self[1].mode, previous);
-        self[0].mode = mode;
-        self[1].mode = mode;
+        self[0].set_mode(mode);
+        self[1].set_mode(mode);
         previous
     }
 }
@@ -485,6 +521,9 @@ impl<'m, Ctx, B: WindowFetch<Ctx>, P: MpuPolicyStorage<'m, Ctx>> WindowFetch<Ctx
     fn fetch_window(&self, ctx: &Ctx, pc: u32) -> FetchWindow {
         let mut w = self.inner.fetch_window(ctx, pc);
         let policy = self.policy.policy(ctx);
+        if policy.restriction == Restriction::All {
+            return FetchWindow::EMPTY;
+        }
         if w.contains(pc) && policy.enabled {
             w = policy
                 .mpu
@@ -519,12 +558,12 @@ impl<'m, Ctx, B: WindowFetch<Ctx>, P: MpuPolicyStorage<'m, Ctx>> WindowFetch<Ctx
 }
 
 impl<'m, B> MpuCheckedBus<'m, B> {
+    /// A bus that applies only the MPU.
     pub fn new(inner: B, mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
-        Self {
+        Self::from_policies(
             inner,
-            policy: MpuPolicy::new(mpu, privileged, negative_priority),
-            marker: std::marker::PhantomData,
-        }
+            MpuPolicy::new(mpu, privileged, negative_priority, Restriction::None),
+        )
     }
 
     pub fn mpu(&self) -> &Mpu {
@@ -536,7 +575,7 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     pub fn debug_assert_policy(&self, privileged: bool, negative_priority: bool) {
         debug_assert_eq!(self.policy.privileged, privileged);
         debug_assert_eq!(self.policy.negative_priority, negative_priority);
-        debug_assert_eq!(self.policy.enabled, self.policy.mpu.enabled());
+        debug_assert_eq!(self.policy.enabled, self.policy.can_refuse());
         debug_assert_eq!(self.policy.mode, CpuAccessMode::Current);
     }
 }
@@ -583,12 +622,33 @@ impl<'m, B, P> MpuCheckedBus<'m, B, P> {
         let p = self.policy.policy(ctx);
         debug_assert_eq!(p.privileged, privileged);
         debug_assert_eq!(p.negative_priority, negative_priority);
-        debug_assert_eq!(p.enabled, p.mpu.enabled());
+        debug_assert_eq!(p.enabled, p.can_refuse());
         debug_assert_eq!(p.mode, CpuAccessMode::Current);
     }
 }
 
 impl MpuPolicy<'_> {
+    fn can_refuse(&self) -> bool {
+        self.restriction() != Restriction::None || self.mpu.enabled()
+    }
+
+    fn set_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
+        let previous = std::mem::replace(&mut self.mode, mode);
+        self.enabled = self.can_refuse();
+        previous
+    }
+
+    /// The rules for the next data access. An unprivileged access of
+    /// privileged code (LDRT) has fewer rights than `restriction` assumes.
+    #[inline(always)]
+    fn restriction(&self) -> Restriction {
+        match self.mode {
+            CpuAccessMode::VectorTable => Restriction::None,
+            CpuAccessMode::Unprivileged => Restriction::All,
+            _ => self.restriction,
+        }
+    }
+
     /// Privilege the next data access is checked with.
     #[inline]
     fn access_privileged(&self) -> bool {
@@ -614,14 +674,17 @@ impl MpuPolicy<'_> {
 
     fn can_forward_words(&self, addr: u32, count: u32) -> bool {
         let end = u64::from(addr) + 4 * u64::from(count);
-        (!self.enabled || self.mode == CpuAccessMode::VectorTable)
+        let memory_only = end <= u64::from(PERIPHERALS)
+            && self.restriction() == Restriction::Peripherals
+            && !self.mpu.enabled();
+        (!self.enabled || memory_only || self.mode == CpuAccessMode::VectorTable)
             && (end <= u64::from(MPU_BASE) || (addr >= MPU_END && end <= 1u64 << 32))
     }
 
-    /// Policy check of a data access (MPU registers excluded).
+    /// MPU check of a data access (MPU registers excluded).
     #[inline(always)]
     fn check_data(&self, address: u32, bytes: u32, access: Access) -> Result<(), BusError> {
-        if !self.enabled || self.mode == CpuAccessMode::VectorTable {
+        if !self.mpu.enabled() || self.mode == CpuAccessMode::VectorTable {
             // Default memory map: every data access is allowed.
             return Ok(());
         }
@@ -673,12 +736,85 @@ impl MpuPolicy<'_> {
         };
         self.mpu.write(offset & !3, word);
         self.regs_written = true;
-        self.enabled = self.mpu.enabled();
+        self.enabled = self.can_refuse();
         Ok(())
     }
 }
 
 impl<'m, B, P> MpuCheckedBus<'m, B, P> {
+    /// Whether a data access would pass every rule.
+    pub(crate) fn allows<Ctx>(&self, ctx: &Ctx, address: u32, bytes: u32, access: Access) -> bool
+    where
+        B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        self.check_access(ctx, address, bytes, access).is_ok()
+    }
+
+    /// Every rule for a data access, in the order of the architecture:
+    /// security attribution, MPU, bus fabric.
+    #[inline(always)]
+    fn check_access<Ctx>(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        bytes: u32,
+        access: Access,
+    ) -> Result<(), BusError>
+    where
+        B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        let policy = self.policy.policy(ctx);
+        match policy.restriction() {
+            Restriction::None => return policy.check_data(address, bytes, access),
+            Restriction::Peripherals if address < PERIPHERALS => {
+                return policy.check_data(address, bytes, access);
+            }
+            _ => {}
+        }
+        self.inner.check_security(ctx, address, bytes, false)?;
+        policy.check_data(address, bytes, access)?;
+        self.inner.check_fabric(
+            ctx,
+            address,
+            policy.access_privileged(),
+            access == Access::Write,
+        )
+    }
+
+    /// Every rule for an instruction fetch.
+    #[inline(always)]
+    fn check_fetch<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<(), BusError>
+    where
+        B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        let policy = self.policy.policy(ctx);
+        let restricted = policy.restriction == Restriction::All;
+        if restricted && !self.inner.check_security(ctx, address, 2, true)? {
+            return Ok(());
+        }
+        let allowed = if policy.mpu.enabled() {
+            policy.mpu.permits(
+                address,
+                Access::Execute,
+                policy.privileged,
+                policy.negative_priority,
+            )
+        } else {
+            !is_execute_never(address)
+        };
+        if !allowed {
+            return Err(BusError::AccessViolation { address });
+        }
+        if restricted {
+            self.inner
+                .check_fabric(ctx, address, policy.privileged, false)?;
+        }
+        Ok(())
+    }
+
     /// Policy check that keeps the inner bus's alignment fault first: a
     /// strict access to a misaligned address is UsageFault UNALIGNED
     /// before any permission check (MemA alignment precedes the MPU).
@@ -708,7 +844,7 @@ impl<'m, B, P> MpuCheckedBus<'m, B, P> {
                 return Err(e);
             }
         }
-        self.policy.policy(ctx).check_data(address, bytes, access)
+        self.check_access(ctx, address, bytes, access)
     }
 }
 
@@ -751,9 +887,7 @@ impl<'m, B, P> MpuCheckedBus<'m, B, P> {
                 .register_read(address, AccessWidth::Byte)
                 .map(|v| v as u8);
         }
-        self.policy
-            .policy(ctx)
-            .check_data(address, 1, Access::Read)?;
+        self.check_access(ctx, address, 1, Access::Read)?;
         self.inner.read8(ctx, address)
     }
 
@@ -802,9 +936,7 @@ impl<'m, B, P> MpuCheckedBus<'m, B, P> {
                 .policy_mut(ctx)
                 .register_write(address, value as u32, 1);
         }
-        self.policy
-            .policy(ctx)
-            .check_data(address, 1, Access::Write)?;
+        self.check_access(ctx, address, 1, Access::Write)?;
         self.inner.write8(ctx, address, value)
     }
 
@@ -866,31 +998,24 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         let mut response = self
             .inner
             .tt_attribution(ctx, address, alt, unpriv, privileged)?;
-        let query_privileged = privileged && !unpriv;
-        let ns_default = !((0xE000_0000..0xE010_0000).contains(&address)) || query_privileged;
-        if response & (1 << 22) == 0 && privileged && ns_default {
-            // The Non-secure MPU bank is disabled in this Secure-only model.
-            response |= (1 << 20) | (1 << 21);
+        // The inner bus answers for the MPU of the other state (TTA, TTAT).
+        if !alt && privileged {
+            response |= self.policy.policy(ctx).mpu.tt(address, !unpriv);
         }
-        if !alt {
-            if let Some(region) = self.policy.policy(ctx).mpu.tt_region(address) {
-                response |= (1 << 16) | u32::from(region);
-            }
-            if privileged {
-                response |= self
-                    .policy
-                    .policy(ctx)
-                    .mpu
-                    .tt_permissions(address, query_privileged);
-            }
-        } else {
-            // The inner bus supplies Non-secure MPU region identity; access
-            // permissions use the default map until NS execution is modelled.
-            if privileged && ns_default {
-                response |= (1 << 18) | (1 << 19);
-            }
+        // NSR and NSRW: R and RW of an address that is not Secure.
+        if response & (1 << 22) == 0 && !self.inner.is_non_secure(ctx) {
+            response |= (response & (3 << 18)) << 2;
         }
         Some(response)
+    }
+    fn is_non_secure_instruction(&self, ctx: &Ctx, address: u32) -> bool {
+        self.inner.is_non_secure_instruction(ctx, address)
+    }
+    fn is_non_secure(&self, ctx: &Ctx) -> bool {
+        self.inner.is_non_secure(ctx)
+    }
+    fn security_changed(&mut self, ctx: &Ctx) {
+        self.inner.security_changed(ctx);
     }
     fn coprocessor_tick(&self) -> Option<u64> {
         self.inner.coprocessor_tick()
@@ -938,7 +1063,13 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         // path for all other addresses and for future MPU register changes.
         if matches!(
             address,
-            0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C
+            0xE000_ED14
+                | 0xE000_ED88
+                | 0xE000_ED8C
+                | 0xE000_EF34
+                | 0xE000_EF38
+                | 0xE000_EF3C
+                | 0xE002_EF34
         ) {
             debug_assert!(!is_mpu_register(address));
             debug_assert!(
@@ -991,9 +1122,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         if let Err(e @ BusError::Alignment { .. }) = inner {
             return Err(e);
         }
-        self.policy
-            .policy(ctx)
-            .check_data(address, width_bytes(width), kind.into())?;
+        self.check_access(ctx, address, width_bytes(width), kind.into())?;
         inner
     }
 
@@ -1032,19 +1161,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
     /// context's privilege.
     #[inline(always)]
     fn fetch16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
-        let allowed = if self.policy.policy(ctx).enabled {
-            self.policy.policy(ctx).mpu.permits(
-                address,
-                Access::Execute,
-                self.policy.policy(ctx).privileged,
-                self.policy.policy(ctx).negative_priority,
-            )
-        } else {
-            !is_execute_never(address)
-        };
-        if !allowed {
-            return Err(BusError::AccessViolation { address });
-        }
+        self.check_fetch(ctx, address)?;
         // The inner bus's fetch: the same value and errors as `read16`
         // (`SystemBus` inlines its side-effect-free memory case there).
         self.inner.fetch16(ctx, address)
@@ -1055,14 +1172,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         // The inner shortcut has no side effects, so checking permission
         // after its read does not expose a denied access to the bus.
         let value = self.inner.fetch16_fast(ctx, address)?;
-        if self.policy.policy(ctx).enabled
-            && !self.policy.policy(ctx).mpu.permits(
-                address,
-                Access::Execute,
-                self.policy.policy(ctx).privileged,
-                self.policy.policy(ctx).negative_priority,
-            )
-        {
+        if self.policy.policy(ctx).enabled && self.check_fetch(ctx, address).is_err() {
             return None;
         }
         Some(value)
@@ -1160,7 +1270,7 @@ mod tests {
     #[test]
     fn fast_words_exclude_mpu_registers_and_wraparound() {
         let mut mpu = Mpu::new();
-        let policy = MpuPolicy::new(&mut mpu, true, false);
+        let policy = MpuPolicy::new(&mut mpu, true, false, Restriction::None);
         assert!(policy.can_forward_words(MPU_BASE - 8, 2));
         assert!(!policy.can_forward_words(MPU_BASE - 4, 2));
         assert!(!policy.can_forward_words(MPU_END - 4, 2));

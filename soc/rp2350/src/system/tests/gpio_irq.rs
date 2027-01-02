@@ -480,6 +480,72 @@ fn e3_nonsecure_pads() {
     }
 }
 
+/// RP2350 §10.6.2.1 GPIO_NSMASK filters the DMA as it filters the processors.
+#[test]
+fn nonsecure_dma_pads() {
+    use crate::errata::*;
+    for (rev, bit) in [("A2", 8), ("A3", 0)] {
+        let config = ErrataConfig::new(REGISTRY.variant(rev, "QFN60").unwrap());
+        let mut s = Rp2350System::with_errata(config).unwrap();
+        sysbus_write32(&mut s, 0x4006_0068, 0xacce_00ff); // IO_BANK0
+        sysbus_write32(&mut s, 0x4006_0070, 0xacce_00ff); // PADS_BANK0
+        s.dma.write_reg(0x480, 1, WriteKind::Normal);
+        sysbus_write32(&mut s, 0x4006_000c, 1 << bit);
+        let pins = [0, 8].map(|pin| 0x4003_8004 + 4 * pin);
+        let mut dma = s.make_dma_bus();
+        assert_eq!(pins.map(|a| dma.read32(a)), [Some(0x116), Some(0)], "{rev}");
+        assert!(pins.iter().all(|&a| dma.write32(a, 0x42)), "{rev}");
+        let seen = pins.map(|a| sysbus_read32(&mut s, a));
+        assert_eq!(seen, [0x42, 0x116], "{rev}");
+        // IO_BANK0 uses the numbers of the package on every revision.
+        let ctrl = [0, 8].map(|pin| 0x4002_8004 + 8 * pin);
+        let mut dma = s.make_dma_bus();
+        assert!(ctrl.iter().all(|&a| dma.write32(a, 5)), "{rev}");
+        let open = if bit == 0 { [5, 0x1f] } else { [0x1f, 5] };
+        assert_eq!(ctrl.map(|a| sysbus_read32(&mut s, a)), open, "{rev}");
+    }
+}
+
+/// RP2350 §10.6.2.1: interrupt control and status bits of pins that are not granted to
+/// Non-secure code are read-only zero for it. Pins of both banks.
+#[test]
+fn nonsecure_gpio_interrupt_bits() {
+    let mut s = Rp2350System::new();
+    for offset in [0x68, 0x6c, 0x74] {
+        sysbus_write32(&mut s, 0x4006_0000 + offset, 0xacce_00ff); // IO and pads
+    }
+    s.dma.write_reg(0x480, 1, WriteKind::Normal);
+    sysbus_write32(&mut s, 0x4006_000c, 1 << 1 | 1 << 31); // GPIO1, GPIO31
+    sysbus_write32(&mut s, 0x4006_0010, 1 << 27); // QSPI SS
+    // INTE0, INTE3, INTF0 and DORMANT_WAKE_INTE of IO_BANK0, PROC0_INTF of IO_QSPI
+    for (address, open) in [
+        (0x4002_8248, 0xf0),
+        (0x4002_8254, 0xf000_0000),
+        (0x4002_8260, 0xf0),
+        (0x4002_82d8, 0xf0),
+        (0x4003_0220, 0xf000),
+    ] {
+        sysbus_write32(&mut s, address, 0x1111_1111);
+        let mut dma = s.make_dma_bus();
+        assert_eq!(
+            dma.read32(address),
+            Some(0x1111_1111 & open),
+            "{address:#x}"
+        );
+        assert!(dma.write32(address, 0x2222_2222));
+        let value = 0x1111_1111 & !open | 0x2222_2222 & open;
+        assert_eq!(sysbus_read32(&mut s, address), value, "{address:#x}");
+        let mut dma = s.make_dma_bus();
+        assert!(dma.write32(address | 0x3000, u32::MAX)); // CLR alias
+        assert_eq!(sysbus_read32(&mut s, address), 0x1111_1111 & !open);
+    }
+    // PADS_QSPI: SCLK is Secure, SS is granted.
+    let mut dma = s.make_dma_bus();
+    assert_eq!(dma.read32(0x4004_0004), Some(0));
+    assert_ne!(dma.read32(0x4004_0018), Some(0));
+    assert_ne!(sysbus_read32(&mut s, 0x4004_0004), 0);
+}
+
 // RP2350 §9.11 IO_QSPI.DORMANT_WAKE_INTE and §12.7.5 USB_MUXING.
 #[test]
 fn usb_dm_dormant_wake() {

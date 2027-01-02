@@ -234,8 +234,9 @@ impl Rp2350System {
         self.periph.defer_gates(self.current_tick.0 - n + 1, n);
         if self.periph.sysctrl.clocks.off & REF_TICKS != 0 {
             let start = self.current_tick.0 - n;
-            self.scs0.systick.defer_reference(start, n);
-            self.scs1.systick.defer_reference(start, n);
+            for scs in [&mut self.scs0, &mut self.scs1] {
+                scs.for_each_systick(|systick| systick.defer_reference(start, n));
+            }
             self.periph.sio.interrupts.defer_reference(start, n);
             self.periph.refresh_irq_poll();
         }

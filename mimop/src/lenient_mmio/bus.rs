@@ -52,6 +52,52 @@ impl<'a, B, P> LenientBus<'a, B, P> {
 }
 
 impl<Ctx, B: BusAccessor<Ctx>, P: LenientPolicy> BusAccessor<Ctx> for LenientBus<'_, B, P> {
+    fn tt_attribution(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        alt: bool,
+        unpriv: bool,
+        privileged: bool,
+    ) -> Option<u32> {
+        self.inner
+            .tt_attribution(ctx, address, alt, unpriv, privileged)
+    }
+    fn is_non_secure_instruction(&self, ctx: &Ctx, address: u32) -> bool {
+        self.inner.is_non_secure_instruction(ctx, address)
+    }
+    fn is_non_secure(&self, ctx: &Ctx) -> bool {
+        self.inner.is_non_secure(ctx)
+    }
+    fn security_changed(&mut self, ctx: &Ctx) {
+        self.inner.security_changed(ctx);
+    }
+    fn check_security(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        bytes: u32,
+        fetch: bool,
+    ) -> Result<bool, BusError> {
+        self.inner.check_security(ctx, address, bytes, fetch)
+    }
+    fn check_fabric(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        privileged: bool,
+        write: bool,
+    ) -> Result<(), BusError> {
+        self.inner.check_fabric(ctx, address, privileged, write)
+    }
+    fn activate_lazy_fp(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        owner: crate::bus::LazyFpOwner,
+    ) -> Result<(), BusError> {
+        self.inner.activate_lazy_fp(ctx, address, owner)
+    }
     fn coprocessor_tick(&self) -> Option<u64> {
         self.inner.coprocessor_tick()
     }

@@ -1,6 +1,9 @@
 //! RP2350 §12.7. The SIE shares a system port with both cores and DMA.
 use super::{Peripherals, Rp2350System, sysctrl};
-use mimop::usb::{Status, UsbHost};
+use mimop::{
+    time::Tick,
+    usb::{Status, UsbHost},
+};
 
 impl Peripherals {
     pub(crate) fn sample_usb_power(&mut self) {
@@ -87,6 +90,29 @@ impl Rp2350System {
     }
 }
 impl Rp2350System {
+    /// Starts the chip with BOOTSEL held and copies a UF2 file to the USB drive of the boot ROM
+    /// (§5.5). The ROM restarts into the new firmware after the last block.
+    pub fn boot_from_usb_drive(&mut self, uf2: &[u8]) -> Result<(), String> {
+        if !matches!(self.boot_mode(), crate::bootrom::BootMode::RomFlash(_)) {
+            return Err("USB boot needs the boot ROM".into());
+        }
+        let held = self.bootsel();
+        self.set_bootsel(true);
+        self.run_pin_reset();
+        let result = mimop_rp_common::usb::boot::copy_uf2(self, uf2, |chip| {
+            if chip.status() != Status::Detached {
+                chip.set_bootsel(held);
+            }
+            chip.run_until_time(Tick(chip.time().0 + crate::timer::SYS_CLK_HZ / 1_000));
+            if chip.is_halted() {
+                return Err(chip.debug_summary());
+            }
+            Ok(())
+        });
+        self.set_bootsel(held);
+        result
+    }
+
     /// RP2350-E12. The caller supplies the clock phase failure.
     pub fn lose_usb_host_status(&mut self) -> bool {
         if !self.errata.has(crate::errata::RP2350_E12)

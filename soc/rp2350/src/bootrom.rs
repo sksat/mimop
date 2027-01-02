@@ -11,11 +11,8 @@
 //!   on an unvectored fault locking up when VTOR = 0.
 //! - `bootrom_state_reset` executes Thumb stores to release BOOTRAM locks
 //!   for `STATE_RESET_GLOBAL_STATE`. Other ROM state is not modelled.
-//! - TrustZone is not modelled, so TT never reports S=1 and the SDK looks
-//!   functions up with `RT_FLAG_FUNC_ARM_NONSEC`. On silicon the Non-secure
-//!   table has no `bootrom_state_reset`; the HLE table advertises ARM_SEC |
-//!   ARM_NONSEC on that entry so runtime init can proceed. This is an
-//!   explicit leniency, not a claim about the real table.
+//! - The table serves Secure code only. The functions that the ROM offers to
+//!   Non-secure code need the real image.
 //!
 //! Unimplemented Arm functions resolve to distinct BKPT stubs for diagnostics.
 
@@ -294,11 +291,7 @@ const fn build_rom() -> [u8; ROM_SIZE] {
         let code = ARM_FUNCTIONS[index].0;
         let off = TABLE_OFFSET + index * 8;
         put_u16(&mut rom, off, u16::from_le_bytes(code));
-        put_u16(
-            &mut rom,
-            off + 2,
-            RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC,
-        );
+        put_u16(&mut rom, off + 2, RT_FLAG_FUNC_ARM_SEC);
         let ptr = if u16::from_le_bytes(code) == u16::from_le_bytes(*b"GS") {
             0x141
         } else if index == 0 {
@@ -368,10 +361,7 @@ mod tests {
             u16_at(&ROM_IMAGE, TABLE_OFFSET),
             ROM_FUNC_BOOTROM_STATE_RESET
         );
-        assert_eq!(
-            u16_at(&ROM_IMAGE, TABLE_OFFSET + 2),
-            RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC
-        );
+        assert_eq!(u16_at(&ROM_IMAGE, TABLE_OFFSET + 2), RT_FLAG_FUNC_ARM_SEC);
         assert_eq!(
             u32::from_le_bytes(
                 ROM_IMAGE[TABLE_OFFSET + 4..TABLE_OFFSET + 8]
@@ -391,10 +381,7 @@ mod tests {
                 break;
             }
             found.push(String::from_utf8(code.to_le_bytes().to_vec()).unwrap());
-            assert_eq!(
-                u16_at(&ROM_IMAGE, off + 2),
-                RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC
-            );
+            assert_eq!(u16_at(&ROM_IMAGE, off + 2), RT_FLAG_FUNC_ARM_SEC);
             let ptr = u32::from_le_bytes(ROM_IMAGE[off + 4..off + 8].try_into().unwrap());
             assert_eq!(ptr & 1, 1);
             assert!((ptr as usize) < ROM_SIZE);
@@ -535,7 +522,7 @@ mod tests {
                 (STUB_OFFSET + index * 2) as u32 | 1
             };
             asm.push_str(&format!(
-                ".short {}\n.short 0x14\n.word {ptr}\n",
+                ".short {}\n.short 4\n.word {ptr}\n",
                 u16::from_le_bytes(code)
             ));
         }

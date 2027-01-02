@@ -32,7 +32,10 @@ impl SemihostTarget for Rp2350System {
             // the default execute map and System-space execute prohibition.
             let privileged = crate::cpu::coproc::is_privileged(cpu);
             let negative = mpu.enabled() && crate::sysexc::execution_priority_is_negative(cpu, scs);
-            if !mpu.permits(pc, Access::Execute, privileged, negative) {
+            let refused = |s: &crate::scs::ScsSecurity| s.sau.refuses_fetch(pc, scs.non_secure());
+            if scs.security.as_deref().is_some_and(refused)
+                || !mpu.permits(pc, Access::Execute, privileged, negative)
+            {
                 continue;
             }
             let mut bytes = [0; 2];

@@ -40,9 +40,7 @@
 //!
 //! Both cores share one lock set; the same-cycle tie ("core 0 wins") falls
 //! out of the fixed core 0 → core 1 step order. RP2350 banks the locks per
-//! security domain (Secure / Non-secure SIO); the emulator has no
-//! TrustZone model and runs everything Secure, so only the Secure bank at
-//! `SIO_BASE` exists (the Non-secure SIO alias is not decoded).
+//! security domain (Secure / Non-secure SIO).
 //! [`Sio::debug_read`] reports what a claim *would* return without
 //! claiming.
 //!

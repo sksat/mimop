@@ -64,39 +64,48 @@ pub(in crate::system) fn permission_register(address: u32) -> Option<u32> {
     })
 }
 
+/// Blocks without a register in ACCESSCTRL that only Secure accesses reach: the boot RAM
+/// (§10.6.2.3) and the glitch detector (§10.9).
+pub(in crate::system) fn always_secure(address: u32) -> bool {
+    matches!(address & 0xffff_8000, 0x400e_0000 | 0x4015_8000)
+}
+
 impl HartBus<'_> {
     // §10.6.2. M-mode is Secure Privileged, U-mode is Non-secure Unprivileged.
+    fn non_secure(&self, privilege: Priv) -> bool {
+        let access = &self.inner.periph.sysctrl.rom.accessctrl;
+        privilege == Priv::User || access.forces_non_secure(self.inner.local.core_id)
+    }
     fn allowed(&self, off: u32, privilege: Priv) -> bool {
-        let required = (1 << (4 + self.inner.local.core_id))
-            | match privilege {
-                Priv::Machine => 8,
-                Priv::User => 3,
-            };
-        self.inner.periph.sysctrl.rom.accessctrl.read(off) & required == required
+        self.inner.periph.sysctrl.rom.accessctrl.core_allowed(
+            off,
+            self.inner.local.core_id,
+            privilege == Priv::Machine,
+            self.non_secure(privilege),
+        )
     }
 
-    /// Marks a U-mode access as Non-secure on the way. Its pads read as zero if they are Secure.
-    fn hides_pad(&mut self, address: u32) -> bool {
-        if self.data == Priv::Machine {
-            return false;
+    fn attribute_access(&mut self) {
+        if self.non_secure(self.data) {
+            self.inner.effects.nonsecure = true;
         }
-        self.inner.effects.nonsecure = true;
-        self.inner.periph.ns_pad_hidden(address)
     }
 
     /// Returns whether the accepted access needs the Non-secure XIP view.
     fn check(&self, address: u32, privilege: Priv, write: bool) -> Result<bool, BusError> {
         let denied = BusError::AccessViolation { address };
         if address >> 28 == 1 {
-            let user = privilege == Priv::User;
-            let required = (1 << (4 + self.inner.local.core_id)) | if user { 3 } else { 8 };
-            if self.inner.periph.sysctrl.rom.accessctrl.read(0x18) & required != required {
+            if !self.allowed(0x18, privilege) {
                 return Err(denied);
             }
-            return Ok(user);
+            return Ok(self.non_secure(privilege));
         }
         // No other rule applies to SRAM, which takes most accesses.
         if address >> 28 == 2 {
+            let access = &self.inner.periph.sysctrl.rom.accessctrl;
+            if privilege == Priv::Machine && access.memories_open() {
+                return Ok(false);
+            }
             return match permission_register(address) {
                 Some(off) if !self.allowed(off, privilege) => Err(denied),
                 _ => Ok(false),
@@ -107,7 +116,6 @@ impl HartBus<'_> {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
             0xd002_0000..=0xd002_0fff if privilege == Priv::User => return Err(denied),
-            0xd000_01c0..=0xd000_01e4 => Some("SIO TMDS"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
             0x4006_0000..=0x4006_7fff if privilege == Priv::User && write => return Err(denied),
             0x4010_0000..=0x4010_7fff
@@ -122,8 +130,7 @@ impl HartBus<'_> {
             {
                 return Err(denied);
             }
-            0x400e_0000..=0x400e_7fff if privilege == Priv::User => return Err(denied),
-            0xd000_0004..=0xd000_0fff if privilege == Priv::User => Some("Non-secure SIO"),
+            _ if always_secure(address) && self.non_secure(privilege) => return Err(denied),
             _ => None,
         };
         if let Some(reason) = reason {
@@ -202,9 +209,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<1>(address, self.inner.local.core_id, None)
                 .map(|v| v as u8);
         }
-        if self.hides_pad(address) {
-            return Ok(0);
-        }
+        self.attribute_access();
         self.inner.read8(ctx, address)
     }
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
@@ -214,9 +219,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<1>(address, self.inner.local.core_id, Some(u32::from(value)))
                 .map(|_| ());
         }
-        if self.hides_pad(address) {
-            return Ok(());
-        }
+        self.attribute_access();
         self.inner.write8(ctx, address, value)
     }
     fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
@@ -226,9 +229,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, None)
                 .map(|v| v as u16);
         }
-        if self.hides_pad(address) {
-            return Ok(0);
-        }
+        self.attribute_access();
         self.inner.read16(ctx, address)
     }
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
@@ -238,9 +239,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, Some(u32::from(value)))
                 .map(|_| ());
         }
-        if self.hides_pad(address) {
-            return Ok(());
-        }
+        self.attribute_access();
         self.inner.write16(ctx, address, value)
     }
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
@@ -249,9 +248,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .inner
                 .nonsecure_xip::<4>(address, self.inner.local.core_id, None);
         }
-        if self.hides_pad(address) {
-            return Ok(0);
-        }
+        self.attribute_access();
         self.inner.read32(ctx, address)
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
@@ -261,9 +258,7 @@ impl BusAccessor<()> for HartBus<'_> {
                 .nonsecure_xip::<4>(address, self.inner.local.core_id, Some(value))
                 .map(|_| ());
         }
-        if self.hides_pad(address) {
-            return Ok(());
-        }
+        self.attribute_access();
         self.inner.write32(ctx, address, value)
     }
     fn read_exclusive_status(
@@ -325,6 +320,7 @@ impl HartBus<'_> {
         };
         // Poll candidates are aligned peripheral words. They never need an XIP lookup.
         self.check(addr, self.data, false).ok()?;
+        self.inner.effects.nonsecure = self.non_secure(self.data);
         self.inner.tick = Tick(now);
         let value = match addr {
             0x400b_0028 | 0x400b_000c if self.inner.periph.sysctrl.ticks.running(2) => {
