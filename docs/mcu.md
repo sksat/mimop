@@ -58,82 +58,90 @@ On the STM32, the firmware goes on after Stop and restarts after Standby or Shut
 The oscillators start without a delay. The emulator halts with a message when the firmware
 uses one of the missing features.
 
-## Modelled errata
+## Errata
 
-| Errata | Revisions | |
-|---|---|:-:|
-| ATMEGA328P-OSC32K: CPU cannot start on a 32 kHz crystal. Asynchronous Timer2 warns | A, B | ✅ |
-| ATMEGA328P-TWI-SETUP: Warn about short TWI slave transmit setup time | D | ✅ |
-| ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | ✅ |
-| RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
-| RP2040-E2: A token for an aborted endpoint latches NAK on all endpoints until controller reset | B0, B1 | ✅ |
-| RP2040-E3: Interrupt completion can report the previous EPx selector | B0, B1, B2 | ✅ |
-| RP2040-E4: Single-buffer writeback can land in BUF1 | B0, B1, B2 | ✅ |
-| RP2040-E5: Busy USB traffic prevents reset recovery until 800 µs of idle at token granularity | B0, B1 | 🟡 |
-| RP2040-E6: Direct boot leaves GPIO26–29 digital inputs enabled | B0, B1 | 🟡 |
-| RP2040-E7, E10: Report unreliable oscillator COUNT and ROSC BADWRITE reads | B0, B1, B2 | ✅ |
-| RP2040-E15: Corrupted IN ACK hangs USB until controller reset | B0, B1, B2 | 🟡 |
-| RP2040-E16: Inject missed USB host status with `lose_usb_host_status()` | B0, B1, B2 | ✅ |
-| RP2350-E1: Rotated low bits set interpolator OVERF flags | A2, A3, A4 | ✅ |
-| RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
-| RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
-| RP2350-E5: Aborting a DMA channel can still trigger its `CHAIN_TO` | A2, A3, A4 | 🟡 |
-| RP2350-E6: The R, W and X bits of the Hazard3 PMP are in reverse order | A2, A3, A4 | ✅ |
-| RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |
-| RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
-| RP2350-E9: Released GPIO can remain high despite a pull-down | A2 | 🟡 |
-| RP2350-E12: Inject missed USB host status with `lose_usb_host_status()` | A2, A3, A4 | ✅ |
-| RP2350-E13: Earlier RP2040 IMAGE_DEF prevents direct boot | A2 | 🟡 |
-| RP2350-E17: Guarded ECC reads check the adjacent row | A2, A3, A4 | 🟡 |
-| RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
-| RP2350-E22: Direct boot reports a hang on a lollipop block loop | A2 | 🟡 |
-| RP2350-E28: Page 62 and 63 keys control lock-word reads | A2, A3, A4 | 🟡 |
-| RP2350-E29: A hardware breakpoint still allows a CSR write | A2, A3, A4 | 🟡 |
-| RP2350-E31: Halt on the last bus load fault in a multi-register cm.popret | A2, A3, A4 | 🟡 |
+The tables list every erratum of the chip and the revisions it affects. mimop reproduces those of
+the [selected revision](../README.md#chip-revisions-and-errata), and `--errata` turns single ones
+on or off.
 
-### ROM-dependent and unsupported errata
+✅ reproduced, 🟡 partly reproduced, ROM: a defect of the boot ROM, which appears when
+[the ROM of that revision](debugging.md#boot-roms) runs, ❌ not reproduced yet
 
-| MCU | Errata | Revisions | Requirement or missing behaviour |
-|---|---|---|---|
-| RP2040 | E9, E14 | B0–B2 | Matching ROM for cache-as-SRAM boot and UF2 writes |
-| RP2040 | E8 | B0–B2 | ❌ A synchronous FIFO fill leaves no outstanding QSPI read at abort |
-| RP2040 | E11 | B0–B2 | ❌ Analogue ADC nonlinearity |
-| RP2040 | E12, E13 | B0–B2 | ❌ DMA reads and writes retire together, so no outstanding address correction or late completion IRQ |
-| RP2350 | E10, E14, E15, E23 | A2 | Matching ROM for UF2 partitions, flash connection, OTP API and PICOBOOT |
-| RP2350 | E18, E25 | A2, A3 | Matching ROM for partition slot size and LOAD_MAP validation |
-| RP2350 | E30 | A2–A4 | Matching ROM for zero-delay reboot |
-| RP2350 | E4 | A2–A4 | ❌ Debug System Bus Access during gated core 1 sleep |
-| RP2350 | E11 | A2–A4 | ❌ Dirty XIP cache tags and writeback |
-| RP2350 | E16, E20, E21 | A2 | ❌ Physical fault injection |
-| RP2350 | E24 | A2, A3 | ❌ Physical fault injection |
-| RP2350 | E26 | A2–A4 | ❌ Power side channels |
-| RP2350 | E27 | A2–A4 | ❌ APB and FASTPERI lack simultaneous bus arbitration |
+### ATmega328P errata
+
+| Erratum | Revisions | | Behaviour |
+|---|---|:-:|---|
+| OSC32K | A, B | ✅ | The CPU does not start with CKSEL 4 or 5. Asynchronous Timer2 warns once on a connected crystal and keeps the nominal frequency, because Microchip gives no error magnitude. The UNO has no 32 kHz crystal, so it does not start with these settings on any revision. |
+| TWI-SETUP | D | ✅ | Warns once if a slave transmitter writes TWDR and clears TWINT in consecutive instructions above 2 MHz. Put a delay between them. Microchip specifies no minimum delay, so mimop checks for adjacent two-cycle stores. It does not inject a false START or STOP. |
+| ACME-MUX | A, B, D | ✅ | Setting ACME with MUX3 high disconnects the multiplexer until ACME is cleared. The ADC and the comparator then read 0 mV, as the floating level is not documented, and mimop warns once. Clear MUX3 before setting ACME. |
+
+Their names on the command line start with `ATMEGA328P-`. The source is Microchip DS80000855.
+
+### RP2040 errata
+
+| Erratum | Revisions | | Behaviour |
+|---|---|:-:|---|
+| E1 | B0, B1, B2 | ✅ | The watchdog counts down twice per tick. |
+| E2 | B0, B1 | ✅ | A token for an aborted endpoint latches NAK on all endpoints until the USB controller is reset. |
+| E3 | B0, B1, B2 | ✅ | USB host: completion of an interrupt endpoint can report the buffer select of the previous transfer. |
+| E4 | B0, B1, B2 | ✅ | USB host: in single-buffered mode the status can be written to the upper half of the buffer control register. |
+| E5 | B0, B1 | 🟡 | Traffic on the USB bus keeps the device in reset until the bus is idle for 800 µs. mimop checks the idle time at each token. |
+| E6 | B0, B1 | 🟡 | The digital inputs of GPIO26–29 start enabled. With `--boot rom-flash` the ROM sets the pads. |
+| E7 | B0, B1, B2 | ✅ | The COUNT registers of ROSC and XOSC are unreliable. The datasheet does not say which wrong value they return, so mimop returns the right one and reports the read. |
+| E8 | B0, B1, B2 | ❌ | Aborting an XIP stream and starting the next one at once. mimop fills the stream FIFO without a QSPI read in flight. |
+| E9 | B0, B1, B2 | ROM | The ROM cannot boot into the XIP cache used as SRAM. |
+| E10 | B0, B1, B2 | ✅ | BADWRITE of ROSC is unreliable. Handled like E7. |
+| E11 | B0, B1, B2 | ❌ | Nonlinearity of the ADC. |
+| E12 | B0, B1, B2 | ❌ | Wrong READ_ADDR and WRITE_ADDR while the DMA transfers to a wrapping or fixed address. mimop completes a read and its write together. |
+| E13 | B0, B1, B2 | ❌ | ABORT of a DMA channel clears too early and can raise a late interrupt. |
+| E14 | B0, B1, B2 | ROM | Sparse or misaligned UF2 files are not always written correctly. |
+| E15 | B0, B1, B2 | 🟡 | A corrupted ACK of an IN transfer hangs the USB device until it is reset. mimop does not corrupt one by itself. Call `Rp2040System::corrupt_usb_in_ack()` while an IN packet waits for its handshake. |
+| E16 | B0, B1, B2 | ✅ | USB host status can be lost. Inject it with `lose_usb_host_status()`. |
+
+### RP2350 errata
+
+| Erratum | Revisions | | Behaviour |
+|---|---|:-:|---|
+| E1 | A2, A3, A4 | ✅ | Low bits that rotate into the upper half set the OVERF flags of the interpolator. |
+| E2 | A2, A3, A4 | ✅ | Writes to upper SIO registers also release the spinlock 0x80 below. |
+| E3 | A2 | 🟡 | In QFN60, GPIO_NSMASK controls the pad registers of other pins. A Non-secure access to a closed pad reads zero and its writes are ignored. Not reproduced for the DMA. |
+| E4 | A2, A3, A4 | ❌ | System Bus Access of a debugger hangs while the clock of core 1 is gated in sleep. |
+| E5 | A2, A3, A4 | 🟡 | Aborting a DMA channel can still trigger its CHAIN_TO. The window is one DMA cycle, because mimop has no transfer in flight. |
+| E6 | A2, A3, A4 | ✅ | The R, W and X bits of the Hazard3 PMP are in reverse order. |
+| E7 | A2, A3, A4 | ✅ | Hazard3 takes machine interrupts in U-mode only if `mstatus.MIE` is set. |
+| E8 | A2, A3, A4 | ✅ | CHAIN_TO may not fire for transfers of length zero. |
+| E9 | A2 | 🟡 | An input released from high can stay high despite its pull-down. Voltage and impedance are not simulated. |
+| E10 | A2 | ROM | Copying a UF2 file to the drive fails with partition tables. |
+| E11 | A2, A3, A4 | ✅ | Cleaning the XIP cache by set and way changes the tag of dirty lines. |
+| E12 | A2, A3, A4 | ✅ | USB host status can be lost. Inject it with `lose_usb_host_status()`. |
+| E13 | A2 | 🟡 | An invalid IMAGE_DEF before the valid one prevents booting. Without the ROM, mimop stops with a message if the first block loop of the flash has an IMAGE_DEF for the RP2040 there. It does not check rollback versions. |
+| E14 | A2 | ROM | `connect_internal_flash()` ignores the chip select pin in FLASH_DEVINFO. |
+| E15 | A2 | ROM | `otp_access()` applies wrong permissions to pages 62 and 63. |
+| E16 | A2 | ❌ | Disturbing USB_OTP_VDD corrupts OTP reads. |
+| E17 | A2, A3, A4 | 🟡 | A guarded read of one ECC row in the OTP also checks the next row. mimop corrects single-bit errors and faults on others. Not reproduced for SBPI programming. |
+| E18 | A2, A3 | ROM | An invalid FLASH_PARTITION_SLOT_SIZE prevents booting. |
+| E19 | A2 | 🟡 | A reboot hangs if a bit of FRCE_OFF other than PROC1 is set. mimop stops core 0 there without running the assertion of the ROM. |
+| E20 | A2 | ❌ | Fault injection during `reboot()` runs unsigned code. |
+| E21 | A2 | ❌ | Fault injection in BOOTSEL mode reveals OTP data. |
+| E22 | A2 | 🟡 | A block loop that returns to a block other than the first (“lollipop”) hangs the boot. Without the ROM, mimop stops with a message. |
+| E23 | A2 | ROM | PICOBOOT GET_INFO returns zero for PACKAGE_SEL. |
+| E24 | A2, A3 | ❌ | Swapping the flash contents together with fault injection runs unsigned code. |
+| E25 | A2, A3 | ROM | A LOAD_MAP with sizes that are not whole words is not rejected. |
+| E26 | A2, A3, A4 | ❌ | The random delays of the RCP show in the power consumption. |
+| E27 | A2, A3, A4 | ❌ | Bus priorities apply to the wrong managers on the APB and FASTPERI arbiters. |
+| E28 | A2, A3, A4 | 🟡 | The keys of pages 62 and 63 apply to the lock words 0–31 and 32–63. Not reproduced for SBPI programming. |
+| E29 | A2, A3, A4 | 🟡 | A CSR write at a hardware breakpoint still takes effect, and again on resume. Reproduced for breakpoints that GDB sets, not for those that the firmware sets. |
+| E30 | A2, A3, A4 | ROM | `reboot()` with a delay of zero does not reboot. |
+| E31 | A2, A3, A4 | 🟡 | A bus fault of `cm.popret` or `cm.popretz` stores a wrong mepc. The datasheet does not say which, so mimop halts at the instruction. |
+
+The names of RP errata on the command line start with the chip, for example `RP2350-E2`. The
+source is the errata appendix of each datasheet. ROM errata cannot be turned on or off.
 
 ## RP2040 and RP2350
 
 Byte and halfword stores to IO registers drive the full word before XOR, SET or CLR. For example, writing byte `0x3c` to PWM CC at offset 1 writes `0x3c3c3c3c`. On RP2350 the same store at offset `0x4001` writes `0x00003c00`. CPU, DMA and debugger stores use the same rule. USB DPSRAM retains its other bytes. RP2350 SHA-256 WDATA consumes only the transferred bytes.
 
 Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
-
-Use `Rp2040System::corrupt_usb_in_ack()` while an IN packet awaits its handshake to inject the VL805 collision described in B.5.5. E15 blocks further transfers until USBCTRL reset. An ordinary missed ACK remains retryable. The host does not generate hub collisions automatically.
-
-RP2040 E7 and E10 say that the registers are unreliable, but not which wrong value they return. mimop returns the intended value and reports the read, because firmware must not depend on it. XOSC COUNT counts 12 MHz cycles from the write.
-
-The ROM-dependent entries above need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
-
-Direct ELF loading checks the first flash block loop for RP2350 E13 and E22. It stops loading with a diagnostic on failure or hang. OTP rollback requirements and BOOTSEL are outside this check. The real ROM determines the result with `--boot rom-flash`.
-
-RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on A2. Denied registers read zero and ignore writes. DMA filtering remains unsupported.
-
-RP2350-E17 checks both rows on guarded CPU reads of a single ECC row. The emulator corrects single-bit errors and faults on uncorrectable data.
-
-RP2350-E28 applies page 62 and 63 read keys to lock words 0–31 and 32–63 respectively. Reads and programming both check these keys.
-
-RP2350-E29 applies the CSR write at a Hazard3 GDB hardware breakpoint and again on resume. Software breakpoints and single stepping are unaffected. Guest Trigger Unit programming is unsupported.
-
-RP2350-E6 reverses PMP R and X bits in Hazard3. E19 stops core 0 on A2 boot re-entry if any FRCE_OFF bit except PROC1 remains set, including watchdog and POWMAN resets that retain those bits.
-
-RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. D.6.5 does not specify the incorrect mepc value for E31. The emulator halts at the instruction. Guest M-mode breakpoint exceptions remain unsupported.
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware does.
@@ -1254,18 +1262,14 @@ The LSE of the F103 is ready at once.
 
 ## ATmega328P
 
-### Silicon revisions and errata
+### Packages and revisions
 
 The socketed UNO R3 uses PDIP28 and the Nano VQFN32. The SoC registry also accepts
 TQFP32 and VQFN28 (DS40002061B, ordering information, p. 635). The 32-pin packages
 have two more ADC inputs, ADC6 and ADC7.
 Revisions A, B and D are selectable. D is the default. C was never released.
 
-| DS80000855 issue | Revisions | Behaviour |
-|---|---|---|
-| ATMEGA328P-OSC32K | A, B | ✅ CKSEL 4 or 5 stops startup. Even on fixed silicon the UNO has no low-frequency system crystal. Asynchronous Timer2 warns once on a connected crystal and retains nominal frequency because Microchip gives no error magnitude. No workaround. |
-| ATMEGA328P-TWI-SETUP | D | ✅ Above 2 MHz, consecutive slave transmitter writes to TWDR and TWCR clearing TWINT warn once. Insert a delay between writes. No minimum delay is specified, so the test uses adjacent two-cycle stores. No false START or STOP is injected. |
-| ATMEGA328P-ACME-MUX | A, B, D | ✅ Setting ACME with MUX3 high disconnects the mux until ACME clears. The ADC and comparator use 0 mV for the undocumented floating level and warn once. Clear MUX3 before setting ACME. |
+See [ATmega328P errata](#atmega328p-errata) for the differences.
 
 Arduino sketches built with PlatformIO run unmodified.
 

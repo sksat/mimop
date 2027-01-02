@@ -238,3 +238,48 @@ fn mask_rom_errata_require_matching_rom() {
         }
     }
 }
+
+/// docs/mcu.md lists every registered erratum with its revisions and the state of its model.
+#[test]
+fn documented_errata_match_the_registries() {
+    use mimop::errata::ModelStatus;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/mcu.md");
+    let text = std::fs::read_to_string(path).unwrap();
+    for (chip, registry) in [
+        ("ATmega328P", &mimop_atmega328p::errata::REGISTRY),
+        ("RP2040", &mimop_rp2040::errata::REGISTRY),
+        ("RP2350", &mimop_rp2350::errata::REGISTRY),
+    ] {
+        let heading = format!("\n### {chip} errata\n");
+        let section = text.split_once(&heading).expect(&heading).1;
+        let section = section.split("\n#").next().unwrap();
+        let documented: Vec<[&str; 3]> = section
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .skip(1)
+            .map(|row| {
+                let mut cells = row.split(" | ");
+                std::array::from_fn(|_| cells.next().unwrap())
+            })
+            .collect();
+        let prefix = format!("{}-", chip.to_uppercase());
+        let registered: Vec<[String; 3]> = registry
+            .table
+            .iter()
+            .map(|e| {
+                let mark = match e.model {
+                    ModelStatus::Modelled => "✅",
+                    ModelStatus::NeedsRom => "ROM",
+                    ModelStatus::Partial(_) => "🟡",
+                    ModelStatus::NotModelled(_) => "❌",
+                };
+                [
+                    e.id.strip_prefix(&prefix).unwrap().to_owned(),
+                    e.affects.revisions.join(", "),
+                    mark.to_owned(),
+                ]
+            })
+            .collect();
+        assert_eq!(documented, registered, "{chip}");
+    }
+}
