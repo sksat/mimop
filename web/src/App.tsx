@@ -44,7 +44,7 @@ import { useSharedBootGate } from "./hooks/useSharedBootGate";
 import { BoardArea } from "./workbench/BoardArea";
 import { TopBar } from "./workbench/TopBar";
 import { TerminalPanel } from "./workbench/TerminalPanel";
-import { Notices, RuntimeNotices } from "./workbench/Notices";
+import { BootDriveNotice, Notices, RuntimeNotices } from "./workbench/Notices";
 import { useNewVersion } from "./newVersion";
 
 const phone = window.matchMedia?.("(max-width: 899px)");
@@ -138,6 +138,11 @@ function Workbench({
     onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
     onButton,
+    onBootsel: emu.loaded && emu.inputCaps?.buttons.includes("bootsel") ? () => {
+      onButton("bootsel", true);
+      sendBoardInput({ kind: "reset" });
+      onButton("bootsel", false);
+    } : undefined,
   };
   const [view, setView] = useState<View>(incomingShare?.scn !== undefined ? "Scenario" : "Board");
   const openRecordedScenario = useCallback((source: string) => {
@@ -302,6 +307,10 @@ function Workbench({
           samples={sampleLoader.samples}
           loadSelectedSample={sampleLoader.loadSelectedSample}
           loadFile={(data,name)=>{project.dismiss();sampleLoader.loadFile(data,name);}}
+          bootDrive={emu.bootDrive}
+          copyFile={async (data, name) => {
+            if (await emu.copyUf2(data, name)) sampleLoader.rememberAttachedFile(name, data);
+          }}
           retry={sampleLoader.retry}
           currentSample={sampleLoader.pendingSampleId ?? currentSample}
           retrySamples={samplesError ? retrySamples : undefined}
@@ -375,6 +384,10 @@ function Workbench({
               retry={project.failure?.retry ?? sampleLoader.retry}
             />
             {nativeToken && emu.connection.state === "open" && (emu.role === "observe" ? <button onClick={emu.takeControl}>Take control</button> : <span>Native run · Control</span>)}
+            {emu.bootDrive && <BootDriveNotice drive={emu.bootDrive} chooseFile={denied.firmware ? undefined : () => {
+              emptyFileChooser.current = false;
+              firmwareInputRef.current?.click();
+            }} />}
             <RuntimeNotices
               error={emu.error}
               dismissError={emu.dismissError}

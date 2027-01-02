@@ -171,6 +171,32 @@ impl EmulatorBridge {
         Ok(())
     }
 
+    /// The name of the USB drive that the board shows in BOOTSEL mode.
+    pub fn boot_drive(&self) -> Option<String> {
+        self.system.boot_drive().map(Into::into)
+    }
+
+    /// Copies a UF2 file to that drive, which restarts the board. Returns whether the file has a
+    /// program, which is then the firmware that `scenario_start` runs.
+    pub fn copy_uf2(&mut self, file: &[u8]) -> Result<bool, JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(JsValue::from_str("scenario is running"));
+        }
+        let program = self
+            .system
+            .copy_uf2(file)
+            .map_err(|e| JsValue::from_str(&e))?;
+        if program {
+            self.rtt_state = None;
+            #[cfg(feature = "scenario")]
+            {
+                self.firmware = Some(file.to_vec());
+            }
+        }
+        Ok(program)
+    }
+
     pub fn set_boot_rom(&mut self, data: &[u8]) -> Result<String, JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
@@ -875,7 +901,8 @@ mod tests {
         assert!(bridge.drive_gpio(2, -1).is_ok());
         assert!(bridge.drive_gpio(2, 2).is_err());
         assert!(bridge.drive_gpio(256, 1).is_err());
-        assert!(bridge.set_button("bootsel", true).is_err());
+        assert!(bridge.set_button("bootsel", true).is_ok());
+        assert!(bridge.set_button("no such button", true).is_err());
     }
 
     #[cfg(feature = "scenario")]

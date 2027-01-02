@@ -101,7 +101,7 @@ pub fn action(v: &Value, b: &dyn CliBoard) -> Result<Action, String> {
         }
         Some("button") => {
             let name = v["name"].as_str().ok_or("missing button")?.to_owned();
-            if !name.eq_ignore_ascii_case("bootsel") && caps.buttons.contains(&name) {
+            if caps.buttons.contains(&name) {
                 return Ok(Action::Button {
                     name,
                     pressed: v["pressed"].as_bool().ok_or("missing pressed")?,
@@ -315,7 +315,7 @@ pub fn state(
     v["driven"] = driven;
     v["analog"] = analog;
     v["ethernet"] = json!(false);
-    v["inputs"] = json!({"gpioDriveUpper":[c.gpio_drive_upper as u32,c.gpio_drive_upper>>32],"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset,"pinFunctions":crate::web_json::pin_functions(b)});
+    v["inputs"] = json!({"gpioDriveUpper":[c.gpio_drive_upper as u32,c.gpio_drive_upper>>32],"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons,"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset,"pinFunctions":crate::web_json::pin_functions(b)});
     v["resetAvailable"] = json!(c.reset);
     v["componentStatus"] = json!(
         b.bus_components()

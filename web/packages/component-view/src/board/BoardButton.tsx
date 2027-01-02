@@ -17,7 +17,7 @@ export function BoardButton({ action, input, box, children }: {
   if (!supported || !input) return <>{children}</>;
 
   const [x, y, width, height] = box;
-  const label = action === "B1" ? "B1 (user button)" : action;
+  const label = action === "B1" ? "B1 (user button)" : action === "bootsel" ? "BOOTSEL" : action;
   return (
     <g className="board-switch" role="button" aria-label={label} aria-disabled={!enabled} aria-description={input.disabledReason}
       tabIndex={enabled ? 0 : -1} {...handlers}

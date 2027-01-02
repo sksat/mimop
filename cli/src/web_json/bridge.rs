@@ -397,6 +397,32 @@ impl Emulator {
         result
     }
 
+    /// The name of the USB drive that the board shows in BOOTSEL mode.
+    pub fn boot_drive(&self) -> Option<&'static str> {
+        self.board.boot_drive()
+    }
+
+    /// Copies a UF2 file to the USB drive of BOOTSEL mode. The board then restarts with its
+    /// connections and its time. Returns whether the file has a program, which is then the
+    /// firmware of this board; otherwise the file only changed a part of the flash memory.
+    pub fn copy_uf2(&mut self, file: &[u8]) -> Result<bool, String> {
+        let previous = self.board.firmware_fingerprint();
+        self.board
+            .copy_to_boot_drive(file)
+            .map_err(|e| e.to_string())?;
+        let program = Self::create(&self.name, &self.config)
+            .map_err(|e| e.to_string())?
+            .load_firmware(file)
+            .is_ok();
+        let firmware = if program {
+            Some(firmware_fingerprint(file))
+        } else {
+            previous
+        };
+        self.board.set_firmware_fingerprint(firmware);
+        Ok(program)
+    }
+
     pub fn save_state(&self, compressed: bool) -> Result<Vec<u8>, String> {
         let codec = if compressed {
             StateCodec::Zstd
@@ -788,8 +814,6 @@ impl Emulator {
         self.board.firmware_fingerprint() == Some(firmware_fingerprint(data))
     }
 
-    /// Report board inputs; BOOTSEL is excluded because it has no SoC-visible
-    /// effect and is absent from the generated scenario types.
     pub fn input_capabilities_json(&self) -> String {
         let caps = self.board.input_capabilities();
         let mut json = format!("{{\"adcChannels\":{},\"buttons\":[", caps.adc_channels);
@@ -801,12 +825,7 @@ impl Emulator {
                 caps.gpio_drive_upper >> 32
             );
         }
-        for (index, button) in caps
-            .buttons
-            .iter()
-            .filter(|button| !button.eq_ignore_ascii_case("bootsel"))
-            .enumerate()
-        {
+        for (index, button) in caps.buttons.iter().enumerate() {
             if index > 0 {
                 json.push(',');
             }
@@ -916,9 +935,6 @@ impl Emulator {
     }
 
     pub fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), String> {
-        if name.eq_ignore_ascii_case("bootsel") {
-            return Err("BOOTSEL has no SoC-visible effect".into());
-        }
         self.board
             .set_button(name, pressed)
             .map_err(|e| e.to_string())
@@ -2069,14 +2085,6 @@ mod tests {
                 assert_eq!(caps["buttons"], serde_json::json!([]));
                 assert_eq!(caps["uartPorts"], 7);
             }
-            assert!(
-                caps["buttons"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|button| { !button.as_str().unwrap().eq_ignore_ascii_case("bootsel") }),
-                "{name}"
-            );
             assert!(caps["adcChannels"].is_u64(), "{name}");
             assert!(caps["uartPorts"].is_u64(), "{name}");
             let positions: Vec<_> = [
@@ -2220,12 +2228,38 @@ mod tests {
             sys.set_button("B1", true).unwrap();
             sys.set_button("B1", false).unwrap();
         }
-        assert!(
-            Emulator::new("pico")
-                .unwrap()
-                .set_button("bootsel", true)
-                .is_err()
-        );
+    }
+
+    #[test]
+    fn a_uf2_file_copied_in_bootsel_mode_becomes_the_firmware() {
+        use mimop_rp_common::usb::uf2;
+        const PICO: u32 = 0xe48b_ff56;
+        const LOOP: u16 = 0xe7fe;
+        let mut page = [0xff; uf2::PAGE];
+        page[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        page[4..8].copy_from_slice(&0x1000_0009u32.to_le_bytes());
+        page[8..10].copy_from_slice(&LOOP.to_le_bytes());
+        let program = uf2::write(PICO, &[(0x1000_0000, &page)]);
+        let settings = uf2::write(PICO, &[(0x1010_0000, &[1; uf2::PAGE])]);
+        let mut sys = Emulator::new("pico").unwrap();
+        let enter = |sys: &mut Emulator| {
+            sys.set_button("bootsel", true).unwrap();
+            sys.board_reset().unwrap();
+            sys.set_button("bootsel", false).unwrap();
+            assert_eq!(sys.boot_drive(), Some("RPI-RP2"));
+        };
+        assert!(sys.copy_uf2(&program).is_err());
+        enter(&mut sys);
+        assert!(sys.copy_uf2(&program).unwrap());
+        for _ in 0..1_000 {
+            sys.step_one();
+        }
+        assert_eq!(sys.boot_drive(), None);
+        assert_eq!(sys.halt_reason(), None);
+        assert!(sys.state_fingerprint_matches(&program));
+        enter(&mut sys);
+        assert!(!sys.copy_uf2(&settings).unwrap());
+        assert!(sys.state_fingerprint_matches(&program));
     }
 
     #[test]

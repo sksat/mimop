@@ -33,11 +33,12 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   "haltReason" | "liveBoot" | "halted" | "tick" |
   "sysClkHz" | "speed" | "targetSpeed" | "run" |
   "pause" | "step" | "reset" | "resetAvailable" |
-  "setTargetSpeed"
+  "setTargetSpeed" | "bootDrive"
 > & Pick<ReturnType<typeof useSampleLoader>,
   "samples" | "loadSelectedSample" | "retry"
 > & {
   loadFile: (data:Uint8Array,name:string)=>void;
+  copyFile: (data: Uint8Array, name: string) => Promise<unknown>;
   project: ReactNode;
   openProject: (file: File)=>void;
   denied: ReturnType<typeof useEmulatorWorker>["restrictions"];
@@ -77,7 +78,7 @@ export function TopBar({
   sysClkHz, speed, targetSpeed, run,
   pause, step, reset, resetAvailable,
   setTargetSpeed, samples, loadSelectedSample, loadFile, project, openProject,
-  retry,
+  retry, bootDrive, copyFile,
 }: TopBarProps) {
   return (
     <>
@@ -128,6 +129,8 @@ export function TopBar({
               onBeginRead={beginFileRead}
               onReadingChange={setReadingFile}
               onLoad={loadFile}
+              drive={bootDrive}
+              onCopy={copyFile}
               onReadError={failFileRead}
               onRetry={retry}
             />

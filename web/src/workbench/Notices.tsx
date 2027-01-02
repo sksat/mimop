@@ -84,6 +84,16 @@ export function Notices({
   );
 }
 
+/** What the PC shows while the board is in BOOTSEL mode. */
+export function BootDriveNotice({ drive, chooseFile }: { drive: string; chooseFile?: () => void }) {
+  return (
+    <div className="notice notice-info" role="status">
+      <span>BOOTSEL mode, USB drive {drive}.{chooseFile && " Drop a .uf2 file on this page."}</span>
+      {chooseFile && <button type="button" onClick={chooseFile}>Choose file…</button>}
+    </div>
+  );
+}
+
 type RuntimeNoticesProps = Pick<ReturnType<typeof useEmulatorWorker>,
   "error" | "dismissError" | "warning" | "dismissWarning"
 >;

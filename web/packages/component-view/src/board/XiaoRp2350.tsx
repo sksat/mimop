@@ -61,6 +61,8 @@ const XIAO_RP2350_CONFIG: BoardConfig = {
   svgRaw: xiaoRp2350SvgRaw,
   artId: "xiao-rp2350",
   usbBox: [200, 1, 100, 96],
+  resetBox: [134, 229, 40, 28],
+  buttons: [{ action: "bootsel", box: [226, 229, 40, 28] }],
   ledLabel: "User LED (GP25)",
   ledSvgTransform: xiaoUserLedTransform,
   pinLayout: {
@@ -88,6 +90,7 @@ const CH32_CONFIG: BoardConfig = {
   ...XIAO_RP2350_CONFIG,
   ...XIAO_CH32_PINS,
   artId: "xiao-ch32x035",
+  resetBox: undefined,
   buttons: [{ action: "R", box: [134, 229, 40, 28] }, { action: "B", box: [226, 229, 40, 28] }],
   svgRaw: ch32Svg,
   ledLabel: "User LED (PA4)",

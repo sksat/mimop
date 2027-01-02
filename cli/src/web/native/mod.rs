@@ -192,7 +192,7 @@ impl Native {
         let length = usize::try_from(v["length"].as_u64().ok_or("missing length")?)
             .map_err(|_| "invalid length")?;
         let limit = match v["kind"].as_str() {
-            Some("load_elf" | "load_project") => 32 << 20,
+            Some("load_elf" | "load_project" | "copy_uf2") => 32 << 20,
             Some("set_boot_rom") => 128 << 10,
             Some("restore_state") => {
                 let state = v["stateLength"].as_u64().unwrap_or(length as u64);
@@ -257,6 +257,17 @@ impl Native {
                 if project {
                     return Ok(json!({"event":{"type":"project_loaded"}}));
                 }
+            }
+            "copy_uf2" => {
+                let program = self.emu.copy_uf2(&data)?;
+                if program {
+                    self.firmware = Some((name, data));
+                    self.project = Value::Null;
+                    self.rtt = None;
+                }
+                return Ok(
+                    json!({"event":{"type":"uf2_copied","firmware":program.then(|| self.name()),"rtt":self.rtt_status()}}),
+                );
             }
             "set_boot_rom" => {
                 if h["forRestore"] == true {
@@ -329,7 +340,13 @@ impl Native {
         if kind.starts_with("scenario_") {
             return self.scenario_command(kind, v);
         }
+        let copies = match kind {
+            "begin" => v["kind"] == "copy_uf2",
+            "end" => (self.upload.as_ref()).is_some_and(|u| u.header["kind"] == "copy_uf2"),
+            _ => false,
+        };
         if self.running
+            && !copies
             && !matches!(
                 kind,
                 "run"

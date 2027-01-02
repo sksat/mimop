@@ -28,6 +28,9 @@ interface ElfLoaderProps {
   onBeginRead?: () => boolean;
   onReadingChange?: (reading: boolean) => void;
   onLoad: (data: Uint8Array, name: string) => void;
+  /** The USB drive of the board in BOOTSEL mode. A UF2 file goes there. */
+  drive?: string | null;
+  onCopy?: (data: Uint8Array, name: string) => Promise<unknown>;
   onReadError: (name: string, message: string) => void;
   onRetry: () => void;
 }
@@ -52,6 +55,7 @@ export function ElfLoader({
   onBeginRead,
   onReadingChange,
   onLoad,
+  drive, onCopy,
   onReadError,
   onRetry,
 }: ElfLoaderProps) {
@@ -91,7 +95,8 @@ export function ElfLoader({
         notifyBlocked();
         return;
       }
-      if (onBeginRead && !onBeginRead()) {
+      const copy = drive && /\.uf2$/i.test(file.name) ? onCopy : undefined;
+      if (!copy && onBeginRead && !onBeginRead()) {
         notifyBlocked();
         return;
       }
@@ -101,6 +106,10 @@ export function ElfLoader({
       onReadingChange?.(true);
       try {
         // Inspect the header before buffering a large snapshot or project.
+        if (copy) {
+          await copy(new Uint8Array(await file.arrayBuffer()), file.name);
+          return;
+        }
         if (onProject || (onSnapshot && file.size > MAX_STATE_BYTES)) {
           const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
           if (onSnapshot && hasStateMagic(header)) {
@@ -120,7 +129,7 @@ export function ElfLoader({
         onReadingChange?.(false);
       }
     },
-    [blocked, notifyBlocked, onProject, onBeginRead, onFileChosen, onLoad, onSnapshot, onReadError, onReadingChange],
+    [blocked, notifyBlocked, drive, onCopy, onProject, onBeginRead, onFileChosen, onLoad, onSnapshot, onReadError, onReadingChange],
   );
 
   useEffect(() => {
@@ -256,7 +265,7 @@ export function ElfLoader({
       />
       {dragging && (
         <div className="elf-drop-overlay" aria-hidden="true">
-          {blocked ? blockedReason : "Drop file to load"}
+          {blocked ? blockedReason : drive ? `Drop a .uf2 file on ${drive}` : "Drop file to load"}
         </div>
       )}
     </div>

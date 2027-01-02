@@ -15,6 +15,8 @@ export interface BoardInput {
   usbCable?: boolean;
   onUsbCable?: (plugged: boolean) => void;
   onReset?: () => void;
+  /** Resets the chip with BOOTSEL held. */
+  onBootsel?: () => void;
 }
 
 export const NucleoInputs = createContext<BoardInput | undefined>(undefined);

@@ -35,6 +35,8 @@ export interface EmulatorBridgeLike {
   lenient_mmio_warnings_json?(start: number): string;
   state_requirements_json?(data: Uint8Array): string;
   load_elf(data: Uint8Array): void;
+  boot_drive?(): string | undefined;
+  copy_uf2?(data: Uint8Array): boolean;
   save_state(compressed: boolean): Uint8Array;
   restore_state(data: Uint8Array): void;
   attach_firmware(data: Uint8Array): boolean;
@@ -491,9 +493,10 @@ export function createHandler(
     const packed = emu!.led_mask?.();
     const ledMask = packed === undefined ? undefined : packed & 0xff;
     const linkMbps = (packed ?? 0) >>> 8;
-    if (linkMbps === lastMbps) return { ledMask };
+    const bootDrive = emu!.boot_drive?.() ?? null;
+    if (linkMbps === lastMbps) return { ledMask, bootDrive };
     lastMbps = linkMbps;
-    return { ledMask, linkMbps };
+    return { ledMask, linkMbps, bootDrive };
   }
 
   function readState() {
@@ -931,6 +934,24 @@ export function createHandler(
         break;
       case "load_elf": {
         loadElf(cmd.data, cmd.name);
+        break;
+      }
+      case "copy_uf2": {
+        presses.flush();
+        try {
+          if (!emu?.copy_uf2) throw new Error("the emulator is not ready");
+          const program = emu.copy_uf2(cmd.data);
+          if (program) {
+            lastGoodElf = new Uint8Array(cmd.data);
+            lastGoodElfName = cmd.name;
+          }
+          post({ type: "recording", epoch: generation, state: "invalid", reason: "a UF2 file was copied in BOOTSEL mode" });
+          post({ type: "uf2_copied", epoch: generation, firmware: program ? cmd.name : null, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
+          updateUsb();
+          if (!running) postPausedState();
+        } catch (error) {
+          post({ type: "error", message: String(error) });
+        }
         break;
       }
       case "set_boot_rom":

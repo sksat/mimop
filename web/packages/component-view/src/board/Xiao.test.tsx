@@ -20,7 +20,7 @@ describe("XiaoBoard", () => {
 
   it("renders hide pinout button", () => {
     render(<XiaoBoard ledOn={undefined} ledRgb={undefined} />);
-    expect(screen.getByText("Hide Pinout")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide pin labels" })).toBeInTheDocument();
   });
 
   it("shows RGB LED indicators when ledRgb is provided", () => {

@@ -47,7 +47,10 @@ for (const [board, sample, width, height] of [
   ["nucleo-h743zi2", "h743-blink", 1024, 768],
   ["nucleo-h743zi2", "h743-blink", 1440, 900],
   ["nucleo-f411re", "nucleo-uart-irq", 1440, 900],
+  ["pico", "rp2040-blink", 340, 844],
   ["pico", "rp2040-blink", 390, 844],
+  ["pico", "rp2040-blink", 560, 844],
+  ["pico", "rp2040-blink", 900, 844],
 ] as const) {
   test(`${board} controls stay clear of Add component and the board at ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });

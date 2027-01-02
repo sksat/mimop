@@ -441,3 +441,45 @@ fn builtins_resolve_declared_signals() {
         }
     }
 }
+
+#[test]
+fn uf2_file_reaches_a_running_board_in_bootsel_mode() {
+    use mimop_rp_common::usb::uf2;
+    const PICO: u32 = 0xe48b_ff56;
+    // Stack, reset vector and `b .`
+    let mut page = [0xff; uf2::PAGE];
+    page[..10].copy_from_slice(&[0, 0, 4, 0x20, 9, 0, 0, 0x10, 0xfe, 0xe7]);
+    let program = uf2::write(PICO, &[(0x1000_0000, &page)]);
+    let upload = |n: &mut Native, kind, file: &[u8]| {
+        let epoch = n.epoch;
+        n.command(1, &begin(kind, file.len(), epoch)).unwrap();
+        n.chunk(1, file);
+        n.command(1, &end(epoch))
+    };
+    let mut n = Native::new("pico").unwrap();
+    let _rx = n.join(1);
+    upload(&mut n, "load_elf", &program).unwrap();
+    let epoch = n.epoch;
+    n.command(1, &json!({"type":"run","epoch":epoch})).unwrap();
+    n.slice();
+    assert!(upload(&mut n, "copy_uf2", &program).is_err());
+    for action in [
+        json!({"kind":"button","name":"bootsel","pressed":true}),
+        json!({"kind":"reset"}),
+        json!({"kind":"button","name":"bootsel","pressed":false}),
+    ] {
+        n.command(
+            1,
+            &json!({"type":"board_input","epoch":epoch,"action":action}),
+        )
+        .unwrap();
+    }
+    n.slice();
+    assert_eq!(n.emu.boot_drive(), Some("RPI-RP2"));
+    let answer = upload(&mut n, "copy_uf2", &program).unwrap();
+    assert_eq!(answer["event"]["type"], "uf2_copied");
+    assert_eq!(answer["event"]["firmware"], "demo");
+    n.slice();
+    assert!(n.running);
+    assert_eq!(n.emu.boot_drive(), None);
+}

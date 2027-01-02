@@ -204,13 +204,17 @@ export function BoardRenderer({ ledOn, ledStatuses, config, gpio, input }: Board
             <button type="button" className="btn board-reset" style={{ visibility: pendingReset ? "hidden" : undefined }}
               disabled={!input?.enabled} title={input?.disabledReason} onClick={input?.onReset}>{config.resetLabel}</button>
           )}
+          {input?.onBootsel && (
+            <button type="button" className="btn board-bootsel" aria-label="BOOTSEL mode" disabled={!input.enabled}
+              title={input.disabledReason ?? "Reset with BOOTSEL held"} onClick={input.onBootsel}>BOOTSEL<span> mode</span></button>
+          )}
           <button
             className="btn pico-label-toggle"
             onClick={toggleLabels}
             type="button"
             aria-label={showLabels ? "Hide pin labels" : "Show pin labels"}
           >
-            {showLabels ? "Hide Pinout" : "Show Pinout"}
+            <span>{showLabels ? "Hide " : "Show "}</span>Pinout
           </button>
         </ViewOptions>
       </div>

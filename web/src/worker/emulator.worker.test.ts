@@ -2083,6 +2083,55 @@ describe("emulator worker message handler", () => {
   });
 });
 
+describe("UF2 files in BOOTSEL mode", () => {
+  function start(program: boolean | Error) {
+    const posted: WorkerEvent[] = [];
+    const bridge = { ...createMockBridge(), run_slice: vi.fn(() => 0), boot_drive: vi.fn((): string | undefined => "RPI-RP2"), copy_uf2: vi.fn(() => {
+      if (program instanceof Error) throw program;
+      return program;
+    }) };
+    const handle = createHandler(event => posted.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: Uint8Array.of(1), name: "old.elf" });
+    return { bridge, handle, posted };
+  }
+  const file = { type: "copy_uf2", data: Uint8Array.of(85), name: "new.uf2" } as const;
+
+  it("names the drive in the state and the program after the copy", () => {
+    const { bridge, handle, posted } = start(true);
+    handle({ type: "step" });
+    expect(posted).toContainEqual(expect.objectContaining({ type: "step_done", bootDrive: "RPI-RP2" }));
+    bridge.boot_drive.mockReturnValue(undefined);
+    handle(file);
+    expect(bridge.copy_uf2).toHaveBeenCalledWith(file.data);
+    expect(posted).toContainEqual(expect.objectContaining({ type: "uf2_copied", firmware: "new.uf2" }));
+    expect(posted).toContainEqual(expect.objectContaining({ type: "recording", state: "invalid" }));
+    expect(posted.at(-1)).toMatchObject({ type: "state", bootDrive: null, running: false });
+  });
+
+  it("names the drive while the board runs", async () => {
+    const { bridge, handle, posted } = start(true);
+    let tick = 0;
+    bridge.current_tick.mockImplementation(() => tick);
+    bridge.run_slice.mockImplementation(() => tick += 1000);
+    handle({ type: "run" });
+    await vi.waitFor(() => expect(posted).toContainEqual(expect.objectContaining({ type: "state", running: true, bootDrive: "RPI-RP2" })));
+    handle({ type: "pause" });
+  });
+
+  it("keeps the firmware after a file with data only", () => {
+    const { handle, posted } = start(false);
+    handle(file);
+    expect(posted).toContainEqual(expect.objectContaining({ type: "uf2_copied", firmware: null }));
+  });
+
+  it("reports a refused file", () => {
+    const { handle, posted } = start(new Error("the file is for another chip"));
+    handle(file);
+    expect(posted.at(-1)).toEqual({ type: "error", message: "Error: the file is for another chip" });
+  });
+});
+
 describe("bus components with the wasm bridge", () => {
   // A flash vector table and a Thumb infinite loop keep the firmware independent of board peripherals.
   function stm32Elf() {

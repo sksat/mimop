@@ -23,6 +23,17 @@ describe("PicoBoard", () => {
     fireEvent.click(pin);
     expect(onPin).toHaveBeenCalledExactlyOnceWith(26, expect.any(String), expect.anything());
   });
+  it("holds BOOTSEL on the drawing and offers BOOTSEL mode below it", () => {
+    const onButton = vi.fn(), onBootsel = vi.fn();
+    render(<PicoBoard ledOn={false} input={{ enabled: true, buttons: ["bootsel"], onButton, onBootsel }} />);
+    const button = screen.getByRole("button", { name: "BOOTSEL" });
+    fireEvent.pointerDown(button, { button: 0 });
+    fireEvent.pointerUp(button, { button: 0 });
+    expect(onButton.mock.calls).toEqual([["bootsel", true], ["bootsel", false]]);
+    fireEvent.click(screen.getByRole("button", { name: "BOOTSEL mode" }));
+    expect(onBootsel).toHaveBeenCalledOnce();
+  });
+
   it("renders the board SVG", () => {
     const { container } = render(<PicoBoard ledOn={false} />);
     const svgContainer = container.querySelector(".pico-board-svg");

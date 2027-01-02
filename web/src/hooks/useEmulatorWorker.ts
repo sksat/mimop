@@ -85,6 +85,13 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [running, setRunning] = useState(false);
   const [halted, setHalted] = useState(false);
   const [haltReason, setHaltReason] = useState<string | undefined>(undefined);
+  /** The USB drive that the board shows in BOOTSEL mode. */
+  const [bootDrive, setBootDrive] = useState<string | null>(null);
+  const copyRef = useRef<{ data: Uint8Array; name: string; resolve: (program: boolean) => void } | null>(null);
+  const failCopy = useCallback(() => {
+    copyRef.current?.resolve(false);
+    copyRef.current = null;
+  }, []);
   const [tick, setTick] = useState(0);
   const [sysClkHz, setSysClkHz] = useState(125_000_000);
   const [speed, setSpeed] = useState<number | undefined>(undefined);
@@ -187,6 +194,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   }, [board]);
 
   const beginReload = useCallback(() => {
+    failCopy();
     setLoadBusy(true);
     loadingRef.current = true;
     loadKindRef.current = "reset";
@@ -207,7 +215,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     clearWarnings();
     setWarning(null);
     setError(null);
-  }, [setLoadBusy, resetSessionOutput, setWarning, clearWarnings]);
+  }, [failCopy, setLoadBusy, resetSessionOutput, setWarning, clearWarnings]);
 
   useEffect(() => {
     if (deferInit) return;
@@ -232,6 +240,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       if (event.linkMbps !== undefined) setLinkMbps(event.linkMbps);
       setHalted(event.halted);
       setHaltReason(event.haltReason);
+      setBootDrive(event.bootDrive ?? null);
       setRunning(event.running);
       if (event.speed !== undefined) {
         setSpeed(event.speed);
@@ -404,6 +413,20 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setWarning(null);
           setError(null);
           break;
+        case "uf2_copied": {
+          const copy = copyRef.current;
+          copyRef.current = null;
+          if (event.firmware !== null) {
+            // Another client may have sent the file; only its name is known here.
+            lastLoadRef.current = lastGoodLoadRef.current = copy && { data: copy.data, name: copy.name };
+            setFileName(event.firmware);
+            setMemoryParts(copy ? elfParts(copy.data) : null);
+            setRttAvailable(event.rtt);
+            setResetAvailable(true);
+          } else setWarning("The UF2 file is in flash. It has no program that the chip can start.");
+          copy?.resolve(event.firmware !== null);
+          break;
+        }
         case "state_saved": {
           const request = pendingSavesRef.current.get(event.requestId);
           pendingSavesRef.current.delete(event.requestId);
@@ -507,6 +530,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           reconnectUsb.current = false;
           boardRequest.current?.reject(new Error(event.message));
           boardRequest.current = null;
+          failCopy();
           boot.acceptError(event.message);
           clearPendingDrives();
           if (loadingRef.current) {
@@ -550,6 +574,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           if (event.linkMbps !== undefined) setLinkMbps(event.linkMbps);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
+          setBootDrive(event.bootDrive ?? null);
           if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "debug_snapshot":
@@ -581,6 +606,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       project.current = null;
       boardRequest.current?.reject(error);
       boardRequest.current = null;
+      failCopy();
       pendingRestoreRef.current?.reject(error);
       pendingRestoreRef.current = null;
       clearScenarioStopTimer();
@@ -626,6 +652,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setRunning(false);
     setHalted(false);
     setHaltReason(undefined);
+    setBootDrive(null);
+    failCopy();
     setTick(0);
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
@@ -648,7 +676,15 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     // worker posts right after `load_done`.
     setGpio(undefined);
     if (!staged) send({ type: "load_elf", data, name });
-  }, [allowed, setLoadBusy, resetSessionOutput, setWarning, send]);
+  }, [allowed, failCopy, setLoadBusy, resetSessionOutput, setWarning, send]);
+
+  /** Resolves to whether the file has a program and is the firmware of the board now. */
+  const copyUf2 = useCallback((data: Uint8Array, name: string) => new Promise<boolean>(resolve => {
+    if (!allowed("firmware") || loadInProgressRef.current || scenarioBusy() || copyRef.current) return resolve(false);
+    setError(null);
+    copyRef.current = { data, name, resolve };
+    send({ type: "copy_uf2", data, name });
+  }), [allowed, send]);
 
   const loadProject = useCallback((data:Uint8Array,name:string,specs:string[],peer?:import("../session/protocol").UsbPeer,fixedSysClock=false) =>
     new Promise<void>((resolve,reject) => {
@@ -905,6 +941,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     running,
     halted,
     haltReason,
+    bootDrive, copyUf2,
     tick,
     sysClkHz,
     speed,

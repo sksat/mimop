@@ -4,6 +4,7 @@ import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import pico2BoardSvgRaw from "./assets/board-rp-pico2.svg?raw";
 import {
+  PICO_BUTTONS,
   PICO_DEBUG_PIN_LAYOUT,
   picoLedTransform,
 } from "./picoFamily";
@@ -38,6 +39,7 @@ const PICO2_CONFIG: BoardConfig = {
   artId: "rp-pico2",
   usbBox: [360, 0, 130, 110],
   resetLabel: "RUN (reset)",
+  buttons: PICO_BUTTONS,
   ledLabel: "GPIO25 LED",
   ledSvgTransform: picoLedTransform,
   pinLayout: PICO_DEBUG_PIN_LAYOUT,

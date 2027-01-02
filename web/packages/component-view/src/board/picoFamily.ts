@@ -64,6 +64,9 @@ const PICO_DEBUG_PAD_LAYOUT = {
   vertical: true,
 } as const;
 
+/** The BOOTSEL button, at the same place on each board. */
+export const PICO_BUTTONS: BoardConfig["buttons"] = [{ action: "bootsel", box: [268, 212, 56, 74] }];
+
 /** Pin layout of the boards with SWD pads; their drawings share the view box. */
 export const PICO_DEBUG_PIN_LAYOUT: BoardConfig["pinLayout"] = {
   ...PICO_PIN_LAYOUT,

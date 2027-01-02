@@ -28,7 +28,7 @@ impl Native {
         "board":self.board,"loaded":self.loaded,"firmware":name,"resetAvailable":name.is_some(),"project":self.project,
         "config":config,"live":live,"inputs":decode(&b.input_capabilities_json()),"rtt":rtt,
         "tick":b.current_tick(),"sysClkHz":b.sys_clk_hz(),"running":self.running,"speed":self.speed,"targetSpeed":target,
-        "halted":b.is_halted(),"haltReason":b.halt_reason(),"gpio":decode(&b.gpio_snapshot_json()),
+        "halted":b.is_halted(),"haltReason":b.halt_reason(),"bootDrive":b.boot_drive(),"gpio":decode(&b.gpio_snapshot_json()),
         "driven":decode(&b.host_gpio_drives_json()),"analog":decode(&b.host_adc_inputs_json()),
         "supported":b.bus_component_support(),"componentStatus":decode(&b.bus_components_json()),
         "ethernet":b.ethernet().is_some_and(|h|h.cable_plugged()),

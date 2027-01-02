@@ -24,11 +24,12 @@ export interface BoardInputProps {
   usbCable?: boolean;
   onUsbCable?: (plugged: boolean) => void;
   onReset?: () => void;
+  onBootsel?: () => void;
   onButton?: (name: string, pressed: boolean) => void;
 }
 
 export function drawingInput(input: BoardInputProps, onPin: BoardInput["onPin"]): BoardInput {
-  const { enabled, disabledReason, driven, analogPins, analogByPin, caps, usbCable, onUsbCable, onReset, onButton } = input;
+  const { enabled, disabledReason, driven, analogPins, analogByPin, caps, usbCable, onUsbCable, onReset, onBootsel, onButton } = input;
   return {
     enabled, disabledReason, driven, analogPins, analogByPin, onPin, onButton, usbCable,
     pins: caps && new Set(Array.from({ length: 128 }, (_, i) => i).filter(pin => canDriveGpio(caps, pin))),
@@ -36,6 +37,7 @@ export function drawingInput(input: BoardInputProps, onPin: BoardInput["onPin"])
     buttons: caps?.buttons,
     onUsbCable: caps?.usb ? onUsbCable : undefined,
     onReset: caps?.reset ? onReset : undefined,
+    onBootsel,
   };
 }
 

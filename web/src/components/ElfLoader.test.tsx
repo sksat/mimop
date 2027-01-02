@@ -176,6 +176,18 @@ describe("ElfLoader", () => {
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([3]), "drop.elf"));
   });
 
+  it("copies a dropped UF2 file to the drive of BOOTSEL mode", async () => {
+    const onLoad = vi.fn(), onCopy = vi.fn(async () => true);
+    render(<ElfLoader {...base} drive="RPI-RP2" onCopy={onCopy} onLoad={onLoad} />);
+    fireEvent.dragEnter(document.body, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByText("Drop a .uf2 file on RPI-RP2")).toBeInTheDocument();
+    fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File([new Uint8Array([85])], "new.UF2")] } });
+    await vi.waitFor(() => expect(onCopy).toHaveBeenCalledWith(new Uint8Array([85]), "new.UF2"));
+    fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File([new Uint8Array([3])], "new.elf")] } });
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([3]), "new.elf"));
+    expect(onCopy).toHaveBeenCalledOnce();
+  });
+
   it("rejects a drop while disabled and explains why", () => {
     const onLoad = vi.fn();
     render(<ElfLoader {...base} disabled disabledReason="Stop the scenario first" onLoad={onLoad} />);

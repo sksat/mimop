@@ -17,6 +17,7 @@ const XIAO_CONFIG: BoardConfig = {
   artId: "xiao-rp2040",
   usbBox: [200, 1, 100, 96],
   resetBox: [130, 230, 40, 28],
+  buttons: [{ action: "bootsel", box: [230, 230, 40, 28] }],
   ledLabel: "RGB LED",
   pinLayout: {
     viewBox: "0 0 400 268",

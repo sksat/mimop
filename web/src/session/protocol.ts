@@ -25,6 +25,8 @@ export type SessionCommand =
   | { type: "load_project"; peer?: UsbPeer; data: Uint8Array; name: string }
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array; name?: string }
+  /** Copies a UF2 file to the USB drive of BOOTSEL mode, also while the board runs. */
+  | { type: "copy_uf2"; data: Uint8Array; name: string }
   | { type: "save_state"; requestId: number; compressed: boolean }
   | { type: "restore_state"; data: Uint8Array; firmware?: { name: string; bytes: Uint8Array } }
   | { type: "set_boot_rom"; data: Uint8Array; forRestore?: boolean }
@@ -182,6 +184,8 @@ export type EventPayload =
    * so the UI never describes RTT for a board that has none.
    */
   | { type: "load_done"; rtt: boolean | null }
+  /** The board restarted. `firmware` names the file if it has a program; otherwise it only changed data. */
+  | { type: "uf2_copied"; epoch: number; firmware: string | null; rtt: boolean | null }
   | { type: "state_saved"; requestId: number; bytes: Uint8Array; tick: number }
   | { type: "state_error"; requestId?: number; message: string; requiredBootRom?: { sha256: string; known: string | null } }
   | { type: "state_restored"; epoch: number; tick: number; firmware: string | null; rtt: boolean | null }
@@ -197,6 +201,7 @@ export type EventPayload =
       linkMbps?: number;
       halted: boolean;
       haltReason: string | undefined;
+      bootDrive?: string | null;
       running: boolean;
       speed: number | undefined;
       targetSpeed: SpeedTarget;
@@ -231,6 +236,7 @@ export type EventPayload =
       linkMbps?: number;
       halted: boolean;
       haltReason: string | undefined;
+      bootDrive?: string | null;
       /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */
       gpio?: GpioSnapshot;
     }

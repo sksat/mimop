@@ -44,6 +44,39 @@ import { useApplySharedState } from "./useApplySharedState";
 import type { SharedState } from "../share/link";
 
 describe("useEmulatorWorker", () => {
+  it("takes a UF2 file copied in BOOTSEL mode as the firmware", async () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    act(() => result.current.loadElf(new Uint8Array([1]), "old.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    const state = { type: "state", tick: 1, ledOn: false, halted: false, haltReason: undefined, running: true, speed: undefined, targetSpeed: 1 } as const;
+    simulateEvent({ ...state, bootDrive: "RPI-RP2" });
+    expect(result.current.bootDrive).toBe("RPI-RP2");
+    for (const [name, firmware] of [["settings.uf2", null], ["new.uf2", "new.uf2"]] as const) {
+      let program: Promise<boolean> | undefined;
+      const data = new Uint8Array([85]);
+      act(() => { program = result.current.copyUf2(data, name); });
+      expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "copy_uf2", data, name });
+      simulateEvent({ type: "uf2_copied", epoch: 1, firmware, rtt: false });
+      await expect(program).resolves.toBe(firmware !== null);
+      expect(result.current.fileName).toBe(firmware ?? "old.elf");
+      expect(result.current.warning).toMatch(/no program/);
+    }
+    let refused: Promise<boolean> | undefined;
+    act(() => { refused = result.current.copyUf2(new Uint8Array([85]), "bad.uf2"); });
+    simulateEvent({ type: "error", message: "the file is for another chip" });
+    await expect(refused).resolves.toBe(false);
+    expect(result.current.error).toBe("the file is for another chip");
+    simulateEvent(state);
+    expect(result.current.bootDrive).toBeNull();
+    let overtaken: Promise<boolean> | undefined;
+    act(() => { overtaken = result.current.copyUf2(new Uint8Array([85]), "late.uf2"); });
+    act(() => result.current.loadElf(new Uint8Array([1]), "other.elf"));
+    await expect(overtaken).resolves.toBe(false);
+    simulateEvent({ type: "uf2_copied", epoch: 1, firmware: "late.uf2", rtt: false });
+    expect(result.current.fileName).not.toBe("late.uf2");
+  });
+
   it.each([
     ["firmware", 2], ["Reset", 2], ["Load state", 2],
     ["scenario start", 2], ["scenario stop", 2], ["board", 0],
