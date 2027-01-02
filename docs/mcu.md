@@ -877,7 +877,7 @@ reports a broken operating condition.
 | SPI slave | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | SPI half-duplex, receive-only | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | SPI hardware CRC | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| I2S | ❌ | · | ❌ | · | ❌ |
+| I2S | 🟡 | · | 🟡 | · | 🟡 |
 | **I2C**: 7-bit master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | I2C slave, 10-bit addresses, general call, arbitration | ✅ | ✅ | ✅ | ✅ | ✅ |
 | I2C SMBus, PEC | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -900,16 +900,29 @@ at transfer boundaries. It models SCL holds and bus idle time for SMBus
 timeouts. It does not simulate analog filtering, glitches or individual
 SCL edges.
 
-[STM32 SPI wiring](connecting.md#rp-and-stm32-serial-wiring) supports an
-external master and one pair of controllers per chip. SPI operates at frame
-boundaries. Receive-only masters generate clocks without writes to the data
-register. CRC uses CRCNEXT or the DMA count on F1/F4/G0/L4 and TSIZE on H7.
-The model does not reproduce individual clock edges, asynchronous NSS
-changes within a frame or exact H7 underrun detection timing. The host
-asserts hardware NSS for a transaction. The wired link checks the clock mode
-and uses the master's NSS output or the slave's software selection. It does
-not route a separate NSS input pad. TI framing errors are detected at frame
-boundaries. TSER reload on H7 remains unsupported.
+**SPI, I2S, SAI and SPDIFRX.** The pins carry every clock, select and data edge, so GPIO
+inputs, [other controllers](connecting.md#rp-and-stm32-serial-wiring) and
+[audio components](connecting.md#audio) can take part in a transfer. A slave drops an
+unfinished word when it is deselected. The
+CRC of the G071 and L476 needs frames of 8 or 16 bits.
+
+| Function | Chips | Not emulated yet |
+|---|---|---|
+| SPI slave, half-duplex | All | Some changes of direction or NSS within a word. Extra clocks caused by the delay of SCK on the pad |
+| SPI hardware CRC | All | Clocks that reach a slave while it is not selected should advance its CRC |
+| I2S | F411 (SPI1–5), F446 and H7 (SPI1–3), G071 (SPI1) | Asynchronous start, disturbed WS, clock gates during a transfer |
+| SAI | F446 and L476 (SAI1–2), H7 (SAI1–4, PDM on 1 and 4) | AC'97 codec handshake, exact release time of SD |
+| SPDIFRX | F446, H7 | Behaviour with a noisy input |
+
+The manuals leave some points open:
+
+| Point | mimop |
+|---|---|
+| H7: first frame sent by a slave with an empty FIFO and UDRDET = 0 | The pin carries the underrun pattern, host transfers return no word |
+| H7: NSS pulse (SSOM, MIDI) when TXDR is empty | Same pulse, then the clock waits for data |
+| Release of MISO by a TI slave | Middle of the range in the manual |
+| CRC registers of the H7 during a transfer | Value after the last complete word |
+| First two PDM frames | Undefined samples. Discard them, as the manual says |
 
 The F103, F411 and F446 use the SR/DR register interface. They support
 8 or 9 slots including parity, fractional stop bits, mute with idle or address
@@ -1139,8 +1152,8 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 | Operational amplifiers | · | · | · | ✅ | ✅ |
 | Voltage reference buffer (VREFBUF) | ✅ | · | · | ✅ | ✅ |
 | DFSDM | · | · | · | ✅ | ✅ |
-| SAI | · | · | · / ❌ | ❌ | ❌ |
-| SPDIFRX, camera interface (DCMI) | · | · | · / ❌ | · | ❌ |
+| SAI | · | · | · / 🟡 | 🟡 | 🟡 |
+| SPDIFRX, camera interface (DCMI) | · | · | · / 🟡 | · | 🟡 |
 | HDMI-CEC | ❌ | · | · / ❌ | · | ❌ |
 | FMPI2C | · | · | · / ❌ | · | · |
 | LCD-TFT and JPEG codec | · | · | · | · | ❌ |
@@ -1168,7 +1181,7 @@ requests. Some D3 wake and interrupt sources need explicit input through
 `dmamux_edge`. Configuration writes take effect immediately.
 
 **H743 and H753.** BDMA can use SRAM4 and backup SRAM with D3 running alone.
-SAI4 is missing. MDMA can follow a circular list one hardware request at a time.
+MDMA can follow a circular list one hardware request at a time.
 Requesting the entire circular list at once halts. DMA completion, QUADSPI and
 DMA2D can trigger MDMA. LTDC, JPEG and SDMMC are absent. DMA2D supports
 copying, filling, conversion, CLUTs, blending and YCbCr. It advances a pixel,

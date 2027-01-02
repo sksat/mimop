@@ -71,6 +71,7 @@ mimop run fw.elf --board nucleo-f411re \
 | `w25q16` | SPI flash, 2 MiB | `sck`, `mosi`, `miso`, `cs` |
 | `24c01`, `24c02`, `24c32`, `24c64`, `24c128`, `24c256` | I2C EEPROM, 128 bytes to 32 KiB | `scl`, `sda` |
 | `sram`, `nor`, `nand`, `sdram` | Parallel memory on the FMC of the Nucleo-H743ZI2 and H753ZI, with `bank` and `size` or `image` | fixed |
+| `audio` | Source or sink of audio samples for I2S and SAI, see [Audio](#audio) | `ck`, `ws`, `sdout`, `sdin`, `mck` |
 | `spi-loopback`, `spi-echo`, `spi-regs` | Test devices for an SPI driver: MOSI connected to MISO, an echo that lags one byte, a register file | `sck`, `mosi`, `miso` and optionally `cs` |
 
 Up to eight SPI, I2C and memory components and up to eight buttons, joysticks and LEDs can be
@@ -129,6 +130,30 @@ mimop run fw.elf --board pico --timeout 2s \
 
 The display accepts RGB565 pixels. For a taller panel, add `width=240,height=320`. The
 picture is black while the display or its backlight is off.
+
+### Audio
+
+An `audio` component sits at the other end of an I2S or SAI connection. `sdout` is the data
+that the MCU sends, `sdin` the data that it receives, and `mck` the optional master clock.
+Name the controller with `i2s=N`, or with `sai=` and the block:
+
+```sh
+mimop run fw.elf --board nucleo-f411re --component audio,ck=PB13,ws=PB12,sdout=PB15,sdin=PB14,i2s=2
+mimop run fw.elf --board nucleo-f446re --component audio,ck=PB10,ws=PA3,sdout=PB2,sai=1A
+```
+
+| Board | Connections |
+|---|---|
+| Nucleo-F411RE | I2S, both directions with I2S2ext and I2S3ext |
+| Nucleo-F446RE | I2S in one direction, SAI. For both directions add a second component with `source=1`, which shares `ck` and `ws` of the first |
+| Nucleo-G071RB | I2S in one direction |
+| Nucleo-L476RG | SAI |
+| Nucleo-H743ZI2, H753ZI | I2S in both directions, SAI |
+| nRF52840 boards | I2S in both directions |
+
+A Rust test reads the samples with `take` and supplies input with `enqueue` on
+`mimop::components::audio::AudioPort`. Each sample has its time, channel and value. Without
+input the MCU receives silence.
 
 ### Components written in Rust
 

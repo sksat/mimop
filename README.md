@@ -101,7 +101,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [SPI][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
-| I2S | · | · | · | [❌][support-serial-interfaces] | · | [❌][support-serial-interfaces] | · | [❌][support-serial-interfaces] | · | ✅ |
+| I2S | · | · | · | [🟡][support-serial-interfaces] | · | [🟡][support-serial-interfaces] | · | [🟡][support-serial-interfaces] | · | ✅ |
 | [I2C][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Timer / PWM | ✅ | ✅ | ✅ | [🟡][support-timers-and-watchdogs] | ✅ | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -117,7 +117,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | CAN | · | · | · | · | ✅ | · / ✅ | ✅ | ✅ | · | · |
 | External memory (QUADSPI, FMC) | · | · | · | · | · | [· / 🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | SDIO / SDMMC | · | · | · | · | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
-| Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | [· / ❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | · |
+| Camera and display (DCMI, LTDC, LCD) | · | · | · | · | · | [· / 🟡][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | · |
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][support-nrf52840] |
 | Flash controller | ✅ | ✅ | ✅ | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | ✅ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -130,7 +130,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | Trace (ITM, ETM) | · | · | [🟡][support-other-peripherals] | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| Other functions | ✅ | [🟡][support-other-peripherals] | [🟡][support-cores-and-boot] | [🟡][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
+| Other functions | ✅ | [🟡][support-other-peripherals] | [🟡][support-cores-and-boot] | [🟡][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌ / 🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
 <!-- support:end -->
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].

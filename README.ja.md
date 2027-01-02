@@ -91,7 +91,7 @@ Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-fi
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | ✅ | ✅ |
-| I2S | · | · | · | [❌](docs/mcu.md#serial-interfaces) | · | [❌](docs/mcu.md#serial-interfaces) | · | [❌](docs/mcu.md#serial-interfaces) | · | ✅ |
+| I2S | · | · | · | [🟡](docs/mcu.md#serial-interfaces) | · | [🟡](docs/mcu.md#serial-interfaces) | · | [🟡](docs/mcu.md#serial-interfaces) | · | ✅ |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Timer / PWM | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | [🟡](docs/mcu.md#timers-and-watchdogs) | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -107,7 +107,7 @@ Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-fi
 | CAN | · | · | · | · | ✅ | · / ✅ | ✅ | ✅ | · | · |
 | 外部メモリ (QUADSPI、FMC) | · | · | · | · | · | [· / 🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
 | SDIO / SDMMC | · | · | · | · | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
-| カメラとディスプレイ (DCMI、LTDC、LCD) | · | · | · | · | · | [· / ❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
+| カメラとディスプレイ (DCMI、LTDC、LCD) | · | · | · | · | · | [· / 🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡](docs/mcu.md#nrf52840) |
 | Flash controller | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ✅ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -120,7 +120,7 @@ Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-fi
 | トレース (ITM、ETM) | · | · | [🟡](docs/mcu.md#other-peripherals) | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| その他の機能 | ✅ | [🟡](docs/mcu.md#other-peripherals) | [🟡](docs/mcu.md#cores-and-boot) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
+| その他の機能 | ✅ | [🟡](docs/mcu.md#other-peripherals) | [🟡](docs/mcu.md#cores-and-boot) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | [❌ / 🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | ✅ | [🟡](docs/mcu.md#nrf52840) |
 <!-- support:end -->
 
 CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。
