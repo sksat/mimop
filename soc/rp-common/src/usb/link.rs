@@ -121,6 +121,9 @@ impl<const MHZ: u64> Link<MHZ> {
     fn tick(bit: u64) -> u64 {
         u64::try_from((u128::from(bit) * u128::from(MHZ)).div_ceil(12)).unwrap_or(u64::MAX)
     }
+    fn last_bit(now: u64) -> u64 {
+        (u128::from(now) * 12 / u128::from(MHZ)) as u64
+    }
     fn first_bit(now: u64) -> u64 {
         if now == 0 {
             0
@@ -171,7 +174,7 @@ impl<const MHZ: u64> Link<MHZ> {
         self.irq = self.device.irq();
         result
     }
-    fn next(&self, now: u64) -> Option<u64> {
+    fn next(&self, bit: u64) -> Option<u64> {
         if self.external {
             return self.device.next_due();
         }
@@ -182,7 +185,7 @@ impl<const MHZ: u64> Link<MHZ> {
             return self.port.next();
         }
         self.host
-            .next_due(&*self.device, Self::first_bit(now))
+            .next_due(&*self.device, bit)
             .into_iter()
             .chain(self.device.next_due())
             .min()
@@ -260,7 +263,7 @@ impl<const MHZ: u64> Link<MHZ> {
         }
         self.irq = self.device.irq();
         self.due = if self.cable {
-            self.next(now)
+            self.next(Self::first_bit(now))
                 .map(Self::tick)
                 .unwrap_or(u64::MAX)
                 .min(stable_at.filter(|&t| t > now).unwrap_or(u64::MAX))
@@ -271,8 +274,11 @@ impl<const MHZ: u64> Link<MHZ> {
     }
     pub fn step(&mut self, now: u64) {
         let now = now.saturating_sub(self.stopped);
-        if let Some(bit) = self.next(now)
-            && Self::tick(bit) <= now
+        // A slow clk_sys skips bit boundaries. What is due at once belongs to the last one, and
+        // would otherwise move on with the clock.
+        let passed = Self::last_bit(now);
+        if let Some(bit) = self.next(passed)
+            && bit <= passed
         {
             if self.device.hosting() {
                 self.port.step(&mut self.device, bit);
