@@ -104,7 +104,7 @@ Their names on the command line start with `ATMEGA328P-`. The source is Microchi
 |---|---|:-:|---|
 | E1 | A2, A3, A4 | ✅ | Low bits that rotate into the upper half set the OVERF flags of the interpolator. |
 | E2 | A2, A3, A4 | ✅ | Writes to upper SIO registers also release the spinlock 0x80 below. |
-| E3 | A2 | 🟡 | In QFN60, GPIO_NSMASK controls the pad registers of other pins. A Non-secure access to a closed pad reads zero and its writes are ignored. Not reproduced for the DMA. |
+| E3 | A2 | ✅ | In QFN60, GPIO_NSMASK controls the pad registers of other pins. A Non-secure access to a closed pad reads zero and its writes are ignored. |
 | E4 | A2, A3, A4 | ❌ | System Bus Access of a debugger hangs while the clock of core 1 is gated in sleep. |
 | E5 | A2, A3, A4 | 🟡 | Aborting a DMA channel can still trigger its CHAIN_TO. The window is one DMA cycle, because mimop has no transfer in flight. |
 | E6 | A2, A3, A4 | ✅ | The R, W and X bits of the Hazard3 PMP are in reverse order. |
@@ -146,7 +146,7 @@ Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware does.
 
-GDB sees both cores as threads. The RP2350 Arm view exposes Secure registers only.
+GDB sees both cores as threads, with the registers of both security states on the RP2350.
 See [debugging](debugging.md) for the separate probe-rs chip names.
 
 ### USB host
@@ -232,8 +232,9 @@ and `sequence`. Error injection requires an outstanding transaction.
 
 #### USB boot
 
-In RomFlash, RP2040 allows USBCTRL reset. USB enumeration with the B2 ROM is unverified. RP2350 stops at the transition to non-secure nsboot.
-Neither path exposes the ROM mass-storage or PICOBOOT interface.
+With the [real boot ROM](debugging.md#boot-roms), BOOTSEL works as on a board: the ROM shows
+its UF2 drive and the PICOBOOT interface. `mimop run fw.uf2 --boot rom-usb` copies a UF2 file to
+that drive and runs it.
 
 ### Cores and boot
 
@@ -243,12 +244,12 @@ Neither path exposes the ROM mass-storage or PICOBOOT interface.
 | Both Arm cores | ✅ | ✅ |
 | Hazard3 (RISC-V) cores | · | 🟡 |
 | GPIO coprocessor (CP0) | · | ✅ |
-| Double-precision coprocessor (CP4 and CP5) | · | 🟡 |
-| Redundancy coprocessor (CP7) | · | 🟡 |
+| Double-precision coprocessor (CP4 and CP5) | · | ✅ |
+| Redundancy coprocessor (CP7) | · | ✅ |
 | RUN reset and brownout injection | ✅ | ✅ |
-| Glitch detector and CHIP_RESET | · | 🟡 |
-| Real boot ROM | ✅ | 🟡 |
-| USB boot (BOOTSEL) | ✅ | ❌ |
+| Glitch detector and CHIP_RESET | · | ✅ |
+| Real boot ROM | ✅ | ✅ |
+| USB boot (BOOTSEL) | ✅ | ✅ |
 | `SLEEPONEXIT`, `SEVONPEND` | ✅ | ✅ |
 <!-- support:end -->
 
@@ -265,8 +266,8 @@ ROM. The ROM functions available in this mode are:
   need the real boot ROM.
 
 With the [real boot ROM](debugging.md#boot-roms), all ROM functions are available, on the RP2350
-on both architectures. The RP2040 then also boots over USB: hold BOOTSEL during a reset or call `reset_usb_boot`, and the ROM shows its UF2 drive and
-the PICOBOOT interface.
+on both architectures. Both chips then also [boot over USB](#usb-boot): hold BOOTSEL during a
+reset, or call `reset_usb_boot` on the RP2040 or `reboot` on the RP2350.
 
 RP2040 Rescue DP assertion records HAD_PSM_RESTART. DirectElf acknowledges
 the restart flag and halts on release. RomFlash leaves acknowledgement to the ROM.
@@ -288,7 +289,8 @@ whether to sample before or after advancing the generators and whether a
 failed check advances them. The model samples first and advances on success.
 The instruction listing and SDK use odd parity despite §3.6.3.3 specifying even
 parity. A salt write from core 1 faults. The text assigns writes to core 0
-without specifying the result on core 1. Faults raise NMI on both cores. A subsequent stalled RCP instruction halts.
+without specifying the result on core 1. Faults raise NMI on both cores. An RCP instruction after that stalls its core until a
+reset, such as that of the watchdog. mimop halts and reports the first fault when both cores have stalled and no watchdog runs.
 
 Use `run_pin_reset()` or `inject_brownout()` at a step boundary. RP2350 also
 accepts `inject_glitch(0..=3)`. A forced detector event latches its status
@@ -559,17 +561,24 @@ Inputs pass through two system clocks of synchronisation unless the correspondin
 | | RP2350 |
 |---|:-:|
 | Secure state | ✅ |
-| Non-secure code | ❌ |
+| Non-secure code | ✅ |
 | `ACCESSCTRL` for the CPU and DMA | ✅ |
 | `ACCESSCTRL` between the PIO blocks | ✅ |
 | DMA MPU (`MPU_CTRL`, `MPU_BAR`, `MPU_LAR`) | ✅ |
 | `SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC` | ✅ |
 <!-- support:end -->
 
+The Cortex-M33 cores implement the Security Extension of Armv8-M: SAU and IDAU, the banked
+registers, MPUs and exceptions of both states, calls through `SG` veneers and `BLXNS`, and
+`SecureFault`. A SecureFault, or a BusFault of a Secure peripheral, is taken by the firmware as on
+the chip. Code starts in Secure state with the SAU off, so firmware that does not use TrustZone is
+not affected.
+
 `ACCESSCTRL` and the DMA MPU check each transfer with the security level of its channel. A
 denied read or write is a DMA bus error.
 
-A PIO block that allows Non-secure access reads zero on pins outside `GPIO_NSMASK`.
+Non-secure code, debuggers and DMA channels read zero in the SIO, IO, interrupt and pad registers of pins
+outside `GPIO_NSMASK` and cannot change them. A PIO block that allows Non-secure access reads zero on these pins.
 Between blocks with different security settings, neighbour IRQ status reads zero
 and IRQ writes and CTRL commands have no effect. A Non-secure pin cannot select a
 Secure-only peripheral. Granting access to the pin also clears an existing

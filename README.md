@@ -97,7 +97,7 @@ Other boards with these MCUs can be [defined in TOML or Rust](https://github.com
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | Cycle counter (DWT) | · | · | ✅ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
-| TrustZone | · | · | [🟡][support-security-on-the-rp2350] | · | · | · | · | · | · | · |
+| TrustZone | · | · | ✅ | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [SPI][support-spi-and-i2c-components] | ✅ | ✅ | ✅ | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
@@ -130,7 +130,7 @@ Other boards with these MCUs can be [defined in TOML or Rust](https://github.com
 | Trace (ITM, ETM) | · | · | [🟡][support-other-peripherals] | · | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | · | [🟡][support-nrf52840] |
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
-| Other functions | ✅ | [🟡][support-other-peripherals] | [🟡][support-cores-and-boot] | [🟡][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌ / 🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
+| Other functions | ✅ | [🟡][support-other-peripherals] | [🟡][support-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [❌][support-dma-memory-and-other-peripherals] | [❌ / 🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | [🟡][support-nrf52840] |
 <!-- support:end -->
 
 On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].
@@ -500,14 +500,12 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-xip]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-controller-and-xip
 [mcu-timer-gaps]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timer-gaps-by-instance
 <!-- support:begin links -->
-[support-cores-and-boot]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#cores-and-boot
 [support-deep-sleep-on-the-rp2040-and-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350
 [support-dma-memory-and-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-memory-and-other-peripherals
 [support-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
 [support-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
 [support-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#other-peripherals
 [support-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
-[support-security-on-the-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#security-on-the-rp2350
 [support-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
 [support-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes
 [support-spi-and-i2c-components]: https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components

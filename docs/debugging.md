@@ -214,12 +214,13 @@ them as RISC-V cores when the flash holds a RISC-V image, as on the chip.
 
 `MIMOP_RP2040_BOOTROM` and `MIMOP_RP2350_BOOTROM` can replace `--bootrom`.
 
-`--boot rom-usb` loads a UF2 file the way a PC does. The RP2040 starts with BOOTSEL
+`--boot rom-usb` loads a UF2 file the way a PC does. The chip starts with BOOTSEL
 held, the file is copied to the USB drive of the boot ROM, and the ROM programs the
-flash and restarts. The RP2350 cannot boot over USB yet.
+flash and restarts.
 
 ```sh
 mimop run fw.uf2 --board pico --boot rom-usb --bootrom ~/.cache/mimop/rp2040-bootrom-b2.bin
+mimop run fw.uf2 --board pico2 --boot rom-usb --bootrom ~/.cache/mimop/rp2350-bootrom-a4.bin
 ```
 
 The image has to match the [chip revision](../README.md#chip-revisions-and-errata):
@@ -227,7 +228,7 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
 
 ### RP2350 debug audit
 
-* GDB exposes two Arm threads and Secure registers. The server keeps
+* GDB exposes two Arm threads and the registers of both security states. The server keeps
   breakpoints and watches in the session. Saving the machine preserves
   firmware and peripherals. Reconnecting requires rearming the debugger.
 * Each Arm MEM-AP exposes eight FPB slots and four DWT comparators. Enable
@@ -257,7 +258,8 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
   Snapshots preserve configuration and omit the host recording.
   Timestamps, synchronization, unprivileged port selection, backpressure
   and stream formatting are unavailable. TRACEBUSID only reads back.
-* Non-secure code and bank selection remain unavailable. The debug flags and
+* A debug port without Secure access sees Non-secure memory and registers only, and halts a core
+  only in Non-secure state. DSCSR selects the bank that a probe reads. The debug flags and
   debug keys in OTP lock the access ports that a Black Magic Probe client or
   probe-rs uses. The GDB server of `--gdb` ignores them. Trace capture needs
   external TPIU samples. See [MCU coverage](mcu.md) for the trace limits.

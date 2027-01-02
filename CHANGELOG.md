@@ -23,6 +23,10 @@ All crates in the workspace share one version and are released together.
 - The cores of the RP2350 switch between Arm and RISC-V at a reset, as `ARCHSEL`, the OTP flags and
   the image in flash select. `--boot rom-flash` starts RISC-V images, and without a ROM image both
   architectures have `otp_access`, `reboot` and the flash functions.
+- The Arm cores of the RP2350 run Non-secure code: SAU, `SG` and `BLXNS` calls, the registers and exceptions
+  of both states, and SecureFault. GDB and LLDB show the registers of both states.
+- The RP2350 boots over USB with the real boot ROM. `mimop run fw.uf2 --boot rom-usb` copies a UF2 file to
+  its drive.
 - On the nRF52840, SVC, undefined instructions, division by zero and unaligned accesses now raise their
   exceptions. They stopped the emulation before.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read

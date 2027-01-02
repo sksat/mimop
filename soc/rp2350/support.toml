@@ -33,12 +33,12 @@ virtual-host = "partial"
 [rp-cores]
 arm-cores = "full"
 gpio-coprocessor = "full"
-dcp = "partial"
-rcp = "partial"
+dcp = "full"
+rcp = "full"
 run-reset = "full"
-glitch-detector = "partial"
-boot-rom = "partial"
-usb-boot = "missing"
+glitch-detector = "full"
+boot-rom = "full"
+usb-boot = "full"
 sleep-on-exit = "full"
 
 [rp-sio]
@@ -98,7 +98,7 @@ pio-sticky = "full"
 
 [rp2350-security]
 secure-state = "full"
-nonsecure-code = "missing"
+nonsecure-code = "full"
 accessctrl = "full"
 accessctrl-pio = "full"
 dma-mpu = "full"
