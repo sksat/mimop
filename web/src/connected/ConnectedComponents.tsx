@@ -145,7 +145,8 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
         state = pressedNames(kind, values);
       }
     } else if (index === screen) {
-      body = <Display ref={canvas} />;
+      const { width, height } = fieldsOf(spec);
+      body = <Display ref={canvas} width={Number(width || 240)} height={Number(height || 240)} />;
     }
     const element = (
       <div key={`${spec}#${countBefore(index, (other) => other === spec)}`} className="component" data-component={spec} data-selected={index === shown?.index || undefined}
