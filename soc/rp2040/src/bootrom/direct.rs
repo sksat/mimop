@@ -41,11 +41,13 @@ const FUNCTIONS: &[(&[u8; 2], &str, &[u16])] = &[
     (b"FC", "flash_flush_cache", STOP),
     (b"RE", "flash_range_erase", STOP),
     (b"RP", "flash_range_program", STOP),
-    (b"UB", "reset_usb_boot (BOOTSEL, needs the boot ROM)", STOP),
+    (b"UB", "reset_usb_boot", STOP),
 ];
 
 const CODE: u32 = 0x200;
 const STRIDE: u32 = 32;
+/// `reset_usb_boot`, the last function.
+pub(crate) const USB_BOOT: u32 = CODE + (FUNCTIONS.len() as u32 - 1) * STRIDE;
 const FLOAT: u32 = 0x600;
 
 pub(crate) fn install(rom: &mut FlatMemory, version: u8) {
@@ -147,6 +149,10 @@ impl crate::system::Rp2040System {
             return Some(call(&mut cpu.r, slot, version));
         }
         let name = trap(cpu.pc)?;
+        if cpu.pc == USB_BOOT {
+            let disable = cpu.r[1];
+            return Some(self.reboot_to_usb(core_id, disable));
+        }
         if name == "flash_exit_xip" {
             cpu.pc += 2;
             self.init_flash_spi();
@@ -276,8 +282,6 @@ mod tests {
         call(&mut s, flush, [0; 3]);
         assert_eq!(s.bus.xip().read32(0x10000000), Some(0x75757575));
         let ptr = lookup(&mut s, 0x14, b"UB");
-        s.core0.cpu.pc = ptr - 1;
-        s.step_one();
-        assert!(s.halt_reason().unwrap().contains("BOOTSEL"));
+        assert_eq!(ptr, super::USB_BOOT | 1);
     }
 }

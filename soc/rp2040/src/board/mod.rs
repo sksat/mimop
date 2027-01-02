@@ -391,6 +391,15 @@ impl<W: Wiring> mimop::board::Board for Board<W> {
         })
     }
 
+    fn load_firmware(&mut self, data: &[u8]) -> Result<mimop::board::LoadResult, String> {
+        if !mimop_rp_common::usb::uf2::is_uf2(data) {
+            return mimop::board::Board::load_elf(self, data);
+        }
+        let result = self.system.load_uf2(data)?;
+        self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
+        Ok(result)
+    }
+
     fn step_one(&mut self) -> bool {
         Self::step_one(self).is_some()
     }
@@ -694,6 +703,16 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         }
     }
 
+    fn boot_drive(&self) -> Option<&'static str> {
+        self.system.boot_drive()
+    }
+    fn copy_to_boot_drive(&mut self, uf2: &[u8]) -> Result<(), mimop::board_io::InputError> {
+        self.system
+            .copy_to_boot_drive(uf2)
+            .map_err(mimop::board_io::InputError::InvalidArgument)?;
+        self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(uf2));
+        Ok(())
+    }
     fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 30) - 1,

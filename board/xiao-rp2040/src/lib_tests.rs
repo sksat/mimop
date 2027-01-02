@@ -94,6 +94,15 @@ mod board_io_detail_tests {
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
     }
     #[test]
+    fn bootsel_during_a_reset_shows_the_usb_drive() {
+        let mut board = XiaoRp2040::new();
+        board.set_button("bootsel", true).unwrap();
+        board.reset().unwrap();
+        board.set_button("bootsel", false).unwrap();
+        assert_eq!(board.boot_drive(), Some("RPI-RP2"));
+    }
+
+    #[test]
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
         use mimop::components::gpio::component::ComponentType;
         use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
@@ -108,7 +117,6 @@ mod board_io_detail_tests {
             .load(0x2000_0000, &0xe7feu16.to_le_bytes());
         board.soc_mut().core0.cpu.pc = 0x2000_0000;
         board.drive_gpio(2, Some(true)).unwrap();
-        board.set_bootsel(true);
         board
             .load_components(&GpioWiring {
                 components: vec![ComponentInstance {
@@ -131,7 +139,6 @@ mod board_io_detail_tests {
         assert_eq!(board.soc().core0.cpu.pc, 0x2000_0000);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
         assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 10), 0);
-        assert!(board.bootsel_pressed());
         assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
         board.step_one();
         assert!(board.soc().current_tick > tick);

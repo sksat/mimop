@@ -169,6 +169,20 @@ impl<W: Wiring> Board<W> {
     pub fn soc_mut(&mut self) -> &mut Rp2350System {
         &mut self.system
     }
+
+    /// A new SoC with the same connections.
+    fn prepare_load(&mut self) -> Result<(), String> {
+        self.system.reset_for_load()?;
+        W::connect(self);
+        self.system
+            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
+        for (channel, millivolts) in self.host_adc.as_ref().iter().enumerate() {
+            if let Some(mv) = millivolts {
+                self.system.periph.set_adc_channel_mv(channel, *mv);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<W: Wiring> Default for Board<W> {
@@ -190,15 +204,7 @@ impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
 }
 impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
-        self.system.reset_for_load()?;
-        W::connect(self);
-        self.system
-            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
-        for (channel, millivolts) in self.host_adc.as_ref().iter().enumerate() {
-            if let Some(mv) = millivolts {
-                self.system.periph.set_adc_channel_mv(channel, *mv);
-            }
-        }
+        self.prepare_load()?;
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
         self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
         Ok(LoadResult {
@@ -206,6 +212,16 @@ impl<W: Wiring> BoardTrait for Board<W> {
             bytes_loaded: result.bytes_loaded,
             entry_point: result.entry_point,
         })
+    }
+
+    fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        if !mimop_rp_common::usb::uf2::is_uf2(data) {
+            return self.load_elf(data);
+        }
+        self.prepare_load()?;
+        let result = self.system.load_uf2(data)?;
+        self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
+        Ok(result)
     }
 
     fn step_one(&mut self) -> bool {
@@ -462,11 +478,23 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         }
     }
 
+    fn boot_drive(&self) -> Option<&'static str> {
+        self.system.boot_drive()
+    }
+    fn copy_to_boot_drive(&mut self, uf2: &[u8]) -> Result<(), mimop::board_io::InputError> {
+        self.system
+            .copy_to_boot_drive(uf2)
+            .map_err(mimop::board_io::InputError::InvalidArgument)?;
+        self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(uf2));
+        Ok(())
+    }
     fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
             gpio_drive_upper: 0,
-            buttons: self.config.iter().flat_map(|c| c.button_names()).collect(),
+            buttons: std::iter::once("bootsel".to_string())
+                .chain(self.config.iter().flat_map(|c| c.button_names()))
+                .collect(),
             adc_channels: (1 << self.host_adc.as_ref().len()) - 1,
             paced_uart_ports: 0b11,
             ethernet: false,
@@ -488,7 +516,13 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         {
             return self.drive_gpio(pin, level);
         }
-        Err(mimop::board_io::InputError::Unsupported("button".into()))
+        if name.eq_ignore_ascii_case("bootsel") {
+            self.system.set_bootsel(pressed);
+            return Ok(());
+        }
+        Err(mimop::board_io::InputError::InvalidArgument(format!(
+            "button {name}"
+        )))
     }
     fn drive_gpio(
         &mut self,

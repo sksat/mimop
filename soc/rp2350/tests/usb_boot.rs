@@ -177,10 +177,10 @@ fn uf2_drive_programs_flash_and_starts_it() {
     let Some((mut s, image, uf2)) = board_and_image() else {
         return;
     };
-    assert!(
-        Rp2350System::new().boot_from_usb_drive(&uf2).is_err(),
-        "without the ROM"
-    );
+    let mut without_rom = Rp2350System::new();
+    without_rom.boot_from_usb_drive(&uf2).unwrap();
+    hello(&mut without_rom);
+    assert!(without_rom.bus.xip().as_slice() == image);
     assert!(s.boot_from_usb_drive(&image).is_err(), "not a UF2 file");
     s.boot_from_usb_drive(&uf2).unwrap();
     hello(&mut s);

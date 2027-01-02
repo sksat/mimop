@@ -39,11 +39,7 @@ impl BoardTypeInfo {
                 .filter(|n| caps.paced_uart_ports & (1 << n) != 0)
                 .map(|n| n as u8)
                 .collect(),
-            buttons: caps
-                .buttons
-                .into_iter()
-                .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
-                .collect(),
+            buttons: caps.buttons,
             ethernet: caps.ethernet,
             can: caps.can,
             fault: board.fault_capabilities(),
@@ -174,12 +170,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
                 .map(|b| {
                     (
                         b.name.as_str(),
-                        union(
-                            b.buttons
-                                .iter()
-                                .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
-                                .map(|s| format!("{s:?}")),
-                        ),
+                        union(b.buttons.iter().map(|s| format!("{s:?}"))),
                     )
                 })
                 .collect(),

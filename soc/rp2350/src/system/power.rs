@@ -52,7 +52,7 @@ impl Rp2350System {
         let lost = p.read(0x38) & 3;
         let [magic, check, sp, pc] = p.power_up();
         self.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Running;
-        let saved = self.boot_target;
+        let mut boot = None;
         self.switch_ram();
         self.periph.sysctrl.rom.otp.reset_chip();
         let p = &mut self.periph.sysctrl.rom.powman;
@@ -76,14 +76,14 @@ impl Rp2350System {
                     return;
                 }
                 p.write(0xd0, 0, WriteKind::Normal);
-                self.boot_target = Some(image_def::BootTarget {
+                boot = Some(image_def::BootTarget {
                     pc: pc & !1,
                     sp,
                     msplim: None,
                     vtor: 0,
                     arch: if thumb { Arch::Arm } else { Arch::RiscV },
                 });
-            } else if let Some(t) = saved
+            } else if let Some(t) = self.boot_target
                 && (0x20000000..0x20082000).contains(&t.pc)
                 && !retained(t.pc)
             {
@@ -98,8 +98,7 @@ impl Rp2350System {
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
-        self.apply_reset_domains(0x01ffffff, sysctrl::RESETS_MASK);
-        self.boot_target = saved;
+        self.reset_and_boot(0x01ffffff, sysctrl::RESETS_MASK, boot);
     }
     #[cold]
     pub(super) fn settle_power(&mut self) {

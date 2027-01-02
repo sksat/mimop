@@ -552,16 +552,6 @@ impl<'a> ScenarioRun<'a> {
         }
         let actions = shared.borrow_mut().engine.take_inputs();
         for (action, site) in actions {
-            if let Action::Button { name, .. } = &action
-                && name.eq_ignore_ascii_case("bootsel")
-            {
-                shared
-                    .borrow_mut()
-                    .engine
-                    .outcome
-                    .warnings
-                    .push("bootsel has no SoC-visible effect".into());
-            }
             match self.session.push_scenario_input(board, action) {
                 Ok(index) => {
                     self.input_base.get_or_insert(index);

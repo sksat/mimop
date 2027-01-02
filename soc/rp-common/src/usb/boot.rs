@@ -8,13 +8,33 @@ const ENUMERATION_MS: u32 = 5_000;
 /// Covers the erase of a flash block.
 const SECTOR_MS: u32 = 5_000;
 
+/// Whether the host sees a device with a drive. The caller knows whether the ROM runs.
+pub fn drive_ready(chip: &impl UsbHost) -> bool {
+    const INTERFACE: u8 = 4;
+    const MASS_STORAGE: u8 = 8;
+    matches!(chip.status(), Status::Ready | Status::NoCdc)
+        && chip.configurations().iter().any(|configuration| {
+            let mut rest = &configuration[..];
+            while let [length, kind, ..] = *rest
+                && length >= 2
+                && let Some((descriptor, next)) = rest.split_at_checked(length.into())
+            {
+                if kind == INTERFACE && descriptor.get(5) == Some(&MASS_STORAGE) {
+                    return true;
+                }
+                rest = next;
+            }
+            false
+        })
+}
+
 /// Copies a UF2 file to the drive. `run_ms` lets the chip run for a millisecond.
 pub fn copy_uf2<S: UsbHost>(
     chip: &mut S,
     uf2: &[u8],
     mut run_ms: impl FnMut(&mut S) -> Result<(), String>,
 ) -> Result<(), String> {
-    if uf2.is_empty() || !uf2.len().is_multiple_of(512) || !uf2.starts_with(b"UF2\n") {
+    if !super::uf2::is_uf2(uf2) || !uf2.len().is_multiple_of(512) {
         return Err("the USB drive of the boot ROM takes UF2 files".into());
     }
     chip.set_cable(true);

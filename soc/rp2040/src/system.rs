@@ -5,6 +5,7 @@ pub mod reset;
 
 mod sysctrl;
 mod usb;
+mod usb_boot;
 use std::collections::HashMap;
 
 use mimop::board::{FaultPolicy, LockupReport, UartRxAccept};

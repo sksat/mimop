@@ -176,6 +176,16 @@ pub trait BoardInput {
     /// loading firmware, not before.**
     fn set_uart_rx_baud_override(&mut self, _index: u8, _baud: Option<u32>) {}
 
+    /// The name of the USB drive that takes UF2 files, while the boot ROM shows it.
+    fn boot_drive(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Copies a UF2 file to the [boot drive](Self::boot_drive). The board then restarts.
+    fn copy_to_boot_drive(&mut self, _uf2: &[u8]) -> Result<(), InputError> {
+        Err(InputError::Unsupported("boot drive".into()))
+    }
+
     fn button_gpio_mask(&self) -> u64 {
         0
     }

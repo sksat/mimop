@@ -12,21 +12,24 @@ fn picotool_style_uf2_accepts_arm_secure_and_skips_absolute_workaround() {
     bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
     bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
     std::fs::write(&rom, bytes).unwrap();
-    let block = |address: u32, family: u32| {
+    let block = |address: u32, number: u32, family: u32| {
         let mut data = [0u8; 512];
         data[..4].copy_from_slice(&0x0a32_4655u32.to_le_bytes());
         data[4..8].copy_from_slice(&0x9e5d_5157u32.to_le_bytes());
         data[8..12].copy_from_slice(&0x2000u32.to_le_bytes());
         data[12..16].copy_from_slice(&address.to_le_bytes());
-        data[16..20].copy_from_slice(&4u32.to_le_bytes());
+        data[16..20].copy_from_slice(&256u32.to_le_bytes());
+        data[20..24].copy_from_slice(&number.to_le_bytes());
+        data[24..28].copy_from_slice(&2u32.to_le_bytes());
         data[28..32].copy_from_slice(&family.to_le_bytes());
         data[508..512].copy_from_slice(&0x0ab1_6f30u32.to_le_bytes());
         data
     };
     let mut data = Vec::new();
-    data.extend_from_slice(&block(0x1000_0000, 0xe48b_ff59));
-    data.extend_from_slice(&block(0x1000_0100, 0xe48b_ff59));
-    data.extend_from_slice(&block(0x10ff_ff00, 0xe48b_ff57));
+    // The workaround of RP2350-E10 comes first.
+    data.extend_from_slice(&block(0x10ff_ff00, 0, 0xe48b_ff57));
+    data.extend_from_slice(&block(0x1000_0000, 0, 0xe48b_ff59));
+    data.extend_from_slice(&block(0x1000_0100, 1, 0xe48b_ff59));
     std::fs::write(&uf2, &data).unwrap();
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_mimop"))
@@ -51,11 +54,10 @@ fn picotool_style_uf2_accepts_arm_secure_and_skips_absolute_workaround() {
         "{}",
         String::from_utf8_lossy(&accepted.stderr)
     );
-    data[28..32].copy_from_slice(&0xe48b_ff56u32.to_le_bytes());
-    std::fs::write(&uf2, data).unwrap();
+    std::fs::write(&uf2, block(0x1000_0000, 0, 0xe48b_ff56)).unwrap();
     let rejected = run();
     assert!(!rejected.status.success());
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("0xE48BFF56"));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("0xe48bff56"));
 }
 
 #[test]
@@ -110,8 +112,11 @@ fn validates_rp2350_rom_flash_arguments() {
     let mut block = [0u8; 512];
     block[0..4].copy_from_slice(&0x0a32_4655u32.to_le_bytes());
     block[4..8].copy_from_slice(&0x9e5d_5157u32.to_le_bytes());
+    block[8..12].copy_from_slice(&0x2000u32.to_le_bytes());
     block[12..16].copy_from_slice(&0x2000_0000u32.to_le_bytes());
-    block[16..20].copy_from_slice(&4u32.to_le_bytes());
+    block[16..20].copy_from_slice(&256u32.to_le_bytes());
+    block[24..28].copy_from_slice(&1u32.to_le_bytes());
+    block[28..32].copy_from_slice(&0xe48b_ff59u32.to_le_bytes());
     block[508..512].copy_from_slice(&0x0ab1_6f30u32.to_le_bytes());
     std::fs::write(&uf2, block).unwrap();
     let rejected = Command::new(env!("CARGO_BIN_EXE_mimop"))
@@ -130,7 +135,7 @@ fn validates_rp2350_rom_flash_arguments() {
     assert!(!rejected.status.success());
     assert!(
         String::from_utf8_lossy(&rejected.stderr)
-            .contains("rom-flash requires a flash-range payload")
+            .contains("starts a UF2 file for RAM only from its USB drive")
     );
     block[12..16].copy_from_slice(&0x1000_0000u32.to_le_bytes());
     let flash_uf2 = dir.join("flash.uf2");

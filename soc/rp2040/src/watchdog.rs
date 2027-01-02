@@ -258,6 +258,11 @@ impl Watchdog {
         self.regenerate(now);
     }
 
+    /// TRIGGER is set, and the reset has not happened yet.
+    pub(crate) fn forced(&self) -> bool {
+        self.force_at.is_some()
+    }
+
     pub fn scratch(&self, index: usize) -> u32 {
         self.scratch[index]
     }

@@ -253,7 +253,8 @@ fn watchdog_reset_discards_both_selected_core_stacks() {
             },
             ExecEvent::CoreReset {
                 core: 0,
-                pc: 0,
+                // Without a program, the core waits in BOOTSEL mode.
+                pc: 0x170,
                 tick: 0
             },
             ExecEvent::CoreReset {

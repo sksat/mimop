@@ -21,6 +21,7 @@ pub enum BusError {
 pub mod boot;
 mod host;
 mod pair;
+pub mod uf2;
 pub use pair::{Companion, Pair, Participant};
 mod phy;
 mod transfer;

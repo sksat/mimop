@@ -76,13 +76,13 @@ fn declarations_are_stable_and_include_board_maps() {
         "declare module \"mimop-scenario\"",
         "GP25",
         "D13",
+        "bootsel",
         "A0",
         "`${number}${\"s\"|\"ms\"|\"us\"|\"ns\"|\"ps\"|\"fs\"}`",
         "Scenario<B extends BoardName>",
     ] {
         assert!(a.contains(part), "missing {part}");
     }
-    assert!(!a.contains("bootsel"));
 }
 
 #[path = "../../mimop/tests/common/fake.rs"]

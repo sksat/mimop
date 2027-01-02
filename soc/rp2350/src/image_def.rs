@@ -37,11 +37,13 @@ pub struct BootTarget {
 const ITEM_IMAGE_TYPE: u8 = 0x42;
 const ITEM_VECTOR_TABLE: u8 = 0x03;
 const ITEM_ENTRY_POINT: u8 = 0x44;
+const ITEM_PARTITION_TABLE: u8 = 0x0A;
 const ITEM_LAST: u8 = 0x7F;
 const TWO_BYTE_SIZE: u8 = 0x80;
 
 const IMAGE_TYPE_EXE: u16 = 1;
 const EXE_CPU_ARM: u16 = 0;
+const EXE_CPU_RISCV: u16 = 1;
 const EXE_CHIP_RP2350: u16 = 1;
 const IMAGE_TYPE_MASK: u16 = 0x000F;
 const EXE_CPU_MASK: u16 = 0x0700;
@@ -51,6 +53,7 @@ const EXE_CHIP_SHIFT: u32 = 12;
 
 // IMAGE_DEF blocks are limited to 384 bytes (datasheet §5.9.1).
 const MAX_BLOCK_WORDS: usize = 384 / 4;
+const MAX_PARTITION_TABLE_WORDS: usize = 640 / 4;
 const MAX_ITEMS: usize = 64;
 
 #[derive(Clone, Copy)]
@@ -86,14 +89,18 @@ fn read_u32(buf: &[u8], off: usize) -> Option<u32> {
 // the loop is confined to the 4 KiB search window. A table outside XIP
 // (e.g. copied to SRAM by a LOAD_MAP) is not followed: the caller then falls
 // back to the DirectElf rule.
-fn at(addr: u32) -> Option<usize> {
-    let off = addr.checked_sub(XIP_BASE)? as usize;
+fn at(addr: u32, base: u32) -> Option<usize> {
+    let off = addr.checked_sub(base)? as usize;
     (off & 3 == 0).then_some(off)
 }
 
 /// Parse one block. `items` excludes the LAST item; the returned link is the
 /// signed byte offset to the next block header (datasheet §5.9.1).
 fn parse_block(xip: &[u8], off: usize) -> Option<(Vec<Item>, i32)> {
+    parse_block_of(MAX_BLOCK_WORDS, xip, off)
+}
+
+fn parse_block_of(max_words: usize, xip: &[u8], off: usize) -> Option<(Vec<Item>, i32)> {
     if read_u32(xip, off)? != BLOCK_MARKER_START {
         return None;
     }
@@ -107,7 +114,7 @@ fn parse_block(xip: &[u8], off: usize) -> Option<(Vec<Item>, i32)> {
                 return None;
             }
             let total = read_u16(xip, pos + 1)? as usize;
-            if total != item_words || total + 4 > MAX_BLOCK_WORDS {
+            if total != item_words || total + 4 > max_words {
                 return None;
             }
             let link = read_u32(xip, pos + 4)? as i32;
@@ -122,7 +129,7 @@ fn parse_block(xip: &[u8], off: usize) -> Option<(Vec<Item>, i32)> {
         } else {
             usize::from(*xip.get(pos + 1)?)
         };
-        if words == 0 || item_words.saturating_add(words) > MAX_BLOCK_WORDS {
+        if words == 0 || item_words.saturating_add(words) > max_words {
             return None;
         }
         let end = pos.checked_add(words.checked_mul(4)?)?;
@@ -209,14 +216,47 @@ pub(crate) fn check_direct_boot(
 ) -> Result<(), mimop_rp_common::elf::ElfError> {
     if (set.has(crate::errata::RP2350_E13) || set.has(crate::errata::RP2350_E22))
         && let Some(bytes) = image_bytes(elf, XIP_BASE, size)
-        && let Some(first) = (0..bytes.len().min(SEARCH_WINDOW)).step_by(4).find(|&off| {
-            read_u32(&bytes, off) == Some(BLOCK_MARKER_START) && parse_block(&bytes, off).is_some()
-        })
-        && let Some(reason) = loop_defect(&bytes, first, u16::from(riscv), set)
+        && let Some(reason) = direct_boot_defect(&bytes, riscv, set)
     {
         return Err(mimop_rp_common::elf::ElfError::ParseError(reason.into()));
     }
     Ok(())
+}
+
+/// A defect of the boot ROM that this flash image triggers.
+pub(crate) fn direct_boot_defect(
+    bytes: &[u8],
+    riscv: bool,
+    set: crate::errata::ErrataSet,
+) -> Option<&'static str> {
+    if !set.has(crate::errata::RP2350_E13) && !set.has(crate::errata::RP2350_E22) {
+        return None;
+    }
+    let first = (0..bytes.len().min(SEARCH_WINDOW))
+        .step_by(4)
+        .find(|&off| {
+            read_u32(bytes, off) == Some(BLOCK_MARKER_START) && parse_block(bytes, off).is_some()
+        })?;
+    loop_defect(bytes, first, u16::from(riscv), set)
+}
+
+pub(crate) fn has_partition_table(flash: &[u8]) -> bool {
+    let block = |off| parse_block_of(MAX_PARTITION_TABLE_WORDS, flash, off);
+    let window = flash.len().min(SEARCH_WINDOW);
+    let first = (0..window).step_by(4).find(|&off| block(off).is_some());
+    let mut cursor = first;
+    for _ in 0..MAX_ITEMS {
+        let Some((at, (items, link))) = cursor.and_then(|at| Some((at, block(at)?))) else {
+            return false;
+        };
+        if items.iter().any(|i| i.kind == ITEM_PARTITION_TABLE) {
+            return true;
+        }
+        cursor = at
+            .checked_add_signed(link as isize)
+            .filter(|&next| Some(next) != first);
+    }
+    false
 }
 
 /// Walk a closed block loop starting at `first`, returning the last
@@ -273,9 +313,9 @@ fn image_from_loop(xip: &[u8], first: usize, cpu: u16) -> Option<ImageDefBoot> {
     image
 }
 
-fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
+fn boot_target_from_loop(xip: &[u8], first: usize, base: u32) -> Option<BootTarget> {
     let image = image_from_loop(xip, first, EXE_CPU_ARM)?;
-    let vtor = image.vector.unwrap_or(XIP_BASE);
+    let vtor = image.vector.unwrap_or(base);
     if let Some(entry) = image.entry {
         return Some(BootTarget {
             pc: entry.pc & !1,
@@ -285,7 +325,7 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
             arch: Arch::Arm,
         });
     }
-    let off = at(vtor)?;
+    let off = at(vtor, base)?;
     Some(BootTarget {
         pc: read_u32(xip, off + 4)? & !1,
         sp: read_u32(xip, off)?,
@@ -301,14 +341,50 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
 /// itself links on through the whole image (pico-sdk places its end block
 /// after `.text`, well past 4 KiB).
 pub fn boot_target(xip: &[u8]) -> Option<BootTarget> {
-    for off in (0..xip.len().min(SEARCH_WINDOW)).step_by(4) {
-        if read_u32(xip, off) == Some(BLOCK_MARKER_START)
-            && let Some(target) = boot_target_from_loop(xip, off)
+    arm_target(xip, XIP_BASE, SEARCH_WINDOW)
+}
+
+fn arm_target(image: &[u8], base: u32, window: usize) -> Option<BootTarget> {
+    for off in (0..image.len().min(window)).step_by(4) {
+        if read_u32(image, off) == Some(BLOCK_MARKER_START)
+            && let Some(target) = boot_target_from_loop(image, off, base)
         {
             return Some(target);
         }
     }
     None
+}
+
+fn riscv_target(image: &[u8], base: u32, window: usize) -> Option<BootTarget> {
+    let found = (0..image.len().min(window))
+        .step_by(4)
+        .find_map(|off| image_from_loop(image, off, EXE_CPU_RISCV))?;
+    // §5.9.5: without an ENTRY_POINT the image starts at its lowest address.
+    let (pc, sp) = found.entry.map_or((base, 0), |e| (e.pc, e.sp));
+    Some(BootTarget {
+        pc,
+        sp,
+        msplim: None,
+        vtor: 0,
+        arch: Arch::RiscV,
+    })
+}
+
+/// What the boot ROM starts from flash at `XIP_BASE`, or from the whole of a RAM window elsewhere
+/// (§5.1.5.2). It prefers an image for the architecture that it runs on.
+pub(crate) fn bootable(image: &[u8], base: u32, riscv: bool) -> Option<BootTarget> {
+    let window = if base == XIP_BASE {
+        SEARCH_WINDOW
+    } else {
+        image.len()
+    };
+    let arm = || arm_target(image, base, window);
+    let hazard3 = || riscv_target(image, base, window);
+    if riscv {
+        hazard3().or_else(arm)
+    } else {
+        arm().or_else(hazard3)
+    }
 }
 
 /// Boot target of the flash bytes this ELF supplies, ignoring whatever an
@@ -319,7 +395,6 @@ pub fn boot_target_in_elf(elf_data: &[u8], xip_size: usize) -> Option<BootTarget
 }
 
 pub(crate) fn riscv_entry(elf_data: &[u8], base: u32, size: usize) -> Option<(u32, u32)> {
-    const EXE_CPU_RISCV: u16 = 1;
     let bytes = image_bytes(elf_data, base, size)?;
     let image = (0..bytes.len().min(SEARCH_WINDOW))
         .step_by(4)

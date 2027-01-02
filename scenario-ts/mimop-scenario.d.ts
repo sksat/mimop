@@ -368,12 +368,12 @@ declare module "mimop-scenario" {
     "nucleo-h743zi2": "B1";
     "nucleo-h753zi": "B1";
     "nucleo-l476rg": "B1";
-    "pico": never;
-    "pico2": never;
+    "pico": "bootsel";
+    "pico2": "bootsel";
     "xiao-ch32x035": "B" | "R";
     "xiao-nrf52840": never;
-    "xiao-rp2040": never;
-    "xiao-rp2350": never;
+    "xiao-rp2040": "bootsel";
+    "xiao-rp2350": "bootsel";
   }
   export interface CanMap {
     "arduino-nano": never;

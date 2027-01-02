@@ -141,7 +141,6 @@ mod board_io_detail_tests {
             })
             .unwrap();
         board.set_button("key", true).unwrap();
-        board.set_bootsel(true);
         board.set_usb_attached(true);
         board.drive_gpio(2, Some(true)).unwrap();
         board.step_one();
@@ -154,7 +153,6 @@ mod board_io_detail_tests {
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
         assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 10), 0);
         assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 24), 0);
-        assert!(board.bootsel_pressed());
         assert!(board.usb_attached());
         assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
         assert!(matches!(
@@ -163,6 +161,16 @@ mod board_io_detail_tests {
         ));
         board.step_one();
         assert!(board.soc().current_tick > tick);
+    }
+
+    #[test]
+    fn bootsel_during_a_reset_shows_the_usb_drive() {
+        let mut board = Pico::new();
+        assert!(board.copy_to_boot_drive(&[]).is_err());
+        board.set_button("bootsel", true).unwrap();
+        board.reset().unwrap();
+        board.set_button("bootsel", false).unwrap();
+        assert_eq!(board.boot_drive(), Some("RPI-RP2"));
     }
 
     #[test]

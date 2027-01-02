@@ -1,6 +1,6 @@
 //! RP2350 watchdog system and subsystem reset (datasheet §§5.2.4, 7.4, 12.9).
 
-use super::*;
+use super::{usb_boot::Boot, *};
 
 impl Rp2350System {
     pub fn run_pin_reset(&mut self) {
@@ -120,15 +120,8 @@ impl Rp2350System {
 
     /// §3.9.1. The boot ROM restarts both cores in the architecture of the image that it found.
     /// Returns whether it did.
-    fn switch_to_image_architecture(&mut self) -> bool {
-        let sysctrl = &mut self.periph.sysctrl;
-        let (w, otp) = (&sysctrl.watchdog, &mut sysctrl.rom.otp);
-        let vector = w.scratch(4) == 0xb007_c0d3
-            && w.scratch(5) == w.scratch(7) ^ 0x4ff8_3f2d
-            && w.scratch(7) != 0xb007_c0d3;
-        let Some(target) = self.boot_target.filter(|_| !vector) else {
-            return false;
-        };
+    fn switch_to_image_architecture(&mut self, target: &image_def::BootTarget) -> bool {
+        let otp = &mut self.periph.sysctrl.rom.otp;
         // The boot ROM compares the image with the core it runs on, so a matching core 0
         // keeps the selection of core 1.
         let riscv = target.arch == Arch::RiscV;
@@ -139,9 +132,19 @@ impl Rp2350System {
         otp.selects_riscv(0) == riscv
     }
 
+    pub(super) fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
+        self.reset_and_boot(domains, peripherals, None);
+    }
+
+    /// `boot` replaces what the boot ROM finds.
     #[cold]
     #[inline(never)]
-    pub(super) fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
+    pub(super) fn reset_and_boot(
+        &mut self,
+        domains: u32,
+        peripherals: u32,
+        boot: Option<image_def::BootTarget>,
+    ) {
         let peripherals = if domains & (1 << 4) != 0 {
             sysctrl::RESETS_MASK
         } else {
@@ -317,15 +320,15 @@ impl Rp2350System {
         p.settle_qspi();
         p.schedule_usb(now.0);
         let rom = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
-        if proc0 && !rom {
-            proc1 |= self.switch_to_image_architecture();
+        let boot = (proc0 && !rom).then(|| boot.map_or_else(|| self.direct_boot(), Boot::Start));
+        if let Some(Boot::Start(target)) = &boot {
+            proc1 |= self.switch_to_image_architecture(target);
         }
         for (core, reset) in [proc0, proc1].into_iter().enumerate() {
             if reset {
                 self.connect_core(core);
             }
         }
-        let p = &mut self.periph;
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
             self.nvic0 = Nvic::new();
@@ -339,58 +342,6 @@ impl Rp2350System {
             if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
                 core.reg.set_pc(rom.reset_pc());
                 core.reg.set_sp_main(rom.initial_sp_word() & !3);
-            } else {
-                let watchdog = &mut p.sysctrl.watchdog;
-                let magic = watchdog.scratch(4) == 0xb007_c0d3;
-                if magic {
-                    watchdog.set_scratch(4, 0);
-                }
-                let valid = magic && watchdog.scratch(5) == watchdog.scratch(7) ^ 0x4ff8_3f2d;
-                if valid && watchdog.scratch(7) != 0xb007_c0d3 {
-                    if watchdog.scratch(7) & 1 == 0 {
-                        // The ROM hangs this Arm core on a RISC-V-style PC.
-                        self.halted = true;
-                        self.halt_reason = Some("watchdog boot vector lacks Thumb bit".into());
-                    } else {
-                        // The ROM resumes flash boot if this vector returns;
-                        // this HLE entry does not model that return path.
-                        core.reg.set_sp_main(watchdog.scratch(6));
-                        core.reg.set_pc(watchdog.scratch(7) & !1);
-                    }
-                } else {
-                    if valid {
-                        match watchdog.scratch(6) {
-                            4 => {} // FLASH_UPDATE continues through flash boot.
-                            2 => {
-                                self.halted = true;
-                                self.halt_reason =
-                                    Some("watchdog BOOTSEL boot is not modelled".into());
-                            }
-                            3 => {
-                                self.halted = true;
-                                self.halt_reason =
-                                    Some("watchdog RAM_IMAGE boot is not modelled".into());
-                            }
-                            _ => {
-                                self.halted = true;
-                                self.halt_reason = Some("unknown watchdog boot type".into());
-                            }
-                        }
-                    }
-                    if let Some(target) = self.boot_target.filter(|t| t.arch == Arch::Arm) {
-                        core.reg.set_pc(target.pc);
-                        core.reg.set_sp_main(target.sp);
-                        core.reg.msplim = target.msplim.unwrap_or(0);
-                        self.scs0.write(0xD08, target.vtor);
-                    } else if !self.halted {
-                        self.halted = true;
-                        let reason = match self.boot_target {
-                            Some(_) => "the image is for the RISC-V cores, and the chip starts Arm",
-                            None => "watchdog flash boot without a loaded IMAGE_DEF target",
-                        };
-                        self.halt_reason = Some(reason.into());
-                    }
-                }
             }
         }
         if proc1 && let CpuCore::Arm(core) = &mut self.core1 {
@@ -446,32 +397,8 @@ impl Rp2350System {
             self.halted = false;
             self.halt_reason = None;
         }
-        if proc0 && !rom && matches!(self.core0, CpuCore::RiscV(_)) {
-            let w = &mut self.periph.sysctrl.watchdog;
-            let magic = w.scratch(4) == 0xb007_c0d3;
-            if magic {
-                w.set_scratch(4, 0);
-            }
-            let vector = magic && w.scratch(5) == w.scratch(7) ^ 0x4ff8_3f2d;
-            let entry = if vector && w.scratch(7) != 0xb007_c0d3 {
-                Some((w.scratch(7), w.scratch(6)))
-            } else if vector && w.scratch(6) != 4 {
-                None
-            } else {
-                self.boot_target
-                    .filter(|t| t.arch == Arch::RiscV)
-                    .map(|t| (t.pc, t.sp))
-            };
-            let CpuCore::RiscV(h) = &mut self.core0 else {
-                unreachable!()
-            };
-            if let Some((pc, sp)) = entry.filter(|(pc, _)| pc & 1 == 0) {
-                h.set_pc(pc);
-                h.set_reg(2, sp);
-            } else {
-                let pc = h.pc();
-                self.halt_riscv(0, pc, "unsupported watchdog boot target");
-            }
+        if let Some(boot) = boot {
+            self.start_core0(boot);
         }
         if proc0 && self.periph.sysctrl.rom.otp.invalid_architecture() {
             self.halted = true;
@@ -717,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn flash_boot_without_loaded_target_halts_explicitly() {
+    fn flash_boot_without_a_program_enters_bootsel_mode() {
         let mut sys = Rp2350System::new();
         sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
         sys.periph
@@ -725,10 +652,8 @@ mod tests {
             .watchdog
             .write(0, 1 << 31, WriteKind::Set, 0);
         sys.watchdog_reset();
-        assert_eq!(
-            sys.halt_reason(),
-            Some("watchdog flash boot without a loaded IMAGE_DEF target")
-        );
+        assert_eq!(sys.halt_reason(), None);
+        assert_eq!(sys.boot_drive(), Some("RP2350"));
     }
 
     #[test]
@@ -762,17 +687,10 @@ mod tests {
                 0x2008_1000,
                 Some("watchdog boot vector lacks Thumb bit"),
             ),
-            (
-                0xb007_c0d3,
-                2,
-                Some("watchdog BOOTSEL boot is not modelled"),
-            ),
-            (
-                0xb007_c0d3,
-                3,
-                Some("watchdog RAM_IMAGE boot is not modelled"),
-            ),
+            (0xb007_c0d3, 2, None),
+            (0xb007_c0d3, 3, None),
             (0xb007_c0d3, 4, None),
+            (0xb007_c0d3, 5, Some("unknown watchdog boot type")),
         ] {
             let w = &mut sys.periph.sysctrl.watchdog;
             w.set_scratch(4, 0xb007_c0d3);
@@ -781,6 +699,8 @@ mod tests {
             w.set_scratch(6, sp);
             sys.apply_reset_domains(1 << 23, 0);
             assert_eq!(sys.halt_reason(), expected);
+            // There is no image in RAM.
+            assert_eq!(sys.boot_drive().is_some(), matches!(sp, 2 | 3));
             assert_eq!(w_scratch4(&sys), 0);
         }
     }

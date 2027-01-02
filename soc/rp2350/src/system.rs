@@ -79,6 +79,7 @@ mod power;
 #[path = "system/reset.rs"]
 mod reset;
 mod usb;
+mod usb_boot;
 
 type QuietExit = (Result<(), crate::cpu::execute::CpuError>, u32, u8);
 

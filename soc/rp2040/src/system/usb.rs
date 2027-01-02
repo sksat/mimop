@@ -2,10 +2,7 @@
 //! The SIE uses the other port and adds no wait states to system accesses.
 use super::{ArbitratedBus, MasterId, Peripherals, Rp2040System, StepEffects, WriteKind};
 use mimop::bus::{BusAccessor, BusError};
-use mimop::{
-    time::Tick,
-    usb::{Status, UsbHost},
-};
+use mimop::usb::{Status, UsbHost};
 pub(super) use mimop_rp_common::usb::{DPRAM, REGS};
 pub(super) type Link = mimop_rp_common::usb::Link<125>;
 pub(super) const RESET_USBCTRL: u32 = 1 << 24;
@@ -362,31 +359,6 @@ impl mimop_rp_common::usb::Participant<125> for Rp2040System {
     }
     fn step_tick(&mut self) {
         self.step_one();
-    }
-}
-
-impl Rp2040System {
-    /// Starts the chip with BOOTSEL held and copies a UF2 file to the USB drive of the boot ROM
-    /// (§2.8.5.1). The ROM restarts into the new firmware after the last block.
-    pub fn boot_from_usb_drive(&mut self, uf2: &[u8]) -> Result<(), String> {
-        if !matches!(self.boot_mode(), crate::bootrom::BootMode::RomFlash(_)) {
-            return Err("USB boot needs the boot ROM".into());
-        }
-        let held = self.bootsel();
-        self.set_bootsel(true);
-        self.run_pin_reset();
-        let result = mimop_rp_common::usb::boot::copy_uf2(self, uf2, |chip| {
-            if chip.status() != Status::Detached {
-                chip.set_bootsel(held);
-            }
-            chip.run_until_time(Tick(chip.time().0 + crate::timer::SYS_CLK_HZ / 1_000));
-            if chip.is_halted() {
-                return Err(chip.debug_summary());
-            }
-            Ok(())
-        });
-        self.set_bootsel(held);
-        result
     }
 }
 

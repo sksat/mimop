@@ -30,6 +30,7 @@ use mimop_nucleo_h753zi::NucleoH753zi;
 use mimop_nucleo_l476rg::NucleoL476rg;
 use mimop_pico::Pico;
 use mimop_pico2::Pico2;
+use mimop_rp_common::usb::uf2::is_uf2;
 use mimop_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
 use mimop_rp2040::system::Rp2040System;
 use mimop_rp2350::bootrom::{
@@ -703,10 +704,10 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
                 );
             }
         } else if firmware_path.ends_with(".uf2") || is_uf2(data) {
-            load_uf2(soc, data, args)?;
+            report_uf2(&soc.load_uf2(data)?, args);
         } else if firmware_path.ends_with(".hex") || is_ihex(data) {
             let bytes = load_ihex_rp2040(soc, data)?;
-            // ihex carries no vector-table base; guess it as for UF2.
+            // ihex carries no vector-table base.
             if matches!(soc.boot_mode(), BootMode::DirectElf) {
                 setup_cortex_m_reset(soc)?;
             }
@@ -824,10 +825,13 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
                 .configure_xip_cache(args.xip_cache_exact, args.xip_strict);
             return Ok(());
         }
-        BoardTrait::load_elf(self, data).map_err(|e| format!("failed to load firmware: {}", e))?;
+        let loaded = BoardTrait::load_firmware(self, data)
+            .map_err(|e| format!("failed to load firmware: {}", e))?;
         self.soc_mut()
             .configure_xip_cache(args.xip_cache_exact, args.xip_strict);
-        if args.verbose {
+        if is_uf2(data) {
+            report_uf2(&loaded, args);
+        } else if args.verbose {
             eprintln!("{} ELF loaded: {} bytes", W::ID, data.len());
         }
         Ok(())
@@ -1158,46 +1162,7 @@ fn load_rp2350_rom_flash(
     if is_elf(data) || path.extension().is_some_and(|e| e == "elf") {
         sys.load_elf(data).map_err(|e| e.to_string())?;
     } else if is_uf2(data) || path.extension().is_some_and(|e| e == "uf2") {
-        if !data.len().is_multiple_of(UF2_BLOCK_SIZE) {
-            return Err(format!(
-                "UF2 file size ({}) is not a multiple of 512",
-                data.len()
-            ));
-        }
-        for (i, block) in data.as_chunks::<UF2_BLOCK_SIZE>().0.iter().enumerate() {
-            let word =
-                |offset: usize| u32::from_le_bytes(block[offset..offset + 4].try_into().unwrap());
-            if word(0) != UF2_MAGIC_START0
-                || word(4) != UF2_MAGIC_START1
-                || word(508) != UF2_MAGIC_END
-            {
-                return Err(format!("UF2 block {i} has invalid magic"));
-            }
-            let size = word(16) as usize;
-            if size > 476 {
-                return Err(format!("UF2 block {i} payload size {size} exceeds maximum"));
-            }
-            let flags = word(8);
-            if flags & 1 != 0 {
-                continue;
-            }
-            let family = (flags & 0x2000 != 0).then(|| word(28));
-            if let Some(family) = family
-                && !matches!(family, 0xe48b_ff57..=0xe48b_ff5b)
-            {
-                return Err(format!(
-                    "UF2 block {i} has unsupported family 0x{family:08X}"
-                ));
-            }
-            let address = word(12);
-            let end = address as u64 + size as u64;
-            if family == Some(0xe48b_ff57)
-                && (address < 0x1000_0000 || end > 0x1000_0000u64 + sys.bus.xip().size() as u64)
-            {
-                continue;
-            }
-            load_rp2350_flash_bytes(sys, address, &block[32..32 + size])?;
-        }
+        report_uf2(&sys.load_uf2(data)?, args);
     } else {
         let address = args
             .load_addr
@@ -2499,71 +2464,19 @@ fn load_ihex(
 }
 
 /// Load Intel HEX data into the RP2040 address space (XIP / SRAM / ROM).
-/// Mirrors `load_uf2` for the small number of toolchains that emit hex for
-/// Cortex-M targets (e.g. arm-none-eabi-objcopy -O ihex). Returns total bytes.
+/// Returns total bytes.
 fn load_ihex_rp2040(sys: &mut Rp2040System, data: &[u8]) -> Result<usize, String> {
     let image = parse_ihex_with(data, |addr, bytes| load_bytes_to_bus(sys, addr, bytes))?;
     Ok(image.total_bytes())
 }
 
-fn is_uf2(data: &[u8]) -> bool {
-    data.len() >= 4 && data[0] == 0x55 && data[1] == 0x46 && data[2] == 0x32 && data[3] == 0x0A
-}
-
-/// UF2 block structure constants.
-const UF2_MAGIC_START0: u32 = 0x0A324655;
-const UF2_MAGIC_START1: u32 = 0x9E5D5157;
-const UF2_MAGIC_END: u32 = 0x0AB16F30;
-const UF2_BLOCK_SIZE: usize = 512;
-
-fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), String> {
-    if !data.len().is_multiple_of(UF2_BLOCK_SIZE) {
-        return Err(format!(
-            "UF2 file size ({}) is not a multiple of 512",
-            data.len()
-        ));
-    }
-
-    let num_blocks = data.len() / UF2_BLOCK_SIZE;
-    let mut total_bytes = 0usize;
-
-    for i in 0..num_blocks {
-        let block = &data[i * UF2_BLOCK_SIZE..(i + 1) * UF2_BLOCK_SIZE];
-
-        let magic0 = u32::from_le_bytes(block[0..4].try_into().unwrap());
-        let magic1 = u32::from_le_bytes(block[4..8].try_into().unwrap());
-        let _flags = u32::from_le_bytes(block[8..12].try_into().unwrap());
-        let target_addr = u32::from_le_bytes(block[12..16].try_into().unwrap());
-        let payload_size = u32::from_le_bytes(block[16..20].try_into().unwrap()) as usize;
-        let _block_no = u32::from_le_bytes(block[20..24].try_into().unwrap());
-        let _num_blocks_field = u32::from_le_bytes(block[24..28].try_into().unwrap());
-        let magic_end = u32::from_le_bytes(block[508..512].try_into().unwrap());
-
-        if magic0 != UF2_MAGIC_START0 || magic1 != UF2_MAGIC_START1 || magic_end != UF2_MAGIC_END {
-            return Err(format!("UF2 block {} has invalid magic", i));
-        }
-
-        if payload_size > 476 {
-            return Err(format!(
-                "UF2 block {} payload size {} exceeds maximum",
-                i, payload_size
-            ));
-        }
-
-        let payload = &block[32..32 + payload_size];
-        load_bytes_to_bus(sys, target_addr, payload)?;
-        total_bytes += payload_size;
-    }
-
-    if matches!(sys.boot_mode(), BootMode::DirectElf) {
-        setup_cortex_m_reset(sys)?;
-    }
-
+fn report_uf2(loaded: &mimop::board::LoadResult, args: &RunArgs) {
     if args.verbose {
-        eprintln!("UF2 loaded: {} blocks, {} bytes", num_blocks, total_bytes);
+        eprintln!(
+            "UF2 loaded: entry=0x{:08X} bytes={}",
+            loaded.entry_point, loaded.bytes_loaded
+        );
     }
-
-    Ok(())
 }
 
 fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), String> {
@@ -2626,12 +2539,12 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
     Ok(())
 }
 
-/// Reset from a UF2 or Intel HEX image. Since boot2 is not executed, a valid
+/// Reset from an Intel HEX image. Since boot2 is not executed, a valid
 /// boot2 CRC selects the standard application table at XIP base + 256;
 /// otherwise validated tables at the XIP base, XIP + 256, ROM and SRAM are
 /// tried in that order.
 fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
-    // UF2 and HEX load into a freshly constructed system, so the bytes at the
+    // HEX files load into a freshly constructed system, so the bytes at the
     // XIP base, if any, came from this image. A valid table at the XIP base
     // wins over XIP + 256; the latter still serves application-only images
     // linked behind a boot2 slot they do not carry.
@@ -2660,6 +2573,9 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
         Ok((board, result, scenario)) => {
             if !args.uart.iter().any(|s| s.port == 0) {
                 print!("{}", String::from_utf8_lossy(&result.uart0_tx));
+            }
+            if let Some(drive) = board.boot_drive() {
+                eprintln!("the board is in BOOTSEL mode, with the USB drive {drive}");
             }
 
             if args.verbose {
@@ -2758,7 +2674,7 @@ mod startup_input_tests {
 mod reset_tests {
     use super::*;
     use clap::Parser;
-    use mimop_rp2040::boot2::boot2_crc32;
+    use mimop_rp_common::usb::uf2;
 
     #[derive(Parser)]
     struct TestArgs {
@@ -2766,15 +2682,8 @@ mod reset_tests {
         run: RunArgs,
     }
 
-    fn uf2_block(addr: u32, payload: &[u8]) -> [u8; 512] {
-        let mut block = [0; 512];
-        block[0..4].copy_from_slice(&UF2_MAGIC_START0.to_le_bytes());
-        block[4..8].copy_from_slice(&UF2_MAGIC_START1.to_le_bytes());
-        block[12..16].copy_from_slice(&addr.to_le_bytes());
-        block[16..20].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-        block[32..32 + payload.len()].copy_from_slice(payload);
-        block[508..512].copy_from_slice(&UF2_MAGIC_END.to_le_bytes());
-        block
+    fn uf2(family: u32, address: u32) -> Vec<u8> {
+        uf2::write(family, &[(address, &[0x42; uf2::PAGE])])
     }
 
     fn rp2350_rom_flash_sys() -> mimop_rp2350::system::Rp2350System {
@@ -2790,34 +2699,22 @@ mod reset_tests {
     }
 
     #[test]
-    fn rp2350_uf2_skips_absolute_workaround_and_rejects_rp2040_family() {
+    fn rp2350_rom_flash_loads_uf2_files_for_its_flash() {
         let args = TestArgs::parse_from(["test", "firmware.uf2"]).run;
-        let mut data = Vec::new();
-        for (i, family) in [0xe48b_ff59u32, 0xe48b_ff59, 0xe48b_ff57]
-            .into_iter()
-            .enumerate()
-        {
-            let address = if i == 2 {
-                0x10ff_ff00
-            } else {
-                0x1000_0000 + i as u32 * 4
-            };
-            let mut block = uf2_block(address, &[1, 2, 3, 4]);
-            block[8..12].copy_from_slice(&0x2000u32.to_le_bytes());
-            block[28..32].copy_from_slice(&family.to_le_bytes());
-            data.extend_from_slice(&block);
-        }
-        let mut non_main = uf2_block(0x2000_0000, &[9, 9, 9, 9]);
-        non_main[8..12].copy_from_slice(&0x2001u32.to_le_bytes());
-        non_main[28..32].copy_from_slice(&0xe48b_ff56u32.to_le_bytes());
-        data.extend_from_slice(&non_main);
+        // The SDK puts a block for RP2350-E10 before the program.
+        let mut file = uf2(0xe48b_ff57, 0x10ff_ff00);
+        file[24] = 2;
+        file.extend(uf2(0xe48b_ff59, 0x1000_0000));
         let mut sys = rp2350_rom_flash_sys();
-        load_rp2350_rom_flash(&mut sys, &data, &args).unwrap();
-        assert_eq!(sys.bus.xip().read8(0x1000_0000), Some(1));
-        assert_eq!(sys.bus.xip().read8(0x1000_0004), Some(1));
-        data[28..32].copy_from_slice(&0xe48b_ff56u32.to_le_bytes());
-        let err = load_rp2350_rom_flash(&mut rp2350_rom_flash_sys(), &data, &args).unwrap_err();
-        assert!(err.contains("0xE48BFF56"), "{err}");
+        load_rp2350_rom_flash(&mut sys, &file, &args).unwrap();
+        assert_eq!(sys.bus.xip().read8(0x1000_0000), Some(0x42));
+        for (file, message) in [
+            (uf2(0xe48b_ff56, 0x1000_0000), "0xe48bff56"),
+            (uf2(0xe48b_ff59, 0x2000_0000), "USB drive"),
+        ] {
+            let err = load_rp2350_rom_flash(&mut rp2350_rom_flash_sys(), &file, &args).unwrap_err();
+            assert!(err.contains(message), "{err}");
+        }
     }
 
     fn rom_flash_sys() -> Rp2040System {
@@ -2865,8 +2762,8 @@ mod reset_tests {
         assert_eq!(sys.bus.xip().size(), 0);
 
         let mut sys = rom_flash_sys();
-        load_uf2(&mut sys, &uf2_block(0x1000_0000, &bytes), &args).unwrap();
-        assert_eq!(&sys.bus.flash().as_slice()[..4], &bytes);
+        sys.load_uf2(&uf2(0xe48b_ff56, 0x1000_0000)).unwrap();
+        assert_eq!(&sys.bus.flash().as_slice()[..4], [0x42; 4]);
         assert_eq!(sys.bus.xip().size(), 0);
 
         let hex = format!(
@@ -2882,63 +2779,5 @@ mod reset_tests {
         );
         assert_eq!(&sys.bus.flash().as_slice()[..4], &bytes);
         assert_eq!(sys.bus.xip().size(), 0);
-    }
-
-    #[test]
-    fn rom_flash_rejects_sram_uf2() {
-        let mut sys = rom_flash_sys();
-        let args = TestArgs::try_parse_from(["test", "test.uf2", "--boot", "rom-flash"])
-            .unwrap()
-            .run;
-        let error = load_uf2(&mut sys, &uf2_block(0x2000_0000, &[0x42]), &args).unwrap_err();
-        assert!(
-            error.contains("rom-flash requires a flash-range payload"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn uf2_boot2_uses_application_vector_table() {
-        let mut boot2 = [0x55; 256];
-        let crc = boot2_crc32(&boot2[..252]);
-        boot2[252..].copy_from_slice(&crc.to_le_bytes());
-        let mut table = [0; 8];
-        table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
-        table[4..].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
-        let mut uf2 = Vec::new();
-        uf2.extend_from_slice(&uf2_block(0x1000_0000, &boot2));
-        uf2.extend_from_slice(&uf2_block(0x1000_0100, &table));
-        let args = TestArgs::try_parse_from(["test", "test.uf2"]).unwrap().run;
-        let mut sys = Rp2040System::new();
-        load_uf2(&mut sys, &uf2, &args).unwrap();
-        assert_eq!(sys.core0.cpu.pc, 0x1000_01c0);
-        assert_eq!(sys.core0.cpu.sp_main, 0x2004_0000);
-        assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
-    }
-
-    #[test]
-    fn uf2_without_boot2_uses_xip_base_despite_nonzero_plus_256() {
-        let mut image = [0x55; 264];
-        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
-        image[4..8].copy_from_slice(&0x1000_0021u32.to_le_bytes());
-        image[256..260].copy_from_slice(&0x2004_0000u32.to_le_bytes());
-        image[260..264].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
-        let args = TestArgs::try_parse_from(["test", "test.uf2"]).unwrap().run;
-        let mut sys = Rp2040System::new();
-        load_uf2(&mut sys, &uf2_block(0x1000_0000, &image), &args).unwrap();
-        assert_eq!(sys.core0.cpu.pc, 0x1000_0020);
-        assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0x1000_0000));
-    }
-
-    #[test]
-    fn uf2_application_only_at_plus_256_still_boots() {
-        let mut table = [0; 8];
-        table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
-        table[4..].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
-        let args = TestArgs::try_parse_from(["test", "test.uf2"]).unwrap().run;
-        let mut sys = Rp2040System::new();
-        load_uf2(&mut sys, &uf2_block(0x1000_0100, &table), &args).unwrap();
-        assert_eq!(sys.core0.cpu.pc, 0x1000_01c0);
-        assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
     }
 }

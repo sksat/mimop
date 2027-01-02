@@ -118,8 +118,9 @@ pub trait Board: BoardSignals + BoardDebug {
     ///
     /// Default: ELF only (delegates to [`Board::load_elf`]). Boards
     /// with additional canonical formats override this — e.g. Arduino UNO
-    /// accepts Intel HEX (`:` first byte). Host-specific formats that need
-    /// extra parameters (raw binary + `--load-addr`, UF2) stay in the CLI.
+    /// accepts Intel HEX (`:` first byte), and the RP2040 and RP2350 boards
+    /// accept UF2. Host-specific formats that need extra parameters (raw
+    /// binary + `--load-addr`) stay in the CLI.
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.load_elf(data)
     }

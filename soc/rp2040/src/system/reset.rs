@@ -197,6 +197,7 @@ impl Rp2040System {
             p.update_uart_clock(now.0);
             p.schedule_usb(now.0);
         }
+        let mut usb_boot = false;
         if domains & (1 << 15) != 0 {
             self.core0 = Core::new(true);
             if !watchdog {
@@ -213,18 +214,29 @@ impl Rp2040System {
             if scratch_magic {
                 p.watchdog.set_scratch(4, 0);
             }
+            let vector = (scratch_magic
+                && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d)
+                .then(|| (p.watchdog.scratch(7) & !1, p.watchdog.scratch(6)));
             if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
                 self.core0.cpu.sp_main = rom.initial_sp();
                 self.core0.cpu.pc = rom.reset_pc();
-            } else if scratch_magic && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d
+            } else if let Some((pc, sp)) =
+                vector.filter(|v| v.0 != crate::bootrom::direct::USB_BOOT)
             {
-                self.core0.cpu.sp_main = p.watchdog.scratch(6);
-                self.core0.cpu.pc = p.watchdog.scratch(7) & !1;
-            } else if let Some(params) = &self.boot_params {
+                self.core0.cpu.sp_main = sp;
+                self.core0.cpu.pc = pc;
+            } else if let Some(params) = self
+                .boot_params
+                .as_ref()
+                .filter(|_| vector.is_none() && !p.bootsel)
+            {
                 p.direct_adc_pads(self.errata);
                 self.core0.cpu.pc = params.entry_point;
                 self.core0.cpu.sp_main = params.initial_sp;
                 self.core0.scs.write(0xE000_ED08, params.vtor, now.0);
+            } else {
+                // §2.8.1: BOOTSEL is held, or the flash has no program.
+                usb_boot = true;
             }
         }
         p.sync_qspi();
@@ -248,6 +260,9 @@ impl Rp2040System {
             // An SIO-only reset empties core 0's RX FIFO under a ROM write
             // that was blocked on it.
             self.run_core1_rom();
+        }
+        if usb_boot {
+            self.start_usb_boot();
         }
         self.refresh_protection();
         self.select_sleep();

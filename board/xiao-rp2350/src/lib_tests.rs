@@ -537,13 +537,14 @@ mod board_io_detail_tests {
     }
 
     #[test]
-    fn buttons_are_not_advertised() {
+    fn bootsel_during_a_reset_shows_the_usb_drive() {
         let mut board = XiaoRp2350::new();
-        assert!(board.input_capabilities().buttons.is_empty());
-        assert!(matches!(
-            board.set_button("bootsel", true),
-            Err(InputError::Unsupported(_))
-        ));
+        assert_eq!(board.input_capabilities().buttons, ["bootsel"]);
+        assert!(board.copy_to_boot_drive(&[]).is_err());
+        board.set_button("bootsel", true).unwrap();
+        board.reset().unwrap();
+        board.set_button("bootsel", false).unwrap();
+        assert_eq!(board.boot_drive(), Some("RP2350"));
     }
 }
 
