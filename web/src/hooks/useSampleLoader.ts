@@ -75,7 +75,7 @@ export function useSampleLoader(
           sample.scenario && !skipDraft ? loadSampleScenario(sample.scenario) : undefined,
         ]);
         const project = isSampleProject(sample);
-        await loadProject(bytes, sample.file, wiring ?? (project ? sample.components ?? [] : components.current), undefined, sample.fixedSysClock);
+        await loadProject(bytes, sample.file, wiring ?? (project ? sample.components ?? [] : components.current), wiring ? sample.peer : undefined, sample.fixedSysClock);
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
         if (project && !keepLayout) setArrangement(new Arrangement({at:sample.at}));
@@ -96,12 +96,13 @@ export function useSampleLoader(
   );
 
   const loadFile = useCallback(
-    (bytes: Uint8Array, name: string) => {
+    (bytes: Uint8Array, name: string, fixedSysClock = false) => {
       failedSample.current = null;
       setSource({ kind: "file", name, bytes });
-      loadElf(bytes, name);
+      if (fixedSysClock) void loadProject(bytes, name, components.current, undefined, true);
+      else loadElf(bytes, name);
     },
-    [loadElf],
+    [loadElf, loadProject],
   );
 
   const loadSampleById = useCallback(

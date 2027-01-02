@@ -14,7 +14,7 @@ interface Loader {
   fetchSampleById?: (id: string) => Promise<{ sample: Sample; bytes: Uint8Array } | false>;
   rememberAttachedSample?: (sample: Sample) => void;
   rememberAttachedFile?: (name: string, bytes: Uint8Array) => void;
-  loadFile: (bytes: Uint8Array, name: string) => void;
+  loadFile: (bytes: Uint8Array, name: string, fixedSysClock?: boolean) => void;
 }
 
 interface Emulator {
@@ -43,6 +43,8 @@ export function useApplySharedState(
   emu: Emulator,
   loader: Loader,
   setScenarioSource: (source: string) => void = () => {},
+  /** The page is reading back the address that it wrote. */
+  own = false,
 ) {
   const applied = useRef(false);
   const adcApplied = useRef(false);
@@ -98,7 +100,7 @@ export function useApplySharedState(
           setAsyncError(message);
         });
       } else if (state.elf) {
-        loadFile(state.elf.bytes, state.elf.name);
+        loadFile(state.elf.bytes, state.elf.name, ...(state.fixedSysClock ? [true] : []));
       } else if (state.sample) {
         const id = state.sample;
         void (state.components || state.scn !== undefined ? loadSampleById(id,state.components,state.scn !== undefined) : loadSampleById(id)).then((found) => {
@@ -150,6 +152,9 @@ export function useApplySharedState(
       ? ` This link also contains data this version cannot use (${state.ignored.join(", ")}); it was ignored.`
       : "";
     const scenario = state.scn !== undefined ? " Scenario source opened in the editor; press Run scenario to start it." : "";
+    const missing = state.missing?.length
+      ? ` ${state.missing.join(" and ")} did not fit in the address${state.missing.some(part => part !== "scenario") ? "; open the file to continue" : ""}.`
+      : "";
     if (error) {
       notice = { kind: "error", message: error };
     } else if (state.state && restored) {
@@ -170,12 +175,14 @@ export function useApplySharedState(
           const clamped = clampMillivolts(millivolts, adcFullScaleMillivolts(state.board));
           return `${adcChannelLabel(state.board, channel)} ${formatMillivolts(clamped)}${clamped !== millivolts ? " (clamped to board ADC reference)" : ""}`;
         }).join(", ")}.` : ""}${unavailable.map(({ channel }) => ` Analog input ${adcChannelLabel(state.board, channel)} is not available on this board; it was ignored.`).join("")}`;
-        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${analogNotice}${scenario}${ignored}` };
+        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${analogNotice}${missing}${scenario}${ignored}` };
       }
     } else {
-      notice = { kind: "info", message: `Opened from a shared link: ${board}${speed}. Load firmware to start.${scenario}${ignored}` };
+      notice = { kind: "info", message: `Opened from a shared link: ${board}${speed}. ${missing ? "" : "Load firmware to start."}${missing}${scenario}${ignored}` };
     }
   }
 
-  return { notice, needsRom: pendingRomRestore !== null, dismiss: () => setDismissed(true) };
+  const ready = notice?.kind === "info";
+  if (own && ready && !state?.missing) notice = null;
+  return { notice, ready, settled: !state || ready || dismissed, needsRom: pendingRomRestore !== null, dismiss: () => setDismissed(true) };
 }

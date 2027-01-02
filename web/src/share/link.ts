@@ -4,6 +4,7 @@ import { decodeLayout, type Layout } from "../workbench/arrangement";
 import { BOARDS } from "../boards";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../session/protocol";
+import { parseSeed } from "../scenario/options";
 import { isAllowedSpeed, SPEED_VALUES } from "../speed";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { deflateRaw, inflateRaw } from "./compression";
@@ -28,6 +29,12 @@ export interface SharedState extends BootLinkSettings {
   speed?: SpeedTarget;
   scn?: string;
   adc?: Array<{ channel: number; millivolts: number }>;
+  seed?: string;
+  title?: string;
+  /** For embedded firmware. A sample brings its own setting. */
+  fixedSysClock?: boolean;
+  /** Parts that did not fit: the name of the firmware, or "scenario". */
+  missing?: string[];
   ignored?: string[];
 }
 
@@ -63,6 +70,7 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
   if (state.v === 3) {
     encodeV3BootParams(state, params);
   }
+  if (state.components?.length === 0) params.set("components", "none");
   if (state.state) {
     if (state.state.length > MAX_STATE_BYTES) throw new ShareTooLargeError(state.state.length, "raw", "state");
     const header = peekStateEnvelope(state.state);
@@ -87,7 +95,7 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
     params.set("elf", encoded);
     params.set("name", state.elf.name);
   }
-  if (state.scn) {
+  if (state.scn !== undefined) {
     const bytes = new TextEncoder().encode(state.scn);
     if (bytes.length > MAX_SCENARIO_BYTES) throw new ShareTooLargeError(bytes.length, "raw", "scenario");
     const encoded = toBase64Url(await deflateRaw(bytes));
@@ -99,6 +107,10 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
     params.set("adc", [...state.adc].sort((a, b) => a.channel - b.channel).map(({ channel, millivolts }) => `${channel}:${millivolts}`).join(","));
   }
   params.set("speed", String(speed));
+  if (state.seed) params.set("seed", state.seed);
+  if (state.title) params.set("title", state.title);
+  if (state.elf && state.fixedSysClock) params.set("clock", "fixed");
+  for (const part of state.missing ?? []) params.append("missing", part);
   const view=nativeBoard(state.board)?.view;
   if(view){
     params.set("view",JSON.stringify(parseBoardView(view)));
@@ -118,9 +130,9 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const version = params.get("v");
-  const known = new Set(["v","view", "layout", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
+  const known = new Set(["v","view", "layout", "board", "sample", "elf", "name", "speed", "scn", "adc", "seed", "title", "clock", "missing", "components", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
   for (const key of known) {
-    if (key !== "component" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
+    if (key !== "component" && key !== "missing" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
   if (version !== "1" && version !== "2" && version !== "3") {
     if (version && /^\d+$/.test(version) && Number(version) > 3) {
@@ -215,6 +227,18 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
       bytes,
     };
   }
+
+  const seed = params.get("seed");
+  if (seed !== null) {
+    if (parseSeed(seed) === null) throw new ShareLinkError("Invalid scenario seed in shared link.");
+    state.seed = seed;
+  }
+  const title = params.get("title")?.trim().slice(0, 100);
+  if (title) state.title = title;
+  if (params.get("components") === "none") state.components = [];
+  if (params.get("clock") === "fixed") state.fixedSysClock = true;
+  const missing = params.getAll("missing").slice(0, 2).map(part => part.slice(0, 100));
+  if (missing.length) state.missing = missing;
 
   const speed = params.get("speed");
   if (speed !== null) {

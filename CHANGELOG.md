@@ -297,6 +297,8 @@ All crates in the workspace share one version and are released together.
   at the B preamble and preserve stereo alignment after packed-data overrun.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
+- The address of the browser client follows the project: components, wiring, layout, scenario, seed, analog
+  inputs and small firmware. A reload or a bookmark opens it again, and the address works as a link.
 - Files that the browser client saves are saved under a name and, where the browser allows it, in a folder of your choice.
 
 ## [0.1.0] - 2026-12-31

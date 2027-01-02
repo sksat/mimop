@@ -729,7 +729,7 @@ describe("App source and license links", () => {
 });
 
 describe("incoming share links", () => {
-  it("selects the linked board, loads the sample without running, and clears the hash", async () => {
+  it("selects the linked board, loads the sample without running, and keeps the link", async () => {
     hookState.loadSampleById = vi.fn(async () => {
       hookState.loaded = true;
       return { id: "blink", title: "Blink", file: "blink.elf" };
@@ -740,7 +740,7 @@ describe("incoming share links", () => {
     await waitFor(() => expect(hookState.loadSampleById).toHaveBeenCalledWith("blink"));
     expect(hookState.setTargetSpeed).toHaveBeenCalledWith(0.5);
     expect(screen.getByText(/Opened from a shared link/)).toHaveTextContent('sample "Blink"');
-    expect(location.hash).toBe("");
+    expect(location.hash).toContain("sample=blink");
     expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Run" }));

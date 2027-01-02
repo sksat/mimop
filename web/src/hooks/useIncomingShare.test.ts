@@ -13,15 +13,13 @@ describe("useIncomingShare", () => {
     expect(renderHook(() => useIncomingShare("pico")).result.current.gate).toBe(false);
   });
 
-  it("decodes a link and removes its fragment while keeping path and query", async () => {
+  it("decodes a link and leaves it in the address", async () => {
     history.replaceState(null, "", "/app?q=1#v=1&board=pico&sample=blink");
-    const replace = vi.spyOn(history, "replaceState");
     const { result } = renderHook(() => useIncomingShare("pico"));
     expect(result.current.gate).toBe(true);
     await waitFor(() => expect(result.current.stateToApply).toMatchObject({ board: "pico", sample: "blink" }));
     expect(result.current.gate).toBe(false);
-    await waitFor(() => expect(location.hash).toBe(""));
-    expect(replace).toHaveBeenCalledWith(history.state, "", "/app?q=1");
+    expect(location.pathname + location.search + location.hash).toBe("/app?q=1#v=1&board=pico&sample=blink");
   });
 
   it("reports invalid links and removes the fragment", async () => {

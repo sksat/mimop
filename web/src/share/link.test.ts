@@ -12,6 +12,7 @@ import {
   MAX_SHARE_FRAGMENT_CHARS,
   ShareLinkError,
   ShareTooLargeError,
+  type SharedState,
 } from "./link";
 import { deflateRaw } from "./compression";
 import { toBase64Url } from "./base64url";
@@ -116,7 +117,7 @@ describe("share fragment", () => {
   it.each(["", "0", "0:", ":1", "0:1,", "0:1,0:2", "32:1", "-1:1", "1.5:1", "0:-1", "0:1.5", "0:4294968", "0:1:2", Array.from({ length: 33 }, (_, n) => `${n}:1`).join(",")])("rejects invalid analog data %s", async (adc) => {
     await expect(decodeShareFragment(`#v=1&board=pico&adc=${encodeURIComponent(adc)}`)).rejects.toBeInstanceOf(ShareLinkError);
   });
-  it("round trips ASCII and multibyte scenarios and omits empty source", async () => {
+  it("round trips ASCII and multibyte scenarios and keeps empty source", async () => {
     for (const scn of ["export default async function () {}", "// 日本語 🌸\nexport default async function () {}"] ) {
       const hash = await encodeShareFragment({ v: 1, board: "pico", scn });
       expect(hash).toContain("&scn=");
@@ -126,8 +127,15 @@ describe("share fragment", () => {
       expect([...new URLSearchParams(hash.slice(1)).keys()].filter((key) => !oldKnown.has(key)))
         .toEqual(["scn"]);
     }
-    expect(await encodeShareFragment({ v: 1, board: "pico", scn: "" }))
-      .toBe("#v=1&board=pico&speed=unlimited");
+    expect((await decodeShareFragment(await encodeShareFragment({ v: 1, board: "pico", scn: "" }))).scn).toBe("");
+    expect(await encodeShareFragment({ v: 1, board: "pico" })).toBe("#v=1&board=pico&speed=unlimited");
+  });
+
+  it("round trips the seed, title, clock, missing parts and the absence of components", async () => {
+    const elf = { name: "a.elf", bytes: new Uint8Array([0x7f, 0x45, 0x4c, 0x46]) };
+    const state: SharedState = { v: 1, board: "pico", elf, seed: "18446744073709551615", title: "My game", fixedSysClock: true, missing: ["scenario"], components: [] };
+    expect(await decodeShareFragment(await encodeShareFragment(state))).toMatchObject({ ...state, ignored: [] });
+    await expect(decodeShareFragment("#v=1&board=pico&seed=-1")).rejects.toThrow(/seed/);
   });
 
   it("enforces scenario and combined fragment limits", async () => {

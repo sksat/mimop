@@ -4,12 +4,12 @@ import { flushSync } from "react-dom";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../session/protocol";
 import type { Sample } from "../samples";
+import { shareState } from "../share/currentState";
 import type { BootConfig, LiveBoot } from "../boot/bootConfig";
 import {
   buildShareUrl,
   encodeShareFragment,
   ShareTooLargeError,
-  type SharedState,
 } from "../share/link";
 
 export type FirmwareSource =
@@ -46,9 +46,11 @@ interface Options {
   saveState?: (compressed: boolean) => Promise<{ bytes: Uint8Array; tick: number }>;
   liveBoot?: LiveBoot;
   bootConfig?: BootConfig;
+  title?: string;
+  seed?: string;
 }
 
-export function useShareLink({ arrangement, board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState, liveBoot, bootConfig }: Options) {
+export function useShareLink({ arrangement, board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState, liveBoot, bootConfig, title, seed }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
   const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
   const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
@@ -68,32 +70,13 @@ export function useShareLink({ arrangement, board, source, loaded, fileName, tar
   }, [board, source, loaded, fileName]);
   const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario, withState = includeState) => {
     flushSync(() => setStatus({ kind: "idle" }));
-    const state: SharedState = { v: 1, board, speed: targetSpeed };
-    const layout = arrangement?.save();
-    if (layout) state.layout = layout;
-    const mmio = loaded ? liveBoot?.mmio : bootConfig?.mmio;
-    const rom = loaded ? (liveBoot?.mode === "rom-flash" ? liveBoot : null) : bootConfig?.bootRom;
-    const components = bootConfig?.components ?? liveBoot?.components;
-    if (mmio === "lenient" || rom || components?.length) {
-      if (components?.length) state.components = components;
-      state.v = 3;
-      if (mmio === "lenient") state.mmio = "lenient";
-      if (rom) { state.boot = "rom"; state.rom = rom.sha256; }
-    }
+    const state = shareState({
+      board, title, source, loaded, fileName, arrangement, targetSpeed, seed,
+      scenario: withScenario ? scenarioSource : undefined, analog: withState ? undefined : analog, liveBoot, bootConfig,
+    }, includeFirmware);
     let savedTick: number | undefined;
-    if (withScenario && scenarioSource) state.scn = scenarioSource;
-    let firmware = "no firmware";
-    if (includeFirmware && loaded && source) {
-      if (source.kind === "sample" && source.sample.file === fileName) {
-        state.sample = source.sample.id;
-        firmware = `sample ${source.sample.title}`;
-      }
-      if (source.kind === "file" && source.name === fileName) {
-        state.elf = { name: source.name, bytes: source.bytes };
-        firmware = `firmware ${source.name}`;
-      }
-    }
-    if (!withState && (state.sample || state.elf) && analog?.size) state.adc = [...analog].map(([channel, millivolts]) => ({ channel, millivolts }));
+    const firmware = state.sample && source?.kind === "sample" ? `sample ${source.sample.title}`
+      : state.elf ? `firmware ${state.elf.name}` : "no firmware";
     try {
       if (withState && !stateEnabled) throw new Error("Pause a loaded emulator before sharing a snapshot.");
       if (withState && stateEnabled && saveState) {
@@ -129,7 +112,7 @@ export function useShareLink({ arrangement, board, source, loaded, fileName, tar
         });
       }
     }
-  }, [arrangement, board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState, liveBoot, bootConfig]);
+  }, [arrangement, board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState, liveBoot, bootConfig, title, seed]);
 
   return {
     status,

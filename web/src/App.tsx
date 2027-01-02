@@ -33,6 +33,7 @@ import { analogByPin, analogPins } from "./components/board/adcInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
+import { isOwnAddress, useProjectAddress } from "./hooks/useProjectAddress";
 import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
@@ -58,7 +59,7 @@ function Workbench({
   board: requestedBoard,
   replace, opened, linked, fresh, home, emu, takePendingSnapshot,
   incomingShare,
-  incomingError,
+  incomingError, ownAddress,
   onDismissIncomingError,
   bootSession, pendingLink,
 }: {
@@ -73,6 +74,7 @@ function Workbench({
   boardViews: Map<string, BoardView>;
   incomingShare?: SharedState;
   incomingError?: string;
+  ownAddress: boolean;
   onDismissIncomingError: () => void;
   bootSession: BootSession;
   pendingLink: boolean;
@@ -98,16 +100,16 @@ function Workbench({
     touched: scenarioTouched,
     markTouched,
     busy: scenarioBusy,
-  } = useScenarioDraft(board, emu.scenario?.status, fresh || incomingShare ? opened?.draft ?? "" : undefined);
-  const [projectSeed,setProjectSeed] = useState(opened?.project.seed ?? "0");
+  } = useScenarioDraft(board, emu.scenario?.status, fresh || (incomingShare && !ownAddress) ? opened?.draft ?? "" : undefined);
+  const [projectSeed,setProjectSeed] = useState(opened?.project.seed ?? incomingShare?.seed ?? "0");
   const sampleLoader = useSampleLoader(board, {...emu, components: emu.bootConfig.components}, showShared, incomingShare?.layout, opened);
   const { arrangement, projects } = sampleLoader;
-  const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
+  const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared, ownAddress);
   const project = useProject({
     board, opened, loader: sampleLoader, components: emu.bootConfig.components,
     fixedSysClock: emu.bootConfig.fixedSysClock, draft: scenarioSource, seed: projectSeed, replace, linked,
     ready: !initializing && !denied.firmware, loaded: emu.loaded,
-    sharedReady: shared.notice?.kind === "info" && emu.bootConfigReady,
+    sharedReady: shared.ready && emu.bootConfigReady, sharedTitle: incomingShare?.title,
   });
   const loadBusy = emu.loadInProgress || readingFile || project.busy;
   const settingsControls = {
@@ -147,7 +149,7 @@ function Workbench({
       onButton("bootsel", false);
     } : undefined,
   };
-  const [view, setView] = useState<View>(incomingShare?.scn !== undefined ? "Scenario" : "Board");
+  const [view, setView] = useState<View>(incomingShare?.scn !== undefined && !ownAddress ? "Scenario" : "Board");
   const openRecordedScenario = useCallback((source: string) => {
     document.querySelector(".recorded-inputs details")?.removeAttribute("open");
     setView("Scenario");
@@ -162,6 +164,7 @@ function Workbench({
   const [views] = useState(() => opened ? new Map<string, BoardView>() : boardViews);
   const [welcome, setWelcome] = useState(() =>
     home || (!nativeToken && board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError));
+  const showWelcome = !denied.firmware && welcome && emu.uiState === "no-firmware";
   const startAfterLoad = useRef(!!opened?.run);
   const focusAfterEmptyLoad = useRef(!!opened?.run);
   const emptyFileChooser = useRef(false);
@@ -187,6 +190,20 @@ function Workbench({
     saveState: !denied.saveState && emu.wasmReady && !loadBusy ? emu.saveState : undefined,
     liveBoot: emu.liveBoot,
     bootConfig: emu.bootConfig,
+    title: project.title,
+    seed: projectSeed,
+  });
+  const [restoredLoad, setRestoredLoad] = useState<number>();
+  if (incomingShare?.state && shared.ready && restoredLoad === undefined) setRestoredLoad(emu.loadId);
+  // Until other firmware is loaded, the link of a snapshot says more than the project can.
+  const showsSnapshot = !!incomingShare?.state && (restoredLoad ?? emu.loadId) === emu.loadId;
+  useProjectAddress({
+    hold: initializing || loadBusy || !emu.bootConfigReady || !shared.settled || showsSnapshot ||
+      (linked !== null && !emu.loaded) || showWelcome,
+    unchanged: project.unchanged,
+    board, title: project.title, source: sampleLoader.source, loaded: emu.loaded, fileName: emu.fileName,
+    arrangement, targetSpeed: emu.targetSpeed, scenario: scenarioTouched ? scenarioSource : undefined, seed: projectSeed,
+    analog: boardInput.analog, liveBoot: emu.liveBoot, bootConfig: emu.bootConfig, missing: incomingShare?.missing,
   });
   const run = emu.run;
   useEffect(() => {
@@ -245,7 +262,6 @@ function Workbench({
   };
 
   const updated = useNewVersion(project.failure?.message ?? emu.sampleError ?? emu.error ?? emu.loadError ?? (samplesError ? "samples" : undefined));
-  const showWelcome = !denied.firmware && welcome && uiState === "no-firmware";
   return (
     <div className="workbench" inert={project.busy || (initializing && !showWelcome)}>
       <div style={{ display: "contents" }} inert={initializing}>
@@ -269,7 +285,7 @@ function Workbench({
           scenarioBusy={scenarioBusy}
           onBoardChange={project.create}
           onHome={nativeToken || loadBusy || scenarioBusy ? undefined : project.home}
-          project={<ProjectPicker title={project.title} dirty={project.dirty} projects={projects} current={opened?.sample?.id}
+          project={<ProjectPicker title={project.title} dirty={project.dirty} projects={projects} current={opened?.sample?.id ?? currentSample}
             denied={denied.firmware} disabled={!!denied.firmware || initializing || scenarioBusy || loadBusy || !!linkRomMissing}
             choose={project.choose} create={()=>project.create(board)} open={project.open} save={project.save}/>}
           openProject={file=>{emu.finishFileRead();project.open(file);}}
@@ -583,6 +599,7 @@ export default function App() {
   const incoming = useIncomingShare(active.board, useCallback((board: Board) => {
     setActive({key: 0, board});
   }, []));
+  const [ownAddress] = useState(isOwnAddress);
   const { consume, dismissError } = incoming;
   const pendingSnapshot = useRef<Uint8Array | undefined>(undefined);
   const takePendingSnapshot = useCallback(() => {
@@ -630,6 +647,7 @@ export default function App() {
         incomingShare={incoming.stateToApply}
         incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
         onDismissIncomingError={dismissError}
+        ownAddress={ownAddress}
         bootSession={bootSession}
       />;
   if (nativeToken) return <NativeSession active={active} pending={pending} settle={settle} follow={follow}>{workbench}</NativeSession>;

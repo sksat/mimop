@@ -90,7 +90,7 @@ export function initialBoard(): Board {
   return isKnownBoard(linked) ? linked : loadSavedBoard();
 }
 
-export function showBoardInUrl(board: Board, project?: string): void {
+export function boardUrl(board: Board, project?: string): URL {
   const url = new URL(location.href);
   if (project) {
     url.searchParams.delete(URL_PARAM);
@@ -99,6 +99,11 @@ export function showBoardInUrl(board: Board, project?: string): void {
     url.searchParams.delete("project");
     url.searchParams.set(URL_PARAM, board);
   }
+  return url;
+}
+
+export function showBoardInUrl(board: Board, project?: string): void {
+  const url = boardUrl(board, project);
   if (url.href === location.href) return;
   history.replaceState(history.state, "", url);
 }

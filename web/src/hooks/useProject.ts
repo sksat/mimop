@@ -20,6 +20,7 @@ interface Options {
   ready: boolean;
   loaded: boolean;
   sharedReady: boolean;
+  sharedTitle?: string;
 }
 
 type Request =
@@ -29,10 +30,11 @@ type Request =
   | { id: string };
 
 export function useProject({
-  board, opened, loader, components, fixedSysClock, draft, seed, replace, linked, ready, loaded, sharedReady,
+  board, opened, loader, components, fixedSysClock, draft, seed, replace, linked, ready, loaded, sharedReady, sharedTitle,
 }: Options) {
   const { source, arrangement } = loader;
-  const title = opened?.project.title ?? "Untitled";
+  const title = opened?.project.title ?? sharedTitle ??
+    (source?.kind === "sample" && isSampleProject(source.sample) ? source.sample.title : "Untitled");
   const moves = useSyncExternalStore(arrangement.subscribe, arrangement.snapshot);
   const bytes = source?.bytes;
   const contents = useMemo(() => ({ board, bytes, components, moves, draft, seed }),
@@ -44,6 +46,8 @@ export function useProject({
     setShareApplied(true);
     setSaved(contents);
   }
+  const [asOpened] = useState(contents);
+  const unchanged = useMemo(() => !!opened?.sample && !changed(asOpened, contents, false), [opened, asOpened, contents]);
   const dirty = useMemo(() => changed(saved, contents, !opened), [saved, contents, opened]);
   const [pending, setPending] = useState<Request>();
   const [busy, setBusy] = useState(false);
@@ -101,7 +105,7 @@ export function useProject({
   }, [linked, ready]);
 
   return {
-    title, dirty, save, busy,
+    title, dirty, unchanged, save, busy,
     failure: failure && { message: failure.message, retry: () => ask(failure.request) },
     dismiss: () => setFailure(undefined),
     open: (file: File) => ask({ file }),

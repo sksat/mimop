@@ -11,6 +11,10 @@ interface Incoming {
   error?: string;
 }
 
+function removeFragment() {
+  history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+}
+
 export function useIncomingShare(board: Board, onReady?: (board: Board) => void) {
   const [incoming, setIncoming] = useState<Incoming>(() => {
     if (isShareFragment(location.hash)) return { status: "pending" };
@@ -36,16 +40,17 @@ export function useIncomingShare(board: Board, onReady?: (board: Board) => void)
     }).then(
       (state) => {
         if (active) {
+          if (nativeToken) removeFragment();
           onReady?.(state.board);
           setIncoming({ status: "ready", state });
         }
       },
       (error) => {
-        if (active) setIncoming({ status: "error", error: error instanceof Error ? error.message : String(error) });
+        if (!active) return;
+        removeFragment();
+        setIncoming({ status: "error", error: error instanceof Error ? error.message : String(error) });
       },
-    ).finally(() => {
-      if (active) history.replaceState(history.state, "", `${location.pathname}${location.search}`);
-    });
+    );
     return () => { active = false; };
   }, [onReady]);
 

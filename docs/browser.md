@@ -104,18 +104,24 @@ voltages, buttons, UART bytes and cables. Pause to export it:
 |---|---|
 | Firmware, wiring, layout and scenario | [**Project → Save…**](projects.md#in-the-browser), which saves a ZIP file |
 | The state at this moment, including RAM and flash | **Share → Save snapshot…**. Open the file again under **Firmware**, or with `mimop run --load-state` |
-| A link for someone else | **Share → Copy link** |
+| The project as it is now, in this browser | A bookmark. The address follows what you change |
+| A link for someone else | **Share → Copy link**, or the address |
 
 Saving asks for a name. Chromium-based browsers also ask for the folder; other browsers put the file
 into their download folder.
 
-A link contains the board, the firmware, the components and the speed. The
-scenario and a snapshot are optional. Opening a link does not run anything. Everything is
+The address names a sample project that you have not changed, such as `?project=press`. After a change
+it contains what a link contains, without a snapshot. A reload opens the project again,
+at the start of the firmware.
+
+A link contains the board, the firmware, the components with their layout, the analog inputs, the
+seed of the scenario and the speed. The scenario and a snapshot are optional. Opening a link does not run anything. Everything is
 in the part of the URL after `#`, which browsers do not send to the server;
 whoever has the link can read it.
 
 Your own ELF has to fit in the link, which leaves room for about 24 KiB of compressed
-data. If it does not fit, send the project file instead.
+data. If it does not fit, the address leaves the firmware out and asks for the file
+when it is opened. To someone else, send the project file instead.
 
 ## Settings
 
